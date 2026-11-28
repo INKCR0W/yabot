@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -29,11 +30,16 @@ type Deps struct {
 	}
 	Chats interface {
 		State(chatID int64) (chats.ChatSnapshot, bool)
+		Purge(ctx context.Context, chatID int64) error
 	}
 	Settings interface {
 		Render(chatID int64, lang string) settings.Schema
+		PermGroup(feature string) (string, bool)
+		Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string) (settings.PatchResult, error)
+		LocalizeFields(lang string, result settings.PatchResult) map[string]settings.LocalizedFieldResult
 	}
 	Summarizers []contract.Summarizer
+	UserErasers []contract.UserEraser
 	PolicyURL   string
 	Data        []string
 	Log         interface {
@@ -53,6 +59,7 @@ func New(deps Deps) (*Console, error) {
 		return nil, errors.New("console: API, authz, chats, settings, logger and metrics are required")
 	}
 	deps.Summarizers = slices.Clone(deps.Summarizers)
+	deps.UserErasers = slices.Clone(deps.UserErasers)
 	deps.Data = append(make([]string, 0, len(deps.Data)), deps.Data...)
 	c := &Console{deps: deps}
 	deps.API.Mount(c)
@@ -65,6 +72,9 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/me/chats", Handler: http.HandlerFunc(c.listChats)},
 		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.withView(c.chatDetail)},
 		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(c.chatSettings)},
+		{Method: http.MethodPut, Path: "/chats/{id}/settings/{feature}", Handler: http.HandlerFunc(c.patchSettings)},
+		{Method: http.MethodPost, Path: "/chats/{id}/purge", Handler: http.HandlerFunc(c.purgeChat)},
 		{Method: http.MethodGet, Path: "/me/privacy", Handler: http.HandlerFunc(c.privacy)},
+		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
 	}
 }

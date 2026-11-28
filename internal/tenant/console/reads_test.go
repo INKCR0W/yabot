@@ -74,15 +74,15 @@ func TestReadResponses(t *testing.T) {
 	}
 	f := newReadFixture(t, func(d *Deps) {
 		d.Summarizers = summarizers
-		registry := d.Settings
-		d.Settings = renderFunc(func(id int64, lang string) settings.Schema {
+		registry := d.Settings.(*settings.Registry)
+		d.Settings = renderOverride{registry, func(id int64, lang string) settings.Schema {
 			schema := registry.Render(id, lang)
 			if id == -1001234567890 {
 				schema.Specs[0].Values["enabled"] = json.RawMessage(`false`)
 				schema.Specs[0].ETag = `"0123456789abcdef0123456789abcdef"`
 			}
 			return schema
-		})
+		}}
 	})
 	summarizers[0] = nil
 	for _, test := range []struct {
@@ -253,8 +253,8 @@ func TestSettingsSnapshotChangesDuringRender(t *testing.T) {
 			rendered := false
 			f := newReadFixture(t, func(d *Deps) {
 				view := d.Chats.(fixtureChats)
-				registry := d.Settings
-				d.Settings = renderFunc(func(id int64, lang string) settings.Schema {
+				registry := d.Settings.(*settings.Registry)
+				d.Settings = renderOverride{registry, func(id int64, lang string) settings.Schema {
 					i := slices.IndexFunc(view, func(chat chats.ChatSnapshot) bool { return chat.ChatID == id })
 					if i < 0 {
 						t.Fatalf("no snapshot for chat %d", id)
@@ -265,7 +265,7 @@ func TestSettingsSnapshotChangesDuringRender(t *testing.T) {
 					schema.Specs[0].Values["enabled"] = json.RawMessage(`false`)
 					rendered = true
 					return schema
-				})
+				}}
 			})
 			response := f.get(t, settingsURL, signedAuthorization(ownerID, "en", f.now), "en")
 			if !rendered {
@@ -422,7 +422,7 @@ func TestPrivacyWithNoConfiguredCategories(t *testing.T) {
 	assertResponse(t, response, 200, `{"policy_url":"https://example.test/privacy","data":[]}`)
 }
 
-type readFixture struct {
+type consoleFixture struct {
 	console       *Console
 	server        *httpx.Server
 	metrics       *metrics.Set
@@ -432,9 +432,19 @@ type readFixture struct {
 	telegramCalls atomic.Int64
 }
 
-func newReadFixture(t *testing.T, configure func(*Deps)) *readFixture {
+func newReadFixture(t *testing.T, configure func(*Deps)) *consoleFixture {
 	t.Helper()
-	f := &readFixture{metrics: metrics.NewSet(), now: time.Unix(1800000000, 0)}
+	return newConsoleFixture(t, fixtureOptions{}, configure)
+}
+
+type fixtureOptions struct {
+	settingsStore settings.Store
+	transport     transportFunc
+}
+
+func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Deps)) *consoleFixture {
+	t.Helper()
+	f := &consoleFixture{metrics: metrics.NewSet(), now: time.Unix(1800000000, 0)}
 	clock := func() time.Time { return f.now }
 	log := slog.New(slog.NewJSONHandler(&f.logs, nil))
 	f.server = httpx.New(httpx.Deps{Metrics: f.metrics, Log: log, Now: clock})
@@ -455,8 +465,11 @@ func newReadFixture(t *testing.T, configure func(*Deps)) *readFixture {
 			BotRights: chats.DeleteMessages | chats.PinMessages | chats.PromoteMembers},
 		{ChatID: -7, Title: "A new room", Type: models.ChatTypeGroup, State: chats.Onboarding, OwnerID: ownerID},
 	}
-	sdk, err := bot.New(testToken, bot.WithSkipGetMe(), bot.WithHTTPClient(time.Second, &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+	sdk, err := bot.New(testToken, bot.WithSkipGetMe(), bot.WithHTTPClient(time.Second, &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		f.telegramCalls.Add(1)
+		if options.transport != nil {
+			return options.transport(r)
+		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":{"status":"creator","user":{"id":42},"is_anonymous":false}}`))}, nil
 	})}))
 	if err != nil {
@@ -474,7 +487,7 @@ func newReadFixture(t *testing.T, configure func(*Deps)) *readFixture {
 		t.Fatal(err)
 	}
 	deps := Deps{
-		API: miniApp, Authz: authorizer, Chats: view, Settings: fixtureSettings(t, catalog),
+		API: miniApp, Authz: authorizer, Chats: view, Settings: fixtureSettings(t, catalog, options.settingsStore),
 		PolicyURL: "https://example.test/privacy", Data: []string{"guard_history", "settings_audit", "chats_owner"},
 		Log: log, Metrics: f.metrics,
 	}
@@ -487,7 +500,7 @@ func newReadFixture(t *testing.T, configure func(*Deps)) *readFixture {
 	return f
 }
 
-func (f *readFixture) assertBusinessLogs(t *testing.T, want ...string) []map[string]json.RawMessage {
+func (f *consoleFixture) assertBusinessLogs(t *testing.T, want ...string) []map[string]json.RawMessage {
 	t.Helper()
 	var records []map[string]json.RawMessage
 	var messages []string
@@ -511,7 +524,7 @@ func (f *readFixture) assertBusinessLogs(t *testing.T, want ...string) []map[str
 	return records
 }
 
-func (f *readFixture) get(t *testing.T, path, authorization, acceptLanguage string) *httptest.ResponseRecorder {
+func (f *consoleFixture) get(t *testing.T, path, authorization, acceptLanguage string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	if authorization != "" {
@@ -584,6 +597,8 @@ func (view fixtureChats) OwnedBy(userID int64) []chats.ChatRef {
 	return refs
 }
 
+func (fixtureChats) Purge(context.Context, int64) error { panic("unexpected purge") }
+
 type unusedReporter struct{}
 
 func (unusedReporter) ReportOwnerStale(int64) { panic("unexpected owner-stale report") }
@@ -630,11 +645,14 @@ func (s stagedViews) Authorize(ctx context.Context, userID, chatID int64, group 
 
 type renderOnlyStore struct{ settings.Store }
 
-type renderFunc func(int64, string) settings.Schema
+type renderOverride struct {
+	*settings.Registry
+	render func(int64, string) settings.Schema
+}
 
-func (fn renderFunc) Render(id int64, lang string) settings.Schema { return fn(id, lang) }
+func (s renderOverride) Render(id int64, lang string) settings.Schema { return s.render(id, lang) }
 
-func fixtureSettings(t *testing.T, catalog *i18n.Catalog) *settings.Registry {
+func fixtureSettings(t *testing.T, catalog *i18n.Catalog, backing settings.Store) *settings.Registry {
 	t.Helper()
 	if err := catalog.Register("guard", fstest.MapFS{
 		"en.toml":      {Data: []byte("title='Verification'\ngeneral='General'\nenabled='Enabled'\nhelp='Enable verification.'\nmode='Mode'\nstrict='Strict'\n")},
@@ -642,8 +660,11 @@ func fixtureSettings(t *testing.T, catalog *i18n.Catalog) *settings.Registry {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if backing == nil {
+		backing = renderOnlyStore{}
+	}
 	registry, err := settings.New(settings.Deps{
-		Store: renderOnlyStore{}, Catalog: catalog, Janitor: janitor.New(janitor.Deps{}), AuditRetention: 24 * time.Hour,
+		Store: backing, Catalog: catalog, Janitor: janitor.New(janitor.Deps{}), AuditRetention: 24 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -652,7 +673,7 @@ func fixtureSettings(t *testing.T, catalog *i18n.Catalog) *settings.Registry {
 		Enabled bool   `json:"enabled"`
 		Mode    string `json:"mode"`
 	}](registry, settings.Spec{
-		Feature: "guard", PermGroup: "guard", Version: 1, Title: "guard.title",
+		Feature: "guard", PermGroup: "moderation", Version: 1, Title: "guard.title",
 		Groups: []settings.GroupMeta{{ID: "general", Title: "guard.general"}},
 		Fields: []settings.Field{
 			{Key: "enabled", Type: settings.FieldBool, Label: "guard.enabled", Help: "guard.help", Group: "general", Default: json.RawMessage(`true`)},

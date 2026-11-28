@@ -73,15 +73,31 @@ func (c *Console) writeAuthzError(w http.ResponseWriter, r *http.Request, chatID
 
 func (c *Console) writeError(w http.ResponseWriter, r *http.Request, chatID int64, err error, fields map[string]settings.LocalizedFieldResult) {
 	response := classifyError(err)
+	c.logError(r, chatID, err, response)
+	c.respondError(w, r, response, fields)
+}
+
+func (c *Console) writeEraseError(w http.ResponseWriter, r *http.Request, err error) {
+	response := classifyError(err)
+	if response.status != http.StatusServiceUnavailable {
+		response = errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelError}
+	}
+	c.logError(r, 0, err, response)
+	c.respondError(w, r, response, nil)
+}
+
+func (c *Console) logError(r *http.Request, chatID int64, err error, response errorResponse) {
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
 	// Dependency error text can contain request data or Telegram credentials.
-	attrs := []any{"user_id", identity.UserID, "chat_id", chatID, "code", response.code, "error_type", fmt.Sprintf("%T", err)}
+	attrs := []any{"user_id", identity.UserID, "code", response.code, "error_type", fmt.Sprintf("%T", err)}
+	if chatID != 0 {
+		attrs = append(attrs, "chat_id", chatID)
+	}
 	if response.level == slog.LevelError {
 		attrs = appendUnexpectedErrorDetails(attrs, err)
 	}
 	c.deps.Log.Log(ctx, response.level, "console request failed", attrs...)
-	c.respondError(w, r, response, fields)
 }
 
 func appendUnexpectedErrorDetails(attrs []any, err error) []any {
