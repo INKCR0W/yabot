@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/VictoriaMetrics/metrics"
 
+	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -27,10 +29,13 @@ type Deps struct {
 	Authz interface {
 		Authorize(context.Context, int64, int64, string, authz.Op) (authz.Grant, error)
 		ChatsOf(userID int64) []authz.ChatRef
+		ConfirmOwner(ctx context.Context, userID, chatID int64) (creator, anonymous bool, err error)
 	}
 	Chats interface {
 		State(chatID int64) (chats.ChatSnapshot, bool)
 		Purge(ctx context.Context, chatID int64) error
+		ClaimToken(userID, chatID int64) (chats.ClaimToken, error)
+		SetOwner(ctx context.Context, chatID, userID int64, token chats.ClaimToken) error
 	}
 	Settings interface {
 		Render(chatID int64, lang string) settings.Schema
@@ -46,10 +51,15 @@ type Deps struct {
 		Log(context.Context, slog.Level, string, ...any)
 	}
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
+	Now     func() time.Time
 }
 
 type Console struct {
-	deps Deps
+	deps              Deps
+	claimByUser       *httpx.KeyedLimiter[int64]
+	claimRequests     *httpx.KeyedLimiter[int64]
+	claimSubmissions  *httpx.KeyedLimiter[int64]
+	claimWindowOrigin time.Time
 }
 
 // New mounts the console on the shared Mini App API before the HTTP server starts.
@@ -61,7 +71,24 @@ func New(deps Deps) (*Console, error) {
 	deps.Summarizers = slices.Clone(deps.Summarizers)
 	deps.UserErasers = slices.Clone(deps.UserErasers)
 	deps.Data = append(make([]string, 0, len(deps.Data)), deps.Data...)
-	c := &Console{deps: deps}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	const (
+		claimLimiterCapacity = 10_000
+		requestsPerMinute    = 10
+		secondsPerMinute     = float64(time.Minute / time.Second)
+	)
+	c := &Console{
+		deps:              deps,
+		claimWindowOrigin: deps.Now(),
+		claimByUser: httpx.NewKeyedLimiter[int64](1/secondsPerMinute, 1, claimLimiterCapacity,
+			deps.Metrics.GetOrCreateCounter(`yabot_console_claim_limiter_evictions_total{scope="user"}`).Inc),
+		claimRequests: httpx.NewKeyedLimiter[int64](requestsPerMinute/secondsPerMinute, requestsPerMinute, claimLimiterCapacity,
+			deps.Metrics.GetOrCreateCounter(`yabot_console_claim_limiter_evictions_total{scope="chat_request"}`).Inc),
+		claimSubmissions: httpx.NewKeyedLimiter[int64](1/secondsPerMinute, 1, claimLimiterCapacity,
+			deps.Metrics.GetOrCreateCounter(`yabot_console_claim_limiter_evictions_total{scope="chat_submission"}`).Inc),
+	}
 	deps.API.Mount(c)
 	return c, nil
 }
@@ -70,6 +97,7 @@ func New(deps Deps) (*Console, error) {
 func (c *Console) Routes() []api.Route {
 	return []api.Route{
 		{Method: http.MethodGet, Path: "/me/chats", Handler: http.HandlerFunc(c.listChats)},
+		{Method: http.MethodPost, Path: "/chats/{id}/claim", Handler: http.HandlerFunc(c.claimChat)},
 		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.withView(c.chatDetail)},
 		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(c.chatSettings)},
 		{Method: http.MethodPut, Path: "/chats/{id}/settings/{feature}", Handler: http.HandlerFunc(c.patchSettings)},

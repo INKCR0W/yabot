@@ -25,6 +25,8 @@ func (e requestError) Error() string { return string(e) }
 // Mark HTTP input failures here so internal decoding errors remain unexpected.
 const errBadRequest requestError = "console: bad request"
 
+const errRateLimited requestError = "console: rate limited"
+
 type errorResponse struct {
 	status int
 	code   string
@@ -45,6 +47,8 @@ func classifyError(err error) errorResponse {
 		return errorResponse{http.StatusUnprocessableEntity, api.CodeInvalid, slog.LevelInfo}
 	case errors.Is(err, errBadRequest):
 		return errorResponse{http.StatusBadRequest, api.CodeBadRequest, slog.LevelInfo}
+	case errors.Is(err, errRateLimited):
+		return errorResponse{http.StatusTooManyRequests, api.CodeRateLimited, slog.LevelInfo}
 	case errors.Is(err, authz.ErrUnavailable), errors.Is(err, chats.ErrBusy),
 		errors.Is(err, store.ErrBusy), errors.Is(err, store.ErrAborted), errors.Is(err, store.ErrClosed),
 		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):

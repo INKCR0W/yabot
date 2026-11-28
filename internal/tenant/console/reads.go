@@ -60,8 +60,9 @@ func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 
 type viewResponse func(chats.ChatSnapshot) any
 
-func (c *Console) withView(read func(context.Context, int64, initdata.Identity) (viewResponse, error)) http.HandlerFunc {
-	const group = ""
+type viewReader func(context.Context, int64, initdata.Identity) (viewResponse, error)
+
+func (c *Console) withView(read viewReader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		identity, _ := api.IdentityFrom(r.Context())
 		chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -69,22 +70,29 @@ func (c *Console) withView(read func(context.Context, int64, initdata.Identity) 
 			c.writeError(w, r, 0, errBadRequest, nil)
 			return
 		}
-		if _, err := c.deps.Authz.Authorize(r.Context(), identity.UserID, chatID, group, authz.View); err != nil {
-			c.writeAuthzError(w, r, chatID, err)
-			return
-		}
-		buildResponse, err := read(r.Context(), chatID, identity)
-		if err != nil {
-			c.writeError(w, r, chatID, err, nil)
-			return
-		}
-		chat, err := c.recheckView(r.Context(), identity.UserID, chatID, group)
+		response, err := c.loadView(r.Context(), identity, chatID, read)
 		if err != nil {
 			c.writeAuthzError(w, r, chatID, err)
 			return
 		}
-		c.deps.API.WriteJSON(w, http.StatusOK, buildResponse(chat))
+		c.deps.API.WriteJSON(w, http.StatusOK, response)
 	}
+}
+
+func (c *Console) loadView(ctx context.Context, identity initdata.Identity, chatID int64, read viewReader) (any, error) {
+	const group = ""
+	if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View); err != nil {
+		return nil, err
+	}
+	buildResponse, err := read(ctx, chatID, identity)
+	if err != nil {
+		return nil, err
+	}
+	chat, err := c.recheckView(ctx, identity.UserID, chatID, group)
+	if err != nil {
+		return nil, err
+	}
+	return buildResponse(chat), nil
 }
 
 func (c *Console) recheckView(ctx context.Context, userID, chatID int64, group string) (chats.ChatSnapshot, error) {

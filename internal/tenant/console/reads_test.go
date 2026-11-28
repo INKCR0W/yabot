@@ -489,7 +489,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	deps := Deps{
 		API: miniApp, Authz: authorizer, Chats: view, Settings: fixtureSettings(t, catalog, options.settingsStore),
 		PolicyURL: "https://example.test/privacy", Data: []string{"guard_history", "settings_audit", "chats_owner"},
-		Log: log, Metrics: f.metrics,
+		Log: log, Metrics: f.metrics, Now: clock,
 	}
 	if configure != nil {
 		configure(&deps)
@@ -598,6 +598,14 @@ func (view fixtureChats) OwnedBy(userID int64) []chats.ChatRef {
 }
 
 func (fixtureChats) Purge(context.Context, int64) error { panic("unexpected purge") }
+
+func (fixtureChats) ClaimToken(int64, int64) (chats.ClaimToken, error) {
+	panic("unexpected claim token request")
+}
+
+func (fixtureChats) SetOwner(context.Context, int64, int64, chats.ClaimToken) error {
+	panic("unexpected owner write")
+}
 
 type unusedReporter struct{}
 

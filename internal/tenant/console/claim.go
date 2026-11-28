@@ -1,0 +1,91 @@
+package console
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/INKCR0W/yabot/internal/tenant/authz"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
+)
+
+func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	identity, _ := api.IdentityFrom(ctx)
+	userID := identity.UserID
+	if !c.claimByUser.Allow(userID, c.deps.Now()) {
+		c.rejectClaim(w, r, 0, "user_rate_limited", errRateLimited)
+		return
+	}
+	chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		c.rejectClaim(w, r, 0, "bad_request", errBadRequest)
+		return
+	}
+	request := new(struct{})
+	if err := api.DecodeJSON(r, &request); err != nil {
+		c.rejectClaim(w, r, chatID, "bad_request", fmt.Errorf("%w: %w", errBadRequest, err))
+		return
+	}
+	if request == nil {
+		c.rejectClaim(w, r, chatID, "bad_request", errBadRequest)
+		return
+	}
+	chat, ok := c.deps.Chats.State(chatID)
+	if !ok || (chat.State != chats.Onboarding && chat.State != chats.Active && chat.State != chats.Degraded) {
+		c.rejectClaim(w, r, chatID, "chat_forbidden", authz.ErrForbidden)
+		return
+	}
+	// Refill the request budget together at each minute boundary, using elapsed process time.
+	elapsed := c.deps.Now().Sub(c.claimWindowOrigin)
+	window := c.claimWindowOrigin.Add(elapsed.Truncate(time.Minute))
+	if !c.claimRequests.Allow(chatID, window) {
+		c.rejectClaim(w, r, chatID, "chat_request_rate_limited", errRateLimited)
+		return
+	}
+	token, err := c.deps.Chats.ClaimToken(userID, chatID)
+	if err != nil {
+		c.rejectClaim(w, r, chatID, "token_failed", err)
+		return
+	}
+	creator, _, err := c.deps.Authz.ConfirmOwner(ctx, userID, chatID)
+	if err != nil {
+		c.rejectClaim(w, r, chatID, "confirmation_failed", err)
+		return
+	}
+	if !creator {
+		c.rejectClaim(w, r, chatID, "not_creator", authz.ErrForbidden)
+		return
+	}
+	if !c.claimSubmissions.Allow(chatID, c.deps.Now()) {
+		c.rejectClaim(w, r, chatID, "chat_submission_rate_limited", errRateLimited)
+		return
+	}
+	if err := c.deps.Chats.SetOwner(ctx, chatID, userID, token); err != nil {
+		c.rejectClaim(w, r, chatID, "set_owner_failed", err)
+		return
+	}
+	response, err := c.loadView(ctx, identity, chatID, c.chatDetail)
+	if err != nil {
+		outcome := "view_failed"
+		if errors.Is(err, authz.ErrBotNotAdmin) {
+			outcome = "bot_not_admin"
+		}
+		c.rejectClaim(w, r, chatID, outcome, err)
+		return
+	}
+	c.countClaim("ok")
+	c.deps.API.WriteJSON(w, http.StatusOK, response)
+}
+
+func (c *Console) rejectClaim(w http.ResponseWriter, r *http.Request, chatID int64, outcome string, err error) {
+	c.countClaim(outcome)
+	c.writeError(w, r, chatID, err, nil)
+}
+
+func (c *Console) countClaim(outcome string) {
+	c.deps.Metrics.GetOrCreateCounter(`yabot_console_claim_total{outcome=` + strconv.Quote(outcome) + `}`).Inc()
+}
