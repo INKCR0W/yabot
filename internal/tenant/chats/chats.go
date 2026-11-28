@@ -226,7 +226,8 @@ func keyOf(id int64) dispatch.Key { return dispatch.Key{Space: SpaceChat, A: id}
 
 func (c *Chats) Name() string { return "chats" }
 
-// Start requires the store and dispatcher to be running and the schema to be migrated.
+// Start requires a running store and dispatcher, a migrated schema, and a frozen settings registry.
+// Call New to register the general Spec, then wait for settings.Registry.Start to return successfully before calling Start.
 func (c *Chats) Start(ctx context.Context) error {
 	err := readRecords(ctx, c.store.Read(), func(row Record) error {
 		return c.submitPreload(ctx, row)

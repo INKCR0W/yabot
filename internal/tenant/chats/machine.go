@@ -97,7 +97,6 @@ type Policy struct {
 	AcceptNewChats   bool
 	RemovedRetention time.Duration
 	IdleLeaveAfter   time.Duration
-	Language         string
 }
 
 const (
@@ -235,9 +234,8 @@ type StartProbe struct {
 	Actions FollowUp
 }
 
-// LanguageCandidates are resolved in group, actor, then English order.
+// At send time, language resolution uses the current explicit group setting, then Actor, then English.
 type LanguageCandidates struct {
-	Group string
 	Actor string
 }
 

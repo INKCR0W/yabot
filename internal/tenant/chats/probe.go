@@ -284,7 +284,7 @@ func (s *step) guideAfterProbe(request ProbeRequest, actions FollowUp) {
 	if s.newEpoch {
 		languageCode = ""
 	}
-	s.effects = append(s.effects, s.next.onboardingMessage(s.languages(languageCode)))
+	s.effects = append(s.effects, s.next.onboardingMessage(LanguageCandidates{Actor: languageCode}))
 }
 
 func (s State) onboardingMessage(language LanguageCandidates) OnboardingMessage {
@@ -304,15 +304,7 @@ func (s *step) notifyDowngrade(before ChatState, languageCode string) {
 		return
 	}
 	s.next.LastDowngrade = s.now
-	s.effects = append(s.effects, DowngradeMessage{Language: s.languages(languageCode)})
-}
-
-func (s *step) languages(actor string) LanguageCandidates {
-	group := s.policy.Language
-	if group == "auto" {
-		group = ""
-	}
-	return LanguageCandidates{Group: group, Actor: actor}
+	s.effects = append(s.effects, DowngradeMessage{Language: LanguageCandidates{Actor: languageCode}})
 }
 
 func within(now, last time.Time, interval time.Duration) bool {

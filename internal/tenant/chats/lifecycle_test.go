@@ -24,7 +24,6 @@ func lifecycleNow() time.Time { return time.Unix(1_800_000_000, 0) }
 func lifecyclePolicy() chats.Policy {
 	return chats.Policy{
 		AcceptNewChats: true, RemovedRetention: 30 * 24 * time.Hour, IdleLeaveAfter: 7 * 24 * time.Hour,
-		Language: "auto",
 	}
 }
 
@@ -673,7 +672,6 @@ func TestMigrationEnrichmentIsIdempotentAndClearsOnRejoin(t *testing.T) {
 
 func TestOnboardingUsesProbeFacts(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
-	policy.Language = "zh-Hans"
 	for _, tc := range []struct {
 		name     string
 		chatType models.ChatType
@@ -705,7 +703,7 @@ func TestOnboardingUsesProbeFacts(t *testing.T) {
 				return
 			}
 			want := chats.OnboardingMessage{
-				Language:      chats.LanguageCandidates{Group: policy.Language, Actor: join.LanguageCode},
+				Language:      chats.LanguageCandidates{Actor: join.LanguageCode},
 				GuardAssigned: tc.guard, GuardKnown: tc.guard, JoinByRequest: true, NeedsInviteUsers: tc.rights == 0,
 			}
 			if message != want {
@@ -729,7 +727,6 @@ func TestOnboardingStillRunsWhenProbeFails(t *testing.T) {
 
 func TestDowngradeNotificationCooldownAndChannels(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
-	policy.Language = "en"
 	cases := []struct {
 		name   string
 		age    time.Duration
@@ -772,7 +769,7 @@ func TestDowngradeNotificationCooldownAndChannels(t *testing.T) {
 					if tc.want {
 						last = now
 					}
-					if ok != tc.want || ok && msg.Language != (chats.LanguageCandidates{Group: "en", Actor: actor}) || d.Next.LastDowngrade != last {
+					if ok != tc.want || ok && msg.Language.Actor != actor || d.Next.LastDowngrade != last {
 						t.Fatalf("wrong downgrade effect or cooldown %+v", d)
 					}
 					if d.Next.Record.State != target.state || d.NewMemberEpoch {

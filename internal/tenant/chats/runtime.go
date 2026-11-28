@@ -174,7 +174,7 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 			event = ev
 		}
 	}
-	decision := Step(entity.state, event, now, c.policyFor(k.A))
+	decision := Step(entity.state, event, now, c.policy)
 	if decision.Stale {
 		c.observeStale(k.A, work.event)
 		if _, clear := event.(ClearFinished); clear {
@@ -198,12 +198,6 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 	}
 	c.runEffects(ctx, sh, k, entity, work, decision.Effects, 0)
 	work.answer(nil)
-}
-
-func (c *Chats) policyFor(chatID int64) Policy {
-	policy := c.policy
-	policy.Language = c.general.Get(chatID).Language
-	return policy
 }
 
 func (c *Chats) persist(ctx context.Context, sh *dispatch.Shard, k dispatch.Key, work *eventWork, entity *chatEntity, decision Decision, now time.Time, operation string, op store.Op) {
@@ -326,7 +320,7 @@ func (c *Chats) writeFailed(ctx context.Context, sh *dispatch.Shard, k dispatch.
 				"operation", operation, "sqlite_code", sqliteErrorCode(err))
 			if event, ok := work.event.(ProbeFinished); ok {
 				now := c.now()
-				decision := AbandonProbe(entity.state, event.Request, now, c.policyFor(k.A))
+				decision := AbandonProbe(entity.state, event.Request, now, c.policy)
 				c.install(sh, c.local(sh), entity, decision.Next, now)
 				return c.runEffects(ctx, sh, k, entity, work, decision.Effects, 0)
 			}

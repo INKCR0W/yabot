@@ -6,7 +6,6 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -824,7 +823,6 @@ func TestProbeWithOnlyInMemoryMetadataChangesSkipsPersist(t *testing.T) {
 
 func TestProbeWithErasedCreatorStillAppliesChatFacts(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
-	policy.Language = "zh-Hans"
 	for _, initial := range []chats.ChatState{chats.NoRecord, chats.Removed, chats.Degraded} {
 		t.Run(string(initial), func(t *testing.T) {
 			state := lifecycleState(initial)
@@ -845,7 +843,7 @@ func TestProbeWithErasedCreatorStillAppliesChatFacts(t *testing.T) {
 				t.Fatalf("Probe did not apply only the eligible facts: %+v", decision)
 			}
 			message, guided := lifecycleEffect[chats.OnboardingMessage](decision)
-			if guided != recovered || guided && (message.Language != (chats.LanguageCandidates{Group: "zh-Hans"}) ||
+			if guided != recovered || guided && (message.Language.Actor != "" ||
 				!message.GuardKnown || !message.GuardAssigned || !message.JoinByRequest || message.NeedsInviteUsers) {
 				t.Fatalf("unexpected guide after Probe: %+v", decision.Effects)
 			}
@@ -875,45 +873,8 @@ func TestPendingOnboardingUsesLatestMembershipLanguage(t *testing.T) {
 	state, request = chats.BeginProbe(completed.Next, pending, now, 0)
 	finished := chats.Step(state, lifecycleProbe(request, admin, chats.InviteUsers), now, policy)
 	message := lifecycleRequire[chats.OnboardingMessage](t, finished)
-	if got := i18n.Resolve(message.Language.Group, message.Language.Actor); message.Language.Actor != second.LanguageCode || got != "en" {
-		t.Fatalf("onboarding did not use the latest membership language: %+v resolved to %q", message, got)
-	}
-}
-
-func TestDowngradeLanguageCandidates(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		group     string
-		actor     string
-		fromProbe bool
-		want      string
-	}{
-		{"auto uses actor", "auto", "zh-CN", false, "zh-Hans"},
-		{"auto falls back to English", "auto", "es", false, "en"},
-		{"group language wins", "en", "zh-CN", false, "en"},
-		{"Probe uses group language", "zh-Hans", "", true, "zh-Hans"},
-		{"Probe falls back to English", "auto", "", true, "en"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			now, policy := lifecycleNow(), lifecyclePolicy()
-			policy.Language = tc.group
-			state := lifecycleState(chats.Active)
-			var event chats.Event
-			if tc.fromProbe {
-				var request chats.ProbeRequest
-				state, request = chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbePermissionLost}, now, 0)
-				event = lifecycleProbe(request, models.ChatMemberTypeAdministrator, 0)
-			} else {
-				update := lifecycleUpdate(1, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, 0)
-				update.Old.Rights = chats.InviteUsers
-				update.LanguageCode = tc.actor
-				event = update
-			}
-			message := lifecycleRequire[chats.DowngradeMessage](t, chats.Step(state, event, now, policy))
-			if got := i18n.Resolve(message.Language.Group, message.Language.Actor); got != tc.want || message.Language.Actor != tc.actor {
-				t.Fatalf("language = %q from %+v, want %q with actor %q", got, message.Language, tc.want, tc.actor)
-			}
-		})
+	if message.Language.Actor != second.LanguageCode {
+		t.Fatalf("onboarding did not use the latest membership language: %+v", message)
 	}
 }
 

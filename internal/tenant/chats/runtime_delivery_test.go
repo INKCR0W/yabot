@@ -290,6 +290,8 @@ func TestRuntimeQueuedDowngradeUsesCurrentLanguage(t *testing.T) {
 	}{
 		{"group setting overrides actor", "zh-Hans", "en", "zh-CN", "YaBot lost the Invite Users permission.", "Grant Invite Users"},
 		{"auto falls back to actor", "en", "auto", "zh-CN", "YaBot 已失去邀请用户权限。", "授予邀请用户权限"},
+		{"auto uses English when actor language is empty", "zh-Hans", "auto", "", "YaBot lost the Invite Users permission.", "Grant Invite Users"},
+		{"auto uses English when actor language is unsupported", "zh-Hans", "auto", "es", "YaBot lost the Invite Users permission.", "Grant Invite Users"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const id int64 = -100799
@@ -322,6 +324,30 @@ func TestRuntimeQueuedDowngradeUsesCurrentLanguage(t *testing.T) {
 			h.assertProbeTicket(0)
 		})
 	}
+}
+
+func TestRuntimeProbeDowngradeUsesEnglishWithAutoLanguage(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100800
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	_, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true},
+		map[string]json.RawMessage{"language": json.RawMessage(`"auto"`)}, `"0"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.chats.ReportPermissionLost(id)
+	h.tick()
+	finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
+	downgrade := h.nextRequest("sendMessage")
+	message := captureDelivery(h, downgrade, sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+	assertDeliveryLinks(t, message, "https://t.me/ExampleGuardBot?startgroup&admin=invite_users")
+	if !strings.Contains(message.Text, "YaBot lost the Invite Users permission.") || message.Markup.InlineKeyboard[0][0].Text != "Grant Invite Users" {
+		t.Fatalf("Probe downgrade was not rendered in English: %+v", message)
+	}
+	h.settleEffects(id)
+	h.assertNoRequest()
+	h.assertProbeTicket(0)
 }
 
 func TestRuntimeDeliveryAndRejectedLeaveUseSDKMigration(t *testing.T) {
