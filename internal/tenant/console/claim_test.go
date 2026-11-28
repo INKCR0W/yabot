@@ -218,17 +218,22 @@ func TestClaimPublishesOwnerBeforeReturningChatView(t *testing.T) {
 			view.fixtureChats[0].State = state
 			newOwner := signedAuthorization(otherUserID, "en", f.now)
 			assertResponse(t, f.get(t, detailPath, newOwner, "en"), http.StatusForbidden, errorJSON("forbidden", "Access denied."))
+			f.logs.Reset()
 			w := f.claim(t, otherUserID, claimURL)
 			if view.fixtureChats[0].OwnerID != otherUserID || view.ownerWrites != 1 {
 				t.Fatalf("owner = %d, writes = %d, expected new owner after claim", view.fixtureChats[0].OwnerID, view.ownerWrites)
 			}
-			got := f.get(t, detailPath, newOwner, "en")
 			if state == chats.Onboarding {
 				want := errorJSON("bot_not_admin", "The bot must be a chat administrator.")
 				assertResponse(t, w, http.StatusForbidden, want)
-				assertResponse(t, got, http.StatusForbidden, want)
+				record := f.assertBusinessLogs(t, "authorization denied")[0]
+				if got := string(record["outcome"]); got != `"bot_not_admin"` {
+					t.Errorf("claim authorization log outcome = %s, want bot_not_admin", got)
+				}
+				assertResponse(t, f.get(t, detailPath, newOwner, "en"), http.StatusForbidden, want)
 				f.assertClaimOutcome(t, "bot_not_admin", 1)
 			} else {
+				got := f.get(t, detailPath, newOwner, "en")
 				assertResponse(t, w, http.StatusOK, got.Body.String())
 				if got.Code != http.StatusOK {
 					t.Fatalf("GET after claim = %d %s", got.Code, got.Body)

@@ -25,7 +25,7 @@ func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
 		c.rejectClaim(w, r, 0, "bad_request", errBadRequest)
 		return
 	}
-	request := new(struct{})
+	var request *struct{}
 	if err := api.DecodeJSON(r, &request); err != nil {
 		c.rejectClaim(w, r, chatID, "bad_request", fmt.Errorf("%w: %w", errBadRequest, err))
 		return
@@ -70,11 +70,12 @@ func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := c.loadView(ctx, identity, chatID, c.chatDetail)
 	if err != nil {
-		outcome := "view_failed"
 		if errors.Is(err, authz.ErrBotNotAdmin) {
-			outcome = "bot_not_admin"
+			c.countClaim("bot_not_admin")
+			c.writeAuthzError(w, r, chatID, err)
+			return
 		}
-		c.rejectClaim(w, r, chatID, outcome, err)
+		c.rejectClaim(w, r, chatID, "view_failed", err)
 		return
 	}
 	c.countClaim("ok")

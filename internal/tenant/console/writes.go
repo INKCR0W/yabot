@@ -11,6 +11,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -83,7 +84,11 @@ func (c *Console) purgeChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chat, ok := c.deps.Chats.State(chatID)
-	if !ok || *confirm != chat.Title {
+	if !ok {
+		c.writeError(w, r, chatID, chats.ErrBusy, nil)
+		return
+	}
+	if *confirm != chat.Title {
 		c.writeError(w, r, chatID, errBadRequest, nil)
 		return
 	}

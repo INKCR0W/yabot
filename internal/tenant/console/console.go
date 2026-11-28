@@ -63,10 +63,14 @@ type Console struct {
 }
 
 // New mounts the console on the shared Mini App API before the HTTP server starts.
+// At least one user eraser is required.
 func New(deps Deps) (*Console, error) {
 	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil ||
 		deps.Log == nil || deps.Metrics == nil {
 		return nil, errors.New("console: API, authz, chats, settings, logger and metrics are required")
+	}
+	if len(deps.UserErasers) == 0 {
+		return nil, errors.New("console: at least one user eraser is required")
 	}
 	deps.Summarizers = slices.Clone(deps.Summarizers)
 	deps.UserErasers = slices.Clone(deps.UserErasers)

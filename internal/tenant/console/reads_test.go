@@ -486,9 +486,11 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	if err != nil {
 		t.Fatal(err)
 	}
+	registry := fixtureSettings(t, catalog, options.settingsStore)
 	deps := Deps{
-		API: miniApp, Authz: authorizer, Chats: view, Settings: fixtureSettings(t, catalog, options.settingsStore),
-		PolicyURL: "https://example.test/privacy", Data: []string{"guard_history", "settings_audit", "chats_owner"},
+		API: miniApp, Authz: authorizer, Chats: view, Settings: registry,
+		UserErasers: []contract.UserEraser{registry},
+		PolicyURL:   "https://example.test/privacy", Data: []string{"guard_history", "settings_audit", "chats_owner"},
 		Log: log, Metrics: f.metrics, Now: clock,
 	}
 	if configure != nil {

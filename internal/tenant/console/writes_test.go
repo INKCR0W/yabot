@@ -242,6 +242,28 @@ func TestPurgeConfirmationAndResults(t *testing.T) {
 	}
 }
 
+func TestPurgeReturnsBusyWhenChatDisappearsDuringAuthorization(t *testing.T) {
+	var view fixtureChats
+	f := newConsoleFixture(t, fixtureOptions{
+		transport: func(r *http.Request) (*http.Response, error) {
+			view[0] = chats.ChatSnapshot{}
+			return claimMemberResponse(r, "creator")
+		},
+	}, func(d *Deps) {
+		view = d.Chats.(fixtureChats)
+		d.Chats = purgeRecorder{view, func(context.Context, int64) error {
+			t.Error("purge called after the chat snapshot disappeared")
+			return nil
+		}}
+	})
+	w := f.write(t, http.MethodPost, detailPath+"/purge", `{"confirm":"Main room"}`, "", signedAuthorization(ownerID, "en", f.now))
+	assertResponse(t, w, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+	if got := f.telegramCalls.Load(); got != 1 {
+		t.Errorf("Telegram calls = %d, want one live confirmation", got)
+	}
+	f.assertBusinessLogs(t, "console request failed")
+}
+
 func TestDeleteUserRequiresConfirmation(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
@@ -282,6 +304,7 @@ func TestDeleteUserStopsAndRetriesErasersInOrder(t *testing.T) {
 				d.Authz = authorizeRecorder{Authz: d.Authz.(*authz.Authz), record: func(int64, int64, string, authz.Op) {
 					t.Error("user erasure requested chat authorization")
 				}}
+				d.UserErasers = nil
 				for i := range 3 {
 					d.UserErasers = append(d.UserErasers, eraseFunc(func(_ context.Context, uid int64) error {
 						if uid != otherUserID {
