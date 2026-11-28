@@ -197,6 +197,70 @@ func TestSharedNonCreatorEditReportsOwnerStaleOnce(t *testing.T) {
 	}
 }
 
+const migratedChatID int64 = -1001234567891
+
+func TestSharedEditReportsMigrationOnce(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		cancelWaiters bool
+	}{
+		{name: "waiting"},
+		{name: "all canceled", cancelWaiters: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				first := startEdit(f.check, ctx, userID, chatID, "general")
+				request := f.request(t, chatID)
+				second := startEdit(f.check, ctx, userID, chatID, "")
+				f.assertIdle(t)
+				if tt.cancelWaiters {
+					cancel()
+					checkEdit(t, first, false, context.Canceled)
+					checkEdit(t, second, false, context.Canceled)
+				}
+				request.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: migratedChatID}})
+				if !tt.cancelWaiters {
+					checkEdit(t, first, false, authz.ErrUnavailable)
+					checkEdit(t, second, false, authz.ErrUnavailable)
+				}
+				f.assertMigration(t, migrationReport{chatID, migratedChatID})
+			})
+		})
+	}
+}
+
+func TestConfirmOwnerReportsMigrationOnce(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		cancel bool
+	}{
+		{name: "waiting"},
+		{name: "canceled", cancel: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				check := startConfirmation(f.check, ctx)
+				request := f.request(t, chatID)
+				if tt.cancel {
+					cancel()
+					checkConfirmation(t, check, confirmation{err: context.Canceled})
+				}
+				request.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: migratedChatID}})
+				if !tt.cancel {
+					checkConfirmation(t, check, confirmation{err: authz.ErrUnavailable})
+				}
+				f.assertMigration(t, migrationReport{chatID, migratedChatID})
+			})
+		})
+	}
+}
+
 func TestConfirmOwnerUsesIndependentChecks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)
@@ -379,22 +443,23 @@ func TestCanceledConfirmationStillSubmitsOnce(t *testing.T) {
 
 func TestNonOKChecksAreUnavailable(t *testing.T) {
 	for _, tt := range []struct {
+		name    string
 		result  sender.Result
 		outcome string
 		level   string
 	}{
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Retry}}, "retry", "INFO"},
-		{sender.DroppedResult(sender.Shutdown, nil), "shutdown", "INFO"},
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.ChatGone}}, "chat_gone", "INFO"},
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Forbidden}}, "forbidden", "INFO"},
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Permission}}, "permission", "INFO"},
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated}}, "migrated", "INFO"},
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}}, "fatal", "ERROR"},
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Conflict}}, "conflict", "ERROR"},
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Unauthorized}}, "unauthorized", "ERROR"},
-		{sender.Result{Outcome: telegram.Outcome{Class: telegram.Unknown}}, "unknown", "ERROR"},
+		{"retry", sender.Result{Outcome: telegram.Outcome{Class: telegram.Retry}}, "retry", "INFO"},
+		{"shutdown", sender.DroppedResult(sender.Shutdown, nil), "shutdown", "INFO"},
+		{"chat gone", sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.ChatGone}}, "chat_gone", "INFO"},
+		{"forbidden", sender.Result{Outcome: telegram.Outcome{Class: telegram.Forbidden}}, "forbidden", "INFO"},
+		{"permission", sender.Result{Outcome: telegram.Outcome{Class: telegram.Permission}}, "permission", "INFO"},
+		{"missing migration target", sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated}}, "fatal", "ERROR"},
+		{"fatal", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}}, "fatal", "ERROR"},
+		{"conflict", sender.Result{Outcome: telegram.Outcome{Class: telegram.Conflict}}, "conflict", "ERROR"},
+		{"unauthorized", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unauthorized}}, "unauthorized", "ERROR"},
+		{"unknown", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unknown}}, "unknown", "ERROR"},
 	} {
-		t.Run(tt.outcome, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFixture(t)
 				edit := startEdit(f.check, t.Context(), userID, chatID, "general")
@@ -499,6 +564,9 @@ func TestSDKFailureKeepsClassification(t *testing.T) {
 				t.Errorf("SDK result = %v, want %q", err, tt.diagnostic)
 			}
 			checkConfirmation(t, check, confirmation{err: authz.ErrUnavailable})
+			if tt.want.Class == telegram.Migrated {
+				f.assertMigration(t, migrationReport{chatID, tt.want.MigrateTo})
+			}
 			f.assertIdle(t)
 		})
 	}

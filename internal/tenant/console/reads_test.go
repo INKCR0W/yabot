@@ -613,6 +613,8 @@ type unusedReporter struct{}
 
 func (unusedReporter) ReportOwnerStale(int64) { panic("unexpected owner-stale report") }
 
+func (unusedReporter) ReportMigrated(int64, int64) { panic("unexpected migration report") }
+
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (fn transportFunc) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }

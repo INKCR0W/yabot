@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestClaimRejectsConfirmationStartedBeforeErasure(t *testing.T) {
 	defer cancel()
 	checking := make(chan struct{}, 1)
 	confirmed := make(chan struct{})
-	f, chatService, db := newStoredClaimFixture(t, func(r *http.Request) (*http.Response, error) {
+	f, chatService, db, _ := newStoredConsoleFixture(t, func(r *http.Request) (*http.Response, error) {
 		select {
 		case checking <- struct{}{}:
 		case <-r.Context().Done():
@@ -85,7 +86,7 @@ func TestClaimRejectsConfirmationStartedBeforeErasure(t *testing.T) {
 
 func TestClaimRechecksViewAfterSummary(t *testing.T) {
 	summaryCalled := false
-	f, chatService, db := newStoredClaimFixture(t, func(*http.Request) (*http.Response, error) {
+	f, chatService, db, _ := newStoredConsoleFixture(t, func(*http.Request) (*http.Response, error) {
 		return claimCreatorResponse(), nil
 	}, func(chatService *chats.Chats, db *store.Store) []contract.Summarizer {
 		return []contract.Summarizer{summarizeFunc(func(ctx context.Context, _ int64, _ string) (contract.Summary, bool) {
@@ -108,7 +109,37 @@ func TestClaimRechecksViewAfterSummary(t *testing.T) {
 	}
 }
 
-func newStoredClaimFixture(t *testing.T, transport transportFunc, summaries func(*chats.Chats, *store.Store) []contract.Summarizer) (*consoleFixture, *chats.Chats, *store.Store) {
+func TestEditRejectsOldChatAfterMigration(t *testing.T) {
+	const migratedChatID int64 = -1001234567891
+	var checks atomic.Int64
+	f, chatService, db, settleReports := newStoredConsoleFixture(t, func(*http.Request) (*http.Response, error) {
+		checks.Add(1)
+		body := fmt.Sprintf(`{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, migratedChatID)
+		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}, nil)
+	edit := func() *httptest.ResponseRecorder {
+		return f.write(t, http.MethodPut, settingsURL+"/general", `{"language":"en"}`, `"0"`, signedAuthorization(ownerID, "en", f.now))
+	}
+	assertResponse(t, edit(), http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+	settleReports()
+	chat, exists := chatService.State(fixtureChatID)
+	if !exists || chat.State != chats.Removed || chat.RemovedReason != chats.RemovedMigrated || chat.MigratedTo != migratedChatID {
+		t.Fatalf("chat after migration = %+v, present=%t", chat, exists)
+	}
+	var state chats.ChatState
+	var reason chats.RemovedReason
+	var target int64
+	err := db.Read().QueryRowContext(t.Context(), `SELECT state, removed_reason, migrated_to FROM chats WHERE chat_id = ?`, fixtureChatID).Scan(&state, &reason, &target)
+	if err != nil || state != chats.Removed || reason != chats.RemovedMigrated || target != migratedChatID {
+		t.Fatalf("stored chat state = %q, reason = %q, migration target = %d, err = %v", state, reason, target, err)
+	}
+	assertResponse(t, edit(), http.StatusForbidden, errorJSON("forbidden", "Access denied."))
+	if got := checks.Load(); got != 1 {
+		t.Errorf("getChatMember calls = %d, want 1", got)
+	}
+}
+
+func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries func(*chats.Chats, *store.Store) []contract.Summarizer) (*consoleFixture, *chats.Chats, *store.Store, func()) {
 	t.Helper()
 	now := time.Unix(1800000000, 0)
 	clock := func() time.Time { return now }
@@ -120,9 +151,10 @@ func newStoredClaimFixture(t *testing.T, transport transportFunc, summaries func
 	}); err != nil {
 		t.Fatal(err)
 	}
+	ticks, ticked := make(chan time.Time), make(chan struct{}, 1)
 	shards, err := dispatch.New(dispatch.Deps{
 		Shards: 1, Inbox: 16, TicketsPerShard: 8, MailboxPerEntity: 8, Now: clock,
-		NewTicker: func(int, time.Duration) (<-chan time.Time, func()) { return nil, nil },
+		NewTicker: func(int, time.Duration) (<-chan time.Time, func()) { return ticks, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +194,7 @@ func newStoredClaimFixture(t *testing.T, transport transportFunc, summaries func
 	if err != nil {
 		t.Fatal(err)
 	}
+	shards.OnTick(func(context.Context, *dispatch.Shard) { ticked <- struct{}{} })
 	for _, component := range []interface {
 		Start(context.Context) error
 		Stop(context.Context) error
@@ -171,7 +204,7 @@ func newStoredClaimFixture(t *testing.T, transport transportFunc, summaries func
 		}
 		t.Cleanup(func() { stopConsoleTestComponent(t, component.Stop) })
 	}
-	authorizer, err := authz.New(authz.Deps{Chats: chatService, Reporter: unusedReporter{}, Sender: outbound, Now: clock})
+	authorizer, err := authz.New(authz.Deps{Chats: chatService, Reporter: chatService, Sender: outbound, Now: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +214,33 @@ func newStoredClaimFixture(t *testing.T, transport transportFunc, summaries func
 			d.Summarizers = summaries(chatService, db)
 		}
 	})
-	return f, chatService, db
+	settleReports := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		select {
+		case ticks <- clock():
+		case <-ctx.Done():
+			t.Fatal("dispatch tick did not start", ctx.Err())
+		}
+		select {
+		case <-ticked:
+		case <-ctx.Done():
+			t.Fatal("dispatch tick did not finish", ctx.Err())
+		}
+		// The tick queues reports, then shard work queues writes, and the writer queues completions.
+		barrier := func(_ context.Context, _ *dispatch.Shard, done func(error)) { done(nil) }
+		if err := shards.RunOnAll(ctx, barrier); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteWait(ctx, func(*sql.Tx) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if err := shards.RunOnAll(ctx, barrier); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f, chatService, db, settleReports
 }
 
 func claimCreatorResponse() *http.Response {

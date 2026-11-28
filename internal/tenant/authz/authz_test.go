@@ -48,6 +48,19 @@ type reporterFunc func(int64)
 
 func (f reporterFunc) ReportOwnerStale(id int64) { f(id) }
 
+func (reporterFunc) ReportMigrated(int64, int64) { panic("unexpected migration report") }
+
+type migrationReport struct{ oldID, newID int64 }
+
+type fixtureReporter struct {
+	reporterFunc
+	migrations chan<- migrationReport
+}
+
+func (r fixtureReporter) ReportMigrated(oldID, newID int64) {
+	r.migrations <- migrationReport{oldID, newID}
+}
+
 type editDecision struct {
 	grant authz.Grant
 	err   error
@@ -84,28 +97,30 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 }
 
 type fixture struct {
-	check     *authz.Authz
-	snapshots chatSnapshots
-	pending   chan sender.Request
-	stale     chan int64
-	metrics   *metrics.Set
-	logs      bytes.Buffer
-	now       time.Time
+	check      *authz.Authz
+	snapshots  chatSnapshots
+	pending    chan sender.Request
+	stale      chan int64
+	migrations chan migrationReport
+	metrics    *metrics.Set
+	logs       bytes.Buffer
+	now        time.Time
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{
-		snapshots: chatSnapshots{chatID: {State: chats.Active, OwnerID: userID}},
-		pending:   make(chan sender.Request, 8),
-		stale:     make(chan int64, 8),
-		metrics:   metrics.NewSet(),
-		now:       time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC),
+		snapshots:  chatSnapshots{chatID: {State: chats.Active, OwnerID: userID}},
+		pending:    make(chan sender.Request, 8),
+		stale:      make(chan int64, 8),
+		migrations: make(chan migrationReport, 8),
+		metrics:    metrics.NewSet(),
+		now:        time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC),
 	}
 	f.check = newAuthz(t, authz.Deps{
 		Chats: f.snapshots, Metrics: f.metrics, Now: func() time.Time { return f.now },
 		Log:      slog.New(slog.NewJSONHandler(&f.logs, nil)),
-		Reporter: reporterFunc(func(id int64) { f.stale <- id }),
+		Reporter: fixtureReporter{reporterFunc(func(id int64) { f.stale <- id }), f.migrations},
 		Sender:   senderFunc(func(r sender.Request) error { f.pending <- r; return nil }),
 	})
 	return f
@@ -133,9 +148,17 @@ func (f *fixture) request(t *testing.T, chat int64) sender.Request {
 func (f *fixture) assertIdle(t *testing.T) {
 	t.Helper()
 	synctest.Wait()
-	if len(f.pending) != 0 || len(f.stale) != 0 {
-		t.Fatalf("unexpected requests=%d or stale reports=%d", len(f.pending), len(f.stale))
+	if len(f.pending) != 0 || len(f.stale) != 0 || len(f.migrations) != 0 {
+		t.Fatalf("unexpected requests=%d, stale reports=%d, migration reports=%d", len(f.pending), len(f.stale), len(f.migrations))
 	}
+}
+
+func (f *fixture) assertMigration(t *testing.T, want migrationReport) {
+	t.Helper()
+	if got := receive(t, f.migrations); got != want {
+		t.Fatalf("migration report = %+v, want %+v", got, want)
+	}
+	f.assertIdle(t)
 }
 
 type transportFunc func(*http.Request) (*http.Response, error)

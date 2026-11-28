@@ -77,6 +77,9 @@ func (z *Authz) submitOwnerCheck(userID, chatID int64) (<-chan ownerCheck, error
 		Done: func(result sender.Result) {
 			if result.Dropped != 0 || result.Outcome.Class != telegram.OK {
 				outcome, level := confirmationFailure(result)
+				if result.Dropped == 0 && result.Outcome.Class == telegram.Migrated && result.Outcome.MigrateTo != 0 {
+					z.deps.Reporter.ReportMigrated(chatID, result.Outcome.MigrateTo)
+				}
 				done <- ownerCheck{failure: outcome, level: level}
 				return
 			}
@@ -166,6 +169,10 @@ func confirmationFailure(result sender.Result) (string, slog.Level) {
 		return result.Outcome.Class.String(), slog.LevelError
 	case telegram.Done:
 		if result.Outcome.Reason != telegram.ChatGone {
+			return telegram.Fatal.String(), slog.LevelError
+		}
+	case telegram.Migrated:
+		if result.Outcome.MigrateTo == 0 {
 			return telegram.Fatal.String(), slog.LevelError
 		}
 	}

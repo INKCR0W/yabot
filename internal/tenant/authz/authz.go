@@ -43,9 +43,13 @@ type Deps struct {
 		State(chatID int64) (chats.ChatSnapshot, bool)
 		OwnedBy(userID int64) []ChatRef
 	}
-	Reporter interface{ ReportOwnerStale(chatID int64) }
-	Sender   interface{ Enqueue(sender.Request) error }
-	Log      interface {
+	// Reporter methods must be non-blocking.
+	Reporter interface {
+		ReportOwnerStale(chatID int64)
+		ReportMigrated(oldID, newID int64)
+	}
+	Sender interface{ Enqueue(sender.Request) error }
+	Log    interface {
 		Log(context.Context, slog.Level, string, ...any)
 	}
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
