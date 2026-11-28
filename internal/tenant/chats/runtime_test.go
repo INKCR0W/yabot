@@ -44,6 +44,7 @@ type runtimeOptions struct {
 	configure       func(*Deps)
 	deferChatsStart bool
 	migrate         bool
+	storeDir        string
 }
 
 type runtimeHarness struct {
@@ -218,9 +219,12 @@ func newRuntimeHarness(t *testing.T, opts runtimeOptions) *runtimeHarness {
 	for i := range h.ticks {
 		h.ticks[i], h.ticked[i] = make(chan time.Time), make(chan struct{}, 1)
 	}
+	if opts.storeDir == "" {
+		opts.storeDir = runtimeStoreDir(t)
+	}
 	var err error
 	h.store, err = store.Open(t.Context(), store.Deps{
-		Dir: runtimeStoreDir(t), CacheKiB: 8000, WriteQueue: 256, CheckpointInterval: time.Hour, BackupKeep: 1,
+		Dir: opts.storeDir, CacheKiB: 8000, WriteQueue: 256, CheckpointInterval: time.Hour, BackupKeep: 1,
 		Metrics: h.metrics, Health: obs.NewHealth(), Fatal: func(component string, err error) { t.Errorf("%s fatal: %v", component, err) },
 	})
 	if err != nil {

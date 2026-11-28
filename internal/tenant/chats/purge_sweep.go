@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
@@ -99,10 +100,20 @@ func (c *Chats) purgeRemovedChat(ctx context.Context, chatID, cutoff int64) (boo
 			}
 			if errors.Is(err, contract.ErrAborted) {
 				c.count(`yabot_chats_purge_total{outcome="aborted"}`)
-				c.log.Info("chat data purge aborted", "chat_id", chatID)
+				c.log.Info("chat data purge aborted", "chat_id", chatID, "reason", "aborted")
 			} else {
-				c.count(`yabot_chats_purge_total{outcome="error"}`)
-				c.log.Error("chat data purge failed", "chat_id", chatID, "purger", fmt.Sprintf("%T", purger), "sqlite_code", sqliteErrorCode(err))
+				reason := "error"
+				level := slog.LevelError
+				switch {
+				case errors.Is(err, store.ErrBusy):
+					reason = "store_busy"
+					level = slog.LevelInfo
+				case errors.Is(err, store.ErrAborted):
+					reason = "store_aborted"
+				}
+				c.count(fmt.Sprintf(`yabot_chats_purge_total{outcome=%q}`, reason))
+				c.log.Log(ctx, level, "chat data purge failed", "chat_id", chatID, "reason", reason,
+					"purger", fmt.Sprintf("%T", purger), "sqlite_code", sqliteErrorCode(err))
 			}
 			return false, nil
 		}

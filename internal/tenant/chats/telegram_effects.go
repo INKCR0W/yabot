@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -82,7 +83,7 @@ func (p *probeDelivery) getChat() {
 			}
 			chat, err := b.GetChat(ctx, &bot.GetChatParams{ChatID: p.key.A})
 			if err != nil {
-				return safeTelegramError(err)
+				return safeTelegramError(err, b.Token())
 			}
 			if chat == nil {
 				return errors.New("getChat returned no chat")
@@ -116,7 +117,7 @@ func (p *probeDelivery) getMember() {
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			member, err := b.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: p.key.A, UserID: p.chats.botID})
 			if err != nil {
-				return safeTelegramError(err)
+				return safeTelegramError(err, b.Token())
 			}
 			if member == nil {
 				return errors.New("getChatMember returned no member")
@@ -145,7 +146,7 @@ func (p *probeDelivery) getAdmins() {
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			admins, err := b.GetChatAdministrators(ctx, &bot.GetChatAdministratorsParams{ChatID: p.key.A})
 			if err != nil {
-				return safeTelegramError(err)
+				return safeTelegramError(err, b.Token())
 			}
 			if admins == nil {
 				return errors.New("getChatAdministrators returned no administrator list")
@@ -214,7 +215,7 @@ func leaveChat(ctx context.Context, b *bot.Bot, chatID int64) error {
 	if err == nil && !left {
 		return errors.New("leaveChat returned false")
 	}
-	return safeTelegramError(err)
+	return safeTelegramError(err, b.Token())
 }
 
 func (c *Chats) canExecuteIdleLeave(chatID int64, effect LeaveChat) bool {
@@ -304,7 +305,7 @@ func (c *Chats) sendChatMessage(chatID int64, params func() bot.SendMessageParam
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			message := params()
 			_, err := b.SendMessage(ctx, &message)
-			return safeTelegramError(err)
+			return safeTelegramError(err, b.Token())
 		},
 	}, func(result sender.Result) {
 		if result.Dropped == sender.Busy && errors.Is(result.Err, sender.ErrClosed) {
@@ -354,15 +355,42 @@ func telegramCallbackFailure(message string) sender.Result {
 	return sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}, Err: errors.New(message)}
 }
 
-func safeTelegramError(err error) error {
+func safeTelegramError(err error, token string) error {
 	if err == nil {
 		return nil
 	}
-	// The SDK can include the response body or API description in its errors.
 	outcome := telegram.Classify(err)
+	if description := telegramErrorDescription(err); description != "" {
+		if token != "" {
+			escaped := url.QueryEscape(token)
+			description = strings.NewReplacer(token, "***", url.PathEscape(token), "***", escaped, "***",
+				strings.ReplaceAll(escaped, "%3A", "%3a"), "***").Replace(description)
+		}
+		return &telegram.Error{Outcome: outcome, Err: errors.New(description)}
+	}
 	cause := err
 	for inner := errors.Unwrap(cause); inner != nil; inner = errors.Unwrap(cause) {
 		cause = inner
 	}
 	return &telegram.Error{Outcome: outcome, Err: fmt.Errorf("telegram request failed (%s, %T)", outcome.Class, cause)}
+}
+
+func telegramErrorDescription(err error) string {
+	// SDK API errors have a known sentinel or structured rate-limit or migration data.
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		switch failure := cause.(type) {
+		case *bot.TooManyRequestsError:
+			description, _ := strings.CutPrefix(failure.Message, bot.ErrorTooManyRequests.Error()+", ")
+			return description
+		case *bot.MigrateError:
+			description, _ := strings.CutPrefix(failure.Message, bot.ErrorBadRequest.Error()+": ")
+			return description
+		}
+		switch sentinel := errors.Unwrap(cause); sentinel {
+		case bot.ErrorBadRequest, bot.ErrorUnauthorized, bot.ErrorForbidden, bot.ErrorNotFound, bot.ErrorConflict:
+			description, _ := strings.CutPrefix(cause.Error(), sentinel.Error()+", ")
+			return description
+		}
+	}
+	return ""
 }

@@ -158,7 +158,7 @@ func TestRuntimePurgeSweepInvalidatesOldRemoval(t *testing.T) {
 				h.assertCounter(`yabot_chats_events_total{outcome="stale_completion"}`, 1)
 			} else {
 				h.assertCounter(`yabot_chats_purge_total{outcome="aborted"}`, 1)
-				h.assertLog(slog.LevelInfo, "chat data purge aborted", "chat_id", id)
+				h.assertLog(slog.LevelInfo, "chat data purge aborted", "chat_id", id, "reason", "aborted")
 			}
 		})
 	}
@@ -209,12 +209,19 @@ func TestRuntimePurgeSweepRetriesPurgersAfterFailure(t *testing.T) {
 	t.Parallel()
 	const id int64 = -400
 	const raw = "private purge driver details"
-	for _, shutdown := range []bool{false, true} {
-		name := "operation error"
-		if shutdown {
-			name = "shutdown during purge"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cause    error
+		reason   string
+		level    slog.Level
+		shutdown bool
+	}{
+		{name: "operation error", cause: &store.OpError{Err: errors.New(raw)}, reason: "error", level: slog.LevelError},
+		{name: "store busy", cause: fmt.Errorf("%s: %w", raw, store.ErrBusy), reason: "store_busy", level: slog.LevelInfo},
+		{name: "store batch aborted", cause: fmt.Errorf("%s: %w", raw, store.ErrAborted), reason: "store_aborted", level: slog.LevelError},
+		{name: "shutdown during purge", shutdown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var calls []int
@@ -231,11 +238,11 @@ func TestRuntimePurgeSweepRetriesPurgersAfterFailure(t *testing.T) {
 							if len(calls) != 2 {
 								return nil
 							}
-							if shutdown {
+							if tc.shutdown {
 								cancel()
 								return &store.OpError{Err: ctx.Err()}
 							}
-							return &store.OpError{Err: errors.New(raw)}
+							return tc.cause
 						}),
 						runtimePurger(func(_ context.Context, _ int64, _ func() bool) error {
 							calls = append(calls, 3)
@@ -247,25 +254,31 @@ func TestRuntimePurgeSweepRetriesPurgersAfterFailure(t *testing.T) {
 			run := h.janitor["chats_purge"].run
 			before, version := h.snapshot(id), h.chats.Version()
 			var wantErr error
-			if shutdown {
+			if tc.shutdown {
 				wantErr = context.Canceled
 			}
 			if n, err := run(ctx); n != 0 || !errors.Is(err, wantErr) || !slices.Equal(calls, []int{1, 2}) {
 				t.Fatalf("first sweep deleted %d with %v, purger calls = %v", n, err, calls)
 			}
 			assertRuntimePurgeState(h, id, before, true)
-			if shutdown {
+			if !tc.shutdown {
+				h.assertLog(tc.level, "chat data purge failed", "chat_id", id, "reason", tc.reason)
+			}
+			if tc.shutdown || tc.level == slog.LevelInfo {
 				h.assertNoLog(slog.LevelError, "chat data purge failed", "chat_id", id)
-				h.assertCounter(`yabot_chats_purge_total{outcome="error"}`, 0)
-			} else {
-				h.assertLog(slog.LevelError, "chat data purge failed", "chat_id", id)
-				h.assertCounter(`yabot_chats_purge_total{outcome="error"}`, 1)
-				h.logs.mu.Lock()
-				logged := strings.Contains(h.logs.records.String(), raw)
-				h.logs.mu.Unlock()
-				if logged {
-					t.Fatal("purge logged raw driver details")
+			}
+			for _, reason := range []string{"error", "store_busy", "store_aborted", "aborted"} {
+				var want uint64
+				if reason == tc.reason {
+					want = 1
 				}
+				h.assertCounter(fmt.Sprintf(`yabot_chats_purge_total{outcome=%q}`, reason), want)
+			}
+			h.logs.mu.Lock()
+			logged := strings.Contains(h.logs.records.String(), raw)
+			h.logs.mu.Unlock()
+			if logged {
+				t.Fatal("purge logged raw driver details")
 			}
 			h.advance(time.Minute)
 			if n, err := run(t.Context()); n != 1 || err != nil || !slices.Equal(calls, []int{1, 2, 1, 2, 3}) {
