@@ -128,6 +128,10 @@ func (z *Authz) authorizeEdit(ctx context.Context, userID, chatID int64) (Grant,
 		// DoChan publishes the result after removing the completed query from the group.
 		observe := sync.OnceFunc(func() { go z.observeOwnerCheck(context.Background(), userID, chatID, checked) })
 		owner, err := checked.result()
+		if err == nil && !owner.creator {
+			z.deps.Reporter.ReportOwnerStale(chatID)
+			err = ErrForbidden
+		}
 		return sharedOwnerCheck{owner: owner, observe: observe}, err
 	})
 	select {
@@ -146,12 +150,7 @@ func (z *Authz) authorizeEdit(ctx context.Context, userID, chatID int64) (Grant,
 		if checked.Err != nil {
 			return Grant{}, checked.Err
 		}
-		owner := shared.owner
-		if !owner.creator {
-			z.deps.Reporter.ReportOwnerStale(chatID)
-			return Grant{}, ErrForbidden
-		}
-		return Grant{Public: !owner.anonymous}, nil
+		return Grant{Public: !shared.owner.anonymous}, nil
 	}
 }
 

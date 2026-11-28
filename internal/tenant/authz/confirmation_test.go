@@ -157,6 +157,46 @@ func TestEditCancellationLeavesSharedCheckRunning(t *testing.T) {
 	})
 }
 
+func TestSharedNonCreatorEditReportsOwnerStaleOnce(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		cancelWaiters bool
+	}{
+		{name: "waiting"},
+		{name: "all canceled", cancelWaiters: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				first := startEdit(f.check, ctx, userID, chatID, "general")
+				request := f.request(t, chatID)
+				second := startEdit(f.check, ctx, userID, chatID, "")
+				f.assertIdle(t)
+				if tt.cancelWaiters {
+					cancel()
+					checkEdit(t, first, false, context.Canceled)
+					checkEdit(t, second, false, context.Canceled)
+					f.assertIdle(t)
+				}
+				if err := complete(t, request, userID, chatID, administratorBody); err != nil {
+					t.Fatal(err)
+				}
+				if !tt.cancelWaiters {
+					checkEdit(t, first, false, authz.ErrForbidden)
+					checkEdit(t, second, false, authz.ErrForbidden)
+				}
+				if id := receive(t, f.stale); id != chatID {
+					t.Fatalf("stale owner report for %d, want %d", id, chatID)
+				}
+				f.assertIdle(t)
+				assertCounter(t, f.metrics, `yabot_authz_owner_checks_total{outcome="not_creator"}`, 1)
+			})
+		})
+	}
+}
+
 func TestConfirmOwnerUsesIndependentChecks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)
@@ -371,6 +411,26 @@ func TestNonOKChecksAreUnavailable(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestUnexpectedDoneOwnershipResultIsFatal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		edited := startEdit(f.check, t.Context(), userID, chatID, "general")
+		err := complete(t, f.request(t, chatID), userID, chatID,
+			`{"ok":false,"error_code":400,"description":"Bad Request: QUERY_ID_INVALID"}`)
+		want := telegram.Outcome{Class: telegram.Done, Reason: telegram.QueryExpired}
+		if got := telegram.Classify(err); got != want {
+			t.Fatalf("SDK error classified as %+v, want %+v", got, want)
+		}
+		checkEdit(t, edited, false, authz.ErrUnavailable)
+		f.assertIdle(t)
+		assertCounter(t, f.metrics, `yabot_authz_owner_checks_total{outcome="fatal"}`, 1)
+		log := f.logs.String()
+		if !strings.Contains(log, `"level":"ERROR","msg":"ownership check failed"`) || !strings.Contains(log, `"outcome":"fatal"`) {
+			t.Errorf("ownership log = %s, want ERROR with fatal outcome", log)
+		}
+	})
 }
 
 func TestRejectedOwnerCheckLogsSafeOutcome(t *testing.T) {
