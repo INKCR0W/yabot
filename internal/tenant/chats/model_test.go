@@ -131,7 +131,11 @@ func (m *referenceChat) applyEvent(event chats.Event, now time.Time) ([]string, 
 		return m.completeProbe(completion, now), false
 	}
 	if migration, ok := event.(chats.MigrationReported); ok {
-		if m.status != chats.NoRecord && m.migrate(migration.To, now) {
+		if m.status == chats.NoRecord {
+			if m.request.Trigger != "" {
+				m.version++
+			}
+		} else if m.migrate(migration.To, now) {
 			return []string{"persist"}, false
 		}
 		return nil, false

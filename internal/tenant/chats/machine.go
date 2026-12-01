@@ -331,6 +331,8 @@ func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	case MigrationReported:
 		if s.next.Record.State != NoRecord {
 			s.reportMigration(ev)
+		} else if s.next.Probe.InFlight.Trigger != "" {
+			s.next.Version++
 		}
 	case OwnerSet:
 		s.setOwner(ev)

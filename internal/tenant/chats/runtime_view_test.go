@@ -81,6 +81,26 @@ func TestRuntimeReporterDoesNotCreateRecordsForUnrecordedMigration(t *testing.T)
 	h.assertNoRequest()
 }
 
+func TestRuntimeMigrationInvalidatesInFlightProbeForUnrecordedChat(t *testing.T) {
+	t.Parallel()
+	const oldID, newID = -11016, -11015
+	h := newRuntimeHarness(t, runtimeOptions{})
+	version := h.chats.Version()
+	getChat := h.startReportedProbe(oldID)
+	h.finishRequest(getChat, `{"id":-11016,"type":"group","title":"Old group"}`)
+	h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
+	admins := h.nextRequest("getChatAdministrators")
+
+	h.chats.ReportMigrated(oldID, newID)
+	h.tick()
+	h.barrier(oldID)
+
+	h.finishRequest(admins, runtimeProbeOwner)
+	h.settleEffects(oldID)
+	assertNoRuntimeMigrationRecords(h, oldID, newID, version)
+	h.assertNoRequest()
+}
+
 func assertNoRuntimeMigrationRecords(h *runtimeHarness, oldID, newID int64, version uint64) {
 	h.t.Helper()
 	for _, id := range []int64{oldID, newID} {
