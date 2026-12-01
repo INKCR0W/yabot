@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -427,10 +428,39 @@ type consoleFixture struct {
 	console       *Console
 	server        *httpx.Server
 	metrics       *metrics.Set
-	logs          bytes.Buffer
+	logs          consoleTestLogs
 	now           time.Time
 	enqueues      atomic.Int64
 	telegramCalls atomic.Int64
+}
+
+type consoleTestLogs struct {
+	mu      sync.Mutex
+	buffer  bytes.Buffer
+	written chan struct{}
+}
+
+func (l *consoleTestLogs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, err := l.buffer.Write(p)
+	select {
+	case l.written <- struct{}{}:
+	default:
+	}
+	return n, err
+}
+
+func (l *consoleTestLogs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buffer.String()
+}
+
+func (l *consoleTestLogs) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buffer.Reset()
 }
 
 func newReadFixture(t *testing.T, configure func(*Deps)) *consoleFixture {
@@ -445,7 +475,10 @@ type fixtureOptions struct {
 
 func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Deps)) *consoleFixture {
 	t.Helper()
-	f := &consoleFixture{metrics: metrics.NewSet(), now: time.Unix(1800000000, 0)}
+	f := &consoleFixture{
+		metrics: metrics.NewSet(), now: time.Unix(1800000000, 0),
+		logs: consoleTestLogs{written: make(chan struct{}, 1)},
+	}
 	clock := func() time.Time { return f.now }
 	log := slog.New(slog.NewJSONHandler(&f.logs, nil))
 	f.server = httpx.New(httpx.Deps{Metrics: f.metrics, Log: log, Now: clock})
@@ -506,6 +539,26 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 
 func (f *consoleFixture) assertBusinessLogs(t *testing.T, want ...string) []map[string]json.RawMessage {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for {
+		records, messages := f.businessLogs(t)
+		if len(messages) >= len(want) {
+			if !slices.Equal(messages, want) {
+				t.Fatalf("business logs = %q, want %q", messages, want)
+			}
+			return records
+		}
+		select {
+		case <-f.logs.written:
+		case <-ctx.Done():
+			t.Fatalf("business logs = %q, want %q: %v", messages, want, ctx.Err())
+		}
+	}
+}
+
+func (f *consoleFixture) businessLogs(t *testing.T) ([]map[string]json.RawMessage, []string) {
+	t.Helper()
 	var records []map[string]json.RawMessage
 	var messages []string
 	for line := range strings.Lines(f.logs.String()) {
@@ -522,10 +575,7 @@ func (f *consoleFixture) assertBusinessLogs(t *testing.T, want ...string) []map[
 			messages = append(messages, message)
 		}
 	}
-	if !slices.Equal(messages, want) {
-		t.Fatalf("business logs = %q, want %q", messages, want)
-	}
-	return records
+	return records, messages
 }
 
 func (f *consoleFixture) get(t *testing.T, path, authorization, acceptLanguage string) *httptest.ResponseRecorder {

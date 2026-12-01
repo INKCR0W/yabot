@@ -9,7 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -328,7 +331,8 @@ func TestEditSettlesBeforeOwnershipLoggerReturns(t *testing.T) {
 		requests := make(chan sender.Request, 2)
 		logging := make(chan struct{}, 4)
 		releaseLog := make(chan struct{})
-		defer close(releaseLog)
+		unblock := sync.OnceFunc(func() { close(releaseLog) })
+		defer unblock()
 		counters := metrics.NewSet()
 		z := newAuthz(t, authz.Deps{
 			Chats:    chatSnapshots{chatID: {State: chats.Active, OwnerID: userID}},
@@ -358,10 +362,8 @@ func TestEditSettlesBeforeOwnershipLoggerReturns(t *testing.T) {
 		canceled := startEdit(z, ctx, userID, chatID, "general")
 		request = receive(t, requests)
 		cancel()
-		receive(t, logging)
 		checkEdit(t, canceled, false, context.Canceled)
 		request.Done(sender.DroppedResult(sender.Shutdown, nil))
-		receive(t, logging)
 
 		assertCounter(t, counters, `yabot_authz_owner_checks_total{outcome="expired"}`, 1)
 		assertCounter(t, counters, `yabot_authz_owner_checks_total{outcome="creator"}`, 1)
@@ -370,6 +372,63 @@ func TestEditSettlesBeforeOwnershipLoggerReturns(t *testing.T) {
 		if len(logging) != 0 || len(requests) != 0 {
 			t.Fatal("unexpected additional ownership log or request")
 		}
+		unblock()
+		receive(t, logging)
+		receive(t, logging)
+	})
+}
+
+func TestEditLoggingDropsWhenLoggerIsBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logging := make(chan struct{})
+		releaseLog := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(releaseLog) })
+		defer unblock()
+		var written atomic.Uint64
+		counters := metrics.NewSet()
+		z := newAuthz(t, authz.Deps{
+			Chats:    chatSnapshots{chatID: {State: chats.Active, OwnerID: userID}},
+			Reporter: reporterFunc(func(id int64) { t.Errorf("unexpected stale report for %d", id) }),
+			Sender: senderFunc(func(r sender.Request) error {
+				r.Done(sender.DroppedResult(sender.Expired, nil))
+				return nil
+			}),
+			Metrics: counters,
+			Log: loggerFunc(func() {
+				if written.Add(1) == 1 {
+					close(logging)
+				}
+				<-releaseLog
+			}),
+		})
+		const edits = 256
+		baseline := runtime.NumGoroutine()
+		checkEdit(t, startEdit(z, t.Context(), userID, chatID, "general"), false, authz.ErrUnavailable)
+		receive(t, logging)
+		for range edits - 1 {
+			checkEdit(t, startEdit(z, t.Context(), userID, chatID, "general"), false, authz.ErrUnavailable)
+		}
+		if got := written.Load(); got != 1 {
+			t.Errorf("logger entered %d times while blocked, want 1", got)
+		}
+		if additional := runtime.NumGoroutine() - baseline; additional > 2 {
+			t.Errorf("%d additional goroutines while logger was blocked, want at most 2", additional)
+		}
+		assertCounter(t, counters, `yabot_authz_decisions_total{op="edit",outcome="unavailable"}`, edits)
+		assertCounter(t, counters, `yabot_authz_owner_checks_total{outcome="expired"}`, edits)
+		const dropsMetric = "yabot_authz_logs_dropped_total"
+		assertCounter(t, counters, dropsMetric, 191)
+
+		unblock()
+		synctest.Wait()
+		if got, want := written.Load(), uint64(65); got != want {
+			t.Errorf("logger entries after draining = %d, want %d", got, want)
+		}
+		checkEdit(t, startEdit(z, t.Context(), userID, chatID, "general"), false, authz.ErrUnavailable)
+		if got, want := written.Load(), uint64(66); got != want {
+			t.Errorf("logger entries after another Edit = %d, want %d", got, want)
+		}
+		assertCounter(t, counters, dropsMetric, 191)
 	})
 }
 
@@ -378,7 +437,8 @@ func TestConfirmOwnerSettlesWhileLoggerIsBlocked(t *testing.T) {
 		requests := make(chan sender.Request, 1)
 		logging := make(chan struct{}, 4)
 		releaseLog := make(chan struct{})
-		defer close(releaseLog)
+		unblock := sync.OnceFunc(func() { close(releaseLog) })
+		defer unblock()
 		counters := metrics.NewSet()
 		z := newAuthz(t, authz.Deps{
 			Chats:    chatSnapshots{},
@@ -406,15 +466,16 @@ func TestConfirmOwnerSettlesWhileLoggerIsBlocked(t *testing.T) {
 		check = startConfirmation(z, ctx)
 		request = receive(t, requests)
 		cancel()
-		receive(t, logging)
 		checkConfirmation(t, check, confirmation{err: context.Canceled})
 		request.Done(sender.DroppedResult(sender.Expired, nil))
-		receive(t, logging)
 		assertCounter(t, counters, `yabot_authz_owner_checks_total{outcome="expired"}`, 2)
 		assertCounter(t, counters, `yabot_authz_owner_checks_total{outcome="canceled"}`, 1)
 		if len(logging) != 0 || len(requests) != 0 {
 			t.Fatal("unexpected additional ownership log or request")
 		}
+		unblock()
+		receive(t, logging)
+		receive(t, logging)
 	})
 }
 
@@ -476,6 +537,74 @@ func TestNonOKChecksAreUnavailable(t *testing.T) {
 			})
 		})
 	}
+}
+
+type counterLookupFunc func(string) *metrics.Counter
+
+func (f counterLookupFunc) GetOrCreateCounter(name string) *metrics.Counter { return f(name) }
+
+func TestLiveEditCountsDecisionBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int64
+		client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+			if !strings.HasSuffix(req.URL.Path, "/getChatMember") {
+				t.Errorf("unexpected Telegram method in %q", req.URL.Path)
+			}
+			calls.Add(1)
+			return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(
+				`{"ok":false,"error_code":403,"description":"Forbidden: bot is not a member of the chat"}`))}, nil
+		})}
+		b, err := bot.New("123:fake-token", bot.WithSkipGetMe(), bot.WithHTTPClient(time.Second, client))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := sender.New(sender.Deps{
+			Bot: b, Workers: 1, CapInteractive: 1, CapBackground: 1,
+			GlobalRPS: 25, GlobalBurst: 1, ChatQueue: 1, ClassWeights: [4]int{8, 4, 2, 1},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := s.Stop(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}()
+
+		const decisionMetric = `yabot_authz_decisions_total{op="edit",outcome="unavailable"}`
+		counters := metrics.NewSet()
+		decision := counters.GetOrCreateCounter(decisionMetric)
+		checked := make(chan struct{})
+		defer close(checked)
+		z := newAuthz(t, authz.Deps{
+			Chats:    chatSnapshots{chatID: {State: chats.Active, OwnerID: userID}},
+			Reporter: reporterFunc(func(id int64) { t.Errorf("unexpected stale report for %d", id) }),
+			Sender:   s,
+			Metrics: counterLookupFunc(func(name string) *metrics.Counter {
+				if name == decisionMetric {
+					// Virtual time cannot advance while the caller is ready to read the counter.
+					select {
+					case <-time.After(time.Nanosecond):
+					case <-checked:
+					}
+				}
+				return counters.GetOrCreateCounter(name)
+			}),
+		})
+		grant, err := z.Authorize(t.Context(), userID, chatID, "general", authz.Edit)
+		if got := decision.Get(); got != 1 {
+			t.Errorf("%s = %d at Authorize return, want 1", decisionMetric, got)
+		}
+		if grant != (authz.Grant{}) || !errors.Is(err, authz.ErrUnavailable) {
+			t.Errorf("Authorize returned (%+v, %v), want zero grant and unavailable", grant, err)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Errorf("Telegram called %d times, want 1", got)
+		}
+	})
 }
 
 func TestUnexpectedDoneOwnershipResultIsFatal(t *testing.T) {

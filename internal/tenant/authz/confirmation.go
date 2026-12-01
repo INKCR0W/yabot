@@ -38,10 +38,9 @@ func (c ownerCheck) result() (ownership, error) {
 
 // ConfirmOwner submits an independent live check. Claim callers must obtain their claim token first.
 func (z *Authz) ConfirmOwner(ctx context.Context, userID, chatID int64) (creator, anonymous bool, err error) {
-	logCtx := context.WithoutCancel(ctx)
-	done, err := z.submitOwnerCheck(userID, chatID)
+	done, err := z.submitOwnerCheck(ctx, userID, chatID)
 	if err != nil {
-		go z.observeOwnerCheck(logCtx, userID, chatID, rejectedOwnerCheck(err))
+		z.observeOwnerCheck(ctx, userID, chatID, rejectedOwnerCheck(err))
 		if err := ctx.Err(); err != nil {
 			return false, false, err
 		}
@@ -49,19 +48,17 @@ func (z *Authz) ConfirmOwner(ctx context.Context, userID, chatID int64) (creator
 	}
 	select {
 	case checked := <-done:
-		go z.observeOwnerCheck(logCtx, userID, chatID, checked)
 		if ctx.Err() == nil {
 			owner, err := checked.result()
 			return owner.creator, owner.anonymous, err
 		}
 	case <-ctx.Done():
-		go func() { z.observeOwnerCheck(logCtx, userID, chatID, <-done) }()
 	}
-	go z.observeConfirmationFailure(logCtx, userID, chatID, "canceled", slog.LevelInfo)
+	z.observeConfirmationFailure(ctx, userID, chatID, "canceled", slog.LevelInfo)
 	return false, false, ctx.Err()
 }
 
-func (z *Authz) submitOwnerCheck(userID, chatID int64) (<-chan ownerCheck, error) {
+func (z *Authz) submitOwnerCheck(logCtx context.Context, userID, chatID int64) (<-chan ownerCheck, error) {
 	var owner ownership
 	done := make(chan ownerCheck, 1)
 	err := z.deps.Sender.Enqueue(sender.Request{
@@ -75,15 +72,17 @@ func (z *Authz) submitOwnerCheck(userID, chatID int64) (<-chan ownerCheck, error
 			return err
 		},
 		Done: func(result sender.Result) {
+			var checked ownerCheck
 			if result.Dropped != 0 || result.Outcome.Class != telegram.OK {
-				outcome, level := confirmationFailure(result)
+				checked.failure, checked.level = confirmationFailure(result)
 				if result.Dropped == 0 && result.Outcome.Class == telegram.Migrated && result.Outcome.MigrateTo != 0 {
 					z.deps.Reporter.ReportMigrated(chatID, result.Outcome.MigrateTo)
 				}
-				done <- ownerCheck{failure: outcome, level: level}
-				return
+			} else {
+				checked.owner = owner
 			}
-			done <- ownerCheck{owner: owner}
+			z.observeOwnerCheck(logCtx, userID, chatID, checked)
+			done <- checked
 		},
 	})
 	return done, err
@@ -200,5 +199,5 @@ func (z *Authz) observeOwnerCheck(ctx context.Context, userID, chatID int64, che
 
 func (z *Authz) observeConfirmationFailure(ctx context.Context, userID, chatID int64, outcome string, level slog.Level) {
 	z.countConfirmation(outcome)
-	z.deps.Log.Log(ctx, level, "ownership check failed", "user_id", userID, "chat_id", chatID, "outcome", outcome)
+	z.queueLog(ctx, level, "ownership check failed", "user_id", userID, "chat_id", chatID, "outcome", outcome)
 }

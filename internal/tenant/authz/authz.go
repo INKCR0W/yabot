@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/VictoriaMetrics/metrics"
@@ -59,6 +58,7 @@ type Deps struct {
 type Authz struct {
 	deps  Deps
 	edits singleflight.Group
+	logs  logQueue
 }
 
 func New(deps Deps) (*Authz, error) {
@@ -68,22 +68,16 @@ func New(deps Deps) (*Authz, error) {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	if deps.Log == nil {
-		deps.Log = slog.New(slog.DiscardHandler)
+	z := &Authz{deps: deps}
+	if deps.Log != nil {
+		z.logs.pending = make(chan logEntry, logQueueCapacity)
 	}
-	return &Authz{deps: deps}, nil
+	return z, nil
 }
 
 // Authorize reserves group for future permission rules. View returns a zero Grant.
 func (z *Authz) Authorize(ctx context.Context, userID, chatID int64, group string, op Op) (grant Grant, err error) {
-	var liveEdit bool
-	defer func() {
-		if liveEdit {
-			go z.observeDecision(context.WithoutCancel(ctx), userID, chatID, op, err)
-			return
-		}
-		z.observeDecision(ctx, userID, chatID, op, err)
-	}()
+	defer func() { z.observeDecision(ctx, userID, chatID, op, err) }()
 
 	snapshot, exists := z.deps.Chats.State(chatID)
 	if !exists || snapshot.OwnerID == 0 || snapshot.OwnerID != userID {
@@ -100,7 +94,6 @@ func (z *Authz) Authorize(ctx context.Context, userID, chatID int64, group strin
 	case View:
 		return Grant{}, nil
 	case Edit:
-		liveEdit = true
 		return z.authorizeEdit(ctx, userID, chatID)
 	default:
 		return Grant{}, ErrForbidden
@@ -111,50 +104,39 @@ func (z *Authz) ChatsOf(userID int64) []ChatRef {
 	return z.deps.Chats.OwnedBy(userID)
 }
 
-type sharedOwnerCheck struct {
-	owner   ownership
-	observe func()
-}
-
 func (z *Authz) authorizeEdit(ctx context.Context, userID, chatID int64) (Grant, error) {
 	if err := ctx.Err(); err != nil {
 		return Grant{}, err
 	}
 	key := strconv.FormatInt(chatID, 10) + ":" + strconv.FormatInt(userID, 10)
 	result := z.edits.DoChan(key, func() (any, error) {
-		done, err := z.submitOwnerCheck(userID, chatID)
-		var checked ownerCheck
+		logCtx := context.Background()
+		done, err := z.submitOwnerCheck(logCtx, userID, chatID)
 		if err != nil {
-			checked = rejectedOwnerCheck(err)
-		} else {
-			checked = <-done
+			z.observeOwnerCheck(logCtx, userID, chatID, rejectedOwnerCheck(err))
+			return nil, ErrUnavailable
 		}
-		// DoChan publishes the result after removing the completed query from the group.
-		observe := sync.OnceFunc(func() { go z.observeOwnerCheck(context.Background(), userID, chatID, checked) })
-		owner, err := checked.result()
-		if err == nil && !owner.creator {
+		owner, err := (<-done).result()
+		if err != nil {
+			return nil, err
+		}
+		if !owner.creator {
 			z.deps.Reporter.ReportOwnerStale(chatID)
-			err = ErrForbidden
+			return nil, ErrForbidden
 		}
-		return sharedOwnerCheck{owner: owner, observe: observe}, err
+		return Grant{Public: !owner.anonymous}, nil
 	})
 	select {
 	case <-ctx.Done():
-		go func() {
-			checked := <-result
-			checked.Val.(sharedOwnerCheck).observe()
-		}()
 		return Grant{}, ctx.Err()
 	case checked := <-result:
-		shared := checked.Val.(sharedOwnerCheck)
-		shared.observe()
 		if err := ctx.Err(); err != nil {
 			return Grant{}, err
 		}
 		if checked.Err != nil {
 			return Grant{}, checked.Err
 		}
-		return Grant{Public: !shared.owner.anonymous}, nil
+		return checked.Val.(Grant), nil
 	}
 }
 
@@ -181,7 +163,7 @@ func (z *Authz) observeDecision(ctx context.Context, userID, chatID int64, op Op
 	}
 	z.count(fmt.Sprintf(`yabot_authz_decisions_total{op=%q,outcome=%q}`, operation, outcome))
 	if err != nil && err != ErrUnavailable {
-		z.deps.Log.Log(ctx, slog.LevelInfo, "authorization denied", "user_id", userID, "chat_id", chatID,
+		z.queueLog(ctx, slog.LevelInfo, "authorization denied", "user_id", userID, "chat_id", chatID,
 			"op", operation, "outcome", outcome)
 	}
 }

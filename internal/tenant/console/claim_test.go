@@ -218,6 +218,7 @@ func TestClaimPublishesOwnerBeforeReturningChatView(t *testing.T) {
 			view.fixtureChats[0].State = state
 			newOwner := signedAuthorization(otherUserID, "en", f.now)
 			assertResponse(t, f.get(t, detailPath, newOwner, "en"), http.StatusForbidden, errorJSON("forbidden", "Access denied."))
+			f.assertBusinessLogs(t, "authorization denied")
 			f.logs.Reset()
 			w := f.claim(t, otherUserID, claimURL)
 			if view.fixtureChats[0].OwnerID != otherUserID || view.ownerWrites != 1 {
