@@ -205,6 +205,7 @@ func TestRuntimeOnboardingSettlesLatestBlockedMembership(t *testing.T) {
 			}
 			if tc.laterChannel {
 				update := runtimeUpdate(chatID, 4, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false)
+				update.MyChatMember.OldChatMember = runtimeMember(models.ChatMemberTypeAdministrator, false)
 				update.MyChatMember.Chat.Type = models.ChatTypeChannel
 				h.apply(update)
 				if got := h.snapshot(chatID); got.Type != models.ChatTypeChannel || got.MemberEpoch != blockedEpoch {
@@ -397,6 +398,8 @@ func TestRuntimeProbeDowngradeSuppressesDuplicateMemberNotice(t *testing.T) {
 			if got := h.snapshot(chatID); got != wantSnapshot {
 				t.Fatalf("snapshot after member update = %+v, want %+v", got, wantSnapshot)
 			}
+			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, tc.role, false)
+			h.settleEffects(chatID)
 			h.assertNoRequest()
 		})
 	}
@@ -886,7 +889,7 @@ func TestRuntimeQueuedIdleLeaveCancelsAfterMembershipUpdate(t *testing.T) {
 		},
 		{
 			name: "learned of previous invite permission", old: models.ChatMemberTypeAdministrator, next: models.ChatMemberTypeMember,
-			oldInvite: true, wantState: Onboarding, wantEverActive: true, queuedMethods: []string{"sendMessage"},
+			oldInvite: true, wantState: Onboarding, wantEverActive: true, queuedMethods: []string{"getChat", "sendMessage"},
 		},
 		{
 			name: "already left", old: models.ChatMemberTypeMember, next: models.ChatMemberTypeLeft,

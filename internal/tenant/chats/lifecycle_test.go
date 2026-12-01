@@ -734,6 +734,51 @@ func TestDowngradeUpdateOvertakesPromotion(t *testing.T) {
 	}
 }
 
+func TestPromotionTriggersProbeAcrossMemberUpdateOrders(t *testing.T) {
+	now, policy := lifecycleNow(), lifecyclePolicy()
+	admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
+	demotion := lifecycleUpdate(1, admin, member, 0)
+	demotion.Old.Rights = chats.InviteUsers
+	promotion := lifecycleUpdate(2, member, admin, chats.InviteUsers)
+	for _, tc := range []struct {
+		name        string
+		latestFirst bool
+	}{
+		{"in order", false},
+		{"promotion arrives first", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := lifecycleState(chats.Active)
+			state.Probe.LastStarted = now
+			epoch := state.MemberEpoch
+			if !tc.latestFirst {
+				state = lifecycleCommit(chats.Step(state, demotion, now, policy), now, &epoch)
+				result := chats.ProbeFinished{
+					Request: state.Probe.InFlight,
+					Chat:    chats.ProbeChat{Result: lifecycleResult(telegram.Retry)},
+				}
+				state = lifecycleCommit(chats.Step(state, result, now, policy), now, &epoch)
+			}
+			decision := chats.Step(state, promotion, now, policy)
+			probes := matrixEffects[chats.StartProbe](decision)
+			want := chats.StartProbe{Trigger: chats.ProbeTransition}
+			if len(probes) != 1 || probes[0] != want {
+				t.Fatalf("promotion requested probes %+v, want one %+v", probes, want)
+			}
+			if decision.NewMemberEpoch || decision.Next.Record.AddedAt != state.Record.AddedAt {
+				t.Fatalf("promotion replaced the existing membership: %+v", decision)
+			}
+			if tc.latestFirst {
+				state = lifecycleCommit(decision, now, &epoch)
+				stale := chats.Step(state, demotion, now, policy)
+				if !stale.Stale || len(stale.Effects) != 0 {
+					t.Fatalf("older demotion produced effects: %+v", stale)
+				}
+			}
+		})
+	}
+}
+
 func TestNewerMemberUpdatePreservesOvertakenDowngradeNotification(t *testing.T) {
 	admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
 	now, policy := lifecycleNow(), lifecyclePolicy()

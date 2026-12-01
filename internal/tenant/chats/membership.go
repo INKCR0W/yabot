@@ -162,13 +162,10 @@ func (s *step) applyMembership(event MemberUpdate, after ChatState, reason Remov
 	record.BotRights = event.New.Rights
 	if !before.isPresent() || oldState == Removed {
 		s.enterMembership(after)
-		if oldState == Removed {
-			record.AddedAt = s.now.Unix()
-		}
 		s.triggerProbe(ProbeTransition, FollowUp{Onboarding: true, LanguageCode: event.LanguageCode})
 		return
 	}
-	if before != after {
+	if before != after || oldState.isPresent() && oldState != after {
 		s.setState(after)
 		s.triggerProbe(ProbeTransition, FollowUp{})
 	}
@@ -198,6 +195,7 @@ func (s *step) setState(to ChatState) {
 func (s *step) enterMembership(to ChatState) {
 	s.setState(to)
 	record := &s.next.Record
+	record.AddedAt = s.now.Unix()
 	record.OwnerID = 0
 	record.GuardAssigned = false
 	record.RemovedAt = 0

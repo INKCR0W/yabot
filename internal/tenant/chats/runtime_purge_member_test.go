@@ -53,7 +53,7 @@ func TestRuntimePurgeIntentClearsAcrossMemberUpdateOrders(t *testing.T) {
 			}
 
 			runPurgeLeaveRequest(t, leave, 0)
-			if !tc.latestFirst && tc.state == Active {
+			if tc.state == Active {
 				finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
 			}
 			h.settleEffects(id)

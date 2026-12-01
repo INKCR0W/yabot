@@ -215,16 +215,15 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 		event.Old.Status == models.ChatMemberTypeRestricted && !event.Old.IsMember
 	startsMembership := !hasReferenceMembership(previous) || wasOutside
 	if startsMembership {
-		if wasOutside {
-			m.addedAt = now
-		}
+		m.addedAt = now
 		m.owner = 0
 		m.guardKnown, m.guardAssigned, m.joinByRequest = false, false, false
 		m.migratedTo, m.removedAt, m.removedReason = 0, time.Time{}, ""
 		m.purgeAfter = 0
 		m.advanceEpoch()
 	}
-	if startsMembership || previous != incoming {
+	payloadPrevious := referenceMembershipStatus(event.Old)
+	if startsMembership || previous != incoming || hasReferenceMembership(payloadPrevious) && payloadPrevious != incoming {
 		if m.request.Trigger != "" {
 			m.repeatProbe = true
 			m.guideAfterRepeat = m.guideAfterRepeat || startsMembership
@@ -236,7 +235,7 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 	if startsMembership {
 		return effects, false
 	}
-	if referenceMembershipStatus(event.Old) == chats.Active {
+	if payloadPrevious == chats.Active {
 		previous = chats.Active
 	}
 	return m.downgrade(previous, now, effects), false

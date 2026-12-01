@@ -225,7 +225,6 @@ func (s *step) applyProbeState(membership Membership, resolution probeResolution
 		record.BotRights = membership.Rights
 	case s.policy.AcceptNewChats:
 		s.enterMembership(resolution.state)
-		record.AddedAt = s.now.Unix()
 		record.BotRights = membership.Rights
 	default:
 		s.rejectChat()

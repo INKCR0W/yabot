@@ -459,6 +459,55 @@ func TestRuntimeProbeReportsCoalescingAndRateLimit(t *testing.T) {
 	}
 }
 
+func TestRuntimeOutOfOrderPromotionRefreshesOwner(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		inFlight bool
+	}{
+		{"after a recent Probe", false},
+		{"during a Probe", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const id = -100725
+			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+			before := h.snapshot(id)
+			first := h.startReportedProbe(id)
+			failed := sender.DroppedResult(sender.Expired, sender.ErrWouldMiss)
+			if !tc.inFlight {
+				first.Done(failed)
+				h.settleEffects(id)
+			}
+
+			admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
+			promotion := runtimeUpdate(id, 3, h.now().Unix(), member, admin, true)
+			demotion := runtimeUpdate(id, 2, h.now().Unix(), admin, member, false)
+			h.apply(promotion)
+			h.apply(demotion)
+			if got := h.snapshot(id); got.State != Active || got.MemberEpoch != before.MemberEpoch ||
+				got.OwnerID != before.OwnerID || got.Watermark.ID != promotion.ID {
+				t.Fatalf("out-of-order updates changed the membership incorrectly: %+v", got)
+			}
+			h.settleEffects(id)
+			if tc.inFlight {
+				h.assertNoRequest()
+				first.Done(failed)
+				h.settleEffects(id)
+			}
+
+			h.inspectProbeRequest(h.nextRequest("getChat"), id, `{"type":"supergroup","title":"Initial title"}`)
+			h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
+			h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, runtimeProbeOwner)
+			h.settleEffects(id)
+			if got := h.snapshot(id); got.OwnerID != 555 || got.State != Active || got.MemberEpoch != before.MemberEpoch {
+				t.Fatalf("promotion Probe did not refresh the existing membership owner: %+v", got)
+			}
+			h.assertCounter(`yabot_chats_probe_total{trigger="transition",outcome="ok"}`, 1)
+			h.assertNoRequest()
+		})
+	}
+}
+
 type runtimeCountedStore struct {
 	*store.Store
 	opErrors *atomic.Int32

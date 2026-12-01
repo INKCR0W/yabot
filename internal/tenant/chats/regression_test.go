@@ -126,16 +126,15 @@ func TestRecordlessDepartureDiscardsOlderRecoveryProbe(t *testing.T) {
 func TestMembershipAdmissionGuidesForEveryPreviousIdentity(t *testing.T) {
 	admin := models.ChatMemberTypeAdministrator
 	for _, tc := range []struct {
-		name  string
-		old   chats.Membership
-		joins bool
+		name string
+		old  chats.Membership
 	}{
 		{name: "promotion", old: chats.Membership{Status: models.ChatMemberTypeMember}},
 		{name: "restricted member promoted", old: chats.Membership{Status: models.ChatMemberTypeRestricted, IsMember: true}},
 		{name: "unknown old status"},
-		{name: "previously left", old: chats.Membership{Status: models.ChatMemberTypeLeft}, joins: true},
-		{name: "previously kicked", old: chats.Membership{Status: models.ChatMemberTypeBanned}, joins: true},
-		{name: "restricted nonmember", old: chats.Membership{Status: models.ChatMemberTypeRestricted}, joins: true},
+		{name: "previously left", old: chats.Membership{Status: models.ChatMemberTypeLeft}},
+		{name: "previously kicked", old: chats.Membership{Status: models.ChatMemberTypeBanned}},
+		{name: "restricted nonmember", old: chats.Membership{Status: models.ChatMemberTypeRestricted}},
 	} {
 		for _, initial := range []struct {
 			name  string
@@ -149,13 +148,12 @@ func TestMembershipAdmissionGuidesForEveryPreviousIdentity(t *testing.T) {
 				ev.Old = tc.old
 				d := chats.Step(state, ev, now, policy)
 				row := lifecycleRequire[chats.Persist](t, d).Record
-				wantAt := state.Record.AddedAt
 				wantProbe := chats.StartProbe{Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, LanguageCode: ev.LanguageCode}}
-				if tc.joins {
-					wantAt = now.Unix()
+				if row.AddedAt != now.Unix() {
+					t.Fatalf("added_at = %d, want %d for the new membership", row.AddedAt, now.Unix())
 				}
 				if row.State != chats.Active || row.OwnerID != 0 || !d.NewMemberEpoch || row.Watermark != ev.Order ||
-					row.AddedAt != wantAt || row.RemovedAt != 0 || row.RemovedReason != "" || row.PurgeAfter != 0 {
+					row.RemovedAt != 0 || row.RemovedReason != "" || row.PurgeAfter != 0 {
 					t.Fatalf("admission stored incorrect membership: %+v", d)
 				}
 				if intent := lifecycleRequire[chats.StartProbe](t, d); intent != wantProbe {
@@ -417,13 +415,12 @@ func TestIdleLeaveRequiresFreshSuccessfulProbeEachTime(t *testing.T) {
 
 func TestPendingIdleProbeRechecksEligibility(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		old, new  models.ChatMemberType
-		wantProbe bool
+		name     string
+		old, new models.ChatMemberType
 	}{
-		{"reentry", models.ChatMemberTypeLeft, models.ChatMemberTypeMember, true},
-		{"state changed", models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator, true},
-		{"previously active", models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false},
+		{"reentry", models.ChatMemberTypeLeft, models.ChatMemberTypeMember},
+		{"state changed", models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator},
+		{"previously active", models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
@@ -439,8 +436,8 @@ func TestPendingIdleProbeRechecksEligibility(t *testing.T) {
 			update := lifecycleUpdate(1, tc.old, tc.new, 0)
 			changeAt := now.Add(2 * time.Second)
 			changed := chats.Step(limited.Next, update, changeAt, policy)
-			intent, ok := lifecycleEffect[chats.StartProbe](changed)
-			if ok != tc.wantProbe || intent.Actions.Idle {
+			intent := lifecycleRequire[chats.StartProbe](t, changed)
+			if intent.Trigger != chats.ProbeTransition || intent.Actions.Idle {
 				t.Fatalf("unexpected Probe after idle eligibility changed: %+v", changed)
 			}
 			seq := state.MemberEpoch
