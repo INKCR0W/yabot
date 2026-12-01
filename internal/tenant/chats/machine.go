@@ -329,7 +329,9 @@ func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	case ProbeFinished:
 		s.finishProbe(ev)
 	case MigrationReported:
-		s.reportMigration(ev)
+		if s.next.Record.State != NoRecord {
+			s.reportMigration(ev)
+		}
 	case OwnerSet:
 		s.setOwner(ev)
 	case purgeRequested:

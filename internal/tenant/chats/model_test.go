@@ -131,7 +131,7 @@ func (m *referenceChat) applyEvent(event chats.Event, now time.Time) ([]string, 
 		return m.completeProbe(completion, now), false
 	}
 	if migration, ok := event.(chats.MigrationReported); ok {
-		if m.migrate(migration.To, now) {
+		if m.status != chats.NoRecord && m.migrate(migration.To, now) {
 			return []string{"persist"}, false
 		}
 		return nil, false
@@ -322,7 +322,7 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 	if discoversMembership || unchangedOwner && hasReferenceMembership(m.status) && hasReferenceMembership(outcome) {
 		if !event.SkipOwner {
 			m.owner = event.Admins.CreatorID
-		} else if current && event.Admins.CreatorID != m.owner {
+		} else if event.Admins.CreatorID != m.owner {
 			m.owner = 0
 		}
 	}

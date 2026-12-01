@@ -69,6 +69,37 @@ func TestRuntimeReporterDeduplicatesAndConsumesReportsOnTick(t *testing.T) {
 	}
 }
 
+func TestRuntimeReporterDoesNotCreateRecordsForUnrecordedMigration(t *testing.T) {
+	t.Parallel()
+	const oldID, newID = -11016, -11015
+	h := newRuntimeHarness(t, runtimeOptions{})
+	version := h.chats.Version()
+	h.chats.ReportMigrated(oldID, newID)
+	h.tick()
+	h.settleEffects(oldID)
+	assertNoRuntimeMigrationRecords(h, oldID, newID, version)
+	h.assertNoRequest()
+}
+
+func assertNoRuntimeMigrationRecords(h *runtimeHarness, oldID, newID int64, version uint64) {
+	h.t.Helper()
+	for _, id := range []int64{oldID, newID} {
+		if got, ok := h.chats.State(id); ok {
+			h.t.Fatalf("migration produced a snapshot: %+v", got)
+		}
+	}
+	if got := h.chats.Version(); got != version {
+		h.t.Fatalf("migration advanced the view to %d, want %d", got, version)
+	}
+	var count int
+	if err := h.store.Read().QueryRowContext(h.t.Context(), `SELECT count(*) FROM chats WHERE chat_id IN (?, ?)`, oldID, newID).Scan(&count); err != nil {
+		h.t.Fatal(err)
+	}
+	if count != 0 {
+		h.t.Fatalf("migration left %d stored chat records, want zero", count)
+	}
+}
+
 func TestRuntimeReporterCountsUniqueOverflow(t *testing.T) {
 	t.Parallel()
 	h := newRuntimeHarness(t, runtimeOptions{tickets: 128})
@@ -108,13 +139,13 @@ func TestRuntimeReporterCountsUniqueOverflow(t *testing.T) {
 
 type rejectReportDispatcher struct {
 	Dispatcher
-	key       dispatch.Key
-	err       error
-	rejection atomic.Bool
+	key        dispatch.Key
+	err        error
+	rejectNext atomic.Bool
 }
 
 func (d *rejectReportDispatcher) Submit(k dispatch.Key, task dispatch.Task) error {
-	if k == d.key && d.rejection.CompareAndSwap(false, true) {
+	if k == d.key && d.rejectNext.Swap(false) {
 		return d.err
 	}
 	return d.Dispatcher.Submit(k, task)
@@ -133,13 +164,20 @@ func TestRuntimeReporterRetriesOnlyBusySubmissions(t *testing.T) {
 		{name: "closed", err: dispatch.ErrClosed, closed: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newRuntimeHarness(t, runtimeOptions{configure: func(deps *Deps) {
-				deps.Dispatcher = &rejectReportDispatcher{Dispatcher: deps.Dispatcher, key: keyOf(id), err: tc.err}
-			}})
+			dispatcher := &rejectReportDispatcher{key: keyOf(id), err: tc.err}
+			h := newRuntimeHarness(t, runtimeOptions{
+				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+				configure: func(deps *Deps) {
+					dispatcher.Dispatcher = deps.Dispatcher
+					deps.Dispatcher = dispatcher
+				},
+			})
+			before := h.snapshot(id)
+			dispatcher.rejectNext.Store(true)
 			h.chats.ReportMigrated(id, id-1)
 			h.tick()
 			h.settleEffects(id)
-			if _, ok := h.chats.State(id); ok {
+			if h.snapshot(id) != before {
 				t.Fatal("report applied on a rejected submission")
 			}
 			h.assertCounter(`yabot_chats_overload_total{source="report_inbox"}`, tc.busy)
@@ -198,7 +236,8 @@ func TestRuntimeReporterDoesNotResubmitAnAcceptedReportStillInMailbox(t *testing
 func TestRuntimeReporterDoesNotDeliverDuringCancellationOrStop(t *testing.T) {
 	t.Parallel()
 	const id = -2003
-	h := newRuntimeHarness(t, runtimeOptions{})
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	before := h.snapshot(id)
 	h.chats.ReportMigrated(id, id-1)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -208,7 +247,7 @@ func TestRuntimeReporterDoesNotDeliverDuringCancellationOrStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settleEffects(id)
-	if _, ok := h.chats.State(id); ok {
+	if h.snapshot(id) != before {
 		t.Fatal("canceled tick delivered a report")
 	}
 	h.tick()

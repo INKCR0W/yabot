@@ -191,7 +191,7 @@ func TestClaimRechecksOwnerAfterLiveConfirmation(t *testing.T) {
 	}
 }
 
-func TestClaimRejectsWhenPreviousOwnerIsErasedDuringConfirmation(t *testing.T) {
+func TestClaimSucceedsWhenPreviousOwnerIsErasedDuringConfirmation(t *testing.T) {
 	const previousOwner, claimant int64 = 81, 82
 	checking, release := make(chan struct{}), make(chan struct{})
 	finishCheck := sync.OnceFunc(func() { close(release) })
@@ -234,10 +234,12 @@ func TestClaimRejectsWhenPreviousOwnerIsErasedDuringConfirmation(t *testing.T) {
 
 	finishCheck()
 	f.await(t, claimDone, "in-flight claim response")
-	assertResponse(t, claimed, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
-	assertClaimOwner(t, f.chats, f.db, 0)
-	if got := f.metrics.GetOrCreateCounter(`yabot_console_claim_total{outcome="set_owner_failed"}`).Get(); got != 1 {
-		t.Errorf("failed submission metric = %d, want 1", got)
+	if claimed.Code != http.StatusOK {
+		t.Errorf("in-flight claim = %d %s, want 200", claimed.Code, claimed.Body)
+	}
+	assertClaimOwner(t, f.chats, f.db, claimant)
+	if got := f.metrics.GetOrCreateCounter(`yabot_console_claim_total{outcome="ok"}`).Get(); got != 1 {
+		t.Errorf("successful claim metric = %d, want 1", got)
 	}
 }
 

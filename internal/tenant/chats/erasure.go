@@ -39,6 +39,7 @@ func (c *Chats) ClaimToken(userID, chatID int64) (ClaimToken, error) {
 }
 
 func (c *Chats) invalidClaimReason(token ClaimToken, chatID, userID int64, current *State) string {
+	ownerID := current.Record.OwnerID
 	switch {
 	case userID <= 0 || token.userID != userID:
 		return "user_mismatch"
@@ -48,7 +49,7 @@ func (c *Chats) invalidClaimReason(token ClaimToken, chatID, userID int64, curre
 		return "membership_changed"
 	case !c.erasure.Clean(userID, token.mark):
 		return "erasure"
-	case current.Record.OwnerID != token.ownerID && current.Record.OwnerID != userID:
+	case ownerID != 0 && ownerID != token.ownerID && ownerID != userID:
 		return "owner_changed"
 	default:
 		return ""

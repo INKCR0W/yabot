@@ -369,12 +369,15 @@ func TestReporterAndClaimStateMatrix(t *testing.T) {
 			t.Run("migrated", func(t *testing.T) {
 				const destination = -456
 				decision := chats.Step(before, chats.MigrationReported{To: destination}, now, policy)
+				if from == chats.NoRecord {
+					if decision.Next != before || len(decision.Effects) != 0 || decision.NewMemberEpoch {
+						t.Fatalf("migration report changed an unrecorded chat: %+v", decision)
+					}
+					return
+				}
 				matrixPersist(t, decision, true)
 				wantRemovedAt, wantRetention := now.Unix(), now.Add(policy.RemovedRetention).Unix()
 				wantWatermark := before.Record.Watermark
-				if from == chats.NoRecord {
-					wantWatermark = before.MemoryWatermark
-				}
 				if from == chats.Removed {
 					wantRemovedAt, wantRetention = before.Record.RemovedAt, before.Record.PurgeAfter
 				}

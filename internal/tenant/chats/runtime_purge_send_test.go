@@ -134,29 +134,48 @@ func TestRuntimePurgeInvalidatesQueuedLeave(t *testing.T) {
 
 func TestRuntimePurgeProbeInvalidatesIntentWhenErasureBlocksOwnerWrite(t *testing.T) {
 	t.Parallel()
-	const id = -100860
-	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
-	leave := acceptRuntimePurge(h, id)
-	h.finishRequest(h.startReportedProbe(id), `{"type":"supergroup","title":"Initial title"}`)
-	h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
-	admins := h.nextRequest("getChatAdministrators")
-	if err := h.eraseUser(t.Context(), 555); err != nil {
-		t.Fatal(err)
-	}
-	h.finishRequest(admins, runtimeProbeOwner)
-	h.settleEffects(id)
-	if current := h.snapshot(id); current.OwnerID != 0 || current.State != Active {
-		t.Fatalf("chat after Probe = %+v, want active without an owner", current)
-	}
-	assertStoredOwner(t, h, id, 0)
-	assertStoredPurgeIntent(h, id, false)
-	runPurgeLeaveRequest(t, leave, 0)
-	h.settleEffects(id)
-	h.assertNoRequest()
+	for _, tc := range []struct {
+		name      string
+		stale     bool
+		wantTitle string
+	}{
+		{"accepted Probe", false, "Initial title"},
+		{"stale Probe", true, "Current title"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const id = -100860
+			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+			leave := acceptRuntimePurge(h, id)
+			h.finishRequest(h.startReportedProbe(id), `{"type":"supergroup","title":"Initial title"}`)
+			h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
+			admins := h.nextRequest("getChatAdministrators")
+			if tc.stale {
+				update := runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true)
+				update.MyChatMember.Chat.Title = "Current title"
+				h.apply(update)
+			}
+			if err := h.eraseUser(t.Context(), 555); err != nil {
+				t.Fatal(err)
+			}
+			assertStoredOwner(t, h, id, 81)
+			assertStoredPurgeIntent(h, id, true)
+			h.finishRequest(admins, runtimeProbeOwner)
+			h.settleEffects(id)
+			if current := h.snapshot(id); current.OwnerID != 0 || current.State != Active || current.Title != tc.wantTitle {
+				t.Fatalf("chat after Probe = %+v, want active without an owner and title %q", current, tc.wantTitle)
+			}
+			assertStoredOwner(t, h, id, 0)
+			assertStoredPurgeIntent(h, id, false)
+			runPurgeLeaveRequest(t, leave, 0)
+			h.settleEffects(id)
+			h.assertNoRequest()
 
-	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeBanned, false))
-	assertStoredPurgeRemoval(h, id, RemovedKicked, 30*24*time.Hour)
-	h.assertProbeTicket(0)
+			h.apply(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeAdministrator, models.ChatMemberTypeBanned, false))
+			assertStoredPurgeRemoval(h, id, RemovedKicked, 30*24*time.Hour)
+			h.assertProbeTicket(0)
+		})
+	}
 }
 
 func TestRuntimePurgeIntentSurvivesPermissionChanges(t *testing.T) {

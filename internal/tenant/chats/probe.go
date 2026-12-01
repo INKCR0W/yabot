@@ -245,7 +245,7 @@ func (s *step) applyProbeOwner(event ProbeFinished, observed ChatState, accepted
 	}
 	if !event.SkipOwner {
 		s.setOwnerID(creator)
-	} else if accepted && creator != record.OwnerID {
+	} else if creator != record.OwnerID {
 		s.setOwnerID(0)
 	}
 }

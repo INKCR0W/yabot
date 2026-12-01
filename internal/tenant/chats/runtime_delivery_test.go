@@ -441,6 +441,7 @@ func TestRuntimeDeliveryAndRejectedLeaveUseSDKMigration(t *testing.T) {
 				}
 				h.settleEffects(id)
 				before, existed := h.chats.State(id)
+				version := h.chats.Version()
 				if tc.outcome == "ok" {
 					if effect == "leave_outcome" {
 						h.finishRequest(request, `true`)
@@ -459,6 +460,10 @@ func TestRuntimeDeliveryAndRejectedLeaveUseSDKMigration(t *testing.T) {
 				}
 				h.assertCounter(fmt.Sprintf(`yabot_chats_effects_total{effect=%q,outcome=%q}`, effect, tc.outcome), wantCount)
 
+				if effect == "leave_outcome" && tc.outcome == "migrated" {
+					assertNoRuntimeMigrationRecords(h, id, runtimeMigrationTarget, version)
+					return
+				}
 				after, exists := h.chats.State(id)
 				if tc.outcome != "migrated" {
 					if exists != existed || after != before {

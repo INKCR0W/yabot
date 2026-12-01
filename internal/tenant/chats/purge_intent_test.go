@@ -127,7 +127,7 @@ func TestPurgeIntentFollowsOwnerMembershipAndAdministratorStatus(t *testing.T) {
 	active.Record.PurgeRequested, degraded.Record.PurgeRequested = true, true
 	activeProbe, activeRequest := chats.BeginProbe(active, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
 	degradedProbe, degradedRequest := chats.BeginProbe(degraded, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
-	admin, member, left := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, models.ChatMemberTypeLeft
+	admin, member, left, kicked := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, models.ChatMemberTypeLeft, models.ChatMemberTypeBanned
 	const nextOwner = 13
 	ownerTransfer := lifecycleProbe(activeRequest, admin, chats.InviteUsers)
 	ownerTransfer.Admins.CreatorID = nextOwner
@@ -139,6 +139,10 @@ func TestPurgeIntentFollowsOwnerMembershipAndAdministratorStatus(t *testing.T) {
 	if memberWrite.Next.Version <= activeRequest.Version {
 		t.Fatal("member update did not advance the fact version past the in-flight Probe")
 	}
+	newerFacts := chats.Step(activeProbe, lifecycleUpdate(1, admin, admin, chats.InviteUsers), now, policy).Next
+	blockedOwnerTransfer := lifecycleProbe(activeRequest, admin, 0)
+	blockedOwnerTransfer.Admins.CreatorID = nextOwner
+	blockedOwnerTransfer.SkipOwner = true
 	probeDemotion := lifecycleProbe(activeRequest, member, 0)
 	probeDemotion.Admins.CreatorID = active.Record.OwnerID
 	probeDowngrade := lifecycleProbe(activeRequest, admin, 0)
@@ -159,6 +163,7 @@ func TestPurgeIntentFollowsOwnerMembershipAndAdministratorStatus(t *testing.T) {
 		{"claim by new user", active, chats.OwnerSet{UserID: nextOwner}, chats.Active, nextOwner, false, false, false},
 		{"Probe observed new owner", activeProbe, ownerTransfer, chats.Active, nextOwner, false, false, false},
 		{"stale Probe observed different owner", memberWrite.Next, ownerTransfer, chats.Active, active.Record.OwnerID, false, true, true},
+		{"stale Probe with blocked owner write", newerFacts, blockedOwnerTransfer, chats.Active, 0, false, false, false},
 		{"bot rejoined", active, lifecycleUpdate(1, left, admin, chats.InviteUsers), chats.Active, 0, true, false, false},
 		{"member update to onboarding", active, lifecycleUpdate(1, admin, member, 0), chats.Onboarding, active.Record.OwnerID, false, false, false},
 		{"Probe to onboarding", activeProbe, probeDemotion, chats.Onboarding, active.Record.OwnerID, false, false, false},
@@ -181,14 +186,14 @@ func TestPurgeIntentFollowsOwnerMembershipAndAdministratorStatus(t *testing.T) {
 				t.Fatalf("transition persisted unexpected state or intent: %+v", decision)
 			}
 			departedAt := now.Add(time.Second)
-			departure := lifecycleUpdate(2, admin, left, 0)
+			departure := lifecycleUpdate(2, admin, kicked, 0)
 			removed := chats.Step(state, departure, departedAt, policy)
 			row = lifecycleRequire[chats.Persist](t, removed).Record
 			want := departedAt.Unix()
 			if !tc.intent {
 				want = departedAt.Add(policy.RemovedRetention).Unix()
 			}
-			if row.State != chats.Removed || row.PurgeAfter != want || row.PurgeRequested {
+			if row.State != chats.Removed || row.RemovedReason != chats.RemovedKicked || row.PurgeAfter != want || row.PurgeRequested {
 				t.Fatalf("departure stored %+v, want removed with cleanup at %d and cleared intent", row, want)
 			}
 		})
