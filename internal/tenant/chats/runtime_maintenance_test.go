@@ -24,40 +24,43 @@ import (
 
 func TestRuntimePeriodicJanitorProbesDueChatsInTurn(t *testing.T) {
 	t.Parallel()
-	const firstID, secondID, removedID = -100401, -100400, -100399
+	const clearedID, firstID, secondID, removedID = -100402, -100401, -100400, -100399
 	h := newRuntimeHarness(t, runtimeOptions{shards: 2, beforeStart: func(h *runtimeHarness) {
 		h.seedActive(firstID, 1)
 		h.seedActive(secondID, 1)
-		h.seedActive(removedID, 1)
-		h.exec(`UPDATE chats SET state = 'removed' WHERE chat_id = ?`, removedID)
+		seedRemovedForSweep(h, removedID, h.now().Add(720*time.Hour).Unix())
+		seedRemovedForSweep(h, clearedID, h.now().Unix())
 	}})
+	if n, err := h.janitor["chats_purge"].run(t.Context()); n != 1 || err != nil {
+		t.Fatalf("purge cleared %d chats, error = %v", n, err)
+	}
+	assertRuntimePurgeState(h, clearedID, ChatSnapshot{}, false)
 	job := h.janitor["chats_probe"]
 	if job.every != 5*time.Second {
 		t.Fatalf("periodic probe interval = %v, want 5s", job.every)
 	}
-	for _, id := range []int64{firstID, secondID} {
-		if n, err := job.run(t.Context()); n != 1 || err != nil {
-			t.Fatalf("periodic trigger count = %d, error = %v", n, err)
+	probeInOrder := func() {
+		t.Helper()
+		for _, id := range []int64{firstID, secondID, removedID} {
+			if n, err := job.run(t.Context()); n != 1 || err != nil {
+				t.Fatalf("periodic trigger count for %d = %d, error = %v", id, n, err)
+			}
+			request := h.nextRequest("getChat")
+			if request.ChatID != id || request.Class != sender.Background {
+				t.Fatalf("periodic probe = %d, %v; want %d Background", request.ChatID, request.Class, id)
+			}
+			request.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))
+			h.settleEffects(id)
 		}
-		request := h.nextRequest("getChat")
-		if request.ChatID != id || request.Class != sender.Background {
-			t.Fatalf("periodic probe = %d, %v; want %d Background", request.ChatID, request.Class, id)
-		}
-		request.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))
-		h.settleEffects(id)
 	}
+	probeInOrder()
 	h.advance(24*time.Hour - time.Nanosecond)
 	if n, err := job.run(t.Context()); n != 0 || err != nil {
-		t.Fatalf("periodic job selected an early or removed chat: n = %d, error = %v", n, err)
+		t.Fatalf("periodic job selected a chat before the interval elapsed: n = %d, error = %v", n, err)
 	}
 	h.assertNoRequest()
 	h.advance(time.Nanosecond)
-	if n, err := job.run(t.Context()); n != 1 || err != nil {
-		t.Fatalf("periodic job did not wrap to the first due chat: n = %d, error = %v", n, err)
-	}
-	if req := h.nextRequest("getChat"); req.ChatID != firstID {
-		t.Fatalf("periodic cursor wrapped to %d, want %d", req.ChatID, firstID)
-	}
+	probeInOrder()
 }
 
 func TestRuntimePeriodicJanitorRotatesPastADeferredProbe(t *testing.T) {

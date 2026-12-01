@@ -51,7 +51,7 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 		}
 		actions.Idle = true
 	case ProbePeriodic:
-		if !s.next.Record.State.isPresent() {
+		if s.next.Record.State == NoRecord {
 			return
 		}
 	case ProbeTransition, ProbeUnknown, ProbePermissionLost, ProbeOwnerStale:
@@ -87,6 +87,10 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 		actions.Idle = s.isIdle()
 	}
 	s.effects = append(s.effects, StartProbe{Trigger: trigger, Actions: actions})
+}
+
+func (state ChatState) canProbePeriodically(purgeAfter, nowUnix int64) bool {
+	return state.isPresent() || state == Removed && purgeAfter > nowUnix
 }
 
 type probeResolution struct {
@@ -175,8 +179,10 @@ func (s *step) finishProbe(event ProbeFinished) {
 
 	idle := probe.Actions.Idle && s.isIdle()
 	accepted := event.Request.Version == s.next.Version
-	if accepted {
-		before := s.next.Record.State
+	before := s.next.Record.State
+	if !accepted {
+		s.effects = append(s.effects, Metric{Kind: ProbeStaleResult, Trigger: event.Request.Trigger})
+	} else if before != Removed || resolution.state != Removed {
 		s.applyProbeState(event.Member.Membership, resolution)
 		if s.next.Record.State != NoRecord && probeOK(event.Chat.Result) {
 			s.next.Record.Type = event.Chat.Type
@@ -190,8 +196,6 @@ func (s *step) finishProbe(event ProbeFinished) {
 			}
 		}
 		s.notifyDowngrade(before, "")
-	} else {
-		s.effects = append(s.effects, Metric{Kind: ProbeStaleResult, Trigger: event.Request.Trigger})
 	}
 	s.applyProbeOwner(event, resolution)
 	s.completeProbeActions(event.Request, resolution.state, accepted, idle)

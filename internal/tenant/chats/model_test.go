@@ -233,7 +233,7 @@ func (m *referenceChat) requestProbe(trigger chats.ProbeTrigger, now time.Time) 
 		m.idleWaiting = false
 		return nil
 	}
-	if trigger == chats.ProbePeriodic && !hasReferenceMembership(m.status) {
+	if trigger == chats.ProbePeriodic && m.status == chats.NoRecord {
 		return nil
 	}
 	if m.request.Trigger != "" {
@@ -266,10 +266,11 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 
 	current := m.version == event.Request.Version
 	discoversMembership := current && hasReferenceMembership(outcome) && !hasReferenceMembership(previous.status)
+	keepsRemoval := previous.status == chats.Removed && outcome == chats.Removed
 	if !current {
 		effects = append(effects, "metric")
 	}
-	if current && outcome == chats.Removed {
+	if current && outcome == chats.Removed && !keepsRemoval {
 		for _, stage := range []sender.Result{event.Chat.Result, event.Member.Result, event.Admins.Result} {
 			if stage.Outcome.Class == telegram.Migrated {
 				m.migrate(stage.Outcome.MigrateTo, now)
@@ -296,7 +297,7 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 		m.rights = event.Member.Membership.Rights
 	}
 	chatRead := event.Chat.Result
-	if current && m.status != chats.NoRecord && chatRead.Outcome.Class == telegram.OK && chatRead.Dropped == 0 {
+	if current && !keepsRemoval && m.status != chats.NoRecord && chatRead.Outcome.Class == telegram.OK && chatRead.Dropped == 0 {
 		m.chatType, m.title, m.joinByRequest = event.Chat.Type, event.Chat.Title, event.Chat.JoinByRequest
 		memberRead := event.Member.Result
 		confirmedAdmin := memberRead.Dropped == 0 && memberRead.Outcome.Class == telegram.OK &&

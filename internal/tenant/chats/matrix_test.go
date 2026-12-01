@@ -312,22 +312,18 @@ func TestProbeCompletionStateMatrix(t *testing.T) {
 
 func matrixProbeRemoval(t *testing.T, decision chats.Decision, before chats.State, reason chats.RemovedReason, migrated int64, now time.Time, policy chats.Policy) {
 	t.Helper()
-	if !matrixPresent(before.Record.State) && reason != chats.RemovedMigrated {
+	if before.Record.State == chats.Removed || (before.Record.State == chats.NoRecord && reason != chats.RemovedMigrated) {
 		matrixPersist(t, decision, false)
-		if decision.Next.Record != before.Record {
+		if decision.Next.Record != before.Record || decision.Next.MemberEpoch != before.MemberEpoch || decision.NewMemberEpoch {
 			t.Fatalf("probe changed the existing removal or created a departure record: %+v", decision)
 		}
 		return
 	}
 	matrixPersist(t, decision, true)
 	got := decision.Next.Record
-	wantRemovedAt, wantPurgeAfter := now.Unix(), now.Add(policy.RemovedRetention).Unix()
-	if before.Record.State == chats.Removed {
-		wantRemovedAt, wantPurgeAfter = before.Record.RemovedAt, before.Record.PurgeAfter
-	}
 	if got.State != chats.Removed || got.OwnerID != before.Record.OwnerID || got.BotRights != 0 ||
-		got.RemovedReason != reason || got.MigratedTo != migrated || got.RemovedAt != wantRemovedAt ||
-		got.PurgeAfter != wantPurgeAfter || decision.NewMemberEpoch {
+		got.RemovedReason != reason || got.MigratedTo != migrated || got.RemovedAt != now.Unix() ||
+		got.PurgeAfter != now.Add(policy.RemovedRetention).Unix() || decision.NewMemberEpoch {
 		t.Fatalf("incorrect removal from Probe: %+v", decision)
 	}
 }
@@ -422,7 +418,7 @@ func TestNonReporterProbeTriggerStateMatrix(t *testing.T) {
 			idle    bool
 		}{
 			{chats.ProbeTransition, true, false},
-			{chats.ProbePeriodic, matrixPresent(from), false},
+			{chats.ProbePeriodic, from != chats.NoRecord, false},
 			{chats.ProbeIdle, from == chats.Onboarding || from == chats.Degraded, true},
 			{"unknown", false, false},
 		} {

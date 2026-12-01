@@ -396,9 +396,14 @@ func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntit
 		c.onboardingBlocked(sh, k.A, entity.state.MemberEpoch, message.Language.Actor) {
 		return true
 	}
+	record := entity.state.Record
 	var permit *periodicProbePermit
 	if probe, ok := effect.(StartProbe); ok && probe.Trigger == ProbePeriodic {
-		permit = c.periodicStart.reserve(c.now())
+		now := c.now()
+		if !record.State.canProbePeriodically(record.PurgeAfter, now.Unix()) {
+			return true
+		}
+		permit = c.periodicStart.reserve(now)
 		if permit == nil {
 			c.observeMetric(k.A, Metric{Kind: ProbeLimited, Trigger: ProbePeriodic})
 			return true
@@ -411,20 +416,30 @@ func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntit
 		}
 	}()
 	ticket, ok := sh.Admit()
+	defer func() {
+		if ok && !handedOff {
+			ticket.Cancel()
+		}
+	}()
+	var probeAt time.Time
+	if permit != nil {
+		probeAt = c.now()
+		// Admission can cross the retention deadline, including when no ticket is available.
+		if !record.State.canProbePeriodically(record.PurgeAfter, probeAt.Unix()) {
+			return true
+		}
+	}
 	if !ok {
 		c.count(`yabot_chats_overload_total{source="sender_ticket"}`)
 		return false
 	}
-	defer func() {
-		if !handedOff {
-			ticket.Cancel()
-		}
-	}()
 	switch effect := effect.(type) {
 	case StartProbe:
-		now := c.now()
-		state, request := BeginProbe(entity.state, effect, now, c.erasure.Mark())
-		c.install(sh, c.local(sh), entity, state, now)
+		if permit == nil {
+			probeAt = c.now()
+		}
+		state, request := BeginProbe(entity.state, effect, probeAt, c.erasure.Mark())
+		c.install(sh, c.local(sh), entity, state, probeAt)
 		c.sendProbe(k, ticket, request, permit)
 	case LeaveChat:
 		if !c.sendLeave(k, ticket, effect) {
