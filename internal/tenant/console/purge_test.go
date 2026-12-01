@@ -3,13 +3,17 @@ package console
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
+	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,6 +30,8 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -99,7 +105,8 @@ func TestPurgeConflictsAfterBotRejoins(t *testing.T) {
 	})
 	sweeper := janitor.New(janitor.Deps{})
 	catalog := i18n.New(i18n.Deps{})
-	registry, err := settings.New(settings.Deps{Store: db, Janitor: sweeper, Catalog: catalog, AuditRetention: time.Hour, Now: clock})
+	gate := erasure.New()
+	registry, err := settings.New(settings.Deps{Store: db, Janitor: sweeper, Catalog: catalog, AuditRetention: time.Hour, Now: clock, Erasure: gate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +136,8 @@ func TestPurgeConflictsAfterBotRejoins(t *testing.T) {
 	}
 	f := newReadFixture(t, func(d *Deps) {
 		d.Authz, d.Chats, d.Settings = authorizer, chatService, registry
+		d.Erasure = gate
+		d.UserErasers = []contract.UserEraser{chatService, registry}
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*wait)
 	defer cancel()
@@ -157,7 +166,7 @@ func TestPurgeConflictsAfterBotRejoins(t *testing.T) {
 func openConsoleTestStore(t *testing.T, migrations []store.Migration) *store.Store {
 	t.Helper()
 	db, err := store.Open(t.Context(), store.Deps{
-		Dir: t.TempDir(), CacheKiB: 1000, WriteQueue: 32, CheckpointInterval: time.Hour, BackupKeep: 1,
+		Dir: consoleStoreTempDir(t), CacheKiB: 1000, WriteQueue: 32, CheckpointInterval: time.Hour, BackupKeep: 1,
 		Metrics: metrics.NewSet(), Health: obs.NewHealth(),
 		Fatal: func(component string, err error) { t.Errorf("%s fatal: %v", component, err) },
 	})
@@ -179,6 +188,39 @@ func openConsoleTestStore(t *testing.T, migrations []store.Migration) *store.Sto
 		t.Fatal(err)
 	}
 	return db
+}
+
+func consoleStoreTempDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return t.TempDir()
+	}
+	dir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "yabot-console-store-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		const (
+			accessDenied     = syscall.Errno(5)
+			sharingViolation = syscall.Errno(32)
+			dirNotEmpty      = syscall.Errno(145)
+		)
+		// A transient file can appear during removal after SQLite closes its WAL files.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			retryable := errors.Is(err, dirNotEmpty) || errors.Is(err, accessDenied) || errors.Is(err, sharingViolation)
+			if !retryable || !time.Now().Before(deadline) {
+				t.Errorf("remove console store test directory: %v", err)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	return dir
 }
 
 func stopConsoleTestComponent(t *testing.T, stop func(context.Context) error) {

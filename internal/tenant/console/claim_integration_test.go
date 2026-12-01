@@ -24,6 +24,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -183,7 +184,8 @@ func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries fu
 	})
 	sweeper := janitor.New(janitor.Deps{})
 	catalog := i18n.New(i18n.Deps{})
-	registry, err := settings.New(settings.Deps{Store: db, Janitor: sweeper, Catalog: catalog, AuditRetention: time.Hour, Now: clock})
+	gate := erasure.New()
+	registry, err := settings.New(settings.Deps{Store: db, Janitor: sweeper, Catalog: catalog, AuditRetention: time.Hour, Now: clock, Erasure: gate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,6 +212,8 @@ func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries fu
 	}
 	f := newReadFixture(t, func(d *Deps) {
 		d.Authz, d.Chats, d.Settings = authorizer, chatService, registry
+		d.Erasure = gate
+		d.UserErasers = []contract.UserEraser{chatService, registry}
 		if summaries != nil {
 			d.Summarizers = summaries(chatService, db)
 		}

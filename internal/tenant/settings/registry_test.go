@@ -13,6 +13,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/VictoriaMetrics/metrics"
 )
 
@@ -73,7 +74,10 @@ func newTestRegistry(t *testing.T, setup func(*Deps)) (*Registry, *store.Store) 
 	if err := s.Start(ctx); err != nil {
 		t.Fatalf("start store: %v", err)
 	}
-	deps := Deps{Store: s, Catalog: i18n.New(i18n.Deps{}), Janitor: &testJanitor{}, AuditRetention: 90 * 24 * time.Hour, Metrics: set, ETagRandom: &testETagSource{}}
+	deps := Deps{
+		Store: s, Catalog: i18n.New(i18n.Deps{}), Janitor: &testJanitor{}, Erasure: erasure.New(),
+		AuditRetention: 90 * 24 * time.Hour, Metrics: set, ETagRandom: &testETagSource{},
+	}
 	if setup != nil {
 		setup(&deps)
 	}
@@ -107,5 +111,15 @@ func TestRegisterRejectsDuplicateAndFrozenFeatures(t *testing.T) {
 			}()
 			Register[sampleSettings](r, spec)
 		})
+	}
+}
+
+func TestNewRequiresErasureGate(t *testing.T) {
+	_, s := newTestRegistry(t, nil)
+	r, err := New(Deps{
+		Store: s, Catalog: i18n.New(i18n.Deps{}), Janitor: &testJanitor{}, AuditRetention: time.Hour,
+	})
+	if r != nil || err == nil {
+		t.Fatalf("New without an erasure gate = (%p, %v), want nil registry and an error", r, err)
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -54,7 +55,7 @@ func testPatchAfterPurge(t *testing.T, etag string) {
 	defer finishLeave()
 	defer finishCheck()
 	var checks, leaves atomic.Int64
-	f := newLivePatchFixture(t, etag, func(r *http.Request) (*http.Response, error) {
+	f := newLivePatchFixture(t, etag, nil, func(r *http.Request) (*http.Response, error) {
 		switch method := path.Base(r.URL.Path); method {
 		case "getChatMember":
 			switch checks.Add(1) {
@@ -108,7 +109,7 @@ func TestPatchSettingsRejectsOldOwnerAfterClaim(t *testing.T) {
 	finishCheck := sync.OnceFunc(func() { close(checkRelease) })
 	defer finishCheck()
 	var oldOwnerChecks atomic.Int64
-	f := newLivePatchFixture(t, persistedGeneralETag, func(r *http.Request) (*http.Response, error) {
+	f := newLivePatchFixture(t, persistedGeneralETag, nil, func(r *http.Request) (*http.Response, error) {
 		if method := path.Base(r.URL.Path); method != "getChatMember" {
 			return nil, fmt.Errorf("unexpected Telegram method %q", method)
 		}
@@ -159,7 +160,7 @@ func TestPatchSettingsRejectsSaveAfterOwnerErasure(t *testing.T) {
 	finishCheck := sync.OnceFunc(func() { close(checkRelease) })
 	defer finishCheck()
 	var checks atomic.Int64
-	f := newLivePatchFixture(t, persistedGeneralETag, func(r *http.Request) (*http.Response, error) {
+	f := newLivePatchFixture(t, persistedGeneralETag, nil, func(r *http.Request) (*http.Response, error) {
 		if method := path.Base(r.URL.Path); method != "getChatMember" {
 			return nil, fmt.Errorf("unexpected Telegram method %q", method)
 		}
@@ -186,7 +187,7 @@ func TestPatchSettingsMasksInFlightSaveAfterOwnerErasureAndReclaim(t *testing.T)
 	finishCheck := sync.OnceFunc(func() { close(checkRelease) })
 	defer finishCheck()
 	var checks atomic.Int64
-	f := newLivePatchFixture(t, persistedGeneralETag, func(r *http.Request) (*http.Response, error) {
+	f := newLivePatchFixture(t, persistedGeneralETag, nil, func(r *http.Request) (*http.Response, error) {
 		if method := path.Base(r.URL.Path); method != "getChatMember" {
 			return nil, fmt.Errorf("unexpected Telegram method %q", method)
 		}
@@ -199,7 +200,7 @@ func TestPatchSettingsMasksInFlightSaveAfterOwnerErasureAndReclaim(t *testing.T)
 		switch checks.Add(1) {
 		case 1:
 			return holdTelegramTestResponse(r.Context(), checking, checkRelease, publicOwnerResponse)
-		case 2:
+		case 2, 3:
 			return telegramTestResponse(publicOwnerResponse), nil
 		default:
 			return nil, fmt.Errorf("unexpected extra getChatMember")
@@ -229,20 +230,13 @@ func TestPatchSettingsMasksInFlightSaveAfterOwnerErasureAndReclaim(t *testing.T)
 
 	finishCheck()
 	f.await(t, saveDone, "save response")
-	if saved.Code != http.StatusOK {
-		t.Fatalf("save after reclaim = %d %s, want 200", saved.Code, saved.Body)
-	}
-	var updatedBy, actor sql.NullInt64
-	if err := f.db.Read().QueryRowContext(f.ctx, `SELECT s.updated_by, a.actor
-		FROM chat_settings s JOIN settings_audit a USING (chat_id, feature)
-		WHERE s.chat_id = ? AND s.feature = 'general'
-		AND json_extract(s.data, '$.language') = 'en' AND json_extract(a.diff, '$.language.new') = 'en'`, fixtureChatID).
-		Scan(&updatedBy, &actor); err != nil {
-		t.Fatalf("read saved setting and its audit row: %v", err)
-	}
-	if updatedBy.Valid || actor.Valid {
-		t.Errorf("saved setting updated_by=%v, audit actor=%v; want both NULL", updatedBy, actor)
-	}
+	etag := requireGeneralPatchETag(t, saved, persistedGeneralETag)
+	f.assertGeneralPatchActor(t, "en", sql.NullInt64{})
+
+	fresh, freshDone := f.startRequest(t, ownerID, http.MethodPut, settingsURL+"/general", `{"language":"auto"}`, etag)
+	f.await(t, freshDone, "fresh save response")
+	requireGeneralPatchETag(t, fresh, etag)
+	f.assertGeneralPatchActor(t, "auto", sql.NullInt64{Int64: ownerID, Valid: true})
 }
 
 type livePatchFixture struct {
@@ -253,7 +247,7 @@ type livePatchFixture struct {
 	ctx   context.Context
 }
 
-func newLivePatchFixture(t *testing.T, etag string, transport transportFunc) *livePatchFixture {
+func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, settingsEraser contract.UserEraser) []contract.UserEraser, transport transportFunc) *livePatchFixture {
 	t.Helper()
 	db := openConsoleTestStore(t, append(settings.Migrations(), chats.Migrations()...))
 	if err := db.WriteWait(t.Context(), func(tx *sql.Tx) error {
@@ -298,7 +292,8 @@ func newLivePatchFixture(t *testing.T, etag string, transport transportFunc) *li
 	}
 	tasks := make(consoleJanitorTasks)
 	catalog := i18n.New(i18n.Deps{})
-	registry, err := settings.New(settings.Deps{Store: db, Janitor: tasks, Catalog: catalog, AuditRetention: time.Hour})
+	gate := erasure.New()
+	registry, err := settings.New(settings.Deps{Store: db, Janitor: tasks, Catalog: catalog, AuditRetention: time.Hour, Erasure: gate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +320,11 @@ func newLivePatchFixture(t *testing.T, etag string, transport transportFunc) *li
 	}
 	f := newReadFixture(t, func(d *Deps) {
 		d.Authz, d.Chats, d.Settings = authorizer, chatService, registry
+		d.Erasure = gate
 		d.UserErasers = []contract.UserEraser{chatService, registry}
+		if erasers != nil {
+			d.UserErasers = erasers(chatService, registry)
+		}
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), livePatchWait)
 	t.Cleanup(cancel)

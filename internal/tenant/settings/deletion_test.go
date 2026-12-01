@@ -3,170 +3,99 @@ package settings
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"testing"
 	"testing/synctest"
 
 	"github.com/INKCR0W/yabot/internal/platform/store"
 )
 
-func TestPatchIdentityTokenAcrossUserErasure(t *testing.T) {
+func TestPatchActorAcrossUserErasure(t *testing.T) {
 	const (
 		beforeErasure = iota
 		duringErasure
 		afterErasure
-		noToken
-		otherUser
+		noMark
 	)
 	const userID = 42
 	for _, tc := range []struct {
-		name string
-		when int
-		want sql.NullInt64
-	}{
-		{name: "issued before erasure", when: beforeErasure},
-		{name: "issued during erasure", when: duringErasure},
-		{name: "issued after erasure", when: afterErasure, want: sql.NullInt64{Int64: userID, Valid: true}},
-		{name: "zero value", when: noToken},
-		{name: "issued to another user", when: otherUser},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				pause, erasing, resume := pauseWrite()
-				defer resume()
-				r, h, s := newSampleRegistry(t, interceptWrite(1, beforeWrite(pause)))
-				actor := Actor{UserID: userID, Public: true}
-				if tc.when == beforeErasure {
-					actor.Token = r.IdentityToken(userID)
-				}
-				erased := startDeleteUser(t, r, userID)
-				<-erasing
-				if tc.when == duringErasure {
-					actor.Token = r.IdentityToken(userID)
-				}
-				resume()
-				requireFinished(t, "DeleteUser", erased)
-				switch tc.when {
-				case afterErasure:
-					actor.Token = r.IdentityToken(userID)
-				case otherUser:
-					actor.Token = r.IdentityToken(userID + 1)
-				}
-				const chatID = 1
-				result, err := h.Patch(t.Context(), chatID, actor, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !storedSample(t, s, chatID).Enabled || result.ETag == defaultETag {
-					t.Fatalf("Patch did not save changed settings: %+v", result)
-				}
-				requireStoredActor(t, s, chatID, tc.want)
-			})
-		})
-	}
-}
-
-func TestDeleteUserAnonymizesPatchWaitingToSubmit(t *testing.T) {
-	for _, tc := range []struct {
 		name                string
-		startDuringDeletion bool
+		markWhen            int
+		commitDuringErasure bool
+		wantActor           sql.NullInt64
 	}{
-		{name: "before deletion"},
-		{name: "during deletion", startDuringDeletion: true},
+		{name: "marked before erasure, committed after"},
+		{name: "marked and committed during erasure", markWhen: duringErasure, commitDuringErasure: true},
+		{name: "marked during erasure, committed after", markWhen: duringErasure},
+		{name: "marked after erasure", markWhen: afterErasure, wantActor: sql.NullInt64{Int64: userID, Valid: true}},
+		{name: "zero mark", markWhen: noMark},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				pausePatch, patchReachedStore, resumePatch := pauseWrite()
-				defer resumePatch()
-				pauseDelete, deleteReachedStore, resumeDelete := pauseWrite()
-				defer resumeDelete()
-				hooks := map[uint64]writeHook{2: beforeWrite(pausePatch)}
-				if tc.startDuringDeletion {
-					hooks[2], hooks[3] = beforeWrite(pauseDelete), beforeWrite(pausePatch)
-				}
-				r, h, s := newSampleRegistry(t, interceptWrites(hooks))
-				actor := Actor{UserID: 42, Public: true, Token: r.IdentityToken(42)}
-				initial, err := h.Patch(t.Context(), 1, actor, parsePatch(t, `{"mode":"fast"}`), defaultETag, alwaysValid)
-				if err != nil {
-					t.Fatal(err)
-				}
-				requireActorRows(t, s, actor.UserID, 1)
+			r, h, s := newSampleRegistry(t, nil)
+			actor := Actor{UserID: userID, Public: true}
+			if tc.markWhen == beforeErasure {
+				actor.Erasure = r.erasure.Mark()
+			}
+			end := r.erasure.Begin(userID)
+			defer end()
+			if tc.markWhen == duringErasure {
+				actor.Erasure = r.erasure.Mark()
+			}
+			if !tc.commitDuringErasure {
+				end()
+			}
+			if tc.markWhen == afterErasure {
+				actor.Erasure = r.erasure.Mark()
+			}
 
-				var erased <-chan error
-				if tc.startDuringDeletion {
-					erased = startDeleteUser(t, r, actor.UserID)
-					<-deleteReachedStore
-				}
-				patched := startPublicPatch(t, h, 1, actor.UserID, `{"enabled":true}`, initial.ETag)
-				<-patchReachedStore
-				if tc.startDuringDeletion {
-					resumeDelete()
-				} else {
-					erased = startDeleteUser(t, r, actor.UserID)
-				}
-				requireFinished(t, "DeleteUser", erased)
-				requireActorRows(t, s, actor.UserID, 0)
-
-				resumePatch()
-				requireFinished(t, "Patch", patched)
-				requireActorRows(t, s, actor.UserID, 0)
-				requireAnonymousUpdate(t, r, h, s, initial.ETag)
-			})
+			const chatID = 1
+			result, err := h.Patch(t.Context(), chatID, actor, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !storedSample(t, s, chatID).Enabled || result.ETag == defaultETag {
+				t.Fatalf("Patch did not save changed settings: %+v", result)
+			}
+			requireStoredActor(t, s, chatID, tc.wantActor)
 		})
 	}
 }
 
-func TestOverlappingDeleteUsersAnonymizePatchStartedBeforeSecondDeletion(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		pauseFirst, firstReachedStore, resumeFirst := pauseWrite()
-		defer resumeFirst()
-		pausePatch, patchReachedStore, resumePatch := pauseWrite()
-		defer resumePatch()
-		r, h, s := newSampleRegistry(t, interceptWrites(map[uint64]writeHook{
-			1: beforeWrite(pauseFirst),
-			2: beforeWrite(pausePatch),
-		}))
+func TestPatchAnonymizesIdentityInWriteQueueDuringErasure(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		beginBeforeEnqueue bool
+	}{
+		{name: "erasure starts after enqueue"},
+		{name: "erasure starts before enqueue", beginBeforeEnqueue: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				watch, queued, _ := watchQueuedWrite(1)
+				r, h, s := newSampleRegistry(t, watch)
+				resume := holdStoreWriter(t, s)
+				const userID = 42
 
-		first := startDeleteUser(t, r, 42)
-		<-firstReachedStore
-		secondPatch := startPublicPatch(t, h, 1, 43, `{"enabled":true}`, defaultETag)
-		<-patchReachedStore
-		second := startDeleteUser(t, r, 43)
-		requireFinished(t, "second DeleteUser", second)
-		resumePatch()
-		requireFinished(t, "second user's Patch", secondPatch)
-		requireActorRows(t, s, 43, 0)
-		requireAnonymousUpdate(t, r, h, s, defaultETag)
-		resumeFirst()
-		requireFinished(t, "first DeleteUser", first)
-	})
-}
+				var end func()
+				if tc.beginBeforeEnqueue {
+					end = r.erasure.Begin(userID)
+					defer end()
+				}
+				patched := startPublicPatch(t, h, 1, userID, `{"enabled":true}`, defaultETag)
+				requireWriteQueued(t, queued, patched)
+				if !tc.beginBeforeEnqueue {
+					end = r.erasure.Begin(userID)
+					defer end()
+				}
 
-func TestOverlappingDeletionsInOneBucketKeepAnonymizing(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		pauseDelete, deleteReachedStore, resumeDelete := pauseWrite()
-		defer resumeDelete()
-		pausePatch, patchReachedStore, resumePatch := pauseWrite()
-		defer resumePatch()
-		r, h, s := newSampleRegistry(t, interceptWrites(map[uint64]writeHook{
-			1: beforeWrite(pauseDelete),
-			3: beforeWrite(pausePatch),
-		}))
-
-		const userID = 42
-		first := startDeleteUser(t, r, userID)
-		<-deleteReachedStore
-		second := startDeleteUser(t, r, userID)
-		requireFinished(t, "second DeleteUser", second)
-
-		patched := startPublicPatch(t, h, 1, userID, `{"enabled":true}`, defaultETag)
-		<-patchReachedStore
-		resumeDelete()
-		requireFinished(t, "first DeleteUser", first)
-		resumePatch()
-		requireFinished(t, "Patch", patched)
-		requireAnonymousUpdate(t, r, h, s, defaultETag)
-	})
+				resume()
+				requireFinished(t, "Patch", patched)
+				requireAnonymousUpdate(t, r, h, s, defaultETag)
+				if err := r.DeleteUser(t.Context(), userID); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
 }
 
 func TestConcurrentPatchesCanCommitWhileDeleteUserWaitsBetweenWrites(t *testing.T) {
@@ -251,38 +180,22 @@ func TestDeleteUserClearsIdentityWrittenByAnOpAlreadyExecuting(t *testing.T) {
 	requireAnonymousUpdate(t, r, h, s, defaultETag)
 }
 
-func TestFailedDeleteUserDoesNotLeaveBucketActive(t *testing.T) {
-	r, h, s := newSampleRegistry(t, interceptWrite(1, func(Store, store.Op, func(error)) error {
-		return store.ErrBusy
-	}))
-	const userID = 42
-	if err := r.DeleteUser(t.Context(), userID); !errors.Is(err, store.ErrBusy) {
-		t.Fatalf("DeleteUser = %v, want ErrBusy", err)
-	}
-	actor := Actor{UserID: userID, Public: true, Token: r.IdentityToken(userID)}
-	if _, err := h.Patch(t.Context(), 1, actor, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid); err != nil {
-		t.Fatal(err)
-	}
-	requireActorRows(t, s, userID, 1)
-}
-
-func beforeWrite(pause func()) writeHook {
-	return func(st Store, op store.Op, done func(error)) error {
-		pause()
-		return st.Write(op, done)
-	}
-}
-
 func startDeleteUser(t *testing.T, r *Registry, userID int64) <-chan error {
 	done := make(chan error, 1)
-	go func(ctx context.Context) { done <- r.DeleteUser(ctx, userID) }(t.Context())
+	go func() { done <- eraseSettingsUser(t.Context(), r, userID) }()
 	return done
+}
+
+func eraseSettingsUser(ctx context.Context, r *Registry, userID int64) error {
+	end := r.erasure.Begin(userID)
+	defer end()
+	return r.DeleteUser(ctx, userID)
 }
 
 func startPublicPatch(t *testing.T, h *Handle[sampleSettings], chatID, userID int64, raw, etag string) <-chan error {
 	t.Helper()
 	patch := parsePatch(t, raw)
-	actor := Actor{UserID: userID, Public: true, Token: h.registry.IdentityToken(userID)}
+	actor := Actor{UserID: userID, Public: true, Erasure: h.registry.erasure.Mark()}
 	done := make(chan error, 1)
 	go func(ctx context.Context) {
 		_, err := h.Patch(ctx, chatID, actor, patch, etag, alwaysValid)

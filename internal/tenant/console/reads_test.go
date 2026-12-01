@@ -35,6 +35,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 	"github.com/VictoriaMetrics/metrics"
 	"github.com/go-telegram/bot"
@@ -486,9 +487,10 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := fixtureSettings(t, catalog, options.settingsStore)
+	gate := erasure.New()
+	registry := fixtureSettings(t, catalog, options.settingsStore, gate)
 	deps := Deps{
-		API: miniApp, Authz: authorizer, Chats: view, Settings: registry,
+		API: miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate,
 		UserErasers: []contract.UserEraser{registry},
 		PolicyURL:   "https://example.test/privacy", Data: []string{"guard_history", "settings_audit", "chats_owner"},
 		Log: log, Metrics: f.metrics, Now: clock,
@@ -664,7 +666,7 @@ type renderOverride struct {
 
 func (s renderOverride) Render(id int64, lang string) settings.Schema { return s.render(id, lang) }
 
-func fixtureSettings(t *testing.T, catalog *i18n.Catalog, backing settings.Store) *settings.Registry {
+func fixtureSettings(t *testing.T, catalog *i18n.Catalog, backing settings.Store, gate *erasure.Gate) *settings.Registry {
 	t.Helper()
 	if err := catalog.Register("guard", fstest.MapFS{
 		"en.toml":      {Data: []byte("title='Verification'\ngeneral='General'\nenabled='Enabled'\nhelp='Enable verification.'\nmode='Mode'\nstrict='Strict'\n")},
@@ -676,7 +678,7 @@ func fixtureSettings(t *testing.T, catalog *i18n.Catalog, backing settings.Store
 		backing = renderOnlyStore{}
 	}
 	registry, err := settings.New(settings.Deps{
-		Store: backing, Catalog: catalog, Janitor: janitor.New(janitor.Deps{}), AuditRetention: 24 * time.Hour,
+		Store: backing, Catalog: catalog, Janitor: janitor.New(janitor.Deps{}), AuditRetention: 24 * time.Hour, Erasure: gate,
 	})
 	if err != nil {
 		t.Fatal(err)

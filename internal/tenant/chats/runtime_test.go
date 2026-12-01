@@ -29,6 +29,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -57,6 +58,7 @@ type runtimeHarness struct {
 	metrics    *metrics.Set
 	logs       runtimeLogs
 	settings   *settings.Registry
+	erasure    *erasure.Gate
 	catalog    *i18n.Catalog
 	janitor    runtimeJanitor
 	clock      atomic.Int64
@@ -265,8 +267,9 @@ func newRuntimeHarness(t *testing.T, opts runtimeOptions) *runtimeHarness {
 	}
 	h.router = dispatch.NewRouter(h.dispatcher, dispatch.RouterDeps{Metrics: h.metrics})
 	h.catalog = i18n.New(i18n.Deps{Metrics: h.metrics})
+	h.erasure = erasure.New()
 	h.settings, err = settings.New(settings.Deps{
-		Store: h.store, Janitor: h.janitor, Catalog: h.catalog, AuditRetention: time.Hour, Metrics: h.metrics, Now: h.now,
+		Store: h.store, Janitor: h.janitor, Catalog: h.catalog, Erasure: h.erasure, AuditRetention: time.Hour, Metrics: h.metrics, Now: h.now,
 	})
 	if err != nil {
 		t.Fatal(err)

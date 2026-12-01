@@ -17,6 +17,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/VictoriaMetrics/metrics"
 )
 
@@ -37,6 +38,7 @@ type Deps struct {
 	Store          Store
 	Catalog        *i18n.Catalog
 	Janitor        Janitor
+	Erasure        *erasure.Gate
 	AuditRetention time.Duration
 	Metrics        *metrics.Set
 	Log            *slog.Logger
@@ -48,6 +50,7 @@ type Deps struct {
 type Registry struct {
 	store         Store
 	catalog       *i18n.Catalog
+	erasure       *erasure.Gate
 	log           *slog.Logger
 	now           func() time.Time
 	random        io.Reader
@@ -59,7 +62,6 @@ type Registry struct {
 	specs        []*registeredSpec
 	features     map[string]*registeredSpec
 	shards       [64]snapshotShard
-	deletions    [deletionBuckets]deletionBucket
 }
 
 type Handle[T any] struct {
@@ -68,8 +70,8 @@ type Handle[T any] struct {
 }
 
 func New(d Deps) (*Registry, error) {
-	if d.Store == nil || d.Catalog == nil || d.Janitor == nil || d.AuditRetention <= 0 {
-		return nil, errors.New("settings: store, catalog, janitor and positive audit retention are required")
+	if d.Store == nil || d.Catalog == nil || d.Janitor == nil || d.Erasure == nil || d.AuditRetention <= 0 {
+		return nil, errors.New("settings: store, catalog, janitor, erasure gate and positive audit retention are required")
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -81,7 +83,7 @@ func New(d Deps) (*Registry, error) {
 		return nil, fmt.Errorf("register settings translations: %w", err)
 	}
 	r := &Registry{
-		store: d.Store, catalog: d.Catalog, log: d.Log, now: d.Now, random: d.ETagRandom,
+		store: d.Store, catalog: d.Catalog, erasure: d.Erasure, log: d.Log, now: d.Now, random: d.ETagRandom,
 		metrics: newRegistryMetrics(d.Metrics), features: make(map[string]*registeredSpec),
 	}
 	if d.Log != nil {

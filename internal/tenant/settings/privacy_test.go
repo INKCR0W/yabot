@@ -37,7 +37,7 @@ func TestDeleteUserAnonymizesCommittedBatches(t *testing.T) {
 		batches = append(batches, remaining-current)
 		remaining = current
 	}
-	if err := r.DeleteUser(t.Context(), 42); err != nil {
+	if err := eraseSettingsUser(t.Context(), r, 42); err != nil {
 		t.Fatal(err)
 	}
 	if len(batches) < 3 || remaining != 0 {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 )
 
 var (
@@ -86,7 +87,8 @@ type FieldError struct {
 type Actor struct {
 	UserID int64
 	Public bool
-	Token  IdentityToken
+	// Erasure is a mark from the registry's gate, taken before live authorization. Its zero value masks identity.
+	Erasure erasure.Mark
 }
 
 // Seconds stores an integer number of seconds, including in JSON.

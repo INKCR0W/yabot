@@ -45,13 +45,13 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 	identity, _ := api.IdentityFrom(ctx)
 	// The live check can overlap membership, ownership, or erasure changes.
 	chat, exists := c.deps.Chats.State(chatID)
-	token := c.deps.Settings.IdentityToken(identity.UserID)
+	mark := c.deps.Erasure.Mark()
 	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.Edit)
 	if err != nil {
 		c.writeAuthzError(w, r, chatID, err)
 		return
 	}
-	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public, Token: token}
+	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public, Erasure: mark}
 	result, err := c.deps.Settings.Patch(ctx, feature, chatID, actor, patch, ifMatch, func() bool {
 		current, ok := c.deps.Chats.State(chatID)
 		return exists && ok && current.MemberEpoch == chat.MemberEpoch && current.OwnerID == identity.UserID &&
@@ -118,6 +118,8 @@ func (c *Console) deleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
+	end := c.deps.Erasure.Begin(identity.UserID)
+	defer end()
 	for _, eraser := range c.deps.UserErasers {
 		if err := eraser.DeleteUser(ctx, identity.UserID); err != nil {
 			c.writeEraseError(w, r, err)

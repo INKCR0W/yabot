@@ -18,7 +18,6 @@ type registryMetrics struct {
 	patchRejected *metrics.Counter
 	patchLogWait  *metrics.Counter
 	loadErrors    *metrics.Counter
-	deleteBusy    *metrics.Counter
 }
 
 func newRegistryMetrics(set *metrics.Set) registryMetrics {
@@ -33,7 +32,6 @@ func newRegistryMetrics(set *metrics.Set) registryMetrics {
 		patchRejected: set.GetOrCreateCounter(`yabot_settings_patch_total{outcome="rejected"}`),
 		patchLogWait:  set.GetOrCreateCounter("yabot_settings_patch_log_wait_total"),
 		loadErrors:    set.GetOrCreateCounter("yabot_settings_load_errors_total"),
-		deleteBusy:    set.GetOrCreateCounter("yabot_settings_delete_user_busy_total"),
 	}
 }
 

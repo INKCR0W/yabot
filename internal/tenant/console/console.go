@@ -16,6 +16,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -40,10 +41,11 @@ type Deps struct {
 	Settings interface {
 		Render(chatID int64, lang string) settings.Schema
 		PermGroup(feature string) (string, bool)
-		IdentityToken(userID int64) settings.IdentityToken
 		Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (settings.PatchResult, error)
 		LocalizeFields(lang string, result settings.PatchResult) map[string]settings.LocalizedFieldResult
 	}
+	// Erasure must be shared with the modules that write user identities.
+	Erasure     *erasure.Gate
 	Summarizers []contract.Summarizer
 	UserErasers []contract.UserEraser
 	PolicyURL   string
@@ -67,8 +69,8 @@ type Console struct {
 // At least one user eraser is required.
 func New(deps Deps) (*Console, error) {
 	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil ||
-		deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("console: API, authz, chats, settings, logger and metrics are required")
+		deps.Erasure == nil || deps.Log == nil || deps.Metrics == nil {
+		return nil, errors.New("console: API, authz, chats, settings, erasure gate, logger and metrics are required")
 	}
 	if len(deps.UserErasers) == 0 {
 		return nil, errors.New("console: at least one user eraser is required")

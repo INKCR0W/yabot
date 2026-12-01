@@ -78,7 +78,7 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 			return ErrChatUnavailable
 		}
 		var actorID any
-		if actor.Public && r.validIdentityToken(actor.UserID, actor.Token) {
+		if actor.Public && r.erasure.Clean(actor.UserID, actor.Erasure) {
 			actorID = actor.UserID
 		}
 		return persistPatch(tx, key, spec.Version, current, next, data, diff, actorID, updatedAt)

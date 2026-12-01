@@ -277,8 +277,8 @@ func TestPatchActorAndAuditDiff(t *testing.T) {
 		actor             Actor
 		wantActor         sql.NullInt64
 	}{
-		{"public", `{"enabled":true}`, `{"enabled":{"old":false,"new":true}}`, Actor{UserID: 42, Public: true, Token: r.IdentityToken(42)}, sql.NullInt64{Int64: 42, Valid: true}},
-		{"private", `{"enabled":true,"mode":"fast","delay":720}`, `{"delay":{"old":300,"new":720},"mode":{"old":"normal","new":"fast"}}`, Actor{UserID: 73, Token: r.IdentityToken(73)}, sql.NullInt64{}},
+		{"public", `{"enabled":true}`, `{"enabled":{"old":false,"new":true}}`, Actor{UserID: 42, Public: true, Erasure: r.erasure.Mark()}, sql.NullInt64{Int64: 42, Valid: true}},
+		{"private", `{"enabled":true,"mode":"fast","delay":720}`, `{"delay":{"old":300,"new":720},"mode":{"old":"normal","new":"fast"}}`, Actor{UserID: 73, Erasure: r.erasure.Mark()}, sql.NullInt64{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := h.Patch(t.Context(), 1, tc.actor, parsePatch(t, tc.patch), etag, alwaysValid)
@@ -310,7 +310,7 @@ func TestPatchRejectsUnavailableChatWithoutChangingExistingSettings(t *testing.T
 	const chatID = 1
 	initial := patchSample(t, h, chatID, `{"mode":"fast"}`, defaultETag)
 	before := h.Get(chatID)
-	actor := Actor{UserID: 42, Public: true, Token: r.IdentityToken(42)}
+	actor := Actor{UserID: 42, Public: true, Erasure: r.erasure.Mark()}
 	for _, tc := range []struct {
 		name, patch, etag string
 	}{

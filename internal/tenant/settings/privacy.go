@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
-	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
@@ -19,23 +18,9 @@ var (
 	_ contract.ChatPurger = (*Registry)(nil)
 )
 
+// DeleteUser must be called between Begin(userID) and its end on the shared erasure gate.
 func (r *Registry) DeleteUser(ctx context.Context, userID int64) error {
 	r.requireFrozen()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	bucket := r.deletionBucket(userID)
-	if !bucket.begin() {
-		if r.metrics.deleteBusy != nil {
-			r.metrics.deleteBusy.Inc()
-		}
-		if r.log != nil {
-			r.log.InfoContext(ctx, "settings user erasure concurrency limit reached")
-		}
-		return fmt.Errorf("erase settings user data: %w", store.ErrBusy)
-	}
-	defer bucket.finish()
-
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
