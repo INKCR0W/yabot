@@ -43,6 +43,9 @@ func compileSpec(typ reflect.Type, spec Spec) *registeredSpec {
 	if typ.Kind() != reflect.Struct {
 		panic("settings: registered settings must be a struct")
 	}
+	if !typ.Comparable() {
+		panic("settings: registered settings must be comparable")
+	}
 	if spec.Feature == "" {
 		panic("settings: feature name is required")
 	}
@@ -100,6 +103,10 @@ func jsonFieldIndexes(typ reflect.Type) map[string]int {
 	fields := make(map[string]int)
 	for i := range typ.NumField() {
 		field := typ.Field(i)
+		tag, tagged := field.Tag.Lookup("json")
+		if !field.IsExported() || !tagged || tag == "-" {
+			continue
+		}
 		switch field.Type.Kind() {
 		case reflect.Bool, reflect.String,
 			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -107,10 +114,6 @@ func jsonFieldIndexes(typ reflect.Type) map[string]int {
 			reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
 		default:
 			panic(fmt.Sprintf("settings: struct field %q must be scalar", field.Name))
-		}
-		tag, tagged := field.Tag.Lookup("json")
-		if !field.IsExported() || !tagged || tag == "-" {
-			continue
 		}
 		name, options, _ := strings.Cut(tag, ",")
 		if name == "" || slices.Contains(strings.Split(options, ","), "string") {

@@ -116,6 +116,41 @@ func TestRegisterRejectsDuplicateAndFrozenFeatures(t *testing.T) {
 	}
 }
 
+func TestRegisterRequiresComparableIgnoredFields(t *testing.T) {
+	type comparableSettings struct {
+		Enabled  bool      `json:"enabled"`
+		Internal time.Time `json:"-"`
+		cache    [2]int
+	}
+	type nonComparableSettings struct {
+		Enabled  bool  `json:"enabled"`
+		Internal []int `json:"-"`
+	}
+	spec := Spec{
+		Feature: "example", Version: 1,
+		Groups: []GroupMeta{{ID: "general"}},
+		Fields: []Field{{Key: "enabled", Type: FieldBool, Group: "general", Default: []byte("true")}},
+	}
+	for _, tc := range []struct {
+		name      string
+		register  func(*Registry)
+		wantPanic bool
+	}{
+		{name: "comparable ignored fields", register: func(r *Registry) { Register[comparableSettings](r, spec) }},
+		{name: "noncomparable ignored field", register: func(r *Registry) { Register[nonComparableSettings](r, spec) }, wantPanic: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := newTestRegistry(t, nil)
+			defer func() {
+				if got := recover(); (got != nil) != tc.wantPanic {
+					t.Errorf("Register panic = %v, want panic=%v", got, tc.wantPanic)
+				}
+			}()
+			tc.register(r)
+		})
+	}
+}
+
 func TestNewRequiresErasureGate(t *testing.T) {
 	_, s := newTestRegistry(t, nil)
 	r, err := New(Deps{

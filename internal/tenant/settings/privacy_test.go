@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -56,6 +57,51 @@ func TestDeleteUserAnonymizesCommittedBatches(t *testing.T) {
 	}
 	if counts := [2]int{privacyCount(t, s, settingsCount, 43), privacyCount(t, s, auditCount, 43)}; counts != [2]int{1, 1} {
 		t.Errorf("unrelated user's rows = %v, want [1 1]", counts)
+	}
+}
+
+func TestDeleteUserWaitsForBatchSettlementAfterCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		rows          int
+		wantRemaining int
+		wantErr       error
+	}{
+		{name: "terminal batch", rows: 1},
+		{name: "more rows remain", rows: 501, wantRemaining: 1, wantErr: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pause, sqlFinished, resume := pauseWrite()
+				defer resume()
+				r, s := newTestRegistry(t, func(d *Deps) {
+					d.Store = &privacyBatchStore{Store: d.Store, beforeCommit: sync.OnceFunc(pause)}
+				})
+				r.Freeze()
+				const userID = 42
+				seedPrivacyAudit(t, s, 1, userID, 0, tc.rows)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() { done <- eraseSettingsUser(ctx, r, userID) }()
+				<-sqlFinished
+
+				cancel()
+				synctest.Wait()
+				select {
+				case err := <-done:
+					t.Fatalf("DeleteUser returned %v before the batch settled", err)
+				default:
+				}
+				resume()
+				if err := <-done; !errors.Is(err, tc.wantErr) {
+					t.Errorf("DeleteUser = %v, want %v", err, tc.wantErr)
+				}
+				if remaining := privacyCount(t, s, `SELECT count(*) FROM settings_audit WHERE actor = ?`, userID); remaining != tc.wantRemaining {
+					t.Errorf("audit rows retaining the actor = %d, want %d", remaining, tc.wantRemaining)
+				}
+			})
+		})
 	}
 }
 
@@ -181,10 +227,14 @@ func TestPrivacyQueriesHaveIndexes(t *testing.T) {
 
 type privacyBatchStore struct {
 	Store
-	afterCommit func()
+	beforeCommit func()
+	afterCommit  func()
 }
 
 func (s *privacyBatchStore) WriteWait(ctx context.Context, op store.Op) error {
+	if s.beforeCommit != nil {
+		op = afterOp(op, s.beforeCommit)
+	}
 	err := s.Store.WriteWait(ctx, op)
 	if err == nil && s.afterCommit != nil {
 		s.afterCommit()
