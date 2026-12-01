@@ -146,11 +146,12 @@ func (s *Sender) finishAttempt(run *call, outcome telegram.Outcome, err error) {
 		s.deps.Log.Error("sender request failed", "method", r.Method, "chat_id", r.ChatID, "error", err)
 	} else if !complete && outcome.RetryAfter == 0 {
 		s.deps.Log.Info("sender request retrying", "method", r.Method, "chat_id", r.ChatID, "attempt", result.Attempts, "error", err)
-	} else if r.NoRetry && outcome.Class == telegram.Retry && result.Dropped == 0 {
-		s.deps.Log.Info("sender request completed with retryable outcome", "method", r.Method, "chat_id", r.ChatID, "retry_after", outcome.RetryAfter, "error", err)
 	}
 	if complete {
 		s.deliver(completion{entry, result}, now)
+		if r.NoRetry && outcome.Class == telegram.Retry && result.Dropped == 0 {
+			s.deps.Log.Info("sender request completed with retryable outcome", "method", r.Method, "chat_id", r.ChatID, "retry_after", outcome.RetryAfter, "error", err)
+		}
 	}
 }
 

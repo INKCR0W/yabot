@@ -16,6 +16,57 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
 
+func TestRuntimeNoRetryDeliversDoneWhileLogWriterIsBlocked(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		retryAfter time.Duration
+		ambiguous  bool
+	}{
+		{"network error", io.ErrUnexpectedEOF, 0, true},
+		{"rate limited", &bot.TooManyRequestsError{RetryAfter: 2}, 2 * time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				deps := gateRuntimeDeps(t)
+				logStarted := make(chan struct{})
+				releaseLog := make(chan struct{})
+				deps.Log = slog.New(slog.NewJSONHandler(senderTestLogWriter(func(p []byte) (int, error) {
+					close(logStarted)
+					<-releaseLog
+					return len(p), nil
+				}), nil))
+				s := gateRuntimeStart(t, deps)
+				defer gateRuntimeStop(t, s)
+				defer close(releaseLog)
+
+				r, done := gateRuntimeRequest(Background, -42, "leaveChat", time.Time{})
+				r.NoRetry = true
+				r.Do = func(context.Context, *bot.Bot) error { return tc.err }
+				gateRuntimeEnqueue(t, s, r)
+				synctest.Wait()
+				select {
+				case <-logStarted:
+				default:
+					t.Fatal("log writer was not called")
+				}
+				want := Result{
+					Outcome: telegram.Outcome{Class: telegram.Retry, RetryAfter: tc.retryAfter},
+					Err:     tc.err, Attempts: 1, Ambiguous: tc.ambiguous,
+				}
+				select {
+				case got := <-done:
+					if got != want {
+						t.Errorf("result = %+v, want %+v", got, want)
+					}
+				default:
+					t.Fatal("Done was not delivered while the log writer was blocked")
+				}
+			})
+		})
+	}
+}
+
 func TestRuntimeNoRetry429PreservesChatPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const retryAfter = 2 * time.Second
