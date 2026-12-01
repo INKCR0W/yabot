@@ -13,15 +13,17 @@ import (
 )
 
 const purgeLeaveTimeout = 5 * time.Second
-const errPurgeLeaveCanceled chatError = "chat purge leave canceled before execution"
 
-// Purge returns success after any change is committed and visible in the snapshot.
-// Once leaveChat is enqueued, settlement continues even if the caller cancels.
-func (c *Chats) Purge(ctx context.Context, chatID int64) error {
+// Purge requires the membership epoch observed before live authorization and skips submitting
+// leaveChat if the shard observes ctx cancellation when it starts processing the request.
+// Once leaveChat is submitted, settlement proceeds independently of ctx even if Purge returns ctx.Err() first.
+func (c *Chats) Purge(ctx context.Context, chatID, userID int64, epoch uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	membership := c.purgeMembership(chatID)
+	if err := c.checkPurgeSnapshot(chatID, userID, epoch); err != nil {
+		return err
+	}
 	deadline := c.now().Add(purgeLeaveTimeout)
 	k := keyOf(chatID)
 	result := make(chan error, 1)
@@ -36,7 +38,7 @@ func (c *Chats) Purge(ctx context.Context, chatID int64) error {
 				reply(err)
 				return
 			}
-			c.startPurge(sh, k, membership, deadline, reply)
+			c.startPurge(sh, k, userID, epoch, deadline, reply)
 		},
 		Abort: reply,
 	}
@@ -64,12 +66,22 @@ func (c *Chats) Purge(ctx context.Context, chatID int64) error {
 	}
 }
 
-func (c *Chats) purgeMembership(chatID int64) MembershipSnapshot {
-	snapshot, exists := c.State(chatID)
-	return MembershipSnapshot{Exists: exists, Epoch: snapshot.MemberEpoch}
+func (c *Chats) checkPurgeSnapshot(chatID, userID int64, epoch uint64) error {
+	snapshot, _ := c.State(chatID)
+	if snapshot.MemberEpoch != epoch {
+		return ErrMembershipChanged
+	}
+	if snapshot.OwnerID == 0 || snapshot.OwnerID != userID {
+		return ErrForbidden
+	}
+	return nil
 }
 
-func (c *Chats) startPurge(sh *dispatch.Shard, k dispatch.Key, membership MembershipSnapshot, deadline time.Time, reply func(error)) {
+func purgeLeaveCanceled(err error) bool {
+	return errors.Is(err, ErrMembershipChanged) || errors.Is(err, ErrForbidden)
+}
+
+func (c *Chats) startPurge(sh *dispatch.Shard, k dispatch.Key, userID int64, epoch uint64, deadline time.Time, reply func(error)) {
 	ticket, ok := sh.Admit()
 	if !ok {
 		c.count(`yabot_chats_overload_total{source="purge_sender_admission"}`)
@@ -79,13 +91,16 @@ func (c *Chats) startPurge(sh *dispatch.Shard, k dispatch.Key, membership Member
 	}
 	done := func(result sender.Result) {
 		work := &eventWork{
-			event: LeaveFinished{Source: LeavePurge, Membership: membership, Result: result},
+			event: LeaveFinished{
+				Source: LeavePurge, Membership: MembershipSnapshot{Exists: true, Epoch: epoch},
+				PurgeUserID: userID, Result: result,
+			},
 			reply: reply,
 		}
 		ticket.Complete(dispatch.SettleOnPanic(func(_ context.Context, sh *dispatch.Shard) {
-			if errors.Is(result.Err, errPurgeLeaveCanceled) {
+			if purgeLeaveCanceled(result.Err) {
 				c.count(`yabot_chats_effects_total{effect="leave_outcome",outcome="canceled"}`)
-				c.log.Info(string(errPurgeLeaveCanceled), "chat_id", k.A)
+				c.log.Info("chat purge leave canceled before execution", "chat_id", k.A)
 			}
 			c.enqueueInternalWork(sh, k, work)
 		}, work.answer))
@@ -93,9 +108,8 @@ func (c *Chats) startPurge(sh *dispatch.Shard, k dispatch.Key, membership Member
 	request := telegramRequest(sender.Request{
 		Class: sender.Interactive, ChatID: k.A, Method: "leaveChat", Deadline: deadline, NoRetry: true,
 		Do: func(ctx context.Context, b *bot.Bot) error {
-			current := c.purgeMembership(k.A)
-			if current != membership {
-				return &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Unknown}, Err: errPurgeLeaveCanceled}
+			if err := c.checkPurgeSnapshot(k.A, userID, epoch); err != nil {
+				return &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Unknown}, Err: err}
 			}
 			return leaveChat(ctx, b, k.A)
 		},

@@ -240,7 +240,7 @@ func (s *step) setOwner(event OwnerSet) {
 }
 
 func (s *step) leaveFinished(event LeaveFinished) {
-	if event.Source == LeavePurge && errors.Is(event.Result.Err, errPurgeLeaveCanceled) {
+	if event.Source == LeavePurge && purgeLeaveCanceled(event.Result.Err) {
 		s.finishPurge(event, false)
 		return
 	}
@@ -298,7 +298,17 @@ func (s *step) finishPurge(event LeaveFinished, left bool) {
 	case !s.sameMembership(event.Membership):
 		s.stale = true
 		reply.Status = ReplyMembershipChanged
-	case s.next.Record.State == Removed || left:
+	case s.next.Record.State == Removed:
+		// Sender attempts include Do calls stopped by the local preflight check.
+		calledTelegram := event.Result.Attempts > 0 && !purgeLeaveCanceled(event.Result.Err)
+		if !calledTelegram && s.next.Record.OwnerID != event.PurgeUserID {
+			reply.Status = ReplyForbidden
+		} else {
+			s.expediteRemoval(event.Result.Outcome, RemovedByPurge)
+		}
+	case errors.Is(event.Result.Err, ErrForbidden):
+		reply.Status = ReplyForbidden
+	case left:
 		s.expediteRemoval(event.Result.Outcome, RemovedByPurge)
 	default:
 		reply.Status = ReplyNotLeft

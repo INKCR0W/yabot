@@ -34,7 +34,7 @@ type Deps struct {
 	}
 	Chats interface {
 		State(chatID int64) (chats.ChatSnapshot, bool)
-		Purge(ctx context.Context, chatID int64) error
+		Purge(ctx context.Context, chatID, userID int64, epoch uint64) error
 		ClaimToken(userID, chatID int64) (chats.ClaimToken, error)
 		SetOwner(ctx context.Context, chatID, userID int64, token chats.ClaimToken) error
 	}

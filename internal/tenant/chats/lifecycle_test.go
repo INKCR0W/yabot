@@ -62,7 +62,7 @@ func lifecycleUpdate(id int64, old, new models.ChatMemberType, rights chats.BotR
 }
 
 func lifecycleResult(class telegram.Class) sender.Result {
-	return sender.Result{Outcome: telegram.Outcome{Class: class}}
+	return sender.Result{Outcome: telegram.Outcome{Class: class}, Attempts: 1}
 }
 
 func lifecycleProbe(request chats.ProbeRequest, status models.ChatMemberType, rights chats.BotRights) chats.ProbeFinished {

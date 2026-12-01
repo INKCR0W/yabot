@@ -86,20 +86,25 @@ func (c *Console) purgeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
+	before, _ := c.deps.Chats.State(chatID)
 	if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", authz.Edit); err != nil {
 		c.writeAuthzError(w, r, chatID, err)
 		return
 	}
 	chat, ok := c.deps.Chats.State(chatID)
-	if !ok {
-		c.writeError(w, r, chatID, chats.ErrBusy, nil)
+	if !ok || chat.MemberEpoch != before.MemberEpoch {
+		c.writeError(w, r, chatID, chats.ErrMembershipChanged, nil)
+		return
+	}
+	if chat.OwnerID != identity.UserID {
+		c.writeError(w, r, chatID, chats.ErrForbidden, nil)
 		return
 	}
 	if *confirm != chat.Title {
 		c.writeError(w, r, chatID, errBadRequest, nil)
 		return
 	}
-	if err := c.deps.Chats.Purge(ctx, chatID); err != nil {
+	if err := c.deps.Chats.Purge(ctx, chatID, identity.UserID, before.MemberEpoch); err != nil {
 		c.writeError(w, r, chatID, err, nil)
 		return
 	}

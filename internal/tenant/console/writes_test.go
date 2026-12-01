@@ -298,6 +298,7 @@ func TestSettingsAuditFollowsLiveOwnerAnonymity(t *testing.T) {
 
 func TestPurgeConfirmationAndResults(t *testing.T) {
 	const missingChatID = -9
+	const epoch = 19
 	for _, tc := range []struct {
 		name, body, want string
 		status           int
@@ -315,6 +316,7 @@ func TestPurgeConfirmationAndResults(t *testing.T) {
 		{"unknown chat", `{"confirm":"Any room"}`, errorJSON("forbidden", "Access denied."), 403, ownerID, missingChatID, nil, false},
 		{"purge triggered", `{"confirm":"Main room"}`, `{"ok":true}`, 200, ownerID, fixtureChatID, nil, true},
 		{"membership changed", `{"confirm":"Main room"}`, errorJSON("conflict", "The request conflicts with the current state."), 409, ownerID, fixtureChatID, chats.ErrMembershipChanged, true},
+		{"owner changed", `{"confirm":"Main room"}`, errorJSON("forbidden", "Access denied."), 403, ownerID, fixtureChatID, chats.ErrForbidden, true},
 		{"queue busy", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID, chats.ErrBusy, true},
 		{"leave failed", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID,
 			&telegram.Error{Outcome: telegram.Outcome{Class: telegram.Retry}}, true},
@@ -328,10 +330,13 @@ func TestPurgeConfirmationAndResults(t *testing.T) {
 						t.Errorf("Authorize(%d, %d, %q, %v), want user %d, chat %d, empty group and Edit", userID, chatID, group, op, tc.userID, tc.chatID)
 					}
 				}}
-				d.Chats = purgeRecorder{d.Chats.(fixtureChats), func(_ context.Context, chatID int64) error {
+				view := d.Chats.(fixtureChats)
+				view[0].MemberEpoch = epoch
+				d.Chats = purgeRecorder{view, func(_ context.Context, chatID, userID int64, memberEpoch uint64) error {
 					purged++
-					if authorized != 1 || chatID != tc.chatID {
-						t.Errorf("Purge(%d) with %d authorizations, want target chat after one authorization", chatID, authorized)
+					if authorized != 1 || chatID != tc.chatID || userID != tc.userID || memberEpoch != epoch {
+						t.Errorf("Purge(chat=%d, user=%d, epoch=%d) with %d authorizations, want chat=%d, user=%d, epoch=%d after one authorization",
+							chatID, userID, memberEpoch, authorized, tc.chatID, tc.userID, epoch)
 					}
 					return tc.purgeErr
 				}}
@@ -346,7 +351,7 @@ func TestPurgeConfirmationAndResults(t *testing.T) {
 	}
 }
 
-func TestPurgeReturnsBusyWhenChatDisappearsDuringAuthorization(t *testing.T) {
+func TestPurgeReturnsConflictWhenChatDisappearsDuringAuthorization(t *testing.T) {
 	var view fixtureChats
 	f := newConsoleFixture(t, fixtureOptions{
 		transport: func(r *http.Request) (*http.Response, error) {
@@ -355,13 +360,13 @@ func TestPurgeReturnsBusyWhenChatDisappearsDuringAuthorization(t *testing.T) {
 		},
 	}, func(d *Deps) {
 		view = d.Chats.(fixtureChats)
-		d.Chats = purgeRecorder{view, func(context.Context, int64) error {
+		d.Chats = purgeRecorder{view, func(context.Context, int64, int64, uint64) error {
 			t.Error("purge called after the chat snapshot disappeared")
 			return nil
 		}}
 	})
 	w := f.write(t, http.MethodPost, detailPath+"/purge", `{"confirm":"Main room"}`, "", signedAuthorization(ownerID, "en", f.now))
-	assertResponse(t, w, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+	assertResponse(t, w, http.StatusConflict, errorJSON("conflict", "The request conflicts with the current state."))
 	if got := f.telegramCalls.Load(); got != 1 {
 		t.Errorf("Telegram calls = %d, want one live confirmation", got)
 	}
@@ -536,10 +541,12 @@ func (a authorizeRecorder) Authorize(ctx context.Context, userID, chatID int64, 
 
 type purgeRecorder struct {
 	fixtureChats
-	purge func(context.Context, int64) error
+	purge func(context.Context, int64, int64, uint64) error
 }
 
-func (c purgeRecorder) Purge(ctx context.Context, chatID int64) error { return c.purge(ctx, chatID) }
+func (c purgeRecorder) Purge(ctx context.Context, chatID, userID int64, epoch uint64) error {
+	return c.purge(ctx, chatID, userID, epoch)
+}
 
 type eraseFunc func(context.Context, int64) error
 

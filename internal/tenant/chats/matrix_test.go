@@ -533,6 +533,9 @@ func TestLeaveCompletionStateMatrix(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(fmt.Sprintf("from_%q/%s/%s", from, source, tc.name), func(t *testing.T) {
 					result := sender.Result{Outcome: tc.outcome, Dropped: tc.drop}
+					if tc.drop == 0 {
+						result.Attempts = 1
+					}
 					if !tc.left {
 						result.Err = errors.New("leave did not complete")
 					}
@@ -541,6 +544,9 @@ func TestLeaveCompletionStateMatrix(t *testing.T) {
 						membership = chats.MembershipSnapshot{}
 					}
 					event := chats.LeaveFinished{Source: source, Membership: membership, FactVersion: before.Version, Result: result}
+					if source == chats.LeavePurge {
+						event.PurgeUserID = before.Record.OwnerID
+					}
 					decision := chats.Step(before, event, now, policy)
 					want := before
 					purge := source == chats.LeavePurge

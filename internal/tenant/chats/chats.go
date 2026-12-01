@@ -30,7 +30,7 @@ const SpaceChat dispatch.Space = 1
 
 const (
 	ErrBusy              chatError = "chats: capacity exhausted"
-	ErrForbidden         chatError = "chats: bot is not in the chat"
+	ErrForbidden         chatError = "chats: forbidden"
 	ErrMembershipChanged chatError = "chats: bot membership changed"
 
 	memberRoute = "my_chat_member"

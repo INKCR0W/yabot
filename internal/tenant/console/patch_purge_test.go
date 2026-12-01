@@ -244,6 +244,7 @@ type livePatchFixture struct {
 	db     *store.Store
 	chats  *chats.Chats
 	shards *dispatch.Dispatcher
+	router *dispatch.Router
 	tasks  consoleJanitorTasks
 	ctx    context.Context
 }
@@ -298,8 +299,9 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 	if err != nil {
 		t.Fatal(err)
 	}
+	router := dispatch.NewRouter(shards, dispatch.RouterDeps{})
 	chatDeps := chats.Deps{
-		Store: db, Dispatcher: shards, Router: dispatch.NewRouter(shards, dispatch.RouterDeps{}), Sender: outbound,
+		Store: db, Dispatcher: shards, Router: router, Sender: outbound,
 		Janitor: tasks, Settings: registry, Catalog: catalog, Erasure: gate, Purgers: []contract.ChatPurger{registry},
 		BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
 	}
@@ -333,7 +335,7 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), livePatchWait)
 	t.Cleanup(cancel)
-	return &livePatchFixture{consoleFixture: f, db: db, chats: chatService, shards: shards, tasks: tasks, ctx: ctx}
+	return &livePatchFixture{consoleFixture: f, db: db, chats: chatService, shards: shards, router: router, tasks: tasks, ctx: ctx}
 }
 
 func (f *livePatchFixture) startRequest(t *testing.T, userID int64, method, url, body, ifMatch string) (*httptest.ResponseRecorder, <-chan struct{}) {

@@ -706,7 +706,7 @@ func referenceScenarios() []referenceScenario {
 					Membership: chats.MembershipSnapshot{Exists: true, Epoch: m.epoch - 1},
 				}
 			}},
-			{0, referencePurge(sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: -743}})},
+			{0, referencePurge(sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: -743}, Attempts: 1})},
 			{0, referencePurge(lifecycleResult(telegram.Forbidden))},
 		}},
 		{"recordless departure", []referenceStep{
@@ -813,7 +813,7 @@ func referenceIdleLeave(outcome telegram.Class) referenceEvent {
 func referencePurge(result sender.Result) referenceEvent {
 	return func(m referenceChat, _ time.Time, _ models.ChatType) chats.Event {
 		return chats.LeaveFinished{
-			Source: chats.LeavePurge, Result: result,
+			Source: chats.LeavePurge, PurgeUserID: m.owner, Result: result,
 			Membership: chats.MembershipSnapshot{Exists: m.status != chats.NoRecord, Epoch: m.epoch},
 		}
 	}

@@ -601,7 +601,7 @@ func (view fixtureChats) OwnedBy(userID int64) []chats.ChatRef {
 	return refs
 }
 
-func (fixtureChats) Purge(context.Context, int64) error { panic("unexpected purge") }
+func (fixtureChats) Purge(context.Context, int64, int64, uint64) error { panic("unexpected purge") }
 
 func (fixtureChats) ClaimToken(int64, int64) (chats.ClaimToken, error) {
 	panic("unexpected claim token request")

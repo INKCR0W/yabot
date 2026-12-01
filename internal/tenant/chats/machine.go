@@ -207,6 +207,7 @@ type LeaveFinished struct {
 	Source      LeaveSource
 	Membership  MembershipSnapshot
 	FactVersion uint64 // From the idle leave request.
+	PurgeUserID int64
 	Result      sender.Result
 }
 
