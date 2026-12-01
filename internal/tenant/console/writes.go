@@ -100,6 +100,10 @@ func (c *Console) purgeChat(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, chatID, chats.ErrForbidden, nil)
 		return
 	}
+	if chat.State != chats.Active && chat.State != chats.Degraded && chat.State != chats.Removed {
+		c.writeError(w, r, chatID, chats.ErrForbidden, nil)
+		return
+	}
 	if *confirm != chat.Title {
 		c.writeError(w, r, chatID, errBadRequest, nil)
 		return

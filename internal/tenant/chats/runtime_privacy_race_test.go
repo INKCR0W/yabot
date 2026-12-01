@@ -362,6 +362,36 @@ func TestRuntimeClaimTokenCannotBeReusedForAnotherChat(t *testing.T) {
 	assertStoredOwner(t, h, second, userID)
 }
 
+func TestRuntimeClaimRejectsTokenWhenPreviousOwnerIsErased(t *testing.T) {
+	t.Parallel()
+	const chatID, previousOwner, claimant = -100456, 81, 82
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) }})
+	before := h.snapshot(chatID)
+	if before.OwnerID != previousOwner {
+		t.Fatalf("initial owner = %d, want %d", before.OwnerID, previousOwner)
+	}
+	mark := h.erasure.Mark()
+	token := claimToken(t, h, claimant, chatID)
+	if err := h.eraseUser(t.Context(), previousOwner); err != nil {
+		t.Fatal(err)
+	}
+	cleared := h.snapshot(chatID)
+	if cleared.OwnerID != 0 || cleared.MemberEpoch != before.MemberEpoch {
+		t.Fatalf("snapshot after erasure = %+v, want empty owner and epoch %d", cleared, before.MemberEpoch)
+	}
+	if !h.erasure.Clean(claimant, mark) {
+		t.Fatal("previous owner's erasure invalidated the claimant's mark")
+	}
+
+	if err := h.chats.SetOwner(t.Context(), chatID, claimant, token); !errors.Is(err, ErrBusy) {
+		t.Errorf("SetOwner after previous owner's erasure = %v, want ErrBusy", err)
+	}
+	if got := h.snapshot(chatID).OwnerID; got != 0 {
+		t.Errorf("snapshot owner after stale claim = %d, want empty", got)
+	}
+	assertStoredOwner(t, h, chatID, 0)
+}
+
 func TestRuntimeClaimTokenSurvivesErasureInAnotherBucket(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -372,7 +402,7 @@ func TestRuntimeClaimTokenSurvivesErasureInAnotherBucket(t *testing.T) {
 		{name: "after erasure", afterErasure: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			const chatID, erasedUser, claimant = -100455, 81, 82
+			const chatID, erasedUser, claimant = -100455, 83, 82
 			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) }})
 			token := claimToken(t, h, claimant, chatID)
 			end := h.erasure.Begin(erasedUser)

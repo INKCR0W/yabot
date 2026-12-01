@@ -240,8 +240,217 @@ func TestPurgeRejectsChangesDuringLiveAuthorization(t *testing.T) {
 			if after, ok := f.chats.State(fixtureChatID); !ok || after != current {
 				t.Errorf("chat after rejected purge = %+v, present=%t, want %+v", after, ok, current)
 			}
-			assertPurgePreservesStoredChat(t, f, tc.wantOwner, tc.wantTitle)
+			assertPurgePreservesStoredChat(t, f, chats.Active, tc.wantOwner, tc.wantTitle, 0)
 		})
+	}
+}
+
+func TestPurgeRejectsBotDemotionBeforeLeave(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		title  string
+		queued bool
+	}{
+		{name: "during live authorization", title: "Main room"},
+		{name: "during live authorization with renamed chat", title: "Renamed room"},
+		{name: "after sender enqueue", title: "Main room", queued: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			resume := sync.OnceFunc(func() { close(release) })
+			defer resume()
+			var leaveEnqueues, leaveCalls atomic.Int64
+			f := newLivePatchFixture(t, persistedGeneralETag, nil, func(r *http.Request) (*http.Response, error) {
+				switch method := path.Base(r.URL.Path); method {
+				case "getChatMember":
+					if !tc.queued {
+						return holdTelegramTestResponse(r.Context(), entered, release, publicOwnerResponse)
+					}
+					return telegramTestResponse(publicOwnerResponse), nil
+				case "leaveChat":
+					leaveCalls.Add(1)
+					return telegramTestResponse(`{"ok":true,"result":true}`), nil
+				default:
+					return nil, fmt.Errorf("unexpected Telegram method %q", method)
+				}
+			}, func(d *chats.Deps) {
+				outbound := d.Sender
+				d.Sender = enqueueFunc(func(request sender.Request) error {
+					if request.Class == sender.Background {
+						return sender.ErrBusy
+					}
+					if request.Method == "leaveChat" {
+						leaveEnqueues.Add(1)
+						if tc.queued {
+							send := request.Do
+							request.Do = func(ctx context.Context, b *bot.Bot) error {
+								close(entered)
+								select {
+								case <-release:
+									return send(ctx, b)
+								case <-ctx.Done():
+									return ctx.Err()
+								}
+							}
+						}
+					}
+					return outbound.Enqueue(request)
+				})
+			})
+			before, ok := f.chats.State(fixtureChatID)
+			if !ok || before.State != chats.Active || before.OwnerID != ownerID {
+				t.Fatalf("initial chat = %+v, present=%t, want active with owner %d", before, ok, ownerID)
+			}
+			purged, done := f.startRequest(t, ownerID, http.MethodPost, detailPath+"/purge", `{"confirm":"Main room"}`, "")
+			f.await(t, entered, "purge to reach the blocked call")
+			chat := models.Chat{ID: before.ChatID, Type: before.Type, Title: tc.title}
+			commitPurgeBotMembershipUpdate(t, f, chat, models.ChatMember{Type: models.ChatMemberTypeMember, Member: &models.ChatMemberMember{}})
+			demoted, ok := f.chats.State(fixtureChatID)
+			if !ok || demoted.State != chats.Onboarding || demoted.MemberEpoch != before.MemberEpoch || demoted.OwnerID != before.OwnerID || demoted.Title != tc.title {
+				t.Fatalf("chat after bot demotion = %+v, present=%t, want onboarding with epoch %d, owner %d and title %q", demoted, ok, before.MemberEpoch, before.OwnerID, tc.title)
+			}
+
+			resume()
+			f.await(t, done, "purge response")
+			assertResponse(t, purged, http.StatusForbidden, errorJSON("forbidden", "Access denied."))
+			var wantEnqueues int64
+			if tc.queued {
+				wantEnqueues = 1
+			}
+			if got := leaveEnqueues.Load(); got != wantEnqueues {
+				t.Errorf("leaveChat enqueues = %d, want %d", got, wantEnqueues)
+			}
+			if got := leaveCalls.Load(); got != 0 {
+				t.Errorf("leaveChat calls = %d, want 0", got)
+			}
+			if after, ok := f.chats.State(fixtureChatID); !ok || after != demoted {
+				t.Errorf("chat after rejected purge = %+v, present=%t, want %+v", after, ok, demoted)
+			}
+			assertPurgePreservesStoredChat(t, f, chats.Onboarding, before.OwnerID, tc.title, 0)
+		})
+	}
+}
+
+func TestPurgePreservesSendRejectionAfterBotIsKicked(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		demote bool
+	}{
+		{name: "bot demoted to member", demote: true},
+		{name: "ownership transferred and reclaimed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sending, release := make(chan struct{}), make(chan struct{})
+			resumeSend := sync.OnceFunc(func() { close(release) })
+			defer resumeSend()
+			type leaveReceipt struct {
+				result sender.Result
+				settle func(sender.Result)
+			}
+			receipts := make(chan leaveReceipt, 1)
+			var leaveCalls atomic.Int64
+			clock := scheduler.NewFakeClock(time.Now())
+			f := newLivePatchFixture(t, persistedGeneralETag, nil, func(r *http.Request) (*http.Response, error) {
+				switch method := path.Base(r.URL.Path); method {
+				case "getChatMember":
+					return confirmPublicOwner(r)
+				case "leaveChat":
+					leaveCalls.Add(1)
+					return telegramTestResponse(`{"ok":true,"result":true}`), nil
+				default:
+					return nil, fmt.Errorf("unexpected Telegram method %q", method)
+				}
+			}, func(d *chats.Deps) {
+				d.Now = clock.Now
+				outbound := d.Sender
+				d.Sender = enqueueFunc(func(request sender.Request) error {
+					if request.Class == sender.Background {
+						return sender.ErrBusy
+					}
+					if request.Method == "leaveChat" {
+						send, settle := request.Do, request.Done
+						request.Do = func(ctx context.Context, b *bot.Bot) error {
+							close(sending)
+							select {
+							case <-release:
+								return send(ctx, b)
+							case <-ctx.Done():
+								return ctx.Err()
+							}
+						}
+						request.Done = func(result sender.Result) {
+							receipts <- leaveReceipt{result: result, settle: settle}
+						}
+					}
+					return outbound.Enqueue(request)
+				})
+			})
+			before, ok := f.chats.State(fixtureChatID)
+			if !ok || before.State != chats.Active || before.OwnerID != ownerID {
+				t.Fatalf("initial chat = %+v, present=%t", before, ok)
+			}
+			purged, done := f.startRequest(t, ownerID, http.MethodPost, detailPath+"/purge", `{"confirm":"Main room"}`, "")
+			f.await(t, sending, "sender to reach the queued purge")
+
+			chat := models.Chat{ID: before.ChatID, Type: before.Type, Title: before.Title}
+			admin := models.ChatMember{
+				Type: models.ChatMemberTypeAdministrator, Administrator: &models.ChatMemberAdministrator{CanInviteUsers: true},
+			}
+			botMember := admin
+			now := clock.Now()
+			if tc.demote {
+				botMember = models.ChatMember{Type: models.ChatMemberTypeMember, Member: &models.ChatMemberMember{}}
+				commitPurgeBotMembershipTransition(t, f, now, 1, chat, admin, botMember)
+			} else {
+				setPurgeTestOwner(t, f, otherUserID)
+			}
+			resumeSend()
+			var receipt leaveReceipt
+			select {
+			case receipt = <-receipts:
+			case <-f.ctx.Done():
+				t.Fatalf("waiting for pre-send rejection: %v", f.ctx.Err())
+			}
+			if !errors.Is(receipt.result.Err, chats.ErrForbidden) {
+				t.Errorf("pre-send error = %v, want ErrForbidden", receipt.result.Err)
+			}
+			if !tc.demote {
+				setPurgeTestOwner(t, f, ownerID)
+			}
+			commitPurgeBotMembershipTransition(t, f, now, 2, chat, botMember, models.ChatMember{Type: models.ChatMemberTypeBanned})
+			const retention = 30 * 24 * time.Hour
+			removed, ok := f.chats.State(fixtureChatID)
+			if !ok || removed.State != chats.Removed || removed.RemovedReason != chats.RemovedKicked ||
+				removed.MemberEpoch != before.MemberEpoch || removed.OwnerID != ownerID ||
+				removed.PurgeAfter != now.Add(retention).Unix() {
+				t.Fatalf("chat before settlement = %+v, present=%t, want removal with 30-day retention", removed, ok)
+			}
+
+			receipt.settle(receipt.result)
+			f.await(t, done, "purge response")
+			assertResponse(t, purged, http.StatusForbidden, errorJSON("forbidden", "Access denied."))
+			if got := leaveCalls.Load(); got != 0 {
+				t.Errorf("leaveChat calls = %d, want 0", got)
+			}
+			if n, err := f.tasks["chats_purge"](f.ctx); err != nil || n != 0 {
+				t.Errorf("purge sweep = (%d, %v), want (0, nil)", n, err)
+			}
+			if after, ok := f.chats.State(fixtureChatID); !ok || after != removed {
+				t.Errorf("chat after rejected purge = %+v, present=%t, want %+v", after, ok, removed)
+			}
+			assertPurgePreservesStoredChat(t, f, chats.Removed, ownerID, before.Title, removed.PurgeAfter)
+		})
+	}
+}
+
+func setPurgeTestOwner(t *testing.T, f *livePatchFixture, userID int64) {
+	t.Helper()
+	token, err := f.chats.ClaimToken(userID, fixtureChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.chats.SetOwner(f.ctx, fixtureChatID, userID, token); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -288,7 +497,7 @@ func TestPurgeRejectsErasedOwnerBeforeCheckingStaleTitle(t *testing.T) {
 	if got := leaveCalls.Load(); got != 0 {
 		t.Errorf("leaveChat calls = %d, want 0", got)
 	}
-	assertPurgePreservesStoredChat(t, f, 0, renamedRoom)
+	assertPurgePreservesStoredChat(t, f, chats.Active, 0, renamedRoom, 0)
 }
 
 func TestQueuedPurgeRejectsErasedOwnerAfterBotLeaves(t *testing.T) {
@@ -483,13 +692,18 @@ func erasePurgeOwnerAndCommitDeparture(t *testing.T, f *livePatchFixture, before
 
 func commitPurgeBotMembershipUpdate(t *testing.T, f *livePatchFixture, chat models.Chat, member models.ChatMember) {
 	t.Helper()
-	now := time.Now()
-	update := &models.Update{ID: 1, MyChatMember: &models.ChatMemberUpdated{
-		Chat: chat,
-		Date: int(now.Unix()),
-		OldChatMember: models.ChatMember{
-			Type: models.ChatMemberTypeAdministrator, Administrator: &models.ChatMemberAdministrator{CanInviteUsers: true},
-		},
+	admin := models.ChatMember{
+		Type: models.ChatMemberTypeAdministrator, Administrator: &models.ChatMemberAdministrator{CanInviteUsers: true},
+	}
+	commitPurgeBotMembershipTransition(t, f, time.Now(), 1, chat, admin, member)
+}
+
+func commitPurgeBotMembershipTransition(t *testing.T, f *livePatchFixture, now time.Time, updateID int64, chat models.Chat, old, member models.ChatMember) {
+	t.Helper()
+	update := &models.Update{ID: updateID, MyChatMember: &models.ChatMemberUpdated{
+		Chat:          chat,
+		Date:          int(now.Unix()),
+		OldChatMember: old,
 		NewChatMember: member,
 	}}
 	if err := f.router.Accept(update, now).Wait(livePatchWait); err != nil {
@@ -678,7 +892,7 @@ func applyConsoleBotRejoin(router *dispatch.Router, chat models.Chat, rejoinTitl
 	return nil
 }
 
-func assertPurgePreservesStoredChat(t *testing.T, f *livePatchFixture, wantOwner int64, wantTitle string) {
+func assertPurgePreservesStoredChat(t *testing.T, f *livePatchFixture, wantState chats.ChatState, wantOwner int64, wantTitle string, wantPurgeAfter int64) {
 	t.Helper()
 	var state chats.ChatState
 	var owner sql.NullInt64
@@ -692,9 +906,11 @@ func assertPurgePreservesStoredChat(t *testing.T, f *livePatchFixture, wantOwner
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state != chats.Active || owner != (sql.NullInt64{Int64: wantOwner, Valid: wantOwner != 0}) || title != wantTitle || purgeAfter.Valid || etag != persistedGeneralETag || data != `{"language":"zh-Hans"}` || audits != 1 {
-		t.Errorf("stored chat state=%q owner=%+v title=%q purge_after=%v etag=%q data=%q audits=%d, want active owner=%d title=%q with saved settings and no scheduled purge",
-			state, owner, title, purgeAfter, etag, data, audits, wantOwner, wantTitle)
+	if state != wantState || owner != (sql.NullInt64{Int64: wantOwner, Valid: wantOwner != 0}) || title != wantTitle ||
+		purgeAfter != (sql.NullInt64{Int64: wantPurgeAfter, Valid: wantPurgeAfter != 0}) ||
+		etag != persistedGeneralETag || data != `{"language":"zh-Hans"}` || audits != 1 {
+		t.Errorf("stored chat state=%q owner=%+v title=%q purge_after=%v etag=%q data=%q audits=%d, want state=%q owner=%d title=%q purge_after=%d with saved settings",
+			state, owner, title, purgeAfter, etag, data, audits, wantState, wantOwner, wantTitle, wantPurgeAfter)
 	}
 }
 

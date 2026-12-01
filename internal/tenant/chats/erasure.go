@@ -17,6 +17,7 @@ const eraseBatchRows = 500
 type ClaimToken struct {
 	userID      int64
 	chatID      int64
+	ownerID     int64
 	mark        erasure.Mark
 	memberEpoch uint64
 }
@@ -31,19 +32,24 @@ func (c *Chats) ClaimToken(userID, chatID int64) (ClaimToken, error) {
 	if !c.erasure.Clean(userID, mark) {
 		return ClaimToken{}, c.rejectClaim(chatID, userID, "erasure")
 	}
-	return ClaimToken{userID: userID, chatID: chatID, mark: mark, memberEpoch: snapshot.MemberEpoch}, nil
+	return ClaimToken{
+		userID: userID, chatID: chatID, ownerID: snapshot.OwnerID,
+		mark: mark, memberEpoch: snapshot.MemberEpoch,
+	}, nil
 }
 
-func (c *Chats) invalidClaimReason(token ClaimToken, chatID, userID int64, memberEpoch uint64) string {
+func (c *Chats) invalidClaimReason(token ClaimToken, chatID, userID int64, current *State) string {
 	switch {
 	case userID <= 0 || token.userID != userID:
 		return "user_mismatch"
 	case token.chatID != chatID:
 		return "chat_mismatch"
-	case token.memberEpoch != memberEpoch:
+	case token.memberEpoch != current.MemberEpoch:
 		return "membership_changed"
 	case !c.erasure.Clean(userID, token.mark):
 		return "erasure"
+	case current.Record.OwnerID != token.ownerID && current.Record.OwnerID != userID:
+		return "owner_changed"
 	default:
 		return ""
 	}

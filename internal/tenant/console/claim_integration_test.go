@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -79,6 +81,161 @@ func TestClaimRejectsConfirmationStartedBeforeErasure(t *testing.T) {
 	}
 	assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
 	assertClaimOwner(t, chatService, db, ownerID)
+	if got := f.metrics.GetOrCreateCounter(`yabot_console_claim_total{outcome="set_owner_failed"}`).Get(); got != 1 {
+		t.Errorf("failed submission metric = %d, want 1", got)
+	}
+}
+
+func TestClaimRechecksOwnerAfterLiveConfirmation(t *testing.T) {
+	const newOwnerID = 43
+	for _, test := range []struct {
+		name            string
+		claimant        int64
+		eraseOwnerFirst bool
+		publishViaClaim bool
+		wantStatus      int
+	}{
+		{name: "Probe publishes another owner", claimant: ownerID, wantStatus: http.StatusServiceUnavailable},
+		{name: "Probe replaces an erased owner", claimant: ownerID, eraseOwnerFirst: true, wantStatus: http.StatusServiceUnavailable},
+		{name: "another claim publishes another owner", claimant: ownerID, publishViaClaim: true, wantStatus: http.StatusServiceUnavailable},
+		{name: "Probe publishes the claimant", claimant: newOwnerID, wantStatus: http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			checking, release := make(chan struct{}), make(chan struct{})
+			finishCheck := sync.OnceFunc(func() { close(release) })
+			defer finishCheck()
+			probeQueued := make(chan struct{})
+			f := newLivePatchFixture(t, persistedGeneralETag, nil, func(r *http.Request) (*http.Response, error) {
+				switch method := path.Base(r.URL.Path); method {
+				case "getChat":
+					return telegramTestResponse(fmt.Sprintf(`{"ok":true,"result":{"id":%d,"type":"supergroup","title":"Main room"}}`, fixtureChatID)), nil
+				case "getChatMember":
+					if err := r.ParseMultipartForm(1024); err != nil {
+						return nil, err
+					}
+					switch user := r.Form.Get("user_id"); user {
+					case strconv.FormatInt(test.claimant, 10):
+						body := fmt.Sprintf(`{"ok":true,"result":{"status":"creator","user":{"id":%d},"is_anonymous":false}}`, test.claimant)
+						return holdTelegramTestResponse(r.Context(), checking, release, body)
+					case strconv.Itoa(newOwnerID):
+						return telegramTestResponse(`{"ok":true,"result":{"status":"creator","user":{"id":43},"is_anonymous":false}}`), nil
+					case "123":
+						return telegramTestResponse(`{"ok":true,"result":{"status":"administrator","user":{"id":123},"can_invite_users":true}}`), nil
+					default:
+						return nil, fmt.Errorf("unexpected Telegram user %q", user)
+					}
+				case "getChatAdministrators":
+					return telegramTestResponse(`{"ok":true,"result":[{"status":"creator","user":{"id":43}}]}`), nil
+				default:
+					return nil, fmt.Errorf("unexpected Telegram method %q", method)
+				}
+			}, func(d *chats.Deps) {
+				outbound := d.Sender
+				d.Sender = enqueueFunc(func(request sender.Request) error {
+					if request.Method == "getChatAdministrators" {
+						done := request.Done
+						request.Done = func(result sender.Result) {
+							done(result)
+							close(probeQueued)
+						}
+					}
+					return outbound.Enqueue(request)
+				})
+			})
+			before, ok := f.chats.State(fixtureChatID)
+			if !ok || before.OwnerID != ownerID || before.State != chats.Active {
+				t.Fatalf("initial chat = %+v, present=%t", before, ok)
+			}
+			if test.eraseOwnerFirst {
+				deleted, deleteDone := f.startRequest(t, ownerID, http.MethodPost, deleteURL, `{"confirm":true}`, "")
+				f.await(t, deleteDone, "owner erasure response")
+				assertResponse(t, deleted, http.StatusOK, `{"ok":true}`)
+				assertClaimOwner(t, f.chats, f.db, 0)
+				current, _ := f.chats.State(fixtureChatID)
+				if current.State != chats.Active {
+					t.Fatalf("chat state after erasure = %q, want active", current.State)
+				}
+			}
+			claimed, claimDone := f.startRequest(t, test.claimant, http.MethodPost, detailPath+"/claim", `{}`, "")
+			f.await(t, checking, "claim authorization to reach getChatMember")
+			if test.publishViaClaim {
+				newClaim, newClaimDone := f.startRequest(t, newOwnerID, http.MethodPost, detailPath+"/claim", `{}`, "")
+				f.await(t, newClaimDone, "new owner's claim response")
+				if newClaim.Code != http.StatusOK {
+					t.Fatalf("new owner's claim = %d %s, want 200", newClaim.Code, newClaim.Body)
+				}
+				// Refill the console's submission budget while the older response is held at Telegram.
+				f.now = f.now.Add(time.Minute)
+			} else {
+				if n, err := f.tasks["chats_probe"](f.ctx); err != nil || n != 1 {
+					t.Fatalf("periodic Probe submitted %d chats, err=%v, want one submission", n, err)
+				}
+				f.await(t, probeQueued, "Probe completion to queue on the shard")
+				f.settleChatWrites(t)
+			}
+			assertClaimOwner(t, f.chats, f.db, newOwnerID)
+			current, _ := f.chats.State(fixtureChatID)
+			if current.MemberEpoch != before.MemberEpoch {
+				t.Fatalf("member epoch changed from %d to %d during claim verification", before.MemberEpoch, current.MemberEpoch)
+			}
+
+			finishCheck()
+			f.await(t, claimDone, "in-flight claim response")
+			if test.wantStatus == http.StatusServiceUnavailable {
+				assertResponse(t, claimed, test.wantStatus, errorJSON("busy", "The server is busy."))
+			} else if claimed.Code != test.wantStatus {
+				t.Errorf("in-flight claim = %d %s, want %d", claimed.Code, claimed.Body, test.wantStatus)
+			}
+			assertClaimOwner(t, f.chats, f.db, newOwnerID)
+		})
+	}
+}
+
+func TestClaimRejectsWhenPreviousOwnerIsErasedDuringConfirmation(t *testing.T) {
+	const previousOwner, claimant int64 = 81, 82
+	checking, release := make(chan struct{}), make(chan struct{})
+	finishCheck := sync.OnceFunc(func() { close(release) })
+	defer finishCheck()
+	f := newLivePatchFixture(t, persistedGeneralETag, nil, func(r *http.Request) (*http.Response, error) {
+		if method := path.Base(r.URL.Path); method != "getChatMember" {
+			return nil, fmt.Errorf("unexpected Telegram method %q", method)
+		}
+		if err := r.ParseMultipartForm(1024); err != nil {
+			return nil, err
+		}
+		if user := r.Form.Get("user_id"); user != strconv.FormatInt(claimant, 10) {
+			return nil, fmt.Errorf("unexpected Telegram user %q", user)
+		}
+		body := fmt.Sprintf(`{"ok":true,"result":{"status":"creator","user":{"id":%d},"is_anonymous":false}}`, claimant)
+		return holdTelegramTestResponse(r.Context(), checking, release, body)
+	})
+	token, err := f.chats.ClaimToken(previousOwner, fixtureChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.chats.SetOwner(f.ctx, fixtureChatID, previousOwner, token); err != nil {
+		t.Fatal(err)
+	}
+	assertClaimOwner(t, f.chats, f.db, previousOwner)
+	before, _ := f.chats.State(fixtureChatID)
+	gate := f.console.deps.Erasure
+	mark := gate.Mark()
+
+	claimed, claimDone := f.startRequest(t, claimant, http.MethodPost, detailPath+"/claim", `{}`, "")
+	f.await(t, checking, "claim authorization to reach getChatMember")
+	deleted, deleteDone := f.startRequest(t, previousOwner, http.MethodPost, deleteURL, `{"confirm":true}`, "")
+	f.await(t, deleteDone, "previous owner's erasure response")
+	assertResponse(t, deleted, http.StatusOK, `{"ok":true}`)
+	assertClaimOwner(t, f.chats, f.db, 0)
+	cleared, _ := f.chats.State(fixtureChatID)
+	if cleared.MemberEpoch != before.MemberEpoch || !gate.Clean(claimant, mark) {
+		t.Fatalf("erasure changed the claim epoch or bucket: epoch %d, want %d", cleared.MemberEpoch, before.MemberEpoch)
+	}
+
+	finishCheck()
+	f.await(t, claimDone, "in-flight claim response")
+	assertResponse(t, claimed, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+	assertClaimOwner(t, f.chats, f.db, 0)
 	if got := f.metrics.GetOrCreateCounter(`yabot_console_claim_total{outcome="set_owner_failed"}`).Get(); got != 1 {
 		t.Errorf("failed submission metric = %d, want 1", got)
 	}

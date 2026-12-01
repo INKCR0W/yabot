@@ -209,6 +209,8 @@ type LeaveFinished struct {
 	FactVersion uint64 // From the idle leave request.
 	PurgeUserID int64
 	Result      sender.Result
+
+	purgeOwnerVerified bool
 }
 
 type ClearFinished struct {
@@ -319,11 +321,15 @@ type Decision struct {
 	// An ignored Probe completion is reported by a ProbeStaleResult metric instead.
 	// Any returned effects still apply.
 	Stale bool
+
+	replayEvent Event
 }
 
 // Step proposes state and effects for one chat. If the first effect is Persist or DeleteRecord, publish Next
 // and run remaining effects after commit, assigning a fresh shard sequence to Next.MemberEpoch if NewMemberEpoch is set.
-// Discard failed decisions. To permanently discard a ProbeFinished, apply AbandonProbe to the current state.
+// On write failure, discard the proposed record and post-commit effects. The runtime uses the Decision's replay event,
+// when present, to replace the pending event and preserve a successful owner check for expedited purge.
+// To permanently discard a ProbeFinished, apply AbandonProbe to the current state.
 func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	s := step{next: state, now: now, policy: policy}
 	switch ev := event.(type) {
@@ -350,7 +356,7 @@ func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	if advancesVersion(event, s.effects, s.newEpoch) {
 		s.next.Version++
 	}
-	return Decision{Next: s.next, Effects: s.effects, NewMemberEpoch: s.newEpoch, Stale: s.stale}
+	return Decision{Next: s.next, Effects: s.effects, NewMemberEpoch: s.newEpoch, Stale: s.stale, replayEvent: s.replayEvent}
 }
 
 func advancesVersion(event Event, effects []Effect, newEpoch bool) bool {
@@ -371,10 +377,11 @@ func advancesVersion(event Event, effects []Effect, newEpoch bool) bool {
 }
 
 type step struct {
-	next     State
-	now      time.Time
-	policy   Policy
-	effects  []Effect
-	newEpoch bool
-	stale    bool
+	next        State
+	now         time.Time
+	policy      Policy
+	effects     []Effect
+	newEpoch    bool
+	stale       bool
+	replayEvent Event
 }

@@ -164,7 +164,7 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 			work.answer(err)
 			return
 		}
-		if reason := c.invalidClaimReason(work.claim, k.A, ev.UserID, entity.state.MemberEpoch); reason != "" {
+		if reason := c.invalidClaimReason(work.claim, k.A, ev.UserID, &entity.state); reason != "" {
 			work.answer(c.rejectClaim(k.A, ev.UserID, reason))
 			return
 		}
@@ -185,6 +185,9 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 	if len(decision.Effects) != 0 {
 		switch effect := decision.Effects[0].(type) {
 		case Persist:
+			if decision.replayEvent != nil {
+				work.event = decision.replayEvent
+			}
 			c.persist(ctx, sh, k, work, entity, decision, now, "upsert_chat", writeRecord(effect.Record))
 			return
 		case DeleteRecord:

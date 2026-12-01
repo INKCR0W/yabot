@@ -1,8 +1,6 @@
 package chats
 
 import (
-	"errors"
-
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
@@ -240,9 +238,12 @@ func (s *step) setOwner(event OwnerSet) {
 }
 
 func (s *step) leaveFinished(event LeaveFinished) {
-	if event.Source == LeavePurge && purgeLeaveCanceled(event.Result.Err) {
-		s.finishPurge(event, false)
-		return
+	if event.Source == LeavePurge {
+		if rejection := purgeLeaveRejection(event.Result.Err); rejection != "" {
+			s.stale = rejection == ReplyMembershipChanged
+			s.effects = append(s.effects, Reply{Operation: ReplyPurge, Status: rejection})
+			return
+		}
 	}
 	if event.Source == LeaveIdle {
 		if !s.sameMembership(event.Membership) {
@@ -299,15 +300,16 @@ func (s *step) finishPurge(event LeaveFinished, left bool) {
 		s.stale = true
 		reply.Status = ReplyMembershipChanged
 	case s.next.Record.State == Removed:
-		// Sender attempts include Do calls stopped by the local preflight check.
-		calledTelegram := event.Result.Attempts > 0 && !purgeLeaveCanceled(event.Result.Err)
-		if !calledTelegram && s.next.Record.OwnerID != event.PurgeUserID {
-			reply.Status = ReplyForbidden
-		} else {
-			s.expediteRemoval(event.Result.Outcome, RemovedByPurge)
+		if event.Result.Attempts == 0 && !event.purgeOwnerVerified {
+			if s.next.Record.OwnerID != event.PurgeUserID {
+				reply.Status = ReplyForbidden
+				break
+			}
+			// Persist retries preserve this verdict even if erasure changes the record.
+			event.purgeOwnerVerified = true
+			s.replayEvent = event
 		}
-	case errors.Is(event.Result.Err, ErrForbidden):
-		reply.Status = ReplyForbidden
+		s.expediteRemoval(event.Result.Outcome, RemovedByPurge)
 	case left:
 		s.expediteRemoval(event.Result.Outcome, RemovedByPurge)
 	default:

@@ -74,11 +74,23 @@ func (c *Chats) checkPurgeSnapshot(chatID, userID int64, epoch uint64) error {
 	if snapshot.OwnerID == 0 || snapshot.OwnerID != userID {
 		return ErrForbidden
 	}
-	return nil
+	switch snapshot.State {
+	case Active, Degraded, Removed:
+		return nil
+	default:
+		return ErrForbidden
+	}
 }
 
-func purgeLeaveCanceled(err error) bool {
-	return errors.Is(err, ErrMembershipChanged) || errors.Is(err, ErrForbidden)
+func purgeLeaveRejection(err error) ReplyStatus {
+	switch {
+	case errors.Is(err, ErrMembershipChanged):
+		return ReplyMembershipChanged
+	case errors.Is(err, ErrForbidden):
+		return ReplyForbidden
+	default:
+		return ""
+	}
 }
 
 func (c *Chats) startPurge(sh *dispatch.Shard, k dispatch.Key, userID int64, epoch uint64, deadline time.Time, reply func(error)) {
@@ -98,7 +110,7 @@ func (c *Chats) startPurge(sh *dispatch.Shard, k dispatch.Key, userID int64, epo
 			reply: reply,
 		}
 		ticket.Complete(dispatch.SettleOnPanic(func(_ context.Context, sh *dispatch.Shard) {
-			if purgeLeaveCanceled(result.Err) {
+			if purgeLeaveRejection(result.Err) != "" {
 				c.count(`yabot_chats_effects_total{effect="leave_outcome",outcome="canceled"}`)
 				c.log.Info("chat purge leave canceled before execution", "chat_id", k.A)
 			}

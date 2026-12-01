@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
@@ -149,6 +151,7 @@ func TestRuntimePurgeRejectsInvalidSnapshotBeforeEnqueue(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name       string
+		onboarding bool
 		stale      bool
 		eraseOwner bool
 		user       int64
@@ -158,21 +161,41 @@ func TestRuntimePurgeRejectsInvalidSnapshotBeforeEnqueue(t *testing.T) {
 		{name: "different owner", user: 82, want: ErrForbidden},
 		{name: "old membership and different owner", stale: true, user: 82, want: ErrMembershipChanged},
 		{name: "owner erased", eraseOwner: true, user: 81, want: ErrForbidden},
+		{name: "onboarding with matching owner and membership", onboarding: true, user: 81, want: ErrForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			const id = -100848
-			var enqueued atomic.Int64
+			var enqueued, telegramCalls atomic.Int64
+			upstream, err := bot.New("12345:test", bot.WithSkipGetMe(), bot.WithHTTPClient(0, &http.Client{
+				Transport: runtimeTransport(func(r *http.Request) (*http.Response, error) {
+					telegramCalls.Add(1)
+					return nil, errors.Join(errors.New("unexpected Telegram request"), r.Body.Close())
+				}),
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
 			h := newRuntimeHarness(t, runtimeOptions{
-				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+				beforeStart: func(h *runtimeHarness) {
+					h.seedActive(id, 1)
+					if tc.onboarding {
+						h.exec(`UPDATE chats SET state = ?, bot_rights = 0 WHERE chat_id = ?`, Onboarding, id)
+					}
+				},
 				configure: func(d *Deps) {
-					d.Sender = purgeSenderFunc(func(sender.Request) error {
+					d.Sender = purgeSenderFunc(func(request sender.Request) error {
 						enqueued.Add(1)
-						return sender.ErrBusy
+						err := request.Do(t.Context(), upstream)
+						request.Done(sender.Result{Outcome: telegram.Classify(err), Err: err, Attempts: 1})
+						return nil
 					})
 				},
 			})
 			want := h.snapshot(id)
+			if tc.onboarding && (want.State != Onboarding || want.OwnerID != tc.user || want.MemberEpoch == 0) {
+				t.Fatalf("expected an onboarding snapshot with matching owner and membership: %+v", want)
+			}
 			epoch := want.MemberEpoch
 			if tc.stale {
 				epoch--
@@ -190,6 +213,9 @@ func TestRuntimePurgeRejectsInvalidSnapshotBeforeEnqueue(t *testing.T) {
 			}
 			if got := enqueued.Load(); got != 0 {
 				t.Errorf("enqueued %d Telegram requests, want 0", got)
+			}
+			if got := telegramCalls.Load(); got != 0 {
+				t.Errorf("made %d Telegram calls, want 0", got)
 			}
 			assertRuntimePurgeState(h, id, want, true)
 			if tc.eraseOwner {
@@ -212,7 +238,7 @@ func TestRuntimePurgeRechecksSnapshotBeforeSenderCallsTelegram(t *testing.T) {
 		{name: "owner changed while queued", change: "owner", wantEpoch: 1, wantErr: ErrForbidden},
 		{name: "owner erased while queued", change: "erase", wantEpoch: 1, wantErr: ErrForbidden},
 		{name: "permission changed while queued", change: "downgrade", wantEpoch: 1, wantCalls: 1},
-		{name: "record disappeared while queued", change: "clear"},
+		{name: "record disappeared while queued", change: "clear", wantErr: ErrMembershipChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -397,7 +423,7 @@ func TestRuntimePurgeSettlesAgainstOwnerOfRemovedChat(t *testing.T) {
 	}
 }
 
-func TestRuntimePurgeRechecksRemovedOwnerAfterLocalSendVeto(t *testing.T) {
+func TestRuntimePurgePreservesSendRejectionAfterOwnerReclaims(t *testing.T) {
 	t.Parallel()
 	const id = -100851
 	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
@@ -417,10 +443,9 @@ func TestRuntimePurgeRechecksRemovedOwnerAfterLocalSendVeto(t *testing.T) {
 	want := h.snapshot(id)
 	h.advance(time.Minute)
 	leave.Done(outcome)
-	if err := runtimeReceive(t, result); err != nil {
-		t.Fatalf("Purge returned %v after the original owner reclaimed the chat, want success", err)
+	if err := runtimeReceive(t, result); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("Purge returned %v after the original owner reclaimed the chat, want ErrForbidden", err)
 	}
-	want.PurgeAfter = h.now().Unix()
 	assertRuntimePurgeState(h, id, want, true)
 	h.assertNoRequest()
 }
