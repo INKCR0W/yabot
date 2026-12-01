@@ -210,7 +210,13 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 	}
 	decision := Step(entity.state, event, now, c.policy)
 	if decision.Stale {
-		c.observeStale(k.A, work.event)
+		if update, member := event.(MemberUpdate); member {
+			c.count(`yabot_dispatch_stale_updates_total{route="my_chat_member"}`)
+			work.answer(nil)
+			c.log.Info("stale chat membership update", "chat_id", k.A, "update_id", update.Order.ID)
+			return
+		}
+		c.observeStaleCompletion(k.A, work.event)
 		if _, clear := event.(ClearFinished); clear {
 			work.answer(ErrMembershipChanged)
 			return

@@ -134,6 +134,10 @@ func TestPurgeIntentFollowsOwnerMembershipAndAdministratorStatus(t *testing.T) {
 	sameOwnerClaim := chats.OwnerSet{UserID: active.Record.OwnerID}
 	// A same-owner claim blocks the Probe's owner write while preserving the intent.
 	reclaimed := chats.Step(activeProbe, sameOwnerClaim, now, policy).Next
+	noCreator := ownerTransfer
+	noCreator.Admins.CreatorID = 0
+	ownerless := activeProbe
+	ownerless.Record.OwnerID = 0
 	memberWrite := chats.Step(reclaimed, lifecycleUpdate(1, admin, admin, chats.InviteUsers), now, policy)
 	lifecycleRequire[chats.Persist](t, memberWrite)
 	if memberWrite.Next.Version <= activeRequest.Version {
@@ -162,6 +166,8 @@ func TestPurgeIntentFollowsOwnerMembershipAndAdministratorStatus(t *testing.T) {
 		{"claim by same user", active, sameOwnerClaim, chats.Active, active.Record.OwnerID, false, true, true},
 		{"claim by new user", active, chats.OwnerSet{UserID: nextOwner}, chats.Active, nextOwner, false, false, false},
 		{"Probe observed new owner", activeProbe, ownerTransfer, chats.Active, nextOwner, false, false, false},
+		{"accepted Probe found no creator after a same-owner claim", reclaimed, noCreator, chats.Active, active.Record.OwnerID, false, false, false},
+		{"accepted Probe found no creator and owner already empty", ownerless, noCreator, chats.Active, 0, false, true, true},
 		{"stale Probe observed different owner", memberWrite.Next, ownerTransfer, chats.Active, active.Record.OwnerID, false, true, true},
 		{"stale Probe with blocked owner write", newerFacts, blockedOwnerTransfer, chats.Active, 0, false, false, false},
 		{"bot rejoined", active, lifecycleUpdate(1, left, admin, chats.InviteUsers), chats.Active, 0, true, false, false},

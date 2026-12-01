@@ -554,6 +554,42 @@ func TestRuntimePreloadAndMemberOrder(t *testing.T) {
 	h.assertNoRequest()
 }
 
+func TestRuntimeSettlesStaleMemberUpdateWhileLogSinkIsBlocked(t *testing.T) {
+	t.Parallel()
+	const id = -10065
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 2) },
+		configure: func(d *Deps) {
+			d.Log = slog.New(slog.NewJSONHandler(runtimeBlockingStaleLog{entered: entered, release: release}, nil))
+		},
+	})
+	before := h.snapshot(id)
+	receipt := h.update(runtimeUpdate(id, 1, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+	runtimeReceive(t, entered)
+	if err := receipt.Wait(0); err != nil {
+		t.Fatalf("stale member update was not settled while its log sink was blocked: %v", err)
+	}
+	h.assertCounter(`yabot_dispatch_stale_updates_total{route="my_chat_member"}`, 1)
+	if after := h.snapshot(id); after != before || h.water(id).ID != 2 {
+		t.Fatalf("stale member update changed the committed record: %+v", after)
+	}
+}
+
+type runtimeBlockingStaleLog struct {
+	entered chan<- struct{}
+	release <-chan struct{}
+}
+
+func (l runtimeBlockingStaleLog) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(`"msg":"stale chat membership update"`)) {
+		close(l.entered)
+		<-l.release
+	}
+	return len(p), nil
+}
+
 func TestRuntimeEvaluatesWatermarkAfterHold(t *testing.T) {
 	t.Parallel()
 	const id = -10066

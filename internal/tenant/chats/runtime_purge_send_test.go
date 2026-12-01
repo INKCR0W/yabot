@@ -463,7 +463,7 @@ func TestRuntimePurgeWaitsForOwnerAfterAdministratorsFailure(t *testing.T) {
 	h.assertProbeTicket(0)
 }
 
-func TestRuntimePurgeRetryRequiresObservedCreatorAfterSameOwnerClaim(t *testing.T) {
+func TestRuntimeProbeWithoutCreatorClearsPurgeIntentAfterSameOwnerClaim(t *testing.T) {
 	t.Parallel()
 	const id = -100869
 	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
@@ -484,12 +484,12 @@ func TestRuntimePurgeRetryRequiresObservedCreatorAfterSameOwnerClaim(t *testing.
 	h.assertNoRequest()
 	h.assertCounter(`yabot_chats_probe_total{trigger="purge",outcome="ok"}`, 1)
 	assertStoredOwner(t, h, id, owner)
-	assertStoredPurgeIntent(h, id, true)
+	assertStoredPurgeIntent(h, id, false)
 
 	h.advance(ProbeInterval)
 	runPurgeRetry(h, id)
-	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
-	assertPurgeLeaveRequest(t, id, h.nextRequest("leaveChat"))
+	h.assertNoRequest()
+	h.assertProbeTicket(0)
 }
 
 func TestRuntimePurgeObservesLeaveAfterOwnershipChanges(t *testing.T) {

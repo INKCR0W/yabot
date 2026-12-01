@@ -235,7 +235,7 @@ func (s *step) applyProbeOwner(event ProbeFinished, observed ChatState, accepted
 		return
 	}
 	creator := event.Admins.CreatorID
-	if accepted && creator != 0 && creator != record.OwnerID {
+	if accepted && creator != record.OwnerID {
 		record.PurgeRequested = false
 	}
 	request := event.Request

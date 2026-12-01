@@ -70,12 +70,7 @@ func redactWriteReceiptError(operation string, err error) error {
 	return redacted
 }
 
-func (c *Chats) observeStale(chatID int64, event Event) {
-	if update, ok := event.(MemberUpdate); ok {
-		c.count(`yabot_dispatch_stale_updates_total{route="my_chat_member"}`)
-		c.log.Info("stale chat membership update", "chat_id", chatID, "update_id", update.Order.ID)
-		return
-	}
+func (c *Chats) observeStaleCompletion(chatID int64, event Event) {
 	c.count(`yabot_chats_events_total{outcome="stale_completion"}`)
 	c.log.Info("stale chat completion", "chat_id", chatID, "event", fmt.Sprintf("%T", event))
 }
