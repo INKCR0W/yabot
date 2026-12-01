@@ -145,7 +145,8 @@ func (r *Registry) PermGroup(feature string) (string, bool) {
 	return "", false
 }
 
-// Get returns an independent value without taking a lock.
+// Get returns a shallow copy of the chat's settings without locking, or a copy of the defaults if no record exists.
+// Pointers in fields ignored by the schema can still refer to shared data.
 func (h *Handle[T]) Get(chatID int64) T {
 	h.registry.requireFrozen()
 	return h.registry.current(h.spec, chatID).value.(T)
