@@ -145,6 +145,7 @@ func (h *Handle[T]) Get(chatID int64) T {
 	return h.registry.current(h.spec, chatID).value.(T)
 }
 
-func (h *Handle[T]) Patch(ctx context.Context, chatID int64, actor Actor, patch map[string]json.RawMessage, ifMatch string) (PatchResult, error) {
-	return h.registry.Patch(ctx, h.spec.Feature, chatID, actor, patch, ifMatch)
+// Patch uses the write precondition described in [Registry.Patch].
+func (h *Handle[T]) Patch(ctx context.Context, chatID int64, actor Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (PatchResult, error) {
+	return h.registry.Patch(ctx, h.spec.Feature, chatID, actor, patch, ifMatch, valid)
 }

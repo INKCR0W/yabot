@@ -35,7 +35,7 @@ type errorResponse struct {
 
 func classifyError(err error) errorResponse {
 	switch {
-	case errors.Is(err, authz.ErrForbidden), errors.Is(err, chats.ErrForbidden):
+	case errors.Is(err, authz.ErrForbidden), errors.Is(err, chats.ErrForbidden), errors.Is(err, settings.ErrChatUnavailable):
 		return errorResponse{http.StatusForbidden, api.CodeForbidden, slog.LevelInfo}
 	case errors.Is(err, authz.ErrBotNotAdmin):
 		return errorResponse{http.StatusForbidden, api.CodeBotNotAdmin, slog.LevelInfo}

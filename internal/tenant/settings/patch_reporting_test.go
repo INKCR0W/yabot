@@ -19,6 +19,7 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 		name, setup, outcome string
 		log                  string
 		wantAudits           int
+		deny                 bool
 	}{
 		{name: "committed", outcome: "ok", wantAudits: 1},
 		{
@@ -26,6 +27,7 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 			setup: `INSERT INTO chat_settings (chat_id, feature, version, rev, data, etag, updated_at)
 				VALUES (1, 'sample', 1, 1, '{}', '"already-written"', 0)`,
 		},
+		{name: "unavailable chat", outcome: "rejected", log: `level=INFO msg="settings patch rejected"`, deny: true},
 		{
 			name: "operation error", outcome: "error", log: `level=ERROR msg="settings patch failed"`,
 			setup: `CREATE TRIGGER fail_audit BEFORE INSERT ON settings_audit BEGIN SELECT RAISE(ABORT, 'audit failed'); END`,
@@ -56,7 +58,7 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 				patch := parsePatch(t, `{"enabled":true}`)
 				callerResult := make(chan error, 1)
 				go func() {
-					_, err := h.Patch(ctx, 1, Actor{}, patch, defaultETag)
+					_, err := h.Patch(ctx, 1, Actor{}, patch, defaultETag, func() bool { return !tc.deny })
 					callerResult <- err
 				}()
 				<-opRan
@@ -83,13 +85,17 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 					if !errors.Is(err, ErrConflict) {
 						t.Fatalf("writer result = %v, want ErrConflict", err)
 					}
+				case "rejected":
+					if !errors.Is(err, ErrChatUnavailable) {
+						t.Fatalf("writer result = %v, want ErrChatUnavailable", err)
+					}
 				case "error":
 					if !errors.As(err, &opErr) || !strings.Contains(err.Error(), "audit failed") {
 						t.Fatalf("writer result = %v, want audit OpError", err)
 					}
 				}
 				synctest.Wait()
-				for _, outcome := range []string{"ok", "invalid", "conflict", "error"} {
+				for _, outcome := range []string{"ok", "invalid", "conflict", "rejected", "error"} {
 					var want uint64
 					if outcome == tc.outcome {
 						want = 1

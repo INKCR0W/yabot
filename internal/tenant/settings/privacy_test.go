@@ -86,7 +86,7 @@ func TestPurgeChatChecksEveryBatchAndClearsCommittedSettings(t *testing.T) {
 			})
 			r.Freeze()
 			for _, chatID := range []int64{1, 2} {
-				_, err := h.Patch(t.Context(), chatID, Actor{}, map[string]json.RawMessage{"enabled": json.RawMessage("true")}, `"0"`)
+				_, err := h.Patch(t.Context(), chatID, Actor{}, map[string]json.RawMessage{"enabled": json.RawMessage("true")}, `"0"`, alwaysValid)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -118,7 +118,7 @@ func TestPurgeChatChecksEveryBatchAndClearsCommittedSettings(t *testing.T) {
 				t.Error("unrelated chat lost its settings or audit")
 			}
 			if !tc.wantSettings {
-				result, err := h.Patch(t.Context(), 1, Actor{}, map[string]json.RawMessage{"enabled": json.RawMessage("false")}, `"0"`)
+				result, err := h.Patch(t.Context(), 1, Actor{}, map[string]json.RawMessage{"enabled": json.RawMessage("false")}, `"0"`, alwaysValid)
 				if err != nil || result.ETag != `"0"` {
 					t.Errorf("patch after purge = etag %q, error %v, want default etag and success", result.ETag, err)
 				}

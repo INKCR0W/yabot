@@ -11,8 +11,10 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
@@ -121,6 +123,108 @@ func TestPatchSettingsAcceptsEmptyObject(t *testing.T) {
 	f := newReadFixture(t, nil)
 	w := f.write(t, http.MethodPut, patchURL, "{}", " "+defaultETag+" ", signedAuthorization(ownerID, "en", f.now))
 	assertResponse(t, w, 200, `{"etag":"\"0\"","values":{"enabled":true,"mode":"strict"}}`)
+}
+
+func TestPatchSettingsRechecksMembershipAfterLiveAuthorization(t *testing.T) {
+	const epoch = 12
+	for _, tc := range []struct {
+		name    string
+		state   chats.ChatState
+		epoch   uint64
+		canSave bool
+	}{
+		{name: "degraded with same membership", state: chats.Degraded, epoch: epoch, canSave: true},
+		{name: "onboarding with same membership", state: chats.Onboarding, epoch: epoch},
+		{name: "removed with same membership", state: chats.Removed, epoch: epoch},
+		{name: "active with new membership", state: chats.Active, epoch: epoch + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var view fixtureChats
+			f := newConsoleFixture(t, fixtureOptions{
+				settingsStore: openConsoleTestStore(t, settings.Migrations()),
+				transport: func(r *http.Request) (*http.Response, error) {
+					view[0].State = tc.state
+					view[0].MemberEpoch = tc.epoch
+					return claimMemberResponse(r, "creator")
+				},
+			}, func(d *Deps) {
+				view = d.Chats.(fixtureChats)
+				view[0].MemberEpoch = epoch
+			})
+			response := f.write(t, http.MethodPut, patchURL, `{"enabled":false}`, defaultETag, signedAuthorization(ownerID, "en", f.now))
+			if tc.canSave {
+				assertSettingsSaved(t, response, false)
+				return
+			}
+			assertResponse(t, response, http.StatusForbidden, errorJSON("forbidden", "Access denied."))
+		})
+	}
+}
+
+func TestPatchSettingsRejectsRemovalWhileWriteIsQueued(t *testing.T) {
+	db := openConsoleTestStore(t, settings.Migrations())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	writerPaused, releaseWriter := make(chan struct{}), make(chan struct{})
+	resumeWriter := sync.OnceFunc(func() { close(releaseWriter) })
+	defer resumeWriter()
+	blockerDone := make(chan error, 1)
+	if err := db.Write(func(*sql.Tx) error {
+		close(writerPaused)
+		<-releaseWriter
+		return nil
+	}, func(err error) { blockerDone <- err }); err != nil {
+		t.Fatalf("enqueue blocking write: %v", err)
+	}
+	select {
+	case <-writerPaused:
+	case err := <-blockerDone:
+		t.Fatalf("blocking write finished before pausing the writer: %v", err)
+	case <-ctx.Done():
+		t.Fatalf("wait for writer to pause: %v", ctx.Err())
+	}
+
+	var view fixtureChats
+	queued := false
+	f := newConsoleFixture(t, fixtureOptions{settingsStore: queueObservedStore{
+		Store: db,
+		onQueued: func() {
+			queued = true
+			view[0].State = chats.Removed
+			resumeWriter()
+		},
+	}}, func(d *Deps) {
+		view = d.Chats.(fixtureChats)
+	})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPut, patchURL, strings.NewReader(`{"enabled":false}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("If-Match", defaultETag)
+	req.Header.Set("Authorization", signedAuthorization(ownerID, "en", f.now))
+	response := httptest.NewRecorder()
+	f.server.Handler().ServeHTTP(response, req)
+	if !queued {
+		t.Fatalf("settings write did not reach the queue: %d %s", response.Code, response.Body)
+	}
+	select {
+	case err := <-blockerDone:
+		if err != nil {
+			t.Fatalf("blocking write: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("wait for blocking write: %v", ctx.Err())
+	}
+
+	var settingsRows, auditRows int
+	if err := db.Read().QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM chat_settings), (SELECT count(*) FROM settings_audit)`).
+		Scan(&settingsRows, &auditRows); err != nil {
+		t.Fatal(err)
+	}
+	if settingsRows != 0 || auditRows != 0 {
+		t.Errorf("chat_settings rows = %d, settings_audit rows = %d; want both zero", settingsRows, auditRows)
+	}
+	assertResponse(t, response, http.StatusForbidden, errorJSON("forbidden", "Access denied."))
 }
 
 func TestSettingsAuditFollowsLiveOwnerAnonymity(t *testing.T) {
@@ -397,14 +501,27 @@ func assertUpdatedBy(t *testing.T, db *store.Store, want sql.NullInt64) {
 	}
 }
 
+type queueObservedStore struct {
+	*store.Store
+	onQueued func()
+}
+
+func (s queueObservedStore) Write(op store.Op, done func(error)) error {
+	if err := s.Store.Write(op, done); err != nil {
+		return err
+	}
+	s.onQueued()
+	return nil
+}
+
 type patchRecorder struct {
 	*settings.Registry
 	calls int
 }
 
-func (s *patchRecorder) Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string) (settings.PatchResult, error) {
+func (s *patchRecorder) Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (settings.PatchResult, error) {
 	s.calls++
-	return s.Registry.Patch(ctx, feature, chatID, actor, patch, ifMatch)
+	return s.Registry.Patch(ctx, feature, chatID, actor, patch, ifMatch, valid)
 }
 
 type authorizeRecorder struct {

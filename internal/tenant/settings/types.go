@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	ErrInvalid        = errors.New("settings: invalid patch")
-	ErrConflict       = errors.New("settings: etag conflict")
-	ErrUnknownFeature = errors.New("settings: unknown feature")
+	ErrInvalid         = errors.New("settings: invalid patch")
+	ErrConflict        = errors.New("settings: etag conflict")
+	ErrUnknownFeature  = errors.New("settings: unknown feature")
+	ErrChatUnavailable = errors.New("settings: chat unavailable")
 )
 
 type FieldType string

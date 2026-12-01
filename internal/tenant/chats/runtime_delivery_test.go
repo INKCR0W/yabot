@@ -63,7 +63,7 @@ func TestRuntimeGroupOnboardingDelivery(t *testing.T) {
 			h := newRuntimeHarness(t, runtimeOptions{tickets: 1})
 			if tc.english {
 				_, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{UserID: 70, Public: true},
-					map[string]json.RawMessage{"language": json.RawMessage(`"en"`)}, `"0"`)
+					map[string]json.RawMessage{"language": json.RawMessage(`"en"`)}, `"0"`, func() bool { return true })
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -250,7 +250,7 @@ func TestRuntimeDeferredOnboardingResolvesLanguageWhenSent(t *testing.T) {
 			patch := func(ifMatch, language string) string {
 				t.Helper()
 				result, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true},
-					map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", language))}, ifMatch)
+					map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", language))}, ifMatch, func() bool { return true })
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -299,7 +299,7 @@ func TestRuntimeQueuedDowngradeUsesCurrentLanguage(t *testing.T) {
 			patch := func(etag, language string) string {
 				t.Helper()
 				result, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true},
-					map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", language))}, etag)
+					map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", language))}, etag, func() bool { return true })
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -331,7 +331,7 @@ func TestRuntimeProbeDowngradeUsesEnglishWithAutoLanguage(t *testing.T) {
 	const id int64 = -100800
 	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
 	_, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true},
-		map[string]json.RawMessage{"language": json.RawMessage(`"auto"`)}, `"0"`)
+		map[string]json.RawMessage{"language": json.RawMessage(`"auto"`)}, `"0"`, func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

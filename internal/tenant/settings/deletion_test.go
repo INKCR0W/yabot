@@ -30,7 +30,7 @@ func TestDeleteUserAnonymizesPatchWaitingToSubmit(t *testing.T) {
 				}
 				r, h, s := newSampleRegistry(t, interceptWrites(hooks))
 				actor := Actor{UserID: 42, Public: true}
-				initial, err := h.Patch(t.Context(), 1, actor, parsePatch(t, `{"mode":"fast"}`), defaultETag)
+				initial, err := h.Patch(t.Context(), 1, actor, parsePatch(t, `{"mode":"fast"}`), defaultETag, alwaysValid)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -203,7 +203,7 @@ func TestFailedDeleteUserDoesNotLeaveBucketActive(t *testing.T) {
 	if err := r.DeleteUser(t.Context(), actor); !errors.Is(err, store.ErrBusy) {
 		t.Fatalf("DeleteUser = %v, want ErrBusy", err)
 	}
-	if _, err := h.Patch(t.Context(), 1, Actor{UserID: actor, Public: true}, parsePatch(t, `{"enabled":true}`), defaultETag); err != nil {
+	if _, err := h.Patch(t.Context(), 1, Actor{UserID: actor, Public: true}, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid); err != nil {
 		t.Fatal(err)
 	}
 	requireActorRows(t, s, actor, 1)
@@ -227,7 +227,7 @@ func startPublicPatch(t *testing.T, h *Handle[sampleSettings], chatID, userID in
 	patch := parsePatch(t, raw)
 	done := make(chan error, 1)
 	go func(ctx context.Context) {
-		_, err := h.Patch(ctx, chatID, Actor{UserID: userID, Public: true}, patch, etag)
+		_, err := h.Patch(ctx, chatID, Actor{UserID: userID, Public: true}, patch, etag, alwaysValid)
 		done <- err
 	}(t.Context())
 	return done

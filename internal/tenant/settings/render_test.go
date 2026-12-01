@@ -64,7 +64,7 @@ func TestRenderPreservesSpecOrderAndLanguage(t *testing.T) {
 	r.Freeze()
 	updated, err := r.Patch(t.Context(), "z_example", -42, Actor{}, map[string]json.RawMessage{
 		"enabled": json.RawMessage(`false`),
-	}, `"0"`)
+	}, `"0"`, alwaysValid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestLocalizePatchFieldFailures(t *testing.T) {
 		"limit":   json.RawMessage(`2.0`),
 		"mode":    json.RawMessage(`"strict"`),
 		"typo":    json.RawMessage(`0`),
-	}, `"0"`)
+	}, `"0"`, alwaysValid)
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("Patch returned error %v, want %v", err, ErrInvalid)
 	}

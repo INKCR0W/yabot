@@ -59,9 +59,11 @@ func parsePatch(t *testing.T, raw string) map[string]json.RawMessage {
 	return fields
 }
 
+func alwaysValid() bool { return true }
+
 func patchSample(t *testing.T, h *Handle[sampleSettings], chatID int64, raw, etag string) PatchResult {
 	t.Helper()
-	res, err := h.Patch(t.Context(), chatID, Actor{}, parsePatch(t, raw), etag)
+	res, err := h.Patch(t.Context(), chatID, Actor{}, parsePatch(t, raw), etag, alwaysValid)
 	if err != nil {
 		t.Fatalf("patch sample: %v", err)
 	}
@@ -122,7 +124,7 @@ func TestPatchVisibilityUsesAllAcceptedInputsOnce(t *testing.T) {
 				etag = patchSample(t, h, chatID, tc.seed, etag).ETag
 			}
 			patch := parsePatch(t, tc.patch)
-			res, err := h.Patch(t.Context(), chatID, Actor{}, patch, etag)
+			res, err := h.Patch(t.Context(), chatID, Actor{}, patch, etag, alwaysValid)
 			if err != nil {
 				t.Fatalf("Patch = %v (%+v)", err, res.Fields)
 			}
@@ -159,7 +161,7 @@ func TestInvalidPatchDoesNotWriteAnyFields(t *testing.T) {
 				rowCount = 1
 			}
 			before := h.Get(chatID)
-			res, err := h.Patch(t.Context(), chatID, Actor{}, parsePatch(t, `{"enabled":true,"mode":"fast","count":5,"delay":1e3,"missing":1}`), etag)
+			res, err := h.Patch(t.Context(), chatID, Actor{}, parsePatch(t, `{"enabled":true,"mode":"fast","count":5,"delay":1e3,"missing":1}`), etag, alwaysValid)
 			if !errors.Is(err, ErrInvalid) {
 				t.Fatalf("Patch = %v, want ErrInvalid", err)
 			}
@@ -196,7 +198,7 @@ func TestPatchRejectsCrossFieldErrorOnHiddenField(t *testing.T) {
 	r.Freeze()
 	initial := patchSample(t, h, 1, `{"mode":"off"}`, defaultETag)
 	before := h.Get(1)
-	result, err := h.Patch(t.Context(), 1, Actor{}, parsePatch(t, `{"mode":"fast"}`), initial.ETag)
+	result, err := h.Patch(t.Context(), 1, Actor{}, parsePatch(t, `{"mode":"fast"}`), initial.ETag, alwaysValid)
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("Patch = %v, want ErrInvalid", err)
 	}
@@ -210,7 +212,7 @@ func TestPatchRejectsCrossFieldErrorOnHiddenField(t *testing.T) {
 	}
 
 	// The hidden count input must not reach Validate: it checks the values that would be saved.
-	result, err = h.Patch(t.Context(), 1, Actor{}, parsePatch(t, `{"mode":"fast","count":8}`), initial.ETag)
+	result, err = h.Patch(t.Context(), 1, Actor{}, parsePatch(t, `{"mode":"fast","count":8}`), initial.ETag, alwaysValid)
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("Patch with hidden count = %v, want ErrInvalid", err)
 	}
@@ -249,7 +251,7 @@ func TestPatchChecksExactETagIncludingNoOp(t *testing.T) {
 		{"surrounding whitespace", 2, " \t" + created.ETag + " \n", nil, created.ETag, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := h.Patch(ctx, tc.chatID, Actor{}, nil, tc.etag)
+			res, err := h.Patch(ctx, tc.chatID, Actor{}, nil, tc.etag, alwaysValid)
 			if !errors.Is(err, tc.wantErr) || res.ETag != tc.wantETag {
 				t.Errorf("Patch = %q, %v; want %q, %v", res.ETag, err, tc.wantETag, tc.wantErr)
 			}
@@ -279,7 +281,7 @@ func TestPatchActorAndAuditDiff(t *testing.T) {
 		{"private", `{"enabled":true,"mode":"fast","delay":720}`, `{"delay":{"old":300,"new":720},"mode":{"old":"normal","new":"fast"}}`, Actor{UserID: 73}, sql.NullInt64{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := h.Patch(t.Context(), 1, tc.actor, parsePatch(t, tc.patch), etag)
+			result, err := h.Patch(t.Context(), 1, tc.actor, parsePatch(t, tc.patch), etag, alwaysValid)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -303,6 +305,42 @@ func TestPatchActorAndAuditDiff(t *testing.T) {
 	}
 }
 
+func TestPatchRejectsUnavailableChatWithoutChangingExistingSettings(t *testing.T) {
+	r, h, s := newSampleRegistry(t, nil)
+	const chatID = 1
+	initial := patchSample(t, h, chatID, `{"mode":"fast"}`, defaultETag)
+	before := h.Get(chatID)
+	actor := Actor{UserID: 42, Public: true}
+	_, err := h.Patch(t.Context(), chatID, actor, parsePatch(t, `{"enabled":true}`), initial.ETag, func() bool { return false })
+	if err != ErrChatUnavailable {
+		t.Errorf("Patch = %v, want ErrChatUnavailable", err)
+	}
+	if got := storedSample(t, s, chatID); got != before {
+		t.Errorf("stored settings = %+v, want %+v", got, before)
+	}
+	if got := storedETag(t, s, chatID); got != initial.ETag {
+		t.Errorf("stored etag = %q, want %q", got, initial.ETag)
+	}
+	if got := countRows(t, s, `SELECT count(*) FROM settings_audit WHERE chat_id = ?`, chatID); got != 1 {
+		t.Errorf("audit rows = %d, want 1", got)
+	}
+	requireActorRows(t, s, actor.UserID, 0)
+	requireSampleSnapshot(t, r, h, chatID, before, initial.ETag)
+}
+
+func TestPatchPanicsWithoutValidityCheck(t *testing.T) {
+	_, h, _ := newSampleRegistry(t, nil)
+	defer func() {
+		if recover() == nil {
+			t.Error("Patch did not panic with nil valid")
+		}
+	}()
+	_, err := h.Patch(t.Context(), 1, Actor{}, nil, defaultETag, nil)
+	if err != nil {
+		t.Errorf("Patch returned %v, want panic", err)
+	}
+}
+
 func TestPatchRollsBackIfAuditWriteFails(t *testing.T) {
 	_, h, s := newSampleRegistry(t, nil)
 	ctx := t.Context()
@@ -313,7 +351,7 @@ func TestPatchRollsBackIfAuditWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := h.Get(1)
-	_, err := h.Patch(ctx, 1, Actor{}, parsePatch(t, `{"enabled":true}`), defaultETag)
+	_, err := h.Patch(ctx, 1, Actor{}, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid)
 	var opErr *store.OpError
 	if !errors.As(err, &opErr) {
 		t.Fatalf("Patch = %v, want a store operation failure", err)
@@ -346,14 +384,14 @@ func TestConcurrentPatchesSharingETagCommitOnlyOnce(t *testing.T) {
 				off := parsePatch(t, `{"mode":"off"}`)
 				late := make(chan error, 1)
 				go func() {
-					_, err := h.Patch(t.Context(), 1, Actor{}, off, etag)
+					_, err := h.Patch(t.Context(), 1, Actor{}, off, etag, alwaysValid)
 					late <- err
 				}()
 				<-reached
 				fast := parsePatch(t, `{"mode":"fast"}`)
 				committed := make(chan error, 1)
 				go func() {
-					_, err := h.Patch(t.Context(), 1, Actor{}, fast, etag)
+					_, err := h.Patch(t.Context(), 1, Actor{}, fast, etag, alwaysValid)
 					committed <- err
 				}()
 				synctest.Wait()
@@ -392,7 +430,7 @@ func TestRealStoreConcurrentPatchesAndSnapshots(t *testing.T) {
 			etag := defaultETag
 			for i := range writes {
 				patch := map[string]json.RawMessage{"enabled": json.RawMessage(`true`), "count": fmt.Append(nil, 2*(i+2))}
-				result, err := r.Patch(t.Context(), "sample", chatID, Actor{}, patch, etag)
+				result, err := r.Patch(t.Context(), "sample", chatID, Actor{}, patch, etag, alwaysValid)
 				if err != nil {
 					t.Errorf("Patch(%d) = %v", chatID, err)
 					return
@@ -419,7 +457,7 @@ func TestPatchCanceledBeforeSubmission(t *testing.T) {
 	_, h, s := newSampleRegistry(t, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := h.Patch(ctx, 1, Actor{}, parsePatch(t, `{"enabled":true}`), defaultETag)
+	_, err := h.Patch(ctx, 1, Actor{}, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid)
 	if !errors.Is(err, context.Canceled) || countRows(t, s, `SELECT count(*) FROM chat_settings`) != 0 {
 		t.Fatalf("canceled Patch = %v, want cancellation with no write", err)
 	}

@@ -40,7 +40,7 @@ type Deps struct {
 	Settings interface {
 		Render(chatID int64, lang string) settings.Schema
 		PermGroup(feature string) (string, bool)
-		Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string) (settings.PatchResult, error)
+		Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (settings.PatchResult, error)
 		LocalizeFields(lang string, result settings.PatchResult) map[string]settings.LocalizedFieldResult
 	}
 	Summarizers []contract.Summarizer

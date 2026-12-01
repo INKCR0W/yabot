@@ -96,12 +96,12 @@ func TestPreloadMigratesOlderRowsAndPreservesFailedRowETags(t *testing.T) {
 			if got := h.Get(chatID); got.Count != row.want {
 				t.Errorf("Get = %+v, want count %d", got, row.want)
 			}
-			result, err := h.Patch(ctx, chatID, Actor{}, nil, row.etag)
+			result, err := h.Patch(ctx, chatID, Actor{}, nil, row.etag, alwaysValid)
 			if err != nil || result.ETag != row.etag {
 				t.Fatalf("no-op Patch returned %q, %v; want %q", result.ETag, err, row.etag)
 			}
 			if row.bad {
-				result, err := h.Patch(ctx, chatID, Actor{}, parsePatch(t, `{"count":11}`), row.etag)
+				result, err := h.Patch(ctx, chatID, Actor{}, parsePatch(t, `{"count":11}`), row.etag, alwaysValid)
 				if err != nil || result.ETag == row.etag || h.Get(chatID).Count != 11 {
 					t.Fatalf("overwrite returned %q, %v, Get = %+v", result.ETag, err, h.Get(chatID))
 				}

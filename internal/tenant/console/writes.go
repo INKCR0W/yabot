@@ -43,13 +43,19 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
+	// Keep the membership seen before the live check, which may finish after a rejoin.
+	chat, exists := c.deps.Chats.State(chatID)
 	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.Edit)
 	if err != nil {
 		c.writeAuthzError(w, r, chatID, err)
 		return
 	}
 	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public}
-	result, err := c.deps.Settings.Patch(ctx, feature, chatID, actor, patch, ifMatch)
+	result, err := c.deps.Settings.Patch(ctx, feature, chatID, actor, patch, ifMatch, func() bool {
+		current, ok := c.deps.Chats.State(chatID)
+		return exists && ok && current.MemberEpoch == chat.MemberEpoch &&
+			(current.State == chats.Active || current.State == chats.Degraded)
+	})
 	if err != nil {
 		var fields map[string]settings.LocalizedFieldResult
 		if errors.Is(err, settings.ErrInvalid) {

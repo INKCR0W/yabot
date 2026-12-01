@@ -42,6 +42,36 @@ func TestPurgeChatAbortsWhenValidityChangesInWriteQueue(t *testing.T) {
 	requireSampleSnapshot(t, r, h, chatID, before, initial.ETag)
 }
 
+func TestPatchRejectsWhenValidityChangesInWriteQueue(t *testing.T) {
+	watch, queued, completed := watchQueuedWrite(1)
+	r, h, s := newSampleRegistry(t, watch)
+	const chatID = 1
+	before := h.Get(chatID)
+	resume := holdStoreWriter(t, s)
+	var valid atomic.Bool
+	valid.Store(true)
+	patch := parsePatch(t, `{"enabled":true}`)
+	returned := make(chan error, 1)
+	go func() {
+		_, err := h.Patch(t.Context(), chatID, Actor{UserID: 42, Public: true}, patch, defaultETag, valid.Load)
+		returned <- err
+	}()
+	requireWriteQueued(t, queued, returned)
+	valid.Store(false)
+	resume()
+	<-completed
+	if err := <-returned; err != ErrChatUnavailable {
+		t.Errorf("Patch = %v, want ErrChatUnavailable", err)
+	}
+	if got := countRows(t, s, `SELECT count(*) FROM chat_settings`); got != 0 {
+		t.Errorf("stored settings rows = %d, want 0", got)
+	}
+	if got := countRows(t, s, `SELECT count(*) FROM settings_audit`); got != 0 {
+		t.Errorf("audit rows = %d, want 0", got)
+	}
+	requireSampleSnapshot(t, r, h, chatID, before, defaultETag)
+}
+
 func TestPatchCanceledInWriteQueueLeavesSettingsUnchanged(t *testing.T) {
 	watch, queued, completed := watchQueuedWrite(2)
 	r, h, s := newSampleRegistry(t, watch)
@@ -60,7 +90,7 @@ func TestPatchCanceledInWriteQueueLeavesSettingsUnchanged(t *testing.T) {
 	patch := parsePatch(t, `{"enabled":true}`)
 	returned := make(chan error, 1)
 	go func() {
-		_, err := h.Patch(ctx, chatID, Actor{}, patch, initial.ETag)
+		_, err := h.Patch(ctx, chatID, Actor{}, patch, initial.ETag, alwaysValid)
 		returned <- err
 	}()
 	requireWriteQueued(t, queued, returned)
@@ -111,7 +141,7 @@ func TestPatchCanceledAfterSQLPublishesCommittedSnapshot(t *testing.T) {
 		patch := parsePatch(t, `{"enabled":true}`)
 		returned := make(chan error, 1)
 		go func() {
-			_, err := h.Patch(ctx, 1, Actor{}, patch, initial.ETag)
+			_, err := h.Patch(ctx, 1, Actor{}, patch, initial.ETag, alwaysValid)
 			returned <- err
 		}()
 		<-reached
@@ -169,7 +199,7 @@ func TestPatchCanCommitWhilePurgeChatIsWaitingToSubmit(t *testing.T) {
 				patch := parsePatch(t, `{"enabled":true}`)
 				patched := make(chan error, 1)
 				go func() {
-					_, err := h.Patch(t.Context(), tc.patchChat, Actor{}, patch, etag)
+					_, err := h.Patch(t.Context(), tc.patchChat, Actor{}, patch, etag, alwaysValid)
 					patched <- err
 				}()
 				synctest.Wait()
@@ -211,7 +241,7 @@ func TestPatchWithOldETagConflictsIfPurgeCommitsFirst(t *testing.T) {
 		patch := parsePatch(t, `{"enabled":true}`)
 		patched := make(chan error, 1)
 		go func() {
-			_, err := h.Patch(t.Context(), 1, Actor{}, patch, initial.ETag)
+			_, err := h.Patch(t.Context(), 1, Actor{}, patch, initial.ETag, alwaysValid)
 			patched <- err
 		}()
 		<-reached

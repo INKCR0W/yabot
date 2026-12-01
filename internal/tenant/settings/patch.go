@@ -21,8 +21,13 @@ const (
 	unknownKeyKey   = "settings.error.unknown_key"
 )
 
-func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, actor Actor, patch map[string]json.RawMessage, ifMatch string) (_ PatchResult, err error) {
+// Patch panics if valid is nil. The writer calls valid before persisting a change,
+// so it must return quickly without waiting for the store.
+func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, actor Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (_ PatchResult, err error) {
 	r.requireFrozen()
+	if valid == nil {
+		panic("settings: patch validity check is required")
+	}
 	submitted := false
 	defer func() {
 		if !submitted {
@@ -72,6 +77,9 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if !valid() {
+			return ErrChatUnavailable
+		}
 		var actorID any
 		if bucket != nil && bucket.permitsIdentity(deletionState) {
 			actorID = actor.UserID
@@ -109,13 +117,16 @@ func (r *Registry) writePatch(ctx context.Context, key rowKey, next entry, op st
 		if canceled := ctx.Err(); canceled != nil {
 			return true, canceled
 		}
-		if err != nil {
-			if errors.Is(err, ErrConflict) {
-				return true, ErrConflict
-			}
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, ErrConflict):
+			return true, ErrConflict
+		case errors.Is(err, ErrChatUnavailable):
+			return true, ErrChatUnavailable
+		default:
 			return true, fmt.Errorf("commit settings patch: %w", err)
 		}
-		return true, nil
 	}
 }
 
