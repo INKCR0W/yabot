@@ -96,15 +96,21 @@ func (c *Console) loadView(ctx context.Context, identity initdata.Identity, chat
 }
 
 func (c *Console) recheckView(ctx context.Context, userID, chatID int64, group string) (chats.ChatSnapshot, error) {
-	chat, ok := c.deps.Chats.State(chatID)
 	if _, err := c.deps.Authz.Authorize(ctx, userID, chatID, group, authz.View); err != nil {
 		return chats.ChatSnapshot{}, err
 	}
-	if !ok {
-		// The chat can appear between the two snapshot reads.
-		return chats.ChatSnapshot{}, chats.ErrBusy
+	chat, ok := c.deps.Chats.State(chatID)
+	if !ok || chat.OwnerID == 0 || chat.OwnerID != userID {
+		return chats.ChatSnapshot{}, viewSnapshotError{authz.ErrForbidden}
 	}
-	return chat, nil
+	switch chat.State {
+	case chats.Active, chats.Degraded:
+		return chat, nil
+	case chats.Onboarding:
+		return chats.ChatSnapshot{}, viewSnapshotError{authz.ErrBotNotAdmin}
+	default:
+		return chats.ChatSnapshot{}, viewSnapshotError{authz.ErrForbidden}
+	}
 }
 
 func (c *Console) chatDetail(ctx context.Context, chatID int64, identity initdata.Identity) (viewResponse, error) {

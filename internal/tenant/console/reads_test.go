@@ -197,20 +197,14 @@ func TestDetailReauthorizesAfterSummary(t *testing.T) {
 	}
 }
 
-func TestDetailUsesSnapshotReadBeforeFinalAuthorization(t *testing.T) {
+func TestDetailUsesSnapshotAfterFinalAuthorization(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		missing  bool
-		status   int
-		response string
+		name  string
+		state chats.ChatState
 	}{
-		{"snapshot refreshed during summary", false, http.StatusOK, `{
-			"id":-1001234567890,"title":"Renamed room","state":"active","guard_assigned":true,
-			"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":true,
-				"pin_messages":false,"promote_members":false,"change_info":false},
-			"summaries":[]
-		}`},
-		{"snapshot appears during authorization", true, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy.")},
+		{"snapshot refreshed during authorization", chats.Active},
+		{"bot regains administrator status during authorization", chats.Onboarding},
+		{"snapshot reappears during authorization", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			summarized := false
@@ -220,8 +214,8 @@ func TestDetailUsesSnapshotReadBeforeFinalAuthorization(t *testing.T) {
 				refreshed.Title = "Renamed room"
 				refreshed.BotRights = chats.InviteUsers | chats.DeleteMessages
 				d.Summarizers = []contract.Summarizer{summarizeFunc(func(context.Context, int64, string) (contract.Summary, bool) {
-					view[0] = refreshed
-					if test.missing {
+					view[0].State = test.state
+					if test.state == "" {
 						view[0] = chats.ChatSnapshot{}
 					}
 					summarized = true
@@ -230,12 +224,57 @@ func TestDetailUsesSnapshotReadBeforeFinalAuthorization(t *testing.T) {
 				d.Authz = stagedViews{Authz: d.Authz.(*authz.Authz), beforeAuthorize: func() {
 					if summarized {
 						view[0] = refreshed
-						view[0].Title = "Renamed again"
 					}
 				}}
 			})
 			response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
-			assertResponse(t, response, test.status, test.response)
+			assertResponse(t, response, http.StatusOK, `{
+				"id":-1001234567890,"title":"Renamed room","state":"active","guard_assigned":true,
+				"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":true,
+					"pin_messages":false,"promote_members":false,"change_info":false},
+				"summaries":[]
+			}`)
+		})
+	}
+}
+
+func TestDetailRejectsUnauthorizedSnapshotAfterFinalAuthorization(t *testing.T) {
+	for _, test := range []struct {
+		name, code, message string
+		owner               int64
+		state               chats.ChatState
+	}{
+		{"owner erased", "forbidden", "Access denied.", 0, chats.Active},
+		{"snapshot disappeared", "forbidden", "Access denied.", 0, ""},
+		{"bot left the chat", "forbidden", "Access denied.", ownerID, chats.Removed},
+		{"bot lost administrator status", "bot_not_admin", "The bot must be a chat administrator.", ownerID, chats.Onboarding},
+		{"bot lost administrator status and owner changed", "forbidden", "Access denied.", otherUserID, chats.Onboarding},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			summarized := false
+			f := newReadFixture(t, func(d *Deps) {
+				view := d.Chats.(fixtureChats)
+				d.Summarizers = []contract.Summarizer{summarizeFunc(func(context.Context, int64, string) (contract.Summary, bool) {
+					summarized = true
+					return contract.Summary{}, false
+				})}
+				d.Authz = stagedViews{Authz: d.Authz.(*authz.Authz), afterAuthorize: func() {
+					if summarized {
+						if test.state == "" {
+							view[0] = chats.ChatSnapshot{}
+						}
+						view[0].State = test.state
+						view[0].OwnerID = test.owner
+					}
+				}}
+			})
+			response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
+			assertResponse(t, response, http.StatusForbidden, errorJSON(test.code, test.message))
+			f.assertBusinessLogs(t, "console request failed")
+			counter := fmt.Sprintf(`yabot_console_errors_total{code=%q,level="info"}`, test.code)
+			if got := f.metrics.GetOrCreateCounter(counter).Get(); got != 1 {
+				t.Errorf("%s = %d, want 1", counter, got)
+			}
 		})
 	}
 }
@@ -700,11 +739,18 @@ func (r rejectedViews) Authorize(context.Context, int64, int64, string, authz.Op
 type stagedViews struct {
 	*authz.Authz
 	beforeAuthorize func()
+	afterAuthorize  func()
 }
 
 func (s stagedViews) Authorize(ctx context.Context, userID, chatID int64, group string, op authz.Op) (authz.Grant, error) {
-	s.beforeAuthorize()
-	return s.Authz.Authorize(ctx, userID, chatID, group, op)
+	if s.beforeAuthorize != nil {
+		s.beforeAuthorize()
+	}
+	grant, err := s.Authz.Authorize(ctx, userID, chatID, group, op)
+	if s.afterAuthorize != nil {
+		s.afterAuthorize()
+	}
+	return grant, err
 }
 
 type renderOnlyStore struct{ settings.Store }

@@ -22,6 +22,10 @@ type requestError string
 
 func (e requestError) Error() string { return string(e) }
 
+type viewSnapshotError struct{ error }
+
+func (e viewSnapshotError) Unwrap() error { return e.error }
+
 // Mark HTTP input failures here so internal decoding errors remain unexpected.
 const errBadRequest requestError = "console: bad request"
 
@@ -67,12 +71,12 @@ func classifyError(err error) errorResponse {
 }
 
 func (c *Console) writeAuthzError(w http.ResponseWriter, r *http.Request, chatID int64, err error) {
-	switch {
-	case errors.Is(err, authz.ErrForbidden), errors.Is(err, authz.ErrBotNotAdmin), errors.Is(err, authz.ErrUnavailable):
+	_, snapshotError := errors.AsType[viewSnapshotError](err)
+	if !snapshotError && (errors.Is(err, authz.ErrForbidden) || errors.Is(err, authz.ErrBotNotAdmin) || errors.Is(err, authz.ErrUnavailable)) {
 		c.respondError(w, r, classifyError(err), nil)
-	default:
-		c.writeError(w, r, chatID, err, nil)
+		return
 	}
+	c.writeError(w, r, chatID, err, nil)
 }
 
 func (c *Console) writeError(w http.ResponseWriter, r *http.Request, chatID int64, err error, fields map[string]settings.LocalizedFieldResult) {
