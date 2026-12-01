@@ -813,6 +813,45 @@ func TestDowngradeUpdateOvertakesPromotion(t *testing.T) {
 	}
 }
 
+func TestNewerMemberUpdatePreservesOvertakenDowngradeNotification(t *testing.T) {
+	admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
+	now, policy := lifecycleNow(), lifecyclePolicy()
+	for _, tc := range []struct {
+		name   string
+		role   models.ChatMemberType
+		rights chats.BotRights
+		state  chats.ChatState
+	}{
+		{name: "still missing invite permission", role: admin, rights: chats.ManageChat | chats.PinMessages, state: chats.Degraded},
+		{name: "demoted to member", role: member, state: chats.Onboarding},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := lifecycleState(chats.Active)
+			lostInvite := lifecycleUpdate(1, admin, admin, chats.ManageChat)
+			lostInvite.Old.Rights = chats.InviteUsers | chats.ManageChat
+			state.Record.BotRights = lostInvite.Old.Rights
+			newer := lifecycleUpdate(2, admin, tc.role, tc.rights)
+			newer.Old = lostInvite.New
+
+			decision := chats.Step(state, newer, now, policy)
+			messages := matrixEffects[chats.DowngradeMessage](decision)
+			if len(messages) != 1 || messages[0].Language.Actor != newer.LanguageCode {
+				t.Fatalf("downgrade notifications = %+v, want one with language %q", messages, newer.LanguageCode)
+			}
+			row := lifecycleRequire[chats.Persist](t, decision).Record
+			if row.State != tc.state || row.Watermark != newer.Order || decision.NewMemberEpoch {
+				t.Fatalf("newer member update applied incorrectly: %+v", decision)
+			}
+			seq := state.MemberEpoch
+			applied := lifecycleCommit(decision, now, &seq)
+			stale := chats.Step(applied, lostInvite, now, policy)
+			if !stale.Stale || stale.Next != applied || len(stale.Effects) != 0 {
+				t.Fatalf("older permission loss changed the committed state or produced an effect: %+v", stale)
+			}
+		})
+	}
+}
+
 func TestReentryAsMemberUsesOnboardingWithoutDowngrade(t *testing.T) {
 	member := models.ChatMemberTypeMember
 	for _, old := range []models.ChatMemberType{models.ChatMemberTypeLeft, models.ChatMemberTypeBanned, models.ChatMemberTypeRestricted} {

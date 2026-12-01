@@ -350,6 +350,58 @@ func TestRuntimeProbeDowngradeUsesEnglishWithAutoLanguage(t *testing.T) {
 	h.assertProbeTicket(0)
 }
 
+func TestRuntimeProbeDowngradeSuppressesDuplicateMemberNotice(t *testing.T) {
+	t.Parallel()
+	const chatID int64 = -100801
+	const priorUpdateID int64 = 1
+	for _, tc := range []struct {
+		state ChatState
+		role  models.ChatMemberType
+	}{
+		{Degraded, models.ChatMemberTypeAdministrator},
+		{Onboarding, models.ChatMemberTypeMember},
+	} {
+		t.Run(string(tc.state), func(t *testing.T) {
+			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, priorUpdateID) }})
+			seededWatermark := dispatch.Order{Date: h.now().Unix(), ID: priorUpdateID}
+
+			h.chats.ReportPermissionLost(chatID)
+			h.tick()
+			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, tc.role, false)
+			request := h.nextRequest("sendMessage")
+			var committedState ChatState
+			if err := h.store.Read().QueryRowContext(t.Context(), `SELECT state FROM chats WHERE chat_id=?`, chatID).Scan(&committedState); err != nil {
+				t.Fatal(err)
+			}
+			if committedState != tc.state {
+				t.Fatalf("state at Probe notice = %s, want %s", committedState, tc.state)
+			}
+			if got := h.water(chatID); got != seededWatermark {
+				t.Fatalf("watermark after Probe = %+v, want %+v", got, seededWatermark)
+			}
+			message := captureDelivery(h, request, sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+			if message.ChatID != chatID || !message.Silent || !strings.Contains(message.Text, "YaBot lost the Invite Users permission.") {
+				t.Fatalf("unexpected Probe downgrade notice: %+v", message)
+			}
+			h.settleEffects(chatID)
+			wantSnapshot := h.snapshot(chatID)
+
+			h.advance(time.Second)
+			wantWatermark := dispatch.Order{Date: h.now().Unix(), ID: priorUpdateID + 1}
+			h.apply(runtimeUpdate(chatID, wantWatermark.ID, wantWatermark.Date, models.ChatMemberTypeAdministrator, tc.role, false))
+			h.settleEffects(chatID)
+			if got := h.water(chatID); got != wantWatermark {
+				t.Fatalf("committed member watermark = %+v, want %+v", got, wantWatermark)
+			}
+			wantSnapshot.Watermark = wantWatermark
+			if got := h.snapshot(chatID); got != wantSnapshot {
+				t.Fatalf("snapshot after member update = %+v, want %+v", got, wantSnapshot)
+			}
+			h.assertNoRequest()
+		})
+	}
+}
+
 func TestRuntimeDeliveryAndRejectedLeaveUseSDKMigration(t *testing.T) {
 	t.Parallel()
 	const id = -100798

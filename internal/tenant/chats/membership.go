@@ -162,11 +162,13 @@ func (s *step) applyMembership(event MemberUpdate, after ChatState, reason Remov
 			record.AddedAt = s.now.Unix()
 		}
 		s.triggerProbe(ProbeTransition, FollowUp{Onboarding: true, LanguageCode: event.LanguageCode})
-	} else if before != after {
+		return
+	}
+	if before != after {
 		s.setState(after)
 		s.triggerProbe(ProbeTransition, FollowUp{})
 	}
-	s.notifyDowngrade(oldState, event.LanguageCode)
+	s.notifyDowngrade(before == Active || oldState == Active, event.LanguageCode)
 }
 
 func (s *step) setState(to ChatState) {

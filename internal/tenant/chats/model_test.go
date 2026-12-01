@@ -224,7 +224,13 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 			effects = append(effects, "probe")
 		}
 	}
-	return m.downgrade(referenceMembershipStatus(event.Old), now, effects), false
+	if startsMembership {
+		return effects, false
+	}
+	if referenceMembershipStatus(event.Old) == chats.Active {
+		previous = chats.Active
+	}
+	return m.downgrade(previous, now, effects), false
 }
 
 func (m *referenceChat) requestProbe(trigger chats.ProbeTrigger, now time.Time) []string {
