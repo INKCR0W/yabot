@@ -268,23 +268,36 @@ func TestRuntimePeriodicProbeWithNoTicketLeavesTheGlobalPermitAvailable(t *testi
 func TestRuntimeIdleJanitorProbesBeforeLeave(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name      string
-		member    string
-		leave     telegram.Class
-		wantState ChatState
+		name        string
+		member      string
+		leave       telegram.Class
+		senderError error
+		wantState   ChatState
 	}{
-		{"became active", runtimeProbeAdmin, telegram.OK, Active},
-		{"left", runtimeProbeMember, telegram.OK, Removed},
-		{"transient leave failure", runtimeProbeMember, telegram.Retry, Onboarding},
+		{"became active", runtimeProbeAdmin, telegram.OK, nil, Active},
+		{"left", runtimeProbeMember, telegram.OK, nil, Removed},
+		{"transient leave failure", runtimeProbeMember, telegram.Retry, nil, Onboarding},
+		{"sender closed", runtimeProbeMember, telegram.Retry, sender.ErrClosed, Onboarding},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const idle, recent, everActive = -100411, -100412, -100413
-			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
-				oldTime := h.now().Add(-168 * time.Hour).Unix()
-				seedIdleChat(h, idle, oldTime, false)
-				seedIdleChat(h, recent, oldTime+1, false)
-				seedIdleChat(h, everActive, oldTime, true)
-			}})
+			h := newRuntimeHarness(t, runtimeOptions{
+				beforeStart: func(h *runtimeHarness) {
+					oldTime := h.now().Add(-168 * time.Hour).Unix()
+					seedIdleChat(h, idle, oldTime, false)
+					seedIdleChat(h, recent, oldTime+1, false)
+					seedIdleChat(h, everActive, oldTime, true)
+				},
+				configure: func(d *Deps) {
+					outbound := d.Sender
+					d.Sender = purgeSenderFunc(func(req sender.Request) error {
+						if req.Method == "leaveChat" && tc.senderError != nil {
+							return tc.senderError
+						}
+						return outbound.Enqueue(req)
+					})
+				},
+			})
 			job := h.janitor["chats_idle"]
 			if job.every != time.Hour {
 				t.Fatalf("idle sweep interval = %v, want 1h", job.every)
@@ -300,7 +313,7 @@ func TestRuntimeIdleJanitorProbesBeforeLeave(t *testing.T) {
 			h.finishRequest(request, `{"type":"supergroup","title":"Idle chat"}`)
 			h.finishRequest(h.nextRequest("getChatMember"), tc.member)
 			h.finishRequest(h.nextRequest("getChatAdministrators"), runtimeProbeOwner)
-			if tc.wantState != Active {
+			if tc.wantState != Active && tc.senderError == nil {
 				leave := h.nextRequest("leaveChat")
 				if leave.ChatID != idle || leave.Class != sender.Background || !leave.NoRetry {
 					t.Fatalf("idle leave = %d, %v, NoRetry=%v", leave.ChatID, leave.Class, leave.NoRetry)
@@ -308,6 +321,10 @@ func TestRuntimeIdleJanitorProbesBeforeLeave(t *testing.T) {
 				leave.Done(sender.Result{Outcome: telegram.Outcome{Class: tc.leave}})
 			}
 			h.settleEffects(idle)
+			if tc.senderError != nil {
+				h.assertCounter(`yabot_chats_effects_total{effect="leave_outcome",outcome="shutdown"}`, 1)
+				h.assertProbeTicket(0)
+			}
 			after := h.snapshot(idle)
 			if after.State != tc.wantState || after.MemberEpoch != before.MemberEpoch {
 				t.Fatalf("idle sweep state = %+v, want %s in epoch %d", after, tc.wantState, before.MemberEpoch)

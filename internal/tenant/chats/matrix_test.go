@@ -565,7 +565,7 @@ func TestLeaveCompletionStateMatrix(t *testing.T) {
 						want.Record.PurgeAfter = now.Unix()
 						want.Record.RemovedReason = chats.RemovedByIdle
 						if source == chats.LeavePurge {
-							want.Record.RemovedReason = chats.RemovedByPurge
+							want.Record.RemovedReason = chats.RemovedLeft
 							want.Record.PurgeAfter = now.Add(policy.RemovedRetention).Unix()
 						}
 						if tc.outcome.Class == telegram.Migrated {

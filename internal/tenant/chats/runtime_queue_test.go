@@ -40,7 +40,7 @@ func TestRuntimeSetOwnerReportsSubmissionErrors(t *testing.T) {
 	}
 	for _, tc := range []struct{ submit, want error }{
 		{dispatch.ErrBusy, ErrBusy},
-		{dispatch.ErrClosed, dispatch.ErrClosed},
+		{dispatch.ErrClosed, ErrBusy},
 		{nil, ErrForbidden},
 	} {
 		submissionError = tc.submit

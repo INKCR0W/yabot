@@ -280,7 +280,11 @@ func (s *step) leaveFinished(event LeaveFinished) {
 		if outcome.Class == telegram.Migrated {
 			s.reportMigration(MigrationReported{To: outcome.MigrateTo})
 		} else if s.next.Record.State.isPresent() {
-			s.remove(RemovedByPurge, 0, false)
+			reason := RemovedLeft
+			if s.next.Record.PurgeRequested {
+				reason = RemovedByPurge
+			}
+			s.remove(reason, 0, false)
 		}
 	case LeaveIdle:
 		if outcome.Class == telegram.Migrated {

@@ -221,7 +221,7 @@ func TestRuntimePurgeCanceledBeforeShardRuns(t *testing.T) {
 
 func TestRuntimePurgeRejectsOverloadBeforeWrite(t *testing.T) {
 	t.Parallel()
-	for _, capacity := range []string{"ticket", "mailbox", "inbox"} {
+	for _, capacity := range []string{"ticket", "mailbox", "inbox", "closed dispatcher"} {
 		t.Run(capacity, func(t *testing.T) {
 			t.Parallel()
 			const id = -100843
@@ -246,6 +246,10 @@ func TestRuntimePurgeRejectsOverloadBeforeWrite(t *testing.T) {
 				release := blockRuntimePurgeShard(h, id)
 				defer release()
 				fillRuntimePurgeInbox(h, id)
+			case "closed dispatcher":
+				if err := h.dispatcher.Stop(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 			defer cancel()

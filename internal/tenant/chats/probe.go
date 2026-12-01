@@ -240,8 +240,13 @@ func (s *step) applyProbeOwner(event ProbeFinished, observed ChatState, accepted
 	}
 	request := event.Request
 	ownerUnchanged := request.OwnerRevision == s.next.OwnerRevision && request.MemberEpoch == s.next.MemberEpoch
-	if !event.SkipOwner && (s.newEpoch || ownerUnchanged) {
+	if !s.newEpoch && !ownerUnchanged {
+		return
+	}
+	if !event.SkipOwner {
 		s.setOwnerID(creator)
+	} else if accepted && creator != record.OwnerID {
+		s.setOwnerID(0)
 	}
 }
 

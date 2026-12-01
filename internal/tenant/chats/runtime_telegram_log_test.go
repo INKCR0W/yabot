@@ -146,7 +146,7 @@ func runRuntimeSenderLogRequest(h *runtimeHarness, request sender.Request, statu
 	if err := outbound.Start(h.t.Context()); err != nil {
 		h.t.Fatal(err)
 	}
-	h.t.Cleanup(func() { runtimeStop(h.t, outbound.Stop) })
+	defer runtimeStop(h.t, outbound.Stop)
 	finished := make(chan sender.Result, 1)
 	done := request.Done
 	request.Done = func(result sender.Result) {

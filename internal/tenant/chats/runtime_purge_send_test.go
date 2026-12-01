@@ -137,7 +137,6 @@ func TestRuntimePurgeProbeInvalidatesIntentWhenErasureBlocksOwnerWrite(t *testin
 	const id = -100860
 	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
 	leave := acceptRuntimePurge(h, id)
-	before := h.snapshot(id)
 	h.finishRequest(h.startReportedProbe(id), `{"type":"supergroup","title":"Initial title"}`)
 	h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
 	admins := h.nextRequest("getChatAdministrators")
@@ -146,10 +145,10 @@ func TestRuntimePurgeProbeInvalidatesIntentWhenErasureBlocksOwnerWrite(t *testin
 	}
 	h.finishRequest(admins, runtimeProbeOwner)
 	h.settleEffects(id)
-	if current := h.snapshot(id); current.OwnerID != before.OwnerID || current.State != Active {
-		t.Fatalf("chat after Probe = %+v, want active with owner %d", current, before.OwnerID)
+	if current := h.snapshot(id); current.OwnerID != 0 || current.State != Active {
+		t.Fatalf("chat after Probe = %+v, want active without an owner", current)
 	}
-	assertStoredOwner(t, h, id, before.OwnerID)
+	assertStoredOwner(t, h, id, 0)
 	assertStoredPurgeIntent(h, id, false)
 	runPurgeLeaveRequest(t, leave, 0)
 	h.settleEffects(id)
@@ -445,6 +444,35 @@ func TestRuntimePurgeWaitsForOwnerAfterAdministratorsFailure(t *testing.T) {
 	h.assertProbeTicket(0)
 }
 
+func TestRuntimePurgeRetryRequiresObservedCreatorAfterSameOwnerClaim(t *testing.T) {
+	t.Parallel()
+	const id = -100869
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	failPurgeRequest(h, acceptRuntimePurge(h, id))
+	h.settleEffects(id)
+
+	owner := h.snapshot(id).OwnerID
+	h.advance(5 * time.Minute)
+	runPurgeRetry(h, id)
+	h.finishRequest(h.nextRequest("getChat"), deliveryProbeChat(id, models.ChatTypeChannel))
+	h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
+	admins := h.nextRequest("getChatAdministrators")
+	if err := h.setOwner(t.Context(), id, owner); err != nil {
+		t.Fatal(err)
+	}
+	h.finishRequest(admins, `[{"status":"administrator","user":{"id":555}}]`)
+	h.settleEffects(id)
+	h.assertNoRequest()
+	h.assertCounter(`yabot_chats_probe_total{trigger="purge",outcome="ok"}`, 1)
+	assertStoredOwner(t, h, id, owner)
+	assertStoredPurgeIntent(h, id, true)
+
+	h.advance(ProbeInterval)
+	runPurgeRetry(h, id)
+	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+	assertPurgeLeaveRequest(t, id, h.nextRequest("leaveChat"))
+}
+
 func TestRuntimePurgeObservesLeaveAfterOwnershipChanges(t *testing.T) {
 	t.Parallel()
 	const id = -100850
@@ -457,7 +485,7 @@ func TestRuntimePurgeObservesLeaveAfterOwnershipChanges(t *testing.T) {
 	assertStoredPurgeIntent(h, id, false)
 	leave.Done(outcome)
 	h.settleEffects(id)
-	assertStoredPurgeRemoval(h, id, RemovedByPurge, 30*24*time.Hour)
+	assertStoredPurgeRemoval(h, id, RemovedLeft, 30*24*time.Hour)
 	assertStoredOwner(t, h, id, 82)
 }
 

@@ -212,7 +212,7 @@ func (c *Chats) sendLeave(sh *dispatch.Shard, k dispatch.Key, ticket dispatch.Ti
 	}
 	request := telegramRequest(sender.Request{
 		Class: sender.Background, ChatID: k.A, Method: "leaveChat",
-		NoRetry: effect.Source == LeavePurge || effect.Source == LeaveIdle,
+		NoRetry: trackFlight,
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			if effect.Source == LeavePurge {
 				snapshot, _ := c.State(k.A)
@@ -233,7 +233,7 @@ func (c *Chats) sendLeave(sh *dispatch.Shard, k dispatch.Key, ticket dispatch.Ti
 			return false
 		}
 		reason := sender.Busy
-		if effect.Source == LeavePurge && errors.Is(err, sender.ErrClosed) {
+		if trackFlight && errors.Is(err, sender.ErrClosed) {
 			reason = sender.Shutdown
 		}
 		request.Done(sender.DroppedResult(reason, err))

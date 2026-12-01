@@ -24,27 +24,27 @@ func (c *Chats) Purge(ctx context.Context, chatID, userID int64, epoch uint64) e
 	err := c.dispatch.Submit(k, dispatch.SettleOnPanic(func(runCtx context.Context, sh *dispatch.Shard) {
 		c.enqueueExternal(runCtx, sh, k, work)
 	}, work.answer))
-	switch {
-	case errors.Is(err, dispatch.ErrBusy):
+	if errors.Is(err, dispatch.ErrBusy) {
 		c.count(`yabot_chats_overload_total{source="purge_inbox"}`)
 		c.log.Info("chat purge inbox full", "chat_id", chatID)
 		return ErrBusy
-	case errors.Is(err, dispatch.ErrClosed):
-		c.count(`yabot_chats_events_total{outcome="purge_dispatch_closed"}`)
-		c.log.Info("chat purge could not be submitted", "chat_id", chatID)
-		return err
-	case err != nil:
-		return err
 	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case err := <-result:
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+	if err == nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err = <-result:
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 		}
-		return err
 	}
+	if errors.Is(err, dispatch.ErrClosed) {
+		c.count(`yabot_chats_events_total{outcome="purge_dispatch_closed"}`)
+		c.log.Info("chat purge could not be processed", "chat_id", chatID)
+		return ErrBusy
+	}
+	return err
 }
 
 func (r purgeRequested) check(state ChatState, ownerID int64, epoch uint64) error {

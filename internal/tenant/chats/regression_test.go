@@ -814,23 +814,35 @@ func TestProbeWithOnlyInMemoryMetadataChangesSkipsPersist(t *testing.T) {
 
 func TestProbeWithErasedCreatorStillAppliesChatFacts(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
-	for _, initial := range []chats.ChatState{chats.NoRecord, chats.Removed, chats.Degraded} {
-		t.Run(string(initial), func(t *testing.T) {
-			state := lifecycleState(initial)
+	for _, tc := range []struct {
+		name      string
+		initial   chats.ChatState
+		creator   int64
+		reclaimed bool
+		wantOwner int64
+	}{
+		{"no record", chats.NoRecord, 13, false, 0},
+		{"removed", chats.Removed, 13, false, 0},
+		{"different creator", chats.Degraded, 13, false, 0},
+		{"same creator", chats.Degraded, 4, false, 4},
+		{"claim advances owner revision", chats.Degraded, 13, true, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := lifecycleState(tc.initial)
 			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
+			if tc.reclaimed {
+				state = chats.Step(state, chats.OwnerSet{UserID: state.Record.OwnerID}, now, policy).Next
+			}
 			result := lifecycleProbe(request, models.ChatMemberTypeAdministrator, chats.InviteUsers)
+			result.Admins.CreatorID = tc.creator
 			result.SkipOwner = true
 			result.Chat.Title = "Current chat"
 			result.Chat.GuardAssigned, result.Chat.JoinByRequest = true, true
 
 			decision := chats.Step(state, result, now, policy)
 			row := lifecycleRequire[chats.Persist](t, decision).Record
-			recovered := initial != chats.Degraded
-			wantOwner := state.Record.OwnerID
-			if recovered {
-				wantOwner = 0
-			}
-			if row.OwnerID != wantOwner || row.State != chats.Active || row.Title != "Current chat" || decision.NewMemberEpoch != recovered {
+			recovered := tc.initial != chats.Degraded
+			if row.OwnerID != tc.wantOwner || row.State != chats.Active || row.Title != "Current chat" || decision.NewMemberEpoch != recovered {
 				t.Fatalf("Probe did not apply only the eligible facts: %+v", decision)
 			}
 			message, guided := lifecycleEffect[chats.OnboardingMessage](decision)

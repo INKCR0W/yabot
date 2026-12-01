@@ -197,7 +197,7 @@ type ProbeFinished struct {
 	Chat    ProbeChat
 	Member  ProbeMember
 	Admins  ProbeAdmins
-	// SkipOwner preserves the current owner when the returned identity crosses an erasure.
+	// SkipOwner blocks persisting the observed creator when the erasure gate rejects it.
 	SkipOwner bool
 }
 

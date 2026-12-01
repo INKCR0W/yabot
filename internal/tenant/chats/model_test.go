@@ -319,8 +319,12 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 		}
 	}
 	unchangedOwner := m.claimCount == event.Request.OwnerRevision && m.epoch == event.Request.MemberEpoch
-	if (discoversMembership || unchangedOwner && hasReferenceMembership(m.status) && hasReferenceMembership(outcome)) && !event.SkipOwner {
-		m.owner = event.Admins.CreatorID
+	if discoversMembership || unchangedOwner && hasReferenceMembership(m.status) && hasReferenceMembership(outcome) {
+		if !event.SkipOwner {
+			m.owner = event.Admins.CreatorID
+		} else if current && event.Admins.CreatorID != m.owner {
+			m.owner = 0
+		}
 	}
 	if m.status != previous.status || m.owner != previous.owner || m.chatType != previous.chatType || m.title != previous.title ||
 		m.migratedTo != previous.migratedTo || m.removedReason != previousRemoval || m.rights != previous.rights ||
@@ -414,7 +418,7 @@ func (m *referenceChat) observePurgeLeave(result sender.Result, now time.Time) [
 		return nil
 	}
 	m.assignStatus(chats.Removed, now)
-	m.rights, m.removedAt, m.removedReason = 0, now, chats.RemovedByPurge
+	m.rights, m.removedAt, m.removedReason = 0, now, chats.RemovedLeft
 	m.purgeAfter = now.Add(referenceRemovedRetention).Unix()
 	return []string{"persist"}
 }

@@ -18,11 +18,12 @@ func TestRuntimePurgeReplaysAbortedLeaveReceipt(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		erase     bool
+		reason    RemovedReason
 		retention time.Duration
 		purged    int
 	}{
-		{name: "intent still valid", purged: 1},
-		{name: "owner erased during backoff", erase: true, retention: 30 * 24 * time.Hour},
+		{name: "intent still valid", reason: RemovedByPurge, purged: 1},
+		{name: "owner erased during backoff", erase: true, reason: RemovedLeft, retention: 30 * 24 * time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -84,7 +85,7 @@ func TestRuntimePurgeReplaysAbortedLeaveReceipt(t *testing.T) {
 			h.advance(time.Second)
 			h.tick()
 			h.settleEffects(id)
-			assertStoredPurgeRemoval(h, id, RemovedByPurge, tc.retention)
+			assertStoredPurgeRemoval(h, id, tc.reason, tc.retention)
 			assertStoredOwner(t, h, id, wantOwner)
 			assertRuntimePurgeLeaveInFlight(h, before, false)
 			h.assertNoRequest()

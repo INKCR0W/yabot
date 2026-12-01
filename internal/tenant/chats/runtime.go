@@ -48,7 +48,8 @@ func (c *Chats) handleMemberUpdate(ctx context.Context, sh *dispatch.Shard, u *m
 	})
 }
 
-// SetOwner publishes a verified claim after commit. It returns ErrBusy when the token is stale.
+// SetOwner publishes a verified claim after commit. Claiming as the current owner
+// advances the owner revision without a database write. A stale token returns ErrBusy.
 func (c *Chats) SetOwner(ctx context.Context, chatID, userID int64, token ClaimToken) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -65,15 +66,19 @@ func (c *Chats) SetOwner(ctx context.Context, chatID, userID int64, token ClaimT
 		c.count(`yabot_chats_overload_total{source="owner_inbox"}`)
 		return ErrBusy
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err = <-result:
+		}
 	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case err := <-result:
-		return err
+	if errors.Is(err, dispatch.ErrClosed) {
+		c.count(`yabot_chats_events_total{outcome="owner_dispatch_closed"}`)
+		c.log.Info("chat owner claim could not be processed", "chat_id", chatID)
+		return ErrBusy
 	}
+	return err
 }
 
 func (c *Chats) enqueueExternal(ctx context.Context, sh *dispatch.Shard, k dispatch.Key, work *eventWork) {

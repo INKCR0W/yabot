@@ -166,10 +166,10 @@ func TestRuntimeClaimsAndProbeCannotWriteDuringEraseOnAnotherShard(t *testing.T)
 			complete := func() {
 				h.finishRequest(admins, runtimeProbeOwner)
 				h.settleEffects(chatID)
-				if got := h.snapshot(chatID); got.Title != "Updated title" || got.OwnerID != ownerBefore {
-					t.Fatalf("overlapping Probe changed owner or lost updates: %+v", got)
+				if got := h.snapshot(chatID); got.Title != "Updated title" || got.OwnerID != 0 {
+					t.Fatalf("overlapping Probe = %+v, want updated title and cleared owner", got)
 				}
-				assertStoredOwner(t, h, chatID, ownerBefore)
+				assertStoredOwner(t, h, chatID, 0)
 			}
 			if tc.completeBeforeDone {
 				complete()
@@ -184,7 +184,7 @@ func TestRuntimeClaimsAndProbeCannotWriteDuringEraseOnAnotherShard(t *testing.T)
 			if err := h.chats.SetOwner(t.Context(), chatID, erasedUser, stale); !errors.Is(err, ErrBusy) {
 				t.Fatalf("pre-erasure token after erasure = %v, want ErrBusy", err)
 			}
-			assertStoredOwner(t, h, chatID, ownerBefore)
+			assertStoredOwner(t, h, chatID, 0)
 			claimToken(t, h, erasedUser, chatID)
 			h.assertClaimRejections(chatID, erasedUser, "erasure", 3)
 			assertNoStoredChatIdentity(t, h, erasedUser)
@@ -205,7 +205,7 @@ func TestRuntimeClaimsAndProbeCannotWriteDuringEraseOnAnotherShard(t *testing.T)
 	}
 }
 
-func TestRuntimeProbeAcrossErasureAppliesFactsWithoutChangingOwner(t *testing.T) {
+func TestRuntimeProbeAcrossErasureAppliesFactsWithoutRestoringErasedCreator(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, admins string
@@ -215,7 +215,7 @@ func TestRuntimeProbeAcrossErasureAppliesFactsWithoutChangingOwner(t *testing.T)
 	}{
 		{"recover missing record", runtimeProbeOwner, NoRecord, 555, 0},
 		{"recover removed record", runtimeProbeOwner, Removed, 555, 0},
-		{"preserve existing owner", runtimeProbeOwner, Active, 555, 81},
+		{"clear outdated owner", runtimeProbeOwner, Active, 555, 0},
 		{"still use an unrelated creator", runtimeProbeOwner, Active, 91, 555},
 		{"successful query without creator clears owner", "[]", Active, 555, 0},
 	} {
@@ -272,10 +272,10 @@ func TestRuntimeDeferredProbeChecksErasureWhenItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settleEffects(id)
-	if got := h.snapshot(id); got.Title != "Updated title" || got.OwnerID != 81 {
+	if got := h.snapshot(id); got.Title != "Updated title" || got.OwnerID != 0 {
 		t.Fatalf("queued completion after erasure = %+v", got)
 	}
-	assertStoredOwner(t, h, id, 81)
+	assertStoredOwner(t, h, id, 0)
 }
 
 func TestRuntimeOldClaimCannotOverwriteOwnerAfterTransferAndReentry(t *testing.T) {
