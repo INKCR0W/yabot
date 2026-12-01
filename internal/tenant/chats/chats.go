@@ -22,6 +22,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -78,6 +79,7 @@ type Deps struct {
 	Purgers          []contract.ChatPurger
 	Catalog          Catalog
 	Settings         *settings.Registry
+	Erasure          *erasure.Gate
 	Log              *slog.Logger
 	Metrics          *metrics.Set
 	Now              func() time.Time
@@ -103,6 +105,7 @@ type Chats struct {
 	purgers       []contract.ChatPurger
 	catalog       Catalog
 	general       *settings.Handle[General]
+	erasure       *erasure.Gate
 	log           *slog.Logger
 	metrics       *metrics.Set
 	now           func() time.Time
@@ -127,8 +130,8 @@ var chatTranslations embed.FS
 
 func New(d Deps) (*Chats, error) {
 	if d.Store == nil || d.Dispatcher == nil || d.Router == nil || d.Sender == nil ||
-		d.Janitor == nil || d.Catalog == nil || d.Settings == nil {
-		return nil, errors.New("chats: store, dispatcher, router, sender, janitor, catalog and settings are required")
+		d.Janitor == nil || d.Catalog == nil || d.Settings == nil || d.Erasure == nil {
+		return nil, errors.New("chats: store, dispatcher, router, sender, janitor, catalog, settings and erasure gate are required")
 	}
 	if d.BotID <= 0 || !validUsername(d.BotUsername) {
 		return nil, errors.New("chats: a bot ID and username are required")
@@ -164,7 +167,7 @@ func New(d Deps) (*Chats, error) {
 		return nil, fmt.Errorf("register chats translations: %w", err)
 	}
 	c := &Chats{
-		store: d.Store, dispatch: d.Dispatcher, sender: d.Sender, catalog: d.Catalog,
+		store: d.Store, dispatch: d.Dispatcher, sender: d.Sender, catalog: d.Catalog, erasure: d.Erasure,
 		purgers: append([]contract.ChatPurger(nil), d.Purgers...),
 		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername,
 		policy:        Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},

@@ -69,9 +69,8 @@ func TestClaimRejectsConfirmationStartedBeforeErasure(t *testing.T) {
 		t.Fatal("claim did not reach Telegram", ctx.Err())
 	}
 	assertClaimOwner(t, chatService, db, ownerID)
-	if err := chatService.DeleteUser(ctx, otherUserID); err != nil {
-		t.Fatal(err)
-	}
+	deleted := f.write(t, http.MethodPost, deleteURL, `{"confirm":true}`, "", signedAuthorization(otherUserID, "en", f.now))
+	assertResponse(t, deleted, http.StatusOK, `{"ok":true}`)
 	close(confirmed)
 	select {
 	case <-done:
@@ -89,10 +88,12 @@ func TestClaimRechecksViewAfterSummary(t *testing.T) {
 	summaryCalled := false
 	f, chatService, db, _ := newStoredConsoleFixture(t, func(*http.Request) (*http.Response, error) {
 		return claimCreatorResponse(), nil
-	}, func(chatService *chats.Chats, db *store.Store) []contract.Summarizer {
+	}, func(chatService *chats.Chats, db *store.Store, gate *erasure.Gate) []contract.Summarizer {
 		return []contract.Summarizer{summarizeFunc(func(ctx context.Context, _ int64, _ string) (contract.Summary, bool) {
 			summaryCalled = true
 			assertClaimOwner(t, chatService, db, otherUserID)
+			end := gate.Begin(otherUserID)
+			defer end()
 			if err := chatService.DeleteUser(ctx, otherUserID); err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +141,7 @@ func TestEditRejectsOldChatAfterMigration(t *testing.T) {
 	}
 }
 
-func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries func(*chats.Chats, *store.Store) []contract.Summarizer) (*consoleFixture, *chats.Chats, *store.Store, func()) {
+func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries func(*chats.Chats, *store.Store, *erasure.Gate) []contract.Summarizer) (*consoleFixture, *chats.Chats, *store.Store, func()) {
 	t.Helper()
 	now := time.Unix(1800000000, 0)
 	clock := func() time.Time { return now }
@@ -191,7 +192,7 @@ func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries fu
 	}
 	chatService, err := chats.New(chats.Deps{
 		Store: db, Dispatcher: shards, Router: dispatch.NewRouter(shards, dispatch.RouterDeps{}), Sender: outbound,
-		Janitor: sweeper, Settings: registry, Catalog: catalog, Now: clock, BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
+		Janitor: sweeper, Settings: registry, Catalog: catalog, Erasure: gate, Now: clock, BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +216,7 @@ func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries fu
 		d.Erasure = gate
 		d.UserErasers = []contract.UserEraser{chatService, registry}
 		if summaries != nil {
-			d.Summarizers = summaries(chatService, db)
+			d.Summarizers = summaries(chatService, db, gate)
 		}
 	})
 	settleReports := func() {

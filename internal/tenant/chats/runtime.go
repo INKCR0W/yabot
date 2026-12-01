@@ -169,7 +169,7 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 			return
 		}
 	case ProbeFinished:
-		if ev.Admins.CreatorID != 0 && c.erasure.changedSince(ev.Admins.CreatorID, ev.Request.ErasureSequence) {
+		if ev.Admins.CreatorID != 0 && !c.erasure.Clean(ev.Admins.CreatorID, ev.Request.Erasure) {
 			ev.SkipOwner = true
 			event = ev
 		}
@@ -423,7 +423,7 @@ func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntit
 	switch effect := effect.(type) {
 	case StartProbe:
 		now := c.now()
-		state, request := BeginProbe(entity.state, effect, now, c.erasure.sequence.Load())
+		state, request := BeginProbe(entity.state, effect, now, c.erasure.Mark())
 		c.install(sh, c.local(sh), entity, state, now)
 		c.sendProbe(k, ticket, request, permit)
 	case LeaveChat:

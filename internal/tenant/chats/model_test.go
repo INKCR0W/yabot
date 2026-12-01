@@ -14,6 +14,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 )
 
 type referenceChat struct {
@@ -906,7 +907,7 @@ func runReferenceSequence(t *testing.T, chatType models.ChatType, seed uint64, p
 					fail("Purge reply = %+v, want %+v", effect, model.purgeReply)
 				}
 			case chats.StartProbe:
-				current, _ = chats.BeginProbe(current, effect, now, 0)
+				current, _ = chats.BeginProbe(current, effect, now, erasure.Mark{})
 			case chats.LeaveChat:
 				if effect.Source == chats.LeaveIdle &&
 					(effect.Membership.Epoch != model.idleLeaveEpoch || !effect.Membership.Exists || effect.FactVersion != model.idleLeaveVersion) {

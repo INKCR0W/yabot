@@ -276,7 +276,7 @@ func newRuntimeHarness(t *testing.T, opts runtimeOptions) *runtimeHarness {
 	}
 	deps := Deps{
 		Store: h.store, Dispatcher: h.dispatcher, Router: h.router, Sender: h.sender, Janitor: h.janitor,
-		Settings: h.settings, Catalog: h.catalog, Metrics: h.metrics, Log: logger, Now: h.now,
+		Settings: h.settings, Erasure: h.erasure, Catalog: h.catalog, Metrics: h.metrics, Log: logger, Now: h.now,
 		BotID: runtimeBotID, BotUsername: "ExampleGuardBot",
 		AcceptNewChats: true, RemovedRetention: 720 * time.Hour, IdleLeaveAfter: 168 * time.Hour,
 		ProbePeriodic: 24 * time.Hour, ProbePeriodicRPS: 0.2,
@@ -393,6 +393,12 @@ func (h *runtimeHarness) setOwner(ctx context.Context, chatID, userID int64) err
 		return err
 	}
 	return h.chats.SetOwner(ctx, chatID, userID, token)
+}
+
+func (h *runtimeHarness) eraseUser(ctx context.Context, userID int64) error {
+	end := h.erasure.Begin(userID)
+	defer end()
+	return h.chats.DeleteUser(ctx, userID)
 }
 
 func (h *runtimeHarness) barrier(chatID int64) {

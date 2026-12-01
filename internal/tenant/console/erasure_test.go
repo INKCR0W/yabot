@@ -11,7 +11,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/VictoriaMetrics/metrics"
+
+	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
@@ -60,7 +64,7 @@ func TestDeleteUserMasksSettingsDuringFirstEraser(t *testing.T) {
 	f.assertSettingsIdentityErased(t, etag, "en", 2)
 }
 
-func TestDeleteUserMasksSettingsBetweenErasers(t *testing.T) {
+func TestDeleteUserBlocksClaimsAndMasksSettingsBetweenErasers(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		settingsFirst bool
@@ -70,6 +74,7 @@ func TestDeleteUserMasksSettingsBetweenErasers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			between, release := make(chan struct{}), make(chan struct{})
+			var telegramCalls atomic.Int64
 			f := newLivePatchFixture(t, persistedGeneralETag, func(chatsEraser, settingsEraser contract.UserEraser) []contract.UserEraser {
 				first, second := chatsEraser, settingsEraser
 				if tc.settingsFirst {
@@ -84,9 +89,24 @@ func TestDeleteUserMasksSettingsBetweenErasers(t *testing.T) {
 						return ctx.Err()
 					}
 				})}
-			}, confirmPublicOwner)
+			}, func(r *http.Request) (*http.Response, error) {
+				telegramCalls.Add(1)
+				return confirmPublicOwner(r)
+			})
 			deleted, deleteDone := f.startRequest(t, ownerID, http.MethodPost, deleteURL, `{"confirm":true}`, "")
 			f.await(t, between, "first eraser to finish")
+
+			claimed, claimDone := f.startRequest(t, ownerID, http.MethodPost, detailPath+"/claim", `{}`, "")
+			f.await(t, claimDone, "claim response between erasers")
+			assertResponse(t, claimed, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+			if got := telegramCalls.Load(); got != 0 {
+				t.Fatalf("claim called Telegram %d times during erasure", got)
+			}
+			wantOwner := int64(0)
+			if tc.settingsFirst {
+				wantOwner = ownerID
+			}
+			assertClaimOwner(t, f.chats, f.db, wantOwner)
 
 			saved, saveDone := f.startRequest(t, ownerID, http.MethodPut, settingsURL+"/general", `{"language":"en"}`, persistedGeneralETag)
 			f.await(t, saveDone, "save response between erasers")
@@ -103,6 +123,96 @@ func TestDeleteUserMasksSettingsBetweenErasers(t *testing.T) {
 			f.await(t, deleteDone, "user erasure response")
 			assertResponse(t, deleted, http.StatusOK, `{"ok":true}`)
 			f.assertSettingsIdentityErased(t, wantETag, wantLanguage, wantAuditRows)
+		})
+	}
+}
+
+func TestDeleteUserBlocksProbeStartedBetweenErasersFromRestoringOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		settingsFirst  bool
+		applyBeforeEnd bool
+	}{
+		{name: "chats then settings with result during deletion", applyBeforeEnd: true},
+		{name: "chats then settings with result after deletion"},
+		{name: "settings then chats with result during deletion", settingsFirst: true, applyBeforeEnd: true},
+		{name: "settings then chats with result after deletion", settingsFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			between, releaseSecond := make(chan struct{}), make(chan struct{})
+			adminsStarted, releaseAdmins := make(chan struct{}), make(chan struct{})
+			probeQueued := make(chan struct{})
+			chatMetrics := metrics.NewSet()
+			f := newLivePatchFixture(t, persistedGeneralETag, func(chatsEraser, settingsEraser contract.UserEraser) []contract.UserEraser {
+				first, second := chatsEraser, settingsEraser
+				if tc.settingsFirst {
+					first, second = settingsEraser, chatsEraser
+				}
+				return []contract.UserEraser{first, eraseFunc(func(ctx context.Context, userID int64) error {
+					close(between)
+					select {
+					case <-releaseSecond:
+						return second.DeleteUser(ctx, userID)
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				})}
+			}, func(r *http.Request) (*http.Response, error) {
+				switch method := path.Base(r.URL.Path); method {
+				case "getChat":
+					return telegramTestResponse(fmt.Sprintf(`{"ok":true,"result":{"id":%d,"type":"supergroup","title":"Refreshed room"}}`, fixtureChatID)), nil
+				case "getChatMember":
+					return telegramTestResponse(`{"ok":true,"result":{"status":"administrator","user":{"id":123},"can_invite_users":true}}`), nil
+				case "getChatAdministrators":
+					creator := fmt.Sprintf(`{"ok":true,"result":[{"status":"creator","user":{"id":%d}}]}`, ownerID)
+					return holdTelegramTestResponse(r.Context(), adminsStarted, releaseAdmins, creator)
+				default:
+					return nil, fmt.Errorf("unexpected Telegram method %q", method)
+				}
+			}, func(deps *chats.Deps) {
+				deps.Metrics = chatMetrics
+				actual := deps.Sender
+				deps.Sender = enqueueFunc(func(req sender.Request) error {
+					if req.Method == "getChatAdministrators" {
+						done := req.Done
+						req.Done = func(result sender.Result) {
+							done(result)
+							close(probeQueued)
+						}
+					}
+					return actual.Enqueue(req)
+				})
+			})
+
+			deleted, deleteDone := f.startRequest(t, ownerID, http.MethodPost, deleteURL, `{"confirm":true}`, "")
+			f.await(t, between, "first eraser to finish")
+			if n, err := f.tasks["chats_probe"](f.ctx); err != nil || n != 1 {
+				t.Fatalf("periodic Probe submitted %d chats, err=%v, want one submission", n, err)
+			}
+			f.await(t, adminsStarted, "Probe to request administrators between erasers")
+			applyProbe := func() {
+				close(releaseAdmins)
+				f.await(t, probeQueued, "Probe completion to queue on the shard")
+				f.settleChatWrites(t)
+				if got := chatMetrics.GetOrCreateCounter(`yabot_chats_probe_total{trigger="periodic",outcome="ok"}`).Get(); got != 1 {
+					t.Fatalf("successful periodic probes = %d, want 1", got)
+				}
+			}
+			if tc.applyBeforeEnd {
+				applyProbe()
+				wantOwner := int64(0)
+				if tc.settingsFirst {
+					wantOwner = ownerID
+				}
+				assertClaimOwner(t, f.chats, f.db, wantOwner)
+			}
+			close(releaseSecond)
+			f.await(t, deleteDone, "user erasure response")
+			assertResponse(t, deleted, http.StatusOK, `{"ok":true}`)
+			if !tc.applyBeforeEnd {
+				applyProbe()
+			}
+			assertClaimOwner(t, f.chats, f.db, 0)
 		})
 	}
 }

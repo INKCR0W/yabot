@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
@@ -17,18 +18,22 @@ import (
 func TestRuntimeEraseReturnsWriteFailuresAndAllowsRetry(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name        string
-		reason      string
-		level       slog.Level
-		message     string
-		afterUpdate bool
+		name              string
+		reason            string
+		level             slog.Level
+		message           string
+		afterUpdate       bool
+		cancelAfterUpdate bool
 	}{
-		{"queue full", "busy", slog.LevelInfo, "chat user erasure is busy", false},
-		{"operation rollback", "error", slog.LevelError, "chat user erasure failed", false},
-		{"rollback after affected rows were counted", "error", slog.LevelError, "chat user erasure failed", true},
+		{"queue full", "busy", slog.LevelInfo, "chat user erasure is busy", false, false},
+		{"operation rollback", "error", slog.LevelError, "chat user erasure failed", false, false},
+		{"rollback after affected rows were counted", "error", slog.LevelError, "chat user erasure failed", true, false},
+		{"rollback after request cancellation", "error", slog.LevelError, "chat user erasure failed", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const chatID, userID = -100433, 81
+			requestCtx, cancelRequest := context.WithCancel(t.Context())
+			defer cancelRequest()
 			var reject atomic.Bool
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
@@ -40,6 +45,9 @@ func TestRuntimeEraseReturnsWriteFailuresAndAllowsRetry(t *testing.T) {
 								return actual.Write(func(tx *sql.Tx) error {
 									if err := op(tx); err != nil {
 										return err
+									}
+									if tc.cancelAfterUpdate {
+										cancelRequest()
 									}
 									return store.ErrRollbackOp
 								}, done)
@@ -56,13 +64,16 @@ func TestRuntimeEraseReturnsWriteFailuresAndAllowsRetry(t *testing.T) {
 				h.exec("CREATE TRIGGER reject_erasure BEFORE UPDATE ON chats WHEN NEW.owner_id IS NULL " +
 					"BEGIN SELECT raise(ABORT, 'forced erasure rollback'); END")
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
+			ctx, cancel := context.WithTimeout(requestCtx, runtimeWait)
 			defer cancel()
-			err := h.chats.DeleteUser(ctx, userID)
+			err := h.eraseUser(ctx, userID)
 			var opErr *store.OpError
 			if tc.reason == "busy" && !errors.Is(err, store.ErrBusy) ||
 				tc.reason == "error" && !errors.As(err, &opErr) {
 				t.Fatalf("failed erasure returned %v", err)
+			}
+			if tc.cancelAfterUpdate && !errors.Is(err, context.Canceled) {
+				t.Fatalf("failed erasure returned %v without the request cancellation", err)
 			}
 			h.assertLog(tc.level, tc.message)
 			h.assertCounter("yabot_chats_erase_failures_total{reason=\""+tc.reason+"\"}", 1)
@@ -72,7 +83,9 @@ func TestRuntimeEraseReturnsWriteFailuresAndAllowsRetry(t *testing.T) {
 			if tc.reason == "error" && !tc.afterUpdate {
 				h.exec("DROP TRIGGER reject_erasure")
 			}
-			if err := h.chats.DeleteUser(ctx, userID); err != nil {
+			retryCtx, cancelRetry := context.WithTimeout(t.Context(), runtimeWait)
+			defer cancelRetry()
+			if err := h.eraseUser(retryCtx, userID); err != nil {
 				t.Fatalf("retry after erasure failure: %v", err)
 			}
 			assertStoredOwner(t, h, chatID, 0)
@@ -117,7 +130,7 @@ func TestRuntimeEraseCompletesWithNoShardTicketsAvailable(t *testing.T) {
 			h.assertProbeTicket(1)
 			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 			defer cancel()
-			if err := h.chats.DeleteUser(ctx, tc.userID); err != nil {
+			if err := h.eraseUser(ctx, tc.userID); err != nil {
 				t.Fatalf("erasure with all shard tickets in use: %v", err)
 			}
 			h.assertProbeTicket(1)
@@ -171,7 +184,7 @@ func TestRuntimeEraseRetriesAnInFlightOwnerWriteAfterEnqueueFailure(t *testing.T
 	if err := runtimeReceive(t, writing); err != nil {
 		t.Fatalf("in-flight owner upsert: %v", err)
 	}
-	if err := h.chats.DeleteUser(t.Context(), claimant); !errors.Is(err, store.ErrBusy) {
+	if err := h.eraseUser(t.Context(), claimant); !errors.Is(err, store.ErrBusy) {
 		t.Fatalf("first erasure = %v, want queue-full error", err)
 	}
 	assertStoredOwner(t, h, chatID, previousOwner)
@@ -180,7 +193,7 @@ func TestRuntimeEraseRetriesAnInFlightOwnerWriteAfterEnqueueFailure(t *testing.T
 	}
 
 	deleted := make(chan error, 1)
-	go func() { deleted <- h.chats.DeleteUser(t.Context(), claimant) }()
+	go func() { deleted <- h.eraseUser(t.Context(), claimant) }()
 	select {
 	case err := <-retried:
 		if err != nil {
@@ -262,7 +275,7 @@ func TestRuntimeEraseDuringClaimCompletion(t *testing.T) {
 			if got := h.snapshot(chatID).OwnerID; got != previousOwner {
 				t.Fatalf("claim published before its shard completion: owner = %d", got)
 			}
-			if err := h.chats.DeleteUser(t.Context(), tc.erase); err != nil {
+			if err := h.eraseUser(t.Context(), tc.erase); err != nil {
 				t.Fatal(err)
 			}
 			unblock()
@@ -328,7 +341,7 @@ func TestRuntimeEraseSkipsCanceledTargetShard(t *testing.T) {
 			defer cancel()
 			gate.armed.Store(true)
 			result := make(chan error, 1)
-			go func() { result <- h.chats.DeleteUser(ctx, userID) }()
+			go func() { result <- h.eraseUser(ctx, userID) }()
 			runtimeReceive(t, gate.reached)
 			if tc.cancelDispatcher {
 				cancelDispatch()
@@ -364,44 +377,48 @@ func TestRuntimeEraseSkipsCanceledTargetShard(t *testing.T) {
 	}
 }
 
-func TestRuntimeEraseKeepsOverlappingErasuresActive(t *testing.T) {
+func TestRuntimeEraseWaitsForStartedShard(t *testing.T) {
 	t.Parallel()
-	const chatID, userID = -100437, 81
-	first, second := newPrivacyRaceGate(), newPrivacyRaceGate()
-	h := newRuntimeHarness(t, runtimeOptions{
-		beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-		configure: func(d *Deps) {
-			actual := d.Dispatcher
-			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, runAll: func(ctx context.Context, task dispatch.AsyncTask) error {
-				if !first.wait() {
-					second.wait()
-				}
-				return actual.RunOnAll(ctx, task)
-			}}
-		},
+	synctest.Test(t, func(t *testing.T) {
+		const chatID, userID = -100438, 81
+		gate := newPrivacyRaceGate()
+		h := newRuntimeHarness(t, runtimeOptions{
+			beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
+			configure: func(d *Deps) {
+				actual := d.Dispatcher
+				d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, runAll: func(ctx context.Context, task dispatch.AsyncTask) error {
+					return actual.RunOnAll(ctx, func(shCtx context.Context, sh *dispatch.Shard, done func(error)) {
+						task(shCtx, sh, func(err error) {
+							gate.wait()
+							done(err)
+						})
+					})
+				}}
+			},
+		})
+		t.Cleanup(gate.release)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		gate.armed.Store(true)
+		result := make(chan error, 1)
+		go func() { result <- h.eraseUser(ctx, userID) }()
+		runtimeReceive(t, gate.reached)
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			t.Fatalf("erasure returned before the started shard settled: %v", err)
+		default:
+		}
+		gate.release()
+		if err := runtimeReceive(t, result); !errors.Is(err, context.Canceled) {
+			t.Fatalf("erasure returned %v, want context cancellation", err)
+		}
+		if got := h.snapshot(chatID).OwnerID; got != 0 {
+			t.Fatalf("settled shard owner = %d, want 0", got)
+		}
+		assertStoredOwner(t, h, chatID, userID)
 	})
-	t.Cleanup(first.release)
-	t.Cleanup(second.release)
-	firstResult, secondResult := make(chan error, 1), make(chan error, 1)
-	first.armed.Store(true)
-	go func() { firstResult <- h.chats.DeleteUser(t.Context(), userID) }()
-	runtimeReceive(t, first.reached)
-	second.armed.Store(true)
-	go func() { secondResult <- h.chats.DeleteUser(t.Context(), userID) }()
-	runtimeReceive(t, second.reached)
-	first.release()
-	if err := runtimeReceive(t, firstResult); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.chats.ClaimToken(userID, chatID); !errors.Is(err, ErrBusy) {
-		t.Fatalf("token during second erasure = %v, want ErrBusy", err)
-	}
-	second.release()
-	if err := runtimeReceive(t, secondResult); err != nil {
-		t.Fatal(err)
-	}
-	claimToken(t, h, userID, chatID)
-	assertStoredOwner(t, h, chatID, 0)
 }
 
 func TestRuntimeEraseBatchLimitAndSettlement(t *testing.T) {
@@ -414,81 +431,85 @@ func TestRuntimeEraseBatchLimitAndSettlement(t *testing.T) {
 		batchesAtExit int64
 	}{
 		{"canceled with the first batch accepted", true, 1, 1, 1},
+		{"canceled with the empty batch accepted", true, 3, 0, 3},
 		{"successful after a committed empty batch", false, 3, 0, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			const first, last, userID = -200501, -200001, 84
-			committed, release, callbackReturned := make(chan error, 1), make(chan struct{}), make(chan struct{})
-			resume := sync.OnceFunc(func() { close(release) })
-			var writes atomic.Int64
-			h := newRuntimeHarness(t, runtimeOptions{
-				tickets: 1,
-				beforeStart: func(h *runtimeHarness) {
-					h.exec("WITH RECURSIVE ids(id) AS (VALUES (?) UNION ALL SELECT id+1 FROM ids WHERE id < ?) "+
-						"INSERT INTO chats (chat_id, type, state, updated_at, owner_id) "+
-						"SELECT id, 'supergroup', 'active', ?, ? FROM ids", first, last, h.now().Unix(), userID)
-				},
-				configure: func(d *Deps) {
-					actual := d.Store
-					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
-						if writes.Add(1) != tc.pausedBatch {
-							return actual.Write(op, done)
-						}
-						return actual.Write(op, func(err error) {
-							committed <- err
-							<-release
-							done(err)
-							close(callbackReturned)
-						})
-					}}
-				},
-			})
-			t.Cleanup(resume)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			result := make(chan error, 1)
-			go func() { result <- h.chats.DeleteUser(ctx, userID) }()
-			if err := runtimeReceive(t, committed); err != nil {
-				t.Fatalf("commit accepted erasure batch: %v", err)
-			}
-			if rows := storedChatIdentities(t, h, userID); rows != tc.rowsAtPause {
-				t.Fatalf("committed batch left %d SQLite identities, want %d", rows, tc.rowsAtPause)
-			}
-			if tc.cancel {
-				cancel()
-				if err := runtimeReceive(t, result); !errors.Is(err, context.Canceled) {
-					t.Fatalf("erasure cancellation returned %v", err)
+			synctest.Test(t, func(t *testing.T) {
+				const first, last, userID = -200501, -200001, 84
+				committed, release, callbackReturned := make(chan error, 1), make(chan struct{}), make(chan struct{})
+				resume := sync.OnceFunc(func() { close(release) })
+				var writes atomic.Int64
+				h := newRuntimeHarness(t, runtimeOptions{
+					tickets: 1,
+					beforeStart: func(h *runtimeHarness) {
+						h.exec("WITH RECURSIVE ids(id) AS (VALUES (?) UNION ALL SELECT id+1 FROM ids WHERE id < ?) "+
+							"INSERT INTO chats (chat_id, type, state, updated_at, owner_id) "+
+							"SELECT id, 'supergroup', 'active', ?, ? FROM ids", first, last, h.now().Unix(), userID)
+					},
+					configure: func(d *Deps) {
+						actual := d.Store
+						d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
+							if writes.Add(1) != tc.pausedBatch {
+								return actual.Write(op, done)
+							}
+							return actual.Write(op, func(err error) {
+								committed <- err
+								<-release
+								done(err)
+								close(callbackReturned)
+							})
+						}}
+					},
+				})
+				t.Cleanup(resume)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				result := make(chan error, 1)
+				go func() { result <- h.eraseUser(ctx, userID) }()
+				if err := runtimeReceive(t, committed); err != nil {
+					t.Fatalf("commit accepted erasure batch: %v", err)
 				}
-			} else {
+				if rows := storedChatIdentities(t, h, userID); rows != tc.rowsAtPause {
+					t.Fatalf("committed batch left %d SQLite identities, want %d", rows, tc.rowsAtPause)
+				}
+				if tc.cancel {
+					cancel()
+				}
+				synctest.Wait()
 				select {
 				case err := <-result:
-					t.Fatalf("erasure settled before empty batch completion: %v", err)
+					t.Fatalf("erasure returned before the batch callback: %v", err)
 				default:
 				}
-			}
-			h.assertProbeTicket(0)
-			if _, err := h.chats.ClaimToken(userID, first); !errors.Is(err, ErrBusy) {
-				t.Fatalf("claim during an accepted erasure batch returned %v, want ErrBusy", err)
-			}
-			resume()
-			runtimeReceive(t, callbackReturned)
-			h.barrier(first)
-			if !tc.cancel {
-				if err := runtimeReceive(t, result); err != nil {
-					t.Fatal(err)
+				h.assertProbeTicket(0)
+				if _, err := h.chats.ClaimToken(userID, first); !errors.Is(err, ErrBusy) {
+					t.Fatalf("claim during an accepted erasure batch returned %v, want ErrBusy", err)
 				}
-			}
-			h.assertProbeTicket(0)
-			if got := writes.Load(); got != tc.batchesAtExit {
-				t.Fatalf("submitted %d erasure batches, want %d", got, tc.batchesAtExit)
-			}
-			if tc.cancel {
-				if err := h.chats.DeleteUser(t.Context(), userID); err != nil {
-					t.Fatalf("retrying canceled erasure: %v", err)
+				resume()
+				runtimeReceive(t, callbackReturned)
+				h.barrier(first)
+				var wantErr error
+				if tc.cancel {
+					wantErr = context.Canceled
 				}
-			}
-			assertNoStoredChatIdentity(t, h, userID)
-			claimToken(t, h, userID, first)
+				if err := runtimeReceive(t, result); !errors.Is(err, wantErr) {
+					t.Fatalf("erasure returned %v, want %v", err, wantErr)
+				}
+				h.assertProbeTicket(0)
+				if got := writes.Load(); got != tc.batchesAtExit {
+					t.Fatalf("submitted %d erasure batches, want %d", got, tc.batchesAtExit)
+				}
+				if tc.cancel {
+					h.assertNoLog(slog.LevelError, "chat user erasure failed")
+					h.assertCounter(`yabot_chats_erase_failures_total{reason="error"}`, 0)
+					if err := h.eraseUser(t.Context(), userID); err != nil {
+						t.Fatalf("retrying canceled erasure: %v", err)
+					}
+				}
+				assertNoStoredChatIdentity(t, h, userID)
+				claimToken(t, h, userID, first)
+			})
 		})
 	}
 }

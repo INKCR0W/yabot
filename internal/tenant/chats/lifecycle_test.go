@@ -12,6 +12,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 )
 
 const (
@@ -106,7 +107,7 @@ func lifecycleCommit(d chats.Decision, now time.Time, seq *uint64) chats.State {
 		next.MemberEpoch = *seq
 	}
 	if intent, ok := lifecycleEffect[chats.StartProbe](d); ok {
-		next, _ = chats.BeginProbe(next, intent, now, 0)
+		next, _ = chats.BeginProbe(next, intent, now, erasure.Mark{})
 	}
 	return next
 }
@@ -242,7 +243,7 @@ func TestProbeAdmissionAndIdleAfterRecentCompletion(t *testing.T) {
 		t.Run(tc.netAge.String()+map[bool]string{true: "/idle", false: "/report"}[tc.idle], func(t *testing.T) {
 			s := lifecycleState(chats.Onboarding)
 			startedAt := now.Add(-tc.netAge)
-			s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbeUnknown}, startedAt, 0)
+			s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbeUnknown}, startedAt, erasure.Mark{})
 			s = chats.Step(s, lifecycleProbe(request, models.ChatMemberTypeMember, 0), startedAt.Add(time.Second), policy).Next
 			trigger := chats.ProbeUnknown
 			if tc.idle {
@@ -469,7 +470,7 @@ func TestRecordlessDeparturePreservesAdministratorEvidence(t *testing.T) {
 					d = chats.Step(state, lifecycleUpdate(4, left, member, 0), now, policy)
 				} else {
 					start := chats.Step(state, chats.ProbeTriggered{Trigger: chats.ProbeUnknown}, now, policy)
-					state, request := chats.BeginProbe(start.Next, lifecycleRequire[chats.StartProbe](t, start), now, 0)
+					state, request := chats.BeginProbe(start.Next, lifecycleRequire[chats.StartProbe](t, start), now, erasure.Mark{})
 					d = chats.Step(state, lifecycleProbe(request, member, 0), now, policy)
 				}
 				row := lifecycleRequire[chats.Persist](t, d).Record
@@ -758,7 +759,7 @@ func TestDowngradeNotificationCooldownAndChannels(t *testing.T) {
 						actor, event = update.LanguageCode, update
 					} else {
 						var request chats.ProbeRequest
-						s, request = chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbePermissionLost}, now, 0)
+						s, request = chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbePermissionLost}, now, erasure.Mark{})
 						result := lifecycleProbe(request, target.role, 0)
 						result.Chat.Type = tc.typeOf
 						event = result
@@ -857,7 +858,7 @@ func TestProbeAllowsOwnerToBeUnknownAndUsesFreshMetadata(t *testing.T) {
 func TestProbeResultsIgnoreOtherRequestsAndFlagUnknownMembership(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	s := lifecycleState(chats.Active)
-	s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, 0)
+	s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
 	before := request
 	before.StartedAt = before.StartedAt.Add(-time.Minute)
 	d := chats.Step(s, lifecycleProbe(before, models.ChatMemberTypeMember, 0), now, policy)
@@ -882,7 +883,7 @@ func TestProbeResultsIgnoreOtherRequestsAndFlagUnknownMembership(t *testing.T) {
 func TestProbeCanNotifyOfDowngrade(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	s := lifecycleState(chats.Active)
-	s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbePermissionLost}, now, 0)
+	s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbePermissionLost}, now, erasure.Mark{})
 	d := chats.Step(s, lifecycleProbe(request, models.ChatMemberTypeAdministrator, 0), now, policy)
 	lifecycleRequire[chats.DowngradeMessage](t, d)
 	if row := lifecycleRequire[chats.Persist](t, d).Record; row.State != chats.Degraded || d.NewMemberEpoch || d.Next.LastDowngrade != now {
@@ -894,7 +895,7 @@ func TestStepPreservesInput(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	for _, state := range []chats.ChatState{chats.NoRecord, chats.Active, chats.Removed} {
 		s := lifecycleState(state)
-		s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbeUnknown, Actions: chats.FollowUp{Idle: true}}, now, 0)
+		s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbeUnknown, Actions: chats.FollowUp{Idle: true}}, now, erasure.Mark{})
 		before := s
 		events := []chats.Event{
 			lifecycleUpdate(1, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, chats.InviteUsers),

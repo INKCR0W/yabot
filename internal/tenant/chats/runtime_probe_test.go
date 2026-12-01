@@ -649,7 +649,7 @@ func TestRuntimeErasureScrubsProbeReplayAfterWriteFailure(t *testing.T) {
 			h.finishRequest(h.nextRequest("getChatAdministrators"), runtimeProbeOwner)
 			runtimeReceive(t, writes)
 			erased := make(chan error, 1)
-			go func() { erased <- h.chats.DeleteUser(t.Context(), userID) }()
+			go func() { erased <- h.eraseUser(t.Context(), userID) }()
 			runtimeReceive(t, writes)
 			unblock()
 			if err := errors.Join(runtimeReceive(t, blocked), runtimeReceive(t, erased)); err != nil {

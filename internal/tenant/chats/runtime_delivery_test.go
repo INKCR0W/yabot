@@ -1002,7 +1002,7 @@ func TestRuntimeIdleLeaveObservesOwnerErasure(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 			defer cancel()
 			rejectErasure.Store(tc.erasureRejected)
-			err := h.chats.DeleteUser(ctx, tc.eraseUser)
+			err := h.eraseUser(ctx, tc.eraseUser)
 			if tc.erasureRejected && !errors.Is(err, store.ErrBusy) || !tc.erasureRejected && err != nil {
 				t.Fatalf("erase owner: %v", err)
 			}
@@ -1035,7 +1035,7 @@ func TestRuntimeIdleLeaveObservesOwnerErasure(t *testing.T) {
 			}
 			if tc.erasureRejected {
 				assertStoredOwner(t, h, chatID, probedOwner)
-				if err := h.chats.DeleteUser(ctx, tc.eraseUser); err != nil {
+				if err := h.eraseUser(ctx, tc.eraseUser); err != nil {
 					t.Fatalf("retry erasure: %v", err)
 				}
 			}
@@ -1069,7 +1069,7 @@ func TestRuntimeIdleLeaveSurvivesOwnerErasureRetry(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 			defer cancel()
 			var opErr *store.OpError
-			if err := h.chats.DeleteUser(ctx, userID); !errors.As(err, &opErr) {
+			if err := h.eraseUser(ctx, userID); !errors.As(err, &opErr) {
 				t.Fatalf("first erasure returned %v, want store.OpError", err)
 			}
 			h.exec(`DROP TRIGGER reject_erasure`)
@@ -1090,7 +1090,7 @@ func TestRuntimeIdleLeaveSurvivesOwnerErasureRetry(t *testing.T) {
 				leaveErr = leave.Do(ctx, upstream)
 			}
 			assertStoredOwner(t, h, chatID, userID)
-			if err := h.chats.DeleteUser(ctx, userID); err != nil {
+			if err := h.eraseUser(ctx, userID); err != nil {
 				t.Fatalf("retry erasure: %v", err)
 			}
 			assertStoredOwner(t, h, chatID, 0)

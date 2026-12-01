@@ -112,7 +112,7 @@ func TestPurgeConflictsAfterBotRejoins(t *testing.T) {
 	}
 	chatService, err := chats.New(chats.Deps{
 		Store: db, Dispatcher: shards, Router: router, Sender: outbound, Janitor: sweeper,
-		Settings: registry, Catalog: catalog, Now: clock, BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
+		Settings: registry, Catalog: catalog, Erasure: gate, Now: clock, BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
 	})
 	if err != nil {
 		t.Fatal(err)

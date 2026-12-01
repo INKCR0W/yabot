@@ -12,6 +12,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 )
 
 func matrixStates() []chats.ChatState {
@@ -239,7 +240,7 @@ func TestProbeCompletionStateMatrix(t *testing.T) {
 	}
 	for _, from := range matrixStates() {
 		before := matrixState(from, now)
-		inFlight, request := chats.BeginProbe(before, chats.StartProbe{Trigger: chats.ProbeUnknown}, now.Add(-time.Minute), 0)
+		inFlight, request := chats.BeginProbe(before, chats.StartProbe{Trigger: chats.ProbeUnknown}, now.Add(-time.Minute), erasure.Mark{})
 		chat := chats.ProbeChat{Result: okResult, Type: inFlight.Record.Type, Title: inFlight.Record.Title}
 		if from == chats.NoRecord {
 			chat.Type, chat.Title = models.ChatTypeSupergroup, "discovered title"
@@ -487,7 +488,7 @@ func TestInvalidMemberUpdateLeavesStateAndWatermarkUntouched(t *testing.T) {
 func TestSuccessfulGetChatMetadataSurvivesLaterProbeFailure(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	before := matrixState(chats.Active, now)
-	inFlight, request := chats.BeginProbe(before, chats.StartProbe{Trigger: chats.ProbeUnknown}, now.Add(-time.Minute), 0)
+	inFlight, request := chats.BeginProbe(before, chats.StartProbe{Trigger: chats.ProbeUnknown}, now.Add(-time.Minute), erasure.Mark{})
 	okResult := sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}}
 	event := chats.ProbeFinished{
 		Request: request,

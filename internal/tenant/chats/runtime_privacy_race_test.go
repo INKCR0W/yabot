@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/go-telegram/bot/models"
 
@@ -137,10 +136,13 @@ func TestRuntimeClaimsAndProbeCannotWriteDuringEraseOnAnotherShard(t *testing.T)
 			t.Cleanup(func() { runtimeStop(t, h.chats.Stop) })
 
 			stale := claimToken(t, h, erasedUser, chatID)
+			h.finishRequest(h.startReportedProbe(chatID), `{"type":"supergroup","title":"Updated title"}`)
+			h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
+			admins := h.nextRequest("getChatAdministrators")
 			gate.armed.Store(true)
 			erasing.Store(true)
 			erased := make(chan error, 1)
-			go func() { erased <- h.chats.DeleteUser(t.Context(), erasedUser) }()
+			go func() { erased <- h.eraseUser(t.Context(), erasedUser) }()
 			runtimeReceive(t, gate.reached)
 			if err := runtimeReceive(t, cleaned); err != nil {
 				t.Fatalf("first erasure shard: %v", err)
@@ -159,17 +161,8 @@ func TestRuntimeClaimsAndProbeCannotWriteDuringEraseOnAnotherShard(t *testing.T)
 			if err := h.chats.SetOwner(t.Context(), chatID, erasedUser, stale); !errors.Is(err, ErrBusy) {
 				t.Fatalf("pre-erasure token during erasure = %v, want ErrBusy", err)
 			}
+			assertStoredOwner(t, h, chatID, ownerBefore)
 			h.assertClaimRejections(chatID, erasedUser, "erasure", 2)
-			h.chats.ReportUnknown(chatID)
-			select {
-			case h.ticks[probeShard] <- h.now():
-			case <-time.After(runtimeWait):
-				t.Fatal("timed out delivering the available shard's tick")
-			}
-			runtimeReceive(t, h.ticked[probeShard])
-			h.finishRequest(h.nextRequest("getChat"), `{"type":"supergroup","title":"Updated title"}`)
-			h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
-			admins := h.nextRequest("getChatAdministrators")
 			complete := func() {
 				h.finishRequest(admins, runtimeProbeOwner)
 				h.settleEffects(chatID)
@@ -191,6 +184,8 @@ func TestRuntimeClaimsAndProbeCannotWriteDuringEraseOnAnotherShard(t *testing.T)
 			if err := h.chats.SetOwner(t.Context(), chatID, erasedUser, stale); !errors.Is(err, ErrBusy) {
 				t.Fatalf("pre-erasure token after erasure = %v, want ErrBusy", err)
 			}
+			assertStoredOwner(t, h, chatID, ownerBefore)
+			claimToken(t, h, erasedUser, chatID)
 			h.assertClaimRejections(chatID, erasedUser, "erasure", 3)
 			assertNoStoredChatIdentity(t, h, erasedUser)
 			if got := h.snapshot(otherChat).OwnerID; got != 0 {
@@ -235,18 +230,23 @@ func TestRuntimeProbeAcrossErasureAppliesFactsWithoutChangingOwner(t *testing.T)
 					h.exec("UPDATE chats SET state = 'removed' WHERE chat_id = ?", chatID)
 				}
 			}})
-			h.finishRequest(h.startReportedProbe(chatID), `{"type":"supergroup","title":"Refreshed title"}`)
-			h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
-			admins := h.nextRequest("getChatAdministrators")
-			if err := h.chats.DeleteUser(t.Context(), tc.eraseUser); err != nil {
+			detail := h.startReportedProbe(chatID)
+			if err := h.eraseUser(t.Context(), tc.eraseUser); err != nil {
 				t.Fatal(err)
 			}
-			h.finishRequest(admins, tc.admins)
+			h.finishRequest(detail, `{"type":"supergroup","title":"Refreshed title"}`)
+			h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
+			h.finishRequest(h.nextRequest("getChatAdministrators"), tc.admins)
 			h.settleEffects(chatID)
 			if got := h.snapshot(chatID); got.State != Active || got.OwnerID != tc.wantOwner || got.Title != "Refreshed title" {
 				t.Fatalf("Probe completion = %+v, want Active with updated title and owner %d", got, tc.wantOwner)
 			}
 			assertStoredOwner(t, h, chatID, tc.wantOwner)
+			var title string
+			err := h.store.Read().QueryRowContext(t.Context(), "SELECT title FROM chats WHERE chat_id = ?", chatID).Scan(&title)
+			if err != nil || title != "Refreshed title" {
+				t.Fatalf("SQLite title = %q, err = %v, want refreshed title", title, err)
+			}
 		})
 	}
 }
@@ -265,7 +265,7 @@ func TestRuntimeDeferredProbeChecksErasureWhenItRuns(t *testing.T) {
 	h.barrier(id)
 	h.finishRequest(admins, runtimeProbeOwner)
 	h.barrier(id)
-	if err := h.chats.DeleteUser(t.Context(), erasedUser); err != nil {
+	if err := h.eraseUser(t.Context(), erasedUser); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.dispatcher.Submit(key, func(_ context.Context, sh *dispatch.Shard) { sh.Release(key) }); err != nil {
@@ -310,7 +310,7 @@ func TestRuntimeOwnerIdempotencyChecksClaimTokenFirst(t *testing.T) {
 	const chatID, userID = -100454, 81
 	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) }})
 	stale := claimToken(t, h, userID, chatID)
-	if err := h.chats.DeleteUser(t.Context(), userID); err != nil {
+	if err := h.eraseUser(t.Context(), userID); err != nil {
 		t.Fatal(err)
 	}
 	fresh := claimToken(t, h, userID, chatID)
@@ -360,6 +360,44 @@ func TestRuntimeClaimTokenCannotBeReusedForAnotherChat(t *testing.T) {
 	}
 	h.assertClaimRejections(second, userID, "chat_mismatch", 1)
 	assertStoredOwner(t, h, second, userID)
+}
+
+func TestRuntimeClaimTokenSurvivesErasureInAnotherBucket(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		afterErasure bool
+	}{
+		{name: "during erasure"},
+		{name: "after erasure", afterErasure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const chatID, erasedUser, claimant = -100455, 81, 82
+			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) }})
+			token := claimToken(t, h, claimant, chatID)
+			end := h.erasure.Begin(erasedUser)
+			defer end()
+			erase := func() {
+				if err := h.chats.DeleteUser(t.Context(), erasedUser); err != nil {
+					t.Fatal(err)
+				}
+				end()
+			}
+			if tc.afterErasure {
+				erase()
+			}
+			if err := h.chats.SetOwner(t.Context(), chatID, claimant, token); err != nil {
+				t.Fatalf("claim with an unrelated erasure returned %v", err)
+			}
+			if got := h.snapshot(chatID).OwnerID; got != claimant {
+				t.Fatalf("snapshot owner = %d, want %d", got, claimant)
+			}
+			assertStoredOwner(t, h, chatID, claimant)
+			if !tc.afterErasure {
+				erase()
+			}
+		})
+	}
 }
 
 func (h *runtimeHarness) assertClaimRejections(chatID, userID int64, reason string, want uint64) {

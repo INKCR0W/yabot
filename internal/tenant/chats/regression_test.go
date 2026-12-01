@@ -9,6 +9,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 )
 
 func TestMembershipOfMapsStoredPermissionBits(t *testing.T) {
@@ -86,7 +87,7 @@ func TestReentryDiscardsAttachedIdleCheck(t *testing.T) {
 			if retry.Next.Probe.IdlePending {
 				t.Fatalf("new membership was considered idle: %+v", retry)
 			}
-			state, request = chats.BeginProbe(completion.Next, pending, now.Add(time.Second), 0)
+			state, request = chats.BeginProbe(completion.Next, pending, now.Add(time.Second), erasure.Mark{})
 			fresh := chats.Step(state, lifecycleProbe(request, models.ChatMemberTypeMember, 0), now.Add(time.Second), policy)
 			lifecycleForbid[chats.LeaveChat](t, fresh)
 			lifecycleRequire[chats.OnboardingMessage](t, fresh)
@@ -299,7 +300,7 @@ func TestStaleIdleProbeSchedulesFreshVerification(t *testing.T) {
 			if intent.Trigger != chats.ProbeIdle || !intent.Actions.Idle {
 				t.Fatalf("fresh Probe lost the idle action: %+v", intent)
 			}
-			state, current := chats.BeginProbe(finish.Next, intent, finishedAt, 0)
+			state, current := chats.BeginProbe(finish.Next, intent, finishedAt, erasure.Mark{})
 			lifecycleForbid[chats.LeaveChat](t, chats.Step(state, older, finishedAt, policy))
 			fresh := chats.Step(state, lifecycleProbe(current, models.ChatMemberTypeMember, 0), finishedAt, policy)
 			lifecycleRequire[chats.LeaveChat](t, fresh)
@@ -402,7 +403,7 @@ func TestIdleLeaveRequiresFreshSuccessfulProbeEachTime(t *testing.T) {
 			if !intent.Actions.Idle || !decision.Next.Probe.IdlePending {
 				t.Fatalf("unstarted Probe lost the pending idle request: %+v", decision)
 			}
-			state, freshRequest := chats.BeginProbe(decision.Next, intent, due, 0)
+			state, freshRequest := chats.BeginProbe(decision.Next, intent, due, erasure.Mark{})
 			if state.Probe.IdlePending {
 				t.Fatalf("started Probe left an idle request pending: %+v", state.Probe)
 			}
@@ -428,7 +429,7 @@ func TestPendingIdleProbeRechecksEligibility(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
 			state := lifecycleState(chats.Onboarding)
-			started, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, 0)
+			started, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
 			state = chats.Step(started, lifecycleProbe(request, models.ChatMemberTypeMember, 0), now, policy).Next
 			idle := chats.ProbeTriggered{Trigger: chats.ProbeIdle}
 			limited := chats.Step(state, idle, now.Add(time.Second), policy)
@@ -501,7 +502,7 @@ func TestProbeRefreshesGuardAssignmentOnlyWhenVisible(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
 			state := lifecycleState(chats.Active)
 			state.Record.GuardAssigned, state.GuardKnown = true, true
-			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbePeriodic}, now, 0)
+			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbePeriodic}, now, erasure.Mark{})
 			var rights chats.BotRights
 			if tc.status == admin {
 				rights = chats.InviteUsers
@@ -532,7 +533,7 @@ func TestFailedGetChatPreservesConfirmedMetadata(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
 			intent := chats.StartProbe{Trigger: chats.ProbePeriodic}
-			state, request := chats.BeginProbe(lifecycleState(chats.Active), intent, now, 0)
+			state, request := chats.BeginProbe(lifecycleState(chats.Active), intent, now, erasure.Mark{})
 			success := lifecycleProbe(request, models.ChatMemberTypeAdministrator, chats.InviteUsers)
 			success.Chat.GuardVisible, success.Chat.GuardAssigned, success.Chat.JoinByRequest = true, true, true
 			before := chats.Step(state, success, now, policy).Next
@@ -541,7 +542,7 @@ func TestFailedGetChatPreservesConfirmedMetadata(t *testing.T) {
 			}
 
 			later := now.Add(chats.ProbeInterval)
-			state, request = chats.BeginProbe(before, intent, later, 0)
+			state, request = chats.BeginProbe(before, intent, later, erasure.Mark{})
 			failed := chats.ProbeFinished{Request: request, Chat: chats.ProbeChat{Result: tc.failed}}
 			completed := chats.Step(state, failed, later, policy)
 			matrixPersist(t, completed, false)
@@ -558,7 +559,7 @@ func TestStaleProbeKeepsCurrentMetadataAndChecksOwnerSeparately(t *testing.T) {
 		t.Run(class.String(), func(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
 			state := lifecycleState(chats.Active)
-			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now.Add(-time.Minute), 0)
+			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now.Add(-time.Minute), erasure.Mark{})
 			downgrade := lifecycleUpdate(1, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, 0)
 			downgrade.Old.Rights = chats.InviteUsers
 			downgrade.Title = "current title"
@@ -605,7 +606,7 @@ func TestSameStateMemberUpdateInvalidatesOlderProbeRights(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
 			state := lifecycleState(chats.Active)
-			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbePeriodic}, now, 0)
+			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbePeriodic}, now, erasure.Mark{})
 			update := lifecycleUpdate(1, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, tc.newRights)
 			update.Old.Rights = tc.oldRights
 			member := chats.Step(state, update, now.Add(time.Second), policy)
@@ -643,7 +644,7 @@ func TestClearDiscardsQueuedProbeWork(t *testing.T) {
 			state := lifecycleState(tc.initial)
 			seq := state.MemberEpoch
 			start := chats.Step(state, chats.ProbeTriggered{Trigger: tc.trigger}, now, policy)
-			state, request := chats.BeginProbe(start.Next, lifecycleRequire[chats.StartProbe](t, start), now, 0)
+			state, request := chats.BeginProbe(start.Next, lifecycleRequire[chats.StartProbe](t, start), now, erasure.Mark{})
 
 			change := chats.Step(state, tc.update, now.Add(time.Second), policy)
 			lifecycleForbid[chats.StartProbe](t, change)
@@ -793,7 +794,7 @@ func TestSameSecondLeaveCompletionKeepsRecoveryProbeValid(t *testing.T) {
 
 func TestSameOwnerClaimProtectsOwnerWithoutWriting(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
-	state, request := chats.BeginProbe(lifecycleState(chats.Active), chats.StartProbe{Trigger: chats.ProbeUnknown}, now, 0)
+	state, request := chats.BeginProbe(lifecycleState(chats.Active), chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
 	claim := chats.Step(state, chats.OwnerSet{UserID: state.Record.OwnerID}, now, policy)
 	lifecycleForbid[chats.Persist](t, claim)
 	want := state
@@ -810,7 +811,7 @@ func TestSameOwnerClaimProtectsOwnerWithoutWriting(t *testing.T) {
 
 func TestProbeWithOnlyInMemoryMetadataChangesSkipsPersist(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
-	state, request := chats.BeginProbe(lifecycleState(chats.Active), chats.StartProbe{Trigger: chats.ProbeUnknown}, now, 0)
+	state, request := chats.BeginProbe(lifecycleState(chats.Active), chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
 	result := lifecycleProbe(request, models.ChatMemberTypeAdministrator, chats.InviteUsers)
 	result.Admins.CreatorID = state.Record.OwnerID
 	result.Chat.JoinByRequest = true
@@ -826,7 +827,7 @@ func TestProbeWithErasedCreatorStillAppliesChatFacts(t *testing.T) {
 	for _, initial := range []chats.ChatState{chats.NoRecord, chats.Removed, chats.Degraded} {
 		t.Run(string(initial), func(t *testing.T) {
 			state := lifecycleState(initial)
-			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, 42)
+			state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
 			result := lifecycleProbe(request, models.ChatMemberTypeAdministrator, chats.InviteUsers)
 			result.SkipOwner = true
 			result.Chat.Title = "Current chat"
@@ -855,7 +856,7 @@ func TestPendingOnboardingUsesLatestMembershipLanguage(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	state := lifecycleState(chats.Active)
 	seq := state.MemberEpoch
-	state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, 0)
+	state, request := chats.BeginProbe(state, chats.StartProbe{Trigger: chats.ProbeUnknown}, now, erasure.Mark{})
 	admin := models.ChatMemberTypeAdministrator
 	first := lifecycleUpdate(1, models.ChatMemberTypeLeft, admin, chats.InviteUsers)
 	second := lifecycleUpdate(2, models.ChatMemberTypeLeft, admin, chats.InviteUsers)
@@ -870,7 +871,7 @@ func TestPendingOnboardingUsesLatestMembershipLanguage(t *testing.T) {
 	completed := chats.Step(state, lifecycleProbe(request, admin, chats.InviteUsers), now, policy)
 	lifecycleForbid[chats.OnboardingMessage](t, completed)
 	pending := lifecycleRequire[chats.StartProbe](t, completed)
-	state, request = chats.BeginProbe(completed.Next, pending, now, 0)
+	state, request = chats.BeginProbe(completed.Next, pending, now, erasure.Mark{})
 	finished := chats.Step(state, lifecycleProbe(request, admin, chats.InviteUsers), now, policy)
 	message := lifecycleRequire[chats.OnboardingMessage](t, finished)
 	if message.Language.Actor != second.LanguageCode {

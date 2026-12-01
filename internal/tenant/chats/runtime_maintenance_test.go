@@ -641,7 +641,7 @@ func TestRuntimeEraseScrubsInFlightCommitAndRollback(t *testing.T) {
 			receipt := h.update(update)
 			runtimeReceive(t, writes)
 			deleted := make(chan error, 1)
-			go func() { deleted <- h.chats.DeleteUser(t.Context(), userID) }()
+			go func() { deleted <- h.eraseUser(t.Context(), userID) }()
 			runtimeReceive(t, writes)
 			if s := h.snapshot(chatID); s.OwnerID != 0 {
 				t.Fatalf("eraser left the owner visible during the held write: %+v", s)
@@ -699,7 +699,7 @@ func TestRuntimeEraseCanRetryAfterStoreSubmissionPanics(t *testing.T) {
 		wantPending int
 	}{
 		{"first batch submission", 1, 1, 1},
-		{"writer callback submitting another batch", 2, 501, 1},
+		{"subsequent batch submission", 2, 501, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const firstChat, userID = -200000, 79
@@ -719,13 +719,13 @@ func TestRuntimeEraseCanRetryAfterStoreSubmissionPanics(t *testing.T) {
 			}})
 			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 			defer cancel()
-			if err := h.chats.DeleteUser(ctx, userID); err == nil || errors.Is(err, context.DeadlineExceeded) {
+			if err := h.eraseUser(ctx, userID); err == nil || errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("erasure panic = %v, want a settled error", err)
 			}
 			if n := storedChatIdentities(t, h, userID); n != tc.wantPending {
 				t.Fatalf("rows still holding user identity = %d, want %d", n, tc.wantPending)
 			}
-			if err := h.chats.DeleteUser(ctx, userID); err != nil {
+			if err := h.eraseUser(ctx, userID); err != nil {
 				t.Fatalf("retrying erasure: %v", err)
 			}
 			assertNoStoredChatIdentity(t, h, userID)

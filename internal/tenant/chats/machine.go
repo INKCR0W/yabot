@@ -8,6 +8,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 )
 
 type ChatState string
@@ -128,12 +129,12 @@ type FollowUp struct {
 }
 
 type ProbeRequest struct {
-	Trigger         ProbeTrigger
-	Version         uint64
-	OwnerRevision   uint64
-	MemberEpoch     uint64
-	ErasureSequence uint64
-	StartedAt       time.Time
+	Trigger       ProbeTrigger
+	Version       uint64
+	OwnerRevision uint64
+	MemberEpoch   uint64
+	Erasure       erasure.Mark
+	StartedAt     time.Time
 }
 
 // An empty InFlight.Trigger means no Probe is running.

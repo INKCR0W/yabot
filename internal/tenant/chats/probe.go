@@ -7,18 +7,19 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 )
 
 // BeginProbe consumes a StartProbe effect after any associated commit, once the
 // shard has installed its new state and assigned any new member epoch.
-func BeginProbe(state State, intent StartProbe, now time.Time, erasureSequence uint64) (State, ProbeRequest) {
+func BeginProbe(state State, intent StartProbe, now time.Time, mark erasure.Mark) (State, ProbeRequest) {
 	request := ProbeRequest{
-		Trigger:         intent.Trigger,
-		Version:         state.Version,
-		OwnerRevision:   state.OwnerRevision,
-		MemberEpoch:     state.MemberEpoch,
-		ErasureSequence: erasureSequence,
-		StartedAt:       now,
+		Trigger:       intent.Trigger,
+		Version:       state.Version,
+		OwnerRevision: state.OwnerRevision,
+		MemberEpoch:   state.MemberEpoch,
+		Erasure:       mark,
+		StartedAt:     now,
 	}
 	state.Probe.InFlight = request
 	state.Probe.Actions = intent.Actions

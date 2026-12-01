@@ -241,13 +241,14 @@ func TestPatchSettingsMasksInFlightSaveAfterOwnerErasureAndReclaim(t *testing.T)
 
 type livePatchFixture struct {
 	*consoleFixture
-	db    *store.Store
-	chats *chats.Chats
-	tasks consoleJanitorTasks
-	ctx   context.Context
+	db     *store.Store
+	chats  *chats.Chats
+	shards *dispatch.Dispatcher
+	tasks  consoleJanitorTasks
+	ctx    context.Context
 }
 
-func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, settingsEraser contract.UserEraser) []contract.UserEraser, transport transportFunc) *livePatchFixture {
+func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, settingsEraser contract.UserEraser) []contract.UserEraser, transport transportFunc, configureChats ...func(*chats.Deps)) *livePatchFixture {
 	t.Helper()
 	db := openConsoleTestStore(t, append(settings.Migrations(), chats.Migrations()...))
 	if err := db.WriteWait(t.Context(), func(tx *sql.Tx) error {
@@ -297,11 +298,15 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 	if err != nil {
 		t.Fatal(err)
 	}
-	chatService, err := chats.New(chats.Deps{
+	chatDeps := chats.Deps{
 		Store: db, Dispatcher: shards, Router: dispatch.NewRouter(shards, dispatch.RouterDeps{}), Sender: outbound,
-		Janitor: tasks, Settings: registry, Catalog: catalog, Purgers: []contract.ChatPurger{registry},
+		Janitor: tasks, Settings: registry, Catalog: catalog, Erasure: gate, Purgers: []contract.ChatPurger{registry},
 		BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
-	})
+	}
+	for _, configure := range configureChats {
+		configure(&chatDeps)
+	}
+	chatService, err := chats.New(chatDeps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +333,7 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), livePatchWait)
 	t.Cleanup(cancel)
-	return &livePatchFixture{consoleFixture: f, db: db, chats: chatService, tasks: tasks, ctx: ctx}
+	return &livePatchFixture{consoleFixture: f, db: db, chats: chatService, shards: shards, tasks: tasks, ctx: ctx}
 }
 
 func (f *livePatchFixture) startRequest(t *testing.T, userID int64, method, url, body, ifMatch string) (*httptest.ResponseRecorder, <-chan struct{}) {
@@ -361,6 +366,20 @@ func (f *livePatchFixture) await(t *testing.T, event <-chan struct{}, name strin
 	case <-event:
 	case <-f.ctx.Done():
 		t.Fatalf("waiting for %s: %v", name, f.ctx.Err())
+	}
+}
+
+func (f *livePatchFixture) settleChatWrites(t *testing.T) {
+	t.Helper()
+	barrier := func(_ context.Context, _ *dispatch.Shard, done func(error)) { done(nil) }
+	if err := f.shards.RunOnAll(f.ctx, barrier); err != nil {
+		t.Fatalf("drain shard work: %v", err)
+	}
+	if err := f.db.WriteWait(f.ctx, func(*sql.Tx) error { return nil }); err != nil {
+		t.Fatalf("drain queued writes: %v", err)
+	}
+	if err := f.shards.RunOnAll(f.ctx, barrier); err != nil {
+		t.Fatalf("drain write completions: %v", err)
 	}
 }
 
