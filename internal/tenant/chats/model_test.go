@@ -48,7 +48,6 @@ type referenceChat struct {
 	idleWaiting      bool
 	idleLeaveEpoch   uint64
 	idleLeaveVersion uint64
-	purgeReply       chats.Reply
 	lastProbe        time.Time
 	lastDowngrade    time.Time
 }
@@ -85,8 +84,11 @@ func (m referenceChat) snapshot() modelSnapshot {
 }
 
 func (m *referenceChat) apply(event chats.Event, now time.Time) ([]string, bool) {
+	wasRemoved := m.status == chats.Removed
 	effects, stale := m.applyEvent(event, now)
-	if _, isCompletion := event.(chats.ProbeFinished); !isCompletion &&
+	_, isProbe := event.(chats.ProbeFinished)
+	leave, isLeave := event.(chats.LeaveFinished)
+	if !isProbe && !(isLeave && leave.Source == chats.LeaveIdle && wasRemoved) &&
 		(slices.Contains(effects, "persist") || slices.Contains(effects, "memory-watermark") || slices.Contains(effects, "delete")) {
 		m.version++
 	}
@@ -136,7 +138,10 @@ func (m *referenceChat) applyEvent(event chats.Event, now time.Time) ([]string, 
 	}
 	if completed, ok := event.(chats.LeaveFinished); ok {
 		if completed.Source == chats.LeavePurge {
-			return m.finishPurge(completed, now)
+			if m.status == chats.NoRecord || !completed.Membership.Exists || completed.Membership.Epoch != m.epoch {
+				return nil, true
+			}
+			return m.observePurgeLeave(completed.Result, now), false
 		}
 		return m.finishIdleLeave(completed, now)
 	}
@@ -394,42 +399,24 @@ func (m *referenceChat) advanceEpoch() {
 	m.epoch = m.sequence
 }
 
-func (m *referenceChat) finishPurge(event chats.LeaveFinished, now time.Time) ([]string, bool) {
-	class := event.Result.Outcome.Class
-	accepted := slices.Contains([]telegram.Class{telegram.OK, telegram.Done, telegram.Forbidden, telegram.Migrated}, class) &&
-		event.Result.Dropped == 0
-	effects := []string{"reply"}
-	if !accepted {
-		effects = append(effects, "metric")
+func (m *referenceChat) observePurgeLeave(result sender.Result, now time.Time) []string {
+	class := result.Outcome.Class
+	if result.Dropped != 0 || !slices.Contains([]telegram.Class{telegram.OK, telegram.Done, telegram.Forbidden, telegram.Migrated}, class) {
+		return []string{"metric"}
 	}
-	m.purgeReply = chats.Reply{Operation: chats.ReplyPurge, Status: chats.ReplyOK}
-	if m.status == chats.NoRecord {
-		return effects, false
-	}
-	if !event.Membership.Exists || event.Membership.Epoch != m.epoch {
-		m.purgeReply.Status = chats.ReplyMembershipChanged
-		return effects, true
-	}
-	if m.status == chats.Removed {
-		if m.purgeAfter != now.Unix() {
-			m.purgeAfter = now.Unix()
-			effects = append(effects, "persist")
+	if class == telegram.Migrated {
+		if m.migrate(result.Outcome.MigrateTo, now) {
+			return []string{"persist"}
 		}
-		return effects, false
+		return nil
 	}
-	if !accepted {
-		m.purgeReply.Status = chats.ReplyNotLeft
-		m.purgeReply.Result = event.Result
-		return effects, false
+	if !hasReferenceMembership(m.status) {
+		return nil
 	}
 	m.assignStatus(chats.Removed, now)
 	m.rights, m.removedAt, m.removedReason = 0, now, chats.RemovedByPurge
-	if class == telegram.Migrated {
-		m.migratedTo = event.Result.Outcome.MigrateTo
-		m.removedReason = chats.RemovedMigrated
-	}
-	m.purgeAfter = now.Unix()
-	return append(effects, "persist"), false
+	m.purgeAfter = now.Add(referenceRemovedRetention).Unix()
+	return []string{"persist"}
 }
 
 func (m *referenceChat) finishIdleLeave(event chats.LeaveFinished, now time.Time) ([]string, bool) {
@@ -698,7 +685,7 @@ func referenceScenarios() []referenceScenario {
 		return chats.ProbeFinished{Request: m.request, Chat: chats.ProbeChat{Result: lifecycleResult(telegram.Retry)}}
 	}
 	scenarios := []referenceScenario{
-		{"purge matches committed membership", []referenceStep{
+		{"leave observations use the committed chat", []referenceStep{
 			{0, referencePurge(lifecycleResult(telegram.Retry))},
 			{0, referenceMemberUpdate(1, left, member)},
 			{0, result},
@@ -707,12 +694,6 @@ func referenceScenarios() []referenceScenario {
 			{0, referenceMemberUpdate(2, member, left)},
 			{0, referencePurge(lifecycleResult(telegram.Retry))},
 			{0, referenceMemberUpdate(3, left, member)},
-			{0, func(m referenceChat, _ time.Time, _ models.ChatType) chats.Event {
-				return chats.LeaveFinished{
-					Source: chats.LeavePurge, Result: lifecycleResult(telegram.OK),
-					Membership: chats.MembershipSnapshot{Exists: true, Epoch: m.epoch - 1},
-				}
-			}},
 			{0, referencePurge(sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: -743}, Attempts: 1})},
 			{0, referencePurge(lifecycleResult(telegram.Forbidden))},
 		}},
@@ -820,8 +801,8 @@ func referenceIdleLeave(outcome telegram.Class) referenceEvent {
 func referencePurge(result sender.Result) referenceEvent {
 	return func(m referenceChat, _ time.Time, _ models.ChatType) chats.Event {
 		return chats.LeaveFinished{
-			Source: chats.LeavePurge, PurgeUserID: m.owner, Result: result,
-			Membership: chats.MembershipSnapshot{Exists: m.status != chats.NoRecord, Epoch: m.epoch},
+			Source: chats.LeavePurge, Membership: chats.MembershipSnapshot{Exists: m.status != chats.NoRecord, Epoch: m.epoch},
+			Result: result,
 		}
 	}
 }
@@ -909,10 +890,6 @@ func runReferenceSequence(t *testing.T, chatType models.ChatType, seed uint64, p
 		}
 		for _, effect := range decision.Effects {
 			switch effect := effect.(type) {
-			case chats.Reply:
-				if leave, ok := event.(chats.LeaveFinished); ok && leave.Source == chats.LeavePurge && effect != model.purgeReply {
-					fail("Purge reply = %+v, want %+v", effect, model.purgeReply)
-				}
 			case chats.StartProbe:
 				current, _ = chats.BeginProbe(current, effect, now, erasure.Mark{})
 			case chats.LeaveChat:

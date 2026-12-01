@@ -30,6 +30,7 @@ type shardState struct {
 	memoryCapacity int
 	lru            list.List
 	idleDue        map[int64]time.Time
+	leaves         map[leaveFlight]int
 	onboarding     onboardingCooldowns
 	epoch          uint64
 }
@@ -42,6 +43,7 @@ func newShardState(memoryCapacity int) *shardState {
 		clearedProbes:  make(map[int64]*chatEntity),
 		memoryCapacity: memoryCapacity,
 		idleDue:        make(map[int64]time.Time),
+		leaves:         make(map[leaveFlight]int),
 	}
 }
 

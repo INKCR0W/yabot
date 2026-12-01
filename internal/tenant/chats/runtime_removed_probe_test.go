@@ -275,11 +275,9 @@ func TestRuntimeRestartClearsPurgedChatAfterPeriodicProbeRuns(t *testing.T) {
 				seedSettingsAndAudit(h, id)
 			},
 		})
-		leave, result := startRuntimePurge(h, t.Context(), id)
+		leave := acceptRuntimePurge(h, id)
 		h.finishRequest(leave, "true")
-		if err := runtimeReceive(t, result); err != nil {
-			t.Fatalf("Purge returned %v, want success", err)
-		}
+		h.settleEffects(id)
 		deadline = h.now().Unix()
 		if got := h.snapshot(id); got.State != Removed || got.PurgeAfter != deadline {
 			t.Fatalf("purged chat = %+v, want removed with deadline %d", got, deadline)
@@ -385,11 +383,20 @@ func TestRuntimePeriodicProbeRestoresRemovedChatBeforePurge(t *testing.T) {
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) {
 					seedRemovedWithSettings(h, id, h.now().Add(time.Minute).Unix())
+					h.exec(`UPDATE chats SET owner_id = 81 WHERE chat_id = ?`, id)
 				},
 				configure: func(d *Deps) { d.Purgers = []contract.ChatPurger{d.Settings} },
 			})
 			before := h.snapshot(id)
 			probe := startRemovedPeriodicProbe(h, id)
+			if err := h.chats.Purge(t.Context(), id, before.OwnerID, before.MemberEpoch); err != nil {
+				t.Fatalf("accept purge during probe: %v", err)
+			}
+			due := before
+			due.PurgeAfter = h.now().Unix()
+			assertRuntimePurgeState(h, id, due, true)
+			assertStoredPurgeIntent(h, id, false)
+			h.assertNoRequest()
 			finishRemovedPeriodicRecovery(h, probe, tc.member)
 			assertRemovedPeriodicRecovery(h, id, before.MemberEpoch, tc.state)
 			h.advance(time.Minute)

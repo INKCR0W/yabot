@@ -1,7 +1,6 @@
 package chats_test
 
 import (
-	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -291,78 +290,6 @@ func TestProbeAdmissionAndIdleAfterRecentCompletion(t *testing.T) {
 	lifecycleForbid[chats.LeaveChat](t, d)
 }
 
-func TestPurgeAfterMembershipEvents(t *testing.T) {
-	now, policy := lifecycleNow(), lifecyclePolicy()
-	left := lifecycleUpdate(10, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, 0)
-	joined := lifecycleUpdate(11, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, chats.InviteUsers)
-	restricted := joined
-	restricted.Old = chats.Membership{Status: models.ChatMemberTypeRestricted}
-	downgraded := lifecycleUpdate(11, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, 0)
-	for _, tc := range []struct {
-		name       string
-		updates    []chats.MemberUpdate
-		outcome    telegram.Class
-		wantReply  chats.ReplyStatus
-		wantState  chats.ChatState
-		wantWrites bool
-	}{
-		{"left then rejoined", []chats.MemberUpdate{left, joined}, telegram.OK, chats.ReplyMembershipChanged, chats.Active, false},
-		{"rejoined then stale left", []chats.MemberUpdate{joined, left}, telegram.OK, chats.ReplyMembershipChanged, chats.Active, false},
-		{"rejoined from restricted nonmember then stale left", []chats.MemberUpdate{restricted, left}, telegram.OK, chats.ReplyMembershipChanged, chats.Active, false},
-		{"permissions changed", []chats.MemberUpdate{downgraded}, telegram.OK, chats.ReplyOK, chats.Removed, true},
-		{"left before retry", []chats.MemberUpdate{left}, telegram.Retry, chats.ReplyOK, chats.Removed, true},
-		{"still present after retry", nil, telegram.Retry, chats.ReplyNotLeft, chats.Active, false},
-		{"unauthorized", nil, telegram.Unauthorized, chats.ReplyNotLeft, chats.Active, false},
-		{"fatal", nil, telegram.Fatal, chats.ReplyNotLeft, chats.Active, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := lifecycleState(chats.Active)
-			seq := s.MemberEpoch
-			snapshot := s.MembershipSnapshot()
-			for _, ev := range tc.updates {
-				d := chats.Step(s, ev, now, policy)
-				s = lifecycleCommit(d, now, &seq)
-			}
-			result := lifecycleResult(tc.outcome)
-			if tc.outcome != telegram.OK {
-				result.Err = errors.New("leave request did not complete")
-			}
-			d := chats.Step(s, chats.LeaveFinished{Source: chats.LeavePurge, Membership: snapshot, Result: result}, now.Add(time.Second), policy)
-			reply := lifecycleRequire[chats.Reply](t, d)
-			if reply.Operation != chats.ReplyPurge || reply.Status != tc.wantReply || d.Next.Record.State != tc.wantState || d.NewMemberEpoch || d.Next.MemberEpoch != seq ||
-				d.Stale != (tc.wantReply == chats.ReplyMembershipChanged) {
-				t.Fatalf("Purge returned %+v, proposed %+v", reply, d)
-			}
-			if tc.wantReply == chats.ReplyNotLeft && reply.Result != result {
-				t.Fatalf("Purge discarded sender result: %+v, want %+v", reply.Result, result)
-			}
-			if tc.outcome != telegram.OK {
-				if metric := lifecycleRequire[chats.Metric](t, d); metric.Kind != chats.LeaveOutcome || metric.Outcome != result.Outcome || metric.Error != (tc.outcome != telegram.Retry) {
-					t.Fatalf("incorrect failed leave metric: %+v", metric)
-				}
-			}
-			if tc.wantWrites {
-				row := lifecycleRequire[chats.Persist](t, d).Record
-				if row.PurgeAfter != now.Add(time.Second).Unix() || row.MigratedTo != 0 {
-					t.Fatalf("Purge set wrong deadline %+v", row)
-				}
-				if s.Record.State == chats.Removed {
-					want := s.Record
-					want.PurgeAfter = row.PurgeAfter
-					if row != want {
-						t.Fatalf("Purge changed removed record beyond deadline: got %+v want %+v", row, want)
-					}
-				}
-			} else {
-				if d.Next != s {
-					t.Fatalf("Purge changed the state without a write %+v", d)
-				}
-			}
-			lifecycleForbid[chats.LeaveChat](t, d)
-		})
-	}
-}
-
 func TestIdleLeaveCarriesVerifiedFactsAndPreservesRemoval(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	s := lifecycleState(chats.Onboarding)
@@ -373,7 +300,7 @@ func TestIdleLeaveCarriesVerifiedFactsAndPreservesRemoval(t *testing.T) {
 	probe := lifecycleProbe(s.Probe.InFlight, models.ChatMemberTypeMember, 0)
 	d = chats.Step(s, probe, now, policy)
 	leave := lifecycleRequire[chats.LeaveChat](t, d)
-	if leave.Source != chats.LeaveIdle || !leave.NoRetry || leave.Class != sender.Background ||
+	if leave.Source != chats.LeaveIdle ||
 		leave.Membership != s.MembershipSnapshot() || leave.FactVersion != s.Version {
 		t.Fatalf("idle leave has wrong request %+v", leave)
 	}
@@ -552,9 +479,9 @@ func TestClearAndRebuildUseDistinctEpoch(t *testing.T) {
 		t.Fatalf("rebuilt chat reused membership %+v", s)
 	}
 	for _, snapshot := range []chats.MembershipSnapshot{old, {}} {
-		d = chats.Step(s, chats.LeaveFinished{Source: chats.LeavePurge, Membership: snapshot, Result: lifecycleResult(telegram.OK)}, now, policy)
-		if reply := lifecycleRequire[chats.Reply](t, d); reply.Status != chats.ReplyMembershipChanged || d.Next != s {
-			t.Fatalf("Purge affected a rebuilt chat %+v", d)
+		d = chats.Step(s, chats.LeaveFinished{Source: chats.LeaveIdle, Membership: snapshot, Result: lifecycleResult(telegram.OK)}, now, policy)
+		if !d.Stale || d.Next != s || len(d.Effects) != 0 {
+			t.Fatalf("old idle leave affected a rebuilt chat %+v", d)
 		}
 	}
 	d = chats.Step(s, clear, now, policy)
@@ -569,7 +496,7 @@ func TestAdmissionDisabledKeepsWatermarkWithoutAcceptingChat(t *testing.T) {
 			s := lifecycleState(state)
 			join := lifecycleUpdate(40, models.ChatMemberTypeLeft, models.ChatMemberTypeMember, 0)
 			d := chats.Step(s, join, now, policy)
-			if leave := lifecycleRequire[chats.LeaveChat](t, d); leave.Source != chats.LeaveRejected || leave.Class != sender.Background || leave.NoRetry {
+			if leave := lifecycleRequire[chats.LeaveChat](t, d); leave.Source != chats.LeaveRejected {
 				t.Fatalf("emergency switch requested wrong leave %+v", leave)
 			}
 			if d.Next.Record.State != state || d.NewMemberEpoch || d.Next.MemberEpoch != s.MemberEpoch {
@@ -620,7 +547,6 @@ func TestProbeMigrationCopiesWatermarkAndCreatesARecord(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	s := lifecycleState(chats.NoRecord)
 	s.MemoryWatermark = dispatch.Order{Date: now.Unix(), ID: 11}
-	before := s.MembershipSnapshot()
 	seq := uint64(50)
 	s = lifecycleCommit(chats.Step(s, chats.ProbeTriggered{Trigger: chats.ProbeUnknown}, now, policy), now, &seq)
 	probe := chats.ProbeFinished{
@@ -633,9 +559,10 @@ func TestProbeMigrationCopiesWatermarkAndCreatesARecord(t *testing.T) {
 		t.Fatalf("migration lost known watermark or allocated membership %+v", d)
 	}
 	s = lifecycleCommit(d, now, &seq)
-	d = chats.Step(s, chats.LeaveFinished{Source: chats.LeavePurge, Membership: before, Result: lifecycleResult(telegram.OK)}, now, policy)
-	if reply := lifecycleRequire[chats.Reply](t, d); reply.Status != chats.ReplyMembershipChanged || d.Next != s {
-		t.Fatalf("recordless Purge snapshot matched a new removed record %+v", d)
+	d = chats.Step(s, chats.LeaveFinished{Source: chats.LeavePurge, Membership: s.MembershipSnapshot(), Result: lifecycleResult(telegram.OK)}, now, policy)
+	lifecycleForbid[chats.Persist](t, d)
+	if d.Stale || d.Next != s {
+		t.Fatalf("leave completion changed an existing removal %+v", d)
 	}
 }
 

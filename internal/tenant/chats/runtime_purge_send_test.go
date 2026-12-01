@@ -3,19 +3,18 @@ package chats
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
 func TestRuntimePurgeCanceledInMailboxDoesNotEnqueueLeave(t *testing.T) {
@@ -69,385 +68,796 @@ func TestRuntimePurgeCanceledInMailboxDoesNotEnqueueLeave(t *testing.T) {
 	assertRuntimePurgeState(h, id, before, true)
 }
 
-func TestRuntimePurgeSkipsLeaveWhenRejoinedBeforeAdmission(t *testing.T) {
-	t.Parallel()
-	const id = -100845
-	delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
-	entryRan := make(chan struct{}, 1)
-	var watchEntry atomic.Bool
-	h := newRuntimeHarness(t, runtimeOptions{
-		beforeStart: func(h *runtimeHarness) {
-			h.seedActive(id, 1)
-			seedPurgeSettings(h, id)
-		},
-		configure: func(d *Deps) {
-			delayed.Store = d.Store
-			d.Store = delayed
-			actual := d.Dispatcher
-			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
-				if !watchEntry.Swap(false) {
-					return actual.Submit(k, task)
-				}
-				return actual.Submit(k, func(ctx context.Context, sh *dispatch.Shard) {
-					task(ctx, sh)
-					entryRan <- struct{}{}
-				})
-			}}
-		},
-	})
-	defer delayed.resume(h)
-	initial := h.snapshot(id)
-	left := h.update(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-	commitLeft := runtimeReceive(t, delayed.callbacks)
-	defer commitLeft()
-	rejoin := h.update(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
-	h.barrier(id)
-
-	watchEntry.Store(true)
-	result := make(chan error, 1)
-	go func() { result <- h.chats.Purge(t.Context(), id, initial.OwnerID, initial.MemberEpoch) }()
-	runtimeReceive(t, entryRan)
-	if got := h.snapshot(id); got != initial || got.MemberEpoch != 1 {
-		t.Fatalf("snapshot at Purge entry = %+v, want the original membership", got)
-	}
-	h.assertNoRequest()
-
-	commitLeft()
-	if err := left.Wait(runtimeWait); err != nil {
-		t.Fatal(err)
-	}
-	commitRejoin := runtimeReceive(t, delayed.callbacks)
-	defer commitRejoin()
-	if got := h.snapshot(id); got.State != Removed || got.MemberEpoch != 1 {
-		t.Fatalf("snapshot before rejoin publication = %+v, want removed with the original membership", got)
-	}
-	h.assertNoRequest()
-	delayed.open.Store(true)
-	commitRejoin()
-	if err := rejoin.Wait(runtimeWait); err != nil {
-		t.Fatal(err)
-	}
-	h.nextRequest("getChat").Done(purgeLeaveResult(telegram.Retry))
-	leave := h.nextRequest("leaveChat")
-	want, version := h.snapshot(id), h.chats.Version()
-	if want.State != Active || want.MemberEpoch != 2 || want.Watermark.ID != 3 || want.PurgeAfter != 0 {
-		t.Fatalf("snapshot after rejoin publication = %+v, want active with the new membership", want)
-	}
-
-	runPurgeLeaveRequest(t, leave, 0)
-	if err := runtimeReceive(t, result); !errors.Is(err, ErrMembershipChanged) {
-		t.Fatalf("Purge returned %v, want ErrMembershipChanged", err)
-	}
-	assertRuntimePurgeState(h, id, want, true)
-	if got := h.chats.Version(); got != version {
-		t.Fatalf("Purge changed view version from %d to %d", version, got)
-	}
-	assertPurgeSettings(h, id)
-	h.assertProbeTicket(0)
-	h.assertNoRequest()
-}
-
-func TestRuntimePurgeRejectsInvalidSnapshotBeforeEnqueue(t *testing.T) {
+func TestRuntimePurgeInvalidatesQueuedLeave(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name       string
-		onboarding bool
-		stale      bool
-		eraseOwner bool
-		user       int64
-		want       error
+		name   string
+		change func(*runtimeHarness, int64)
+		state  ChatState
+		owner  int64
 	}{
-		{name: "old membership", stale: true, user: 81, want: ErrMembershipChanged},
-		{name: "different owner", user: 82, want: ErrForbidden},
-		{name: "old membership and different owner", stale: true, user: 82, want: ErrMembershipChanged},
-		{name: "owner erased", eraseOwner: true, user: 81, want: ErrForbidden},
-		{name: "onboarding with matching owner and membership", onboarding: true, user: 81, want: ErrForbidden},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			const id = -100848
-			var enqueued, telegramCalls atomic.Int64
-			upstream, err := bot.New("12345:test", bot.WithSkipGetMe(), bot.WithHTTPClient(0, &http.Client{
-				Transport: runtimeTransport(func(r *http.Request) (*http.Response, error) {
-					telegramCalls.Add(1)
-					return nil, errors.Join(errors.New("unexpected Telegram request"), r.Body.Close())
-				}),
-			}))
-			if err != nil {
-				t.Fatal(err)
+		{"probe changes owner", func(h *runtimeHarness, id int64) {
+			finishPurgeProbe(h, h.startReportedProbe(id), runtimeProbeAdmin, runtimeProbeOwner)
+		}, Active, 555},
+		{"claim changes owner", func(h *runtimeHarness, id int64) {
+			if err := h.setOwner(h.t.Context(), id, 82); err != nil {
+				h.t.Fatal(err)
 			}
-			h := newRuntimeHarness(t, runtimeOptions{
-				beforeStart: func(h *runtimeHarness) {
-					h.seedActive(id, 1)
-					if tc.onboarding {
-						h.exec(`UPDATE chats SET state = ?, bot_rights = 0 WHERE chat_id = ?`, Onboarding, id)
-					}
-				},
-				configure: func(d *Deps) {
-					d.Sender = purgeSenderFunc(func(request sender.Request) error {
-						enqueued.Add(1)
-						err := request.Do(t.Context(), upstream)
-						request.Done(sender.Result{Outcome: telegram.Classify(err), Err: err, Attempts: 1})
-						return nil
-					})
-				},
-			})
-			want := h.snapshot(id)
-			if tc.onboarding && (want.State != Onboarding || want.OwnerID != tc.user || want.MemberEpoch == 0) {
-				t.Fatalf("expected an onboarding snapshot with matching owner and membership: %+v", want)
+		}, Active, 82},
+		{"erasure clears owner", func(h *runtimeHarness, _ int64) {
+			if err := h.eraseUser(h.t.Context(), 81); err != nil {
+				h.t.Fatal(err)
 			}
-			epoch := want.MemberEpoch
-			if tc.stale {
-				epoch--
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
-			defer cancel()
-			if tc.eraseOwner {
-				if err := h.eraseUser(ctx, want.OwnerID); err != nil {
-					t.Fatal(err)
-				}
-				want.OwnerID = 0
-			}
-			if err := h.chats.Purge(ctx, id, tc.user, epoch); !errors.Is(err, tc.want) {
-				t.Errorf("Purge returned %v, want %v", err, tc.want)
-			}
-			if got := enqueued.Load(); got != 0 {
-				t.Errorf("enqueued %d Telegram requests, want 0", got)
-			}
-			if got := telegramCalls.Load(); got != 0 {
-				t.Errorf("made %d Telegram calls, want 0", got)
-			}
-			assertRuntimePurgeState(h, id, want, true)
-			if tc.eraseOwner {
-				assertStoredOwner(t, h, id, 0)
-			}
-		})
-	}
-}
-
-func TestRuntimePurgeRechecksSnapshotBeforeSenderCallsTelegram(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		change    string
-		wantEpoch uint64
-		wantErr   error
-		wantCalls int
-	}{
-		{name: "rejoined while queued", change: "rejoin", wantEpoch: 2, wantErr: ErrMembershipChanged},
-		{name: "owner changed while queued", change: "owner", wantEpoch: 1, wantErr: ErrForbidden},
-		{name: "owner erased while queued", change: "erase", wantEpoch: 1, wantErr: ErrForbidden},
-		{name: "permission changed while queued", change: "downgrade", wantEpoch: 1, wantCalls: 1},
-		{name: "record disappeared while queued", change: "clear", wantErr: ErrMembershipChanged},
+		}, Active, 0},
+		{"membership epoch changes", func(h *runtimeHarness, id int64) {
+			h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
+			finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+		}, Active, 81},
+		{"membership demotes bot", func(h *runtimeHarness, id int64) {
+			h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false))
+			finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeMember, purgeOriginalOwner)
+		}, Onboarding, 81},
+		{"probe demotes bot", func(h *runtimeHarness, id int64) {
+			finishPurgeProbe(h, h.startReportedProbe(id), runtimeProbeMember, purgeOriginalOwner)
+		}, Onboarding, 81},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			const id = -100846
 			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
 				h.seedActive(id, 1)
-				seedPurgeSettings(h, id)
+				h.exec(`UPDATE chats SET type = 'channel' WHERE chat_id = ?`, id)
 			}})
-			before := h.snapshot(id)
-			leave, result := startRuntimePurge(h, t.Context(), id)
-			if tc.change == "rejoin" || tc.change == "clear" {
-				h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+			leave := acceptRuntimePurge(h, id)
+			tc.change(h, id)
+			if got := h.snapshot(id); got.State != tc.state || got.OwnerID != tc.owner {
+				t.Fatalf("chat after invalidation = %+v, want %s with owner %d", got, tc.state, tc.owner)
 			}
-			switch tc.change {
-			case "rejoin":
-				h.apply(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
-				h.nextRequest("getChat").Done(purgeLeaveResult(telegram.Retry))
-			case "owner":
-				if err := h.setOwner(t.Context(), id, 82); err != nil {
-					t.Fatal(err)
-				}
-			case "erase":
-				if err := h.eraseUser(t.Context(), before.OwnerID); err != nil {
-					t.Fatal(err)
-				}
-				before.OwnerID = 0
-				assertRuntimePurgeState(h, id, before, true)
-			case "downgrade":
-				h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false))
-				h.nextRequest("getChat").Done(purgeLeaveResult(telegram.Retry))
-			case "clear":
-				submitRuntimeClear(t, h, h.snapshot(id))
+			assertStoredPurgeIntent(h, id, false)
+			assertStoredOwner(t, h, id, tc.owner)
+			if tc.state == Onboarding {
+				h.apply(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator, true))
+				finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+				h.settleEffects(id)
+				assertStoredPurgeIntent(h, id, false)
+			}
+
+			runPurgeLeaveRequest(t, leave, 0)
+			h.settleEffects(id)
+			runPurgeRetry(h, id)
+			h.assertNoRequest()
+			h.apply(purgeMemberUpdate(h, id, 4, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+			assertStoredPurgeRemoval(h, id, RemovedLeft, 30*24*time.Hour)
+		})
+	}
+}
+
+func TestRuntimePurgeProbeInvalidatesIntentWhenErasureBlocksOwnerWrite(t *testing.T) {
+	t.Parallel()
+	const id = -100860
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	leave := acceptRuntimePurge(h, id)
+	before := h.snapshot(id)
+	h.finishRequest(h.startReportedProbe(id), `{"type":"supergroup","title":"Initial title"}`)
+	h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
+	admins := h.nextRequest("getChatAdministrators")
+	if err := h.eraseUser(t.Context(), 555); err != nil {
+		t.Fatal(err)
+	}
+	h.finishRequest(admins, runtimeProbeOwner)
+	h.settleEffects(id)
+	if current := h.snapshot(id); current.OwnerID != before.OwnerID || current.State != Active {
+		t.Fatalf("chat after Probe = %+v, want active with owner %d", current, before.OwnerID)
+	}
+	assertStoredOwner(t, h, id, before.OwnerID)
+	assertStoredPurgeIntent(h, id, false)
+	runPurgeLeaveRequest(t, leave, 0)
+	h.settleEffects(id)
+	h.assertNoRequest()
+
+	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeBanned, false))
+	assertStoredPurgeRemoval(h, id, RemovedKicked, 30*24*time.Hour)
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeIntentSurvivesPermissionChanges(t *testing.T) {
+	t.Parallel()
+	const id = -100847
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+		h.seedActive(id, 1)
+		h.exec(`UPDATE chats SET type = 'channel' WHERE chat_id = ?`, id)
+	}})
+	leave := acceptRuntimePurge(h, id)
+	for i, tc := range []struct {
+		state  ChatState
+		invite bool
+		member string
+	}{
+		{Degraded, false, `{"status":"administrator","user":{"id":44,"is_bot":true}}`},
+		{Active, true, runtimeProbeAdmin},
+	} {
+		h.apply(purgeMemberUpdate(h, id, int64(i)+2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, tc.invite))
+		finishPurgeProbe(h, h.nextRequest("getChat"), tc.member, purgeOriginalOwner)
+		if got := h.snapshot(id); got.State != tc.state {
+			t.Fatalf("chat state = %s, want %s", got.State, tc.state)
+		}
+		assertStoredPurgeIntent(h, id, true)
+		h.assertNoRequest()
+	}
+
+	leave.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))
+	h.settleEffects(id)
+	h.apply(purgeMemberUpdate(h, id, 4, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+	assertStoredPurgeRemoval(h, id, RemovedLeft, 0)
+}
+
+func TestRuntimePurgeRenewedAfterDemotionAuthorizesQueuedLeave(t *testing.T) {
+	t.Parallel()
+	const id = -100853
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+		h.seedActive(id, 1)
+		h.exec(`UPDATE chats SET type = 'channel' WHERE chat_id = ?`, id)
+	}})
+	leave := acceptRuntimePurge(h, id)
+	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false))
+	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeMember, purgeOriginalOwner)
+	assertStoredPurgeIntent(h, id, false)
+	h.apply(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator, true))
+	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+	assertStoredPurgeIntent(h, id, false)
+	h.assertNoRequest()
+
+	renewed := acceptRuntimePurge(h, id)
+	runPurgeLeaveRequest(t, leave, 1)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+	runPurgeLeaveRequest(t, renewed, 0)
+	h.settleEffects(id)
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeStartsNewOwnerLeaveWhileCanceledReceiptIsPending(t *testing.T) {
+	t.Parallel()
+	const id = -100861
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	oldLeave := acceptRuntimePurge(h, id)
+	before := h.snapshot(id)
+	if err := h.setOwner(t.Context(), id, 82); err != nil {
+		t.Fatal(err)
+	}
+	if current := h.snapshot(id); current.MemberEpoch != before.MemberEpoch || current.OwnerID != 82 {
+		t.Fatalf("chat after claim = %+v, want owner 82 in epoch %d", current, before.MemberEpoch)
+	}
+	assertStoredPurgeIntent(h, id, false)
+	canceled := executePurgeLeaveRequest(t, oldLeave, 0)
+	newLeave := acceptRuntimePurge(h, id)
+	oldLeave.Done(canceled)
+	h.settleEffects(id)
+	assertStoredPurgeIntent(h, id, true)
+	runPurgeRetry(h, id)
+	h.assertNoRequest()
+
+	runPurgeLeaveRequest(t, newLeave, 1)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+	h.assertNoRequest()
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeRecoversFromSynchronousLeaveRejection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		drop sender.DropReason
+	}{
+		{"busy", sender.ErrBusy, sender.Busy},
+		{"closed", sender.ErrClosed, sender.Shutdown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const id = -100867
+			h := newRuntimeHarness(t, runtimeOptions{
+				tickets:     1,
+				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+				configure: func(d *Deps) {
+					outbound := d.Sender
+					firstLeave := true
+					d.Sender = purgeSenderFunc(func(req sender.Request) error {
+						if req.Method == "leaveChat" && firstLeave {
+							firstLeave = false
+							return tc.err
+						}
+						return outbound.Enqueue(req)
+					})
+				},
+			})
+			before := h.snapshot(id)
+			if err := runtimeReceive(t, requestRuntimePurge(h, t.Context(), before)); err != nil {
+				t.Fatalf("accept purge: %v", err)
 			}
 			h.settleEffects(id)
-			want, exists := h.chats.State(id)
-			if want.MemberEpoch != tc.wantEpoch || exists != (tc.wantEpoch != 0) {
-				t.Fatalf("membership before send = (%t, %d), want epoch %d", exists, want.MemberEpoch, tc.wantEpoch)
-			}
-			version := h.chats.Version()
+			before.PurgeRequested = true
+			assertRuntimePurgeState(h, id, before, true)
+			h.assertNoRequest()
+			h.assertProbeTicket(0)
+			h.assertCounter(`yabot_chats_effects_total{effect="leave_outcome",outcome="`+tc.drop.String()+`"}`, 1)
 
-			runPurgeLeaveRequest(t, leave, tc.wantCalls)
-			if err := runtimeReceive(t, result); !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Purge returned %v, want %v", err, tc.wantErr)
-			}
-			if tc.wantCalls == 0 {
-				h.assertCounter(`yabot_chats_effects_total{effect="leave_outcome",outcome="canceled"}`, 1)
-				h.assertCounter(`yabot_chats_effects_total{effect="leave_outcome",outcome="unknown"}`, 0)
-				h.assertLog(slog.LevelInfo, "chat purge leave canceled before execution", "chat_id", id)
-			} else if exists {
-				want.State, want.BotRights, want.RemovedReason = Removed, 0, RemovedByPurge
-				want.RemovedAt, want.UpdatedAt, want.PurgeAfter = h.now().Unix(), h.now().Unix(), h.now().Unix()
-				version++
-			}
-			assertRuntimePurgeState(h, id, want, exists)
-			if tc.change == "erase" {
-				assertStoredOwner(t, h, id, 0)
-			}
-			if got := h.chats.Version(); got != version {
-				t.Fatalf("view version = %d, want %d", got, version)
-			}
-			assertPurgeSettings(h, id)
+			h.advance(5 * time.Minute)
+			runPurgeRetry(h, id)
+			finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+			h.assertCounter(`yabot_chats_probe_total{trigger="purge",outcome="ok"}`, 1)
+			leave := h.nextRequest("leaveChat")
+			assertPurgeLeaveRequest(t, id, leave)
+			runPurgeLeaveRequest(t, leave, 1)
+			h.settleEffects(id)
+			assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
 			h.assertProbeTicket(0)
 			h.assertNoRequest()
 		})
 	}
 }
 
-func TestRuntimePurgeSettlesSuccessfulLeaveAfterOwnerChanges(t *testing.T) {
+func TestRuntimePurgeRetryPreservesIntent(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
-		owner int64
+		retry bool
 	}{
-		{name: "ownership transferred", owner: 82},
-		{name: "owner erased"},
+		{"purge sweep retries leave", true},
+		{"membership left arrives", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			const id = -100849
-			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
-			want := h.snapshot(id)
-			leave, result := startRuntimePurge(h, t.Context(), id)
-			outcome := executePurgeLeaveRequest(t, leave, 1)
-			if outcome.Err != nil || outcome.Outcome.Class != telegram.OK {
-				t.Fatalf("leaveChat result = %+v, want success", outcome)
-			}
-
-			if tc.owner == 0 {
-				if err := h.eraseUser(t.Context(), want.OwnerID); err != nil {
-					t.Fatal(err)
-				}
-			} else if err := h.setOwner(t.Context(), id, tc.owner); err != nil {
-				t.Fatal(err)
-			}
-			want.OwnerID = tc.owner
-			assertRuntimePurgeState(h, id, want, true)
-			assertStoredOwner(t, h, id, tc.owner)
-
-			h.advance(time.Minute)
-			leave.Done(outcome)
-			if err := runtimeReceive(t, result); err != nil {
-				t.Fatalf("Purge returned %v, want success", err)
-			}
-			want.State, want.BotRights, want.RemovedReason = Removed, 0, RemovedByPurge
-			want.RemovedAt, want.UpdatedAt, want.PurgeAfter = h.now().Unix(), h.now().Unix(), h.now().Unix()
-			assertRuntimePurgeState(h, id, want, true)
-			assertStoredOwner(t, h, id, tc.owner)
-			h.assertNoRequest()
-		})
-	}
-}
-
-func TestRuntimePurgeSettlesAgainstOwnerOfRemovedChat(t *testing.T) {
-	t.Parallel()
-	const originalOwner, transferredOwner = 81, 82
-	for _, tc := range []struct {
-		name    string
-		owner   int64
-		left    bool
-		sent    bool
-		drop    sender.DropReason
-		wantErr error
-	}{
-		{name: "expired after ownership transfer", owner: transferredOwner, left: true, drop: sender.Expired, wantErr: ErrForbidden},
-		{name: "expired after owner erasure", left: true, drop: sender.Expired, wantErr: ErrForbidden},
-		{name: "expired with the original owner", owner: originalOwner, left: true, drop: sender.Expired},
-		{name: "expired while still active after transfer", owner: transferredOwner, drop: sender.Expired},
-		{name: "sent before ownership transfer", owner: transferredOwner, left: true, sent: true},
-		{name: "shutdown after sending and owner erasure", left: true, sent: true, drop: sender.Shutdown},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			const id = -100850
-			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+				h.seedActive(id, 1)
+			}})
+			leave := acceptRuntimePurge(h, id)
 			before := h.snapshot(id)
-			leave, result := startRuntimePurge(h, t.Context(), id)
-			var outcome sender.Result
-			if tc.sent {
-				outcome = executePurgeLeaveRequest(t, leave, 1)
-				if outcome.Err != nil || outcome.Outcome.Class != telegram.OK {
-					t.Fatalf("leaveChat result = %+v, want success", outcome)
-				}
-			}
-			if tc.drop != 0 {
-				outcome.Dropped = tc.drop
-				outcome.Outcome.Class = telegram.Retry
-			}
-			switch {
-			case tc.owner == 0:
-				if err := h.eraseUser(t.Context(), before.OwnerID); err != nil {
-					t.Fatal(err)
-				}
-			case tc.owner != before.OwnerID:
-				if err := h.setOwner(t.Context(), id, tc.owner); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tc.left {
-				h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-			}
-			want := h.snapshot(id)
-			if want.OwnerID != tc.owner || want.MemberEpoch != before.MemberEpoch {
-				t.Fatalf("chat at settlement = %+v, want owner %d and epoch %d", want, tc.owner, before.MemberEpoch)
-			}
-			const retention = 30 * 24 * time.Hour
-			if tc.left && (want.State != Removed || want.PurgeAfter != want.RemovedAt+int64(retention/time.Second)) {
-				t.Fatalf("chat after bot departure = %+v, want removed with 30-day retention", want)
-			}
+			runPurgeRetry(h, id)
+			h.assertNoRequest()
+
+			failPurgeRequest(h, leave)
+			h.settleEffects(id)
+			assertStoredPurgeIntent(h, id, true)
+			assertRuntimePurgeState(h, id, before, true)
+			h.assertNoRequest()
+
 			h.advance(time.Minute)
-			leave.Done(outcome)
-			err := runtimeReceive(t, result)
-			if !tc.left {
-				assertPurgeTelegramError(t, err, telegram.Outcome{Class: telegram.Retry})
-			} else if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Purge returned %v, want %v", err, tc.wantErr)
-			} else if tc.wantErr == nil {
-				want.PurgeAfter = h.now().Unix()
+			if tc.retry {
+				runPurgeRetry(h, id)
+				finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+				runPurgeLeaveRequest(t, h.nextRequest("leaveChat"), 1)
+				h.settleEffects(id)
+				assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+			} else {
+				h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+				assertStoredPurgeRemoval(h, id, RemovedLeft, 0)
 			}
-			assertRuntimePurgeState(h, id, want, true)
 			h.assertNoRequest()
 		})
 	}
 }
 
-func TestRuntimePurgePreservesSendRejectionAfterOwnerReclaims(t *testing.T) {
+func TestRuntimePurgePermissionProbeStartsLeaveAfterRetry(t *testing.T) {
 	t.Parallel()
-	const id = -100851
+	const id = -100862
 	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	failPurgeRequest(h, acceptRuntimePurge(h, id))
+	h.settleEffects(id)
+	assertStoredPurgeIntent(h, id, true)
+
+	h.chats.ReportPermissionLost(id)
+	h.tick()
+	probe := h.nextRequest("getChat")
+	h.advance(5 * time.Minute)
+	runPurgeRetry(h, id)
+	h.assertNoRequest()
+	h.assertCounter(`yabot_chats_probe_total{trigger="purge",outcome="in_flight"}`, 1)
+	finishPurgeProbe(h, probe, runtimeProbeAdmin, purgeOriginalOwner)
+	leave := h.nextRequest("leaveChat")
+	assertPurgeLeaveRequest(t, id, leave)
+	failPurgeRequest(h, leave)
+	h.settleEffects(id)
+	assertStoredPurgeIntent(h, id, true)
+
+	runPurgeRetry(h, id)
+	h.assertNoRequest()
+	h.assertCounter(`yabot_chats_probe_total{trigger="purge",outcome="rate_limited"}`, 1)
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeRetriesOnlyAfterAcceptedProbe(t *testing.T) {
+	t.Parallel()
+	const id = -100864
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+		h.seedActive(id, 1)
+		h.exec(`UPDATE chats SET type='channel' WHERE chat_id=?`, id)
+	}})
+	failPurgeRequest(h, acceptRuntimePurge(h, id))
+	h.settleEffects(id)
+	want := h.snapshot(id)
+	assertStoredPurgeIntent(h, id, true)
+
+	h.advance(5 * time.Minute)
+	probeStartedAt := h.now()
+	runPurgeRetry(h, id)
+	h.finishRequest(h.nextRequest("getChat"), deliveryProbeChat(id, models.ChatTypeChannel))
+	h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
+	admins := h.nextRequest("getChatAdministrators")
+
+	h.advance(time.Second)
+	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true))
+	want.Watermark = dispatch.Order{Date: h.now().Unix(), ID: 2}
+	assertRuntimePurgeState(h, id, want, true)
+	h.finishRequest(admins, purgeOriginalOwner)
+	h.settleEffects(id)
+	h.assertNoRequest()
+	assertRuntimePurgeState(h, id, want, true)
+	var purgeAfterUnset bool
+	err := h.store.Read().QueryRowContext(t.Context(), `SELECT purge_after IS NULL FROM chats WHERE chat_id=?`, id).Scan(&purgeAfterUnset)
+	if err != nil || !purgeAfterUnset {
+		t.Fatalf("purge_after after stale Probe is NULL = %t (%v), want true", purgeAfterUnset, err)
+	}
+	h.assertCounter(`yabot_chats_probe_total{trigger="purge",outcome="stale"}`, 1)
+
+	h.advance(probeStartedAt.Add(ProbeInterval).Sub(h.now()) - time.Nanosecond)
+	runPurgeRetry(h, id)
+	h.assertNoRequest()
+	h.assertCounter(`yabot_chats_probe_total{trigger="purge",outcome="rate_limited"}`, 1)
+
+	h.advance(time.Nanosecond)
+	runPurgeRetry(h, id)
+	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+	leave := h.nextRequest("leaveChat")
+	assertPurgeLeaveRequest(t, id, leave)
+	runPurgeLeaveRequest(t, leave, 1)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+	h.assertNoRequest()
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeWaitsForOwnerAfterAdministratorsFailure(t *testing.T) {
+	t.Parallel()
+	const id = -100863
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	failPurgeRequest(h, acceptRuntimePurge(h, id))
+	h.settleEffects(id)
 	owner := h.snapshot(id).OwnerID
-	leave, result := startRuntimePurge(h, t.Context(), id)
+	h.advance(5 * time.Minute)
+	runPurgeRetry(h, id)
+	h.finishRequest(h.nextRequest("getChat"), deliveryProbeChat(id, models.ChatTypeChannel))
+	h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)
+	failPurgeRequest(h, h.nextRequest("getChatAdministrators"))
+	h.settleEffects(id)
+	h.assertNoRequest()
+	assertStoredPurgeIntent(h, id, true)
+	assertStoredOwner(t, h, id, owner)
+
+	h.advance(ProbeInterval)
+	runPurgeRetry(h, id)
+	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, runtimeProbeOwner)
+	h.assertNoRequest()
+	assertStoredPurgeIntent(h, id, false)
+	assertStoredOwner(t, h, id, 555)
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeObservesLeaveAfterOwnershipChanges(t *testing.T) {
+	t.Parallel()
+	const id = -100850
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	leave := acceptRuntimePurge(h, id)
+	outcome := executePurgeLeaveRequest(t, leave, 1)
 	if err := h.setOwner(t.Context(), id, 82); err != nil {
 		t.Fatal(err)
 	}
-	outcome := executePurgeLeaveRequest(t, leave, 0)
-	if !errors.Is(outcome.Err, ErrForbidden) {
-		t.Fatalf("preflight result = %+v, want ErrForbidden", outcome)
+	assertStoredPurgeIntent(h, id, false)
+	leave.Done(outcome)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 30*24*time.Hour)
+	assertStoredOwner(t, h, id, 82)
+}
+
+func TestRuntimePurgeErasureClearsIntentBeforePublication(t *testing.T) {
+	t.Parallel()
+	const id = -100852
+	delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+		configure: func(d *Deps) {
+			delayed.Store, d.Store = d.Store, delayed
+		},
+	})
+	defer delayed.resume(h)
+	before := h.snapshot(id)
+	result := requestRuntimePurge(h, t.Context(), before)
+	publish := runtimeReceive(t, delayed.callbacks)
+	defer publish()
+	delayed.open.Store(true)
+
+	if err := h.eraseUser(t.Context(), before.OwnerID); err != nil {
+		t.Fatal(err)
 	}
+	want := before
+	want.OwnerID = 0
+	assertStoredPurgeIntent(h, id, false)
+	assertRuntimePurgeState(h, id, want, true)
+	publish()
+	if err := runtimeReceive(t, result); err != nil {
+		t.Fatalf("Purge returned %v after its commit", err)
+	}
+	h.settleEffects(id)
+	assertRuntimePurgeState(h, id, want, true)
+	h.assertNoRequest()
+}
+
+func TestRuntimePurgeStartsNewMembershipLeaveWhileOldReceiptIsPending(t *testing.T) {
+	t.Parallel()
+	const id = -100851
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	oldEpoch := h.snapshot(id).MemberEpoch
+	leave := acceptRuntimePurge(h, id)
+	outcome := executePurgeLeaveRequest(t, leave, 1)
+	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+	assertStoredPurgeRemoval(h, id, RemovedLeft, 0)
+	if n, err := h.janitor["chats_purge"].run(t.Context()); n != 1 || err != nil {
+		t.Fatalf("purge sweep = (%d, %v), want (1, nil)", n, err)
+	}
+	assertRuntimePurgeState(h, id, ChatSnapshot{}, false)
+
+	h.apply(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
+	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+	rebuilt := h.snapshot(id)
+	if rebuilt.MemberEpoch <= oldEpoch || rebuilt.State != Active {
+		t.Fatalf("rebuilt chat = %+v, want active in a new membership after %d", rebuilt, oldEpoch)
+	}
+	if err := h.setOwner(t.Context(), id, 82); err != nil {
+		t.Fatal(err)
+	}
+	newLeave := acceptRuntimePurge(h, id)
+	newOutcome := executePurgeLeaveRequest(t, newLeave, 1)
+	current := h.snapshot(id)
+	leave.Done(outcome)
+	h.settleEffects(id)
+	assertRuntimePurgeState(h, id, current, true)
+	newLeave.Done(newOutcome)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+	h.assertNoRequest()
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeProbeRetriesNewMembershipWhileOldReceiptIsPending(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		transition bool
+	}{
+		{name: "permission transition", transition: true},
+		{name: "purge sweep"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const id = -100865
+			h := newRuntimeHarness(t, runtimeOptions{
+				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+				configure:   func(d *Deps) { d.Purgers = []contract.ChatPurger{d.Settings} },
+			})
+			oldEpoch := h.snapshot(id).MemberEpoch
+			oldLeave := acceptRuntimePurge(h, id)
+			oldOutcome := executePurgeLeaveRequest(t, oldLeave, 1)
+			if oldOutcome.Outcome.Class != telegram.OK {
+				t.Fatalf("old leave result = %+v, want OK", oldOutcome)
+			}
+
+			h.advance(time.Second)
+			h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+			assertStoredPurgeRemoval(h, id, RemovedLeft, 0)
+			h.advance(time.Second)
+			h.apply(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
+			finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+			rejoined := h.snapshot(id)
+			if rejoined.State != Active || rejoined.MemberEpoch == oldEpoch || rejoined.OwnerID == 0 {
+				t.Fatalf("rejoined chat = %+v, want active with an owner and a new epoch after %d", rejoined, oldEpoch)
+			}
+			assertStoredPurgeIntent(h, id, false)
+			seedPurgeSettings(h, id)
+			failPurgeRequest(h, acceptRuntimePurge(h, id))
+			h.settleEffects(id)
+			assertStoredPurgeIntent(h, id, true)
+			h.assertNoRequest()
+
+			member := runtimeProbeAdmin
+			wantState := Active
+			if tc.transition {
+				h.apply(purgeMemberUpdate(h, id, 4, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false))
+				member = `{"status":"administrator","user":{"id":44,"is_bot":true},"can_invite_users":false}`
+				wantState = Degraded
+			} else {
+				h.advance(ProbeInterval)
+				runPurgeRetry(h, id)
+			}
+			finishPurgeProbe(h, h.nextRequest("getChat"), member, purgeOriginalOwner)
+			ready := h.snapshot(id)
+			if ready.State != wantState || ready.MemberEpoch != rejoined.MemberEpoch || ready.OwnerID != rejoined.OwnerID {
+				t.Fatalf("chat after confirming its owner = %+v, want %s with epoch %d and owner %d",
+					ready, wantState, rejoined.MemberEpoch, rejoined.OwnerID)
+			}
+			assertStoredPurgeIntent(h, id, true)
+			retry := h.nextRequest("leaveChat")
+			assertPurgeLeaveRequest(t, id, retry)
+			runPurgeLeaveRequest(t, retry, 1)
+			h.settleEffects(id)
+			assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+
+			if n, err := h.janitor["chats_purge"].run(t.Context()); n != 1 || err != nil {
+				t.Fatalf("purge sweep = (%d, %v), want (1, nil)", n, err)
+			}
+			assertRuntimePurgeState(h, id, ChatSnapshot{}, false)
+			var settingsRows int
+			err := h.store.Read().QueryRowContext(t.Context(), `SELECT count(*) FROM chat_settings WHERE chat_id=?`, id).Scan(&settingsRows)
+			if err != nil || settingsRows != 0 {
+				t.Fatalf("settings after purge = %d rows (%v), want 0", settingsRows, err)
+			}
+			oldLeave.Done(oldOutcome)
+			h.settleEffects(id)
+			assertRuntimePurgeState(h, id, ChatSnapshot{}, false)
+			h.assertNoRequest()
+			h.assertProbeTicket(0)
+		})
+	}
+}
+
+func TestRuntimePurgeQueuedLeaveCannotUseNewMembershipIntent(t *testing.T) {
+	t.Parallel()
+	const id = -100854
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	oldLeave := acceptRuntimePurge(h, id)
+	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+	h.apply(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
+	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+	newLeave := acceptRuntimePurge(h, id)
+	current := h.snapshot(id)
+	runPurgeLeaveRequest(t, oldLeave, 0)
+	h.settleEffects(id)
+	assertRuntimePurgeState(h, id, current, true)
+	runPurgeLeaveRequest(t, newLeave, 1)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+	h.assertNoRequest()
+}
+
+func TestRuntimePurgePendingReceiptBlocksSweepProbe(t *testing.T) {
+	t.Parallel()
+	const id = -100855
+	writes := &runtimeDelayedStoreDone{callbacks: make(chan func(), 8)}
+	writes.open.Store(true)
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+		configure: func(d *Deps) {
+			writes.Store, d.Store = d.Store, writes
+		},
+	})
+	defer writes.resume(h)
+	leave := acceptRuntimePurge(h, id)
+	writes.open.Store(false)
+	update := purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true)
+	ack := submitRuntimeMemberWithAck(h, update)
+	completeMember := runtimeReceive(t, writes.callbacks)
+	defer completeMember()
+
+	runPurgeRetry(h, id)
+	runPurgeLeaveRequest(t, leave, 1)
+	h.barrier(id)
+	assertRuntimeAckPending(t, ack)
+	if got := h.snapshot(id); got.State != Active || !got.PurgeRequested {
+		t.Fatalf("chat with a pending leave receipt = %+v, want active with purge intent", got)
+	}
+	writes.open.Store(true)
+	completeMember()
+	if err := runtimeReceive(t, ack); err != nil {
+		t.Fatal(err)
+	}
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+	h.assertNoRequest()
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeSweepDeduplicatesWhileMembershipWriteIsHeld(t *testing.T) {
+	t.Parallel()
+	const id = -100868
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) {
+			h.seedActive(id, 1)
+			h.exec(`UPDATE chats SET purge_requested=1 WHERE chat_id=?`, id)
+			seedPurgeSettings(h, id)
+		},
+		configure: func(d *Deps) { d.Purgers = []contract.ChatPurger{d.Settings} },
+	})
+	release := blockMaintenanceWriter(t, h)
+	update := purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true)
+	ack := submitRuntimeMemberWithAck(h, update)
+	h.barrier(id)
+	task, ok := h.janitor["chats_purge_leave"]
+	if !ok {
+		t.Fatal("purge leave task was not registered")
+	}
+	for i, want := range []int{1, 0, 0} {
+		if n, err := task.run(t.Context()); n != want || err != nil {
+			t.Fatalf("purge leave scan %d accepted %d (%v), want %d", i+1, n, err, want)
+		}
+		h.barrier(id)
+		assertRuntimeAckPending(t, ack)
+		h.assertNoRequest()
+	}
+
+	release()
+	if err := runtimeReceive(t, ack); err != nil {
+		t.Fatal(err)
+	}
+	finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
+	runPurgeLeaveRequest(t, h.nextRequest("leaveChat"), 1)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+
+	ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
+	defer cancel()
+	if n, err := h.janitor["chats_purge"].run(ctx); n != 1 || err != nil {
+		t.Fatalf("purge sweep = (%d, %v), want (1, nil)", n, err)
+	}
+	assertRuntimePurgeState(h, id, ChatSnapshot{}, false)
+	var rows int
+	err := h.store.Read().QueryRowContext(ctx, `SELECT count(*) FROM chat_settings WHERE chat_id=?`, id).Scan(&rows)
+	if err != nil || rows != 0 {
+		t.Fatalf("settings after purge = %d rows (%v), want 0", rows, err)
+	}
+	h.assertNoRequest()
+}
+
+func TestRuntimePurgeSweepProbeReplaysWhenAdmissionReturns(t *testing.T) {
+	t.Parallel()
+	const id = -100856
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) {
+		h.seedActive(id, 1)
+		h.exec(`UPDATE chats SET purge_requested=1 WHERE chat_id=?`, id)
+	}})
+	release := holdOnlyRuntimeTicket(t, h, id)
+	runPurgeRetry(h, id)
+	h.assertNoRequest()
+	release()
+	h.advance(time.Second)
+	h.tick()
+	h.barrier(id)
+	select {
+	case probe := <-h.sender.requests:
+		if probe.Method != "getChat" {
+			t.Fatalf("purge retry started %q, want getChat", probe.Method)
+		}
+		finishPurgeProbe(h, probe, runtimeProbeAdmin, purgeOriginalOwner)
+	default:
+		t.Fatal("purge Probe was lost when admission was full")
+	}
+	h.assertCounter(`yabot_chats_probe_total{trigger="purge",outcome="ok"}`, 1)
+	runPurgeLeaveRequest(t, h.nextRequest("leaveChat"), 1)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
+	h.assertNoRequest()
+}
+
+func TestRuntimePurgeSweepProbeSkipsReplayAfterErasure(t *testing.T) {
+	t.Parallel()
+	const id = -100857
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) {
+		h.seedActive(id, 1)
+		h.exec(`UPDATE chats SET purge_requested=1 WHERE chat_id=?`, id)
+	}})
+	owner := h.snapshot(id).OwnerID
+	release := holdOnlyRuntimeTicket(t, h, id)
+	runPurgeRetry(h, id)
+	h.assertCounter(`yabot_chats_overload_total{source="sender_ticket"}`, 1)
+	h.assertNoRequest()
+
+	if err := h.eraseUser(t.Context(), owner); err != nil {
+		t.Fatal(err)
+	}
+	assertStoredPurgeIntent(h, id, false)
+	release()
+	h.advance(time.Second)
+	h.tick()
+	h.settleEffects(id)
+	h.assertNoRequest()
+	h.assertProbeTicket(0)
+}
+
+func TestRuntimePurgeSweepProbeRejectsDifferentObservedOwner(t *testing.T) {
+	t.Parallel()
+	const id = -100858
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+		h.seedActive(id, 1)
+		h.exec(`UPDATE chats SET purge_requested=1 WHERE chat_id=?`, id)
+	}})
+	owner := h.snapshot(id).OwnerID
+	runPurgeRetry(h, id)
+	probe := h.nextRequest("getChat")
 	if err := h.setOwner(t.Context(), id, owner); err != nil {
 		t.Fatal(err)
 	}
-	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-	want := h.snapshot(id)
-	h.advance(time.Minute)
-	leave.Done(outcome)
-	if err := runtimeReceive(t, result); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("Purge returned %v after the original owner reclaimed the chat, want ErrForbidden", err)
-	}
-	assertRuntimePurgeState(h, id, want, true)
+	finishPurgeProbe(h, probe, runtimeProbeAdmin, runtimeProbeOwner)
+	assertStoredOwner(t, h, id, owner)
+	assertStoredPurgeIntent(h, id, false)
 	h.assertNoRequest()
+	h.assertProbeTicket(0)
+}
+
+func acceptRuntimePurge(h *runtimeHarness, id int64) sender.Request {
+	h.t.Helper()
+	before := h.snapshot(id)
+	ctx, cancel := context.WithTimeout(h.t.Context(), runtimeWait)
+	defer cancel()
+	if err := h.chats.Purge(ctx, id, before.OwnerID, before.MemberEpoch); err != nil {
+		h.t.Fatalf("accept purge: %v", err)
+	}
+	assertStoredPurgeIntent(h, id, true)
+	if state := h.snapshot(id).State; state != before.State {
+		h.t.Fatalf("state after accepting purge = %s, want %s", state, before.State)
+	}
+	leave := h.nextRequest("leaveChat")
+	if leave.ChatID != id || leave.Class != sender.Background || !leave.NoRetry || !leave.Deadline.IsZero() {
+		h.t.Fatalf("unexpected purge leave request: chat_id=%d class=%v NoRetry=%t deadline=%v", leave.ChatID, leave.Class, leave.NoRetry, leave.Deadline)
+	}
+	h.assertNoRequest()
+	return leave
+}
+
+func assertStoredPurgeIntent(h *runtimeHarness, id int64, want bool) {
+	h.t.Helper()
+	var got int
+	err := h.store.Read().QueryRowContext(h.t.Context(), `SELECT purge_requested FROM chats WHERE chat_id = ?`, id).Scan(&got)
+	if err != nil || got != 0 && got != 1 || (got == 1) != want || h.snapshot(id).PurgeRequested != want {
+		h.t.Fatalf("stored purge intent = %d (%v), snapshot = %t, want %t", got, err, h.snapshot(id).PurgeRequested, want)
+	}
+}
+
+func assertStoredPurgeRemoval(h *runtimeHarness, id int64, reason RemovedReason, retention time.Duration) {
+	h.t.Helper()
+	removed := h.snapshot(id)
+	if removed.State != Removed || removed.RemovedReason != reason || removed.RemovedAt != h.now().Unix() ||
+		removed.PurgeAfter != removed.RemovedAt+int64(retention/time.Second) {
+		h.t.Fatalf("removed chat = %+v, want reason %s and retention %v", removed, reason, retention)
+	}
+	assertStoredPurgeIntent(h, id, false)
+	assertRuntimePurgeState(h, id, removed, true)
+}
+
+func runPurgeRetry(h *runtimeHarness, id int64) {
+	h.t.Helper()
+	task, ok := h.janitor["chats_purge_leave"]
+	if !ok || task.every != 5*time.Minute {
+		h.t.Fatalf("purge leave task interval = %s, registered = %t, want 5m", task.every, ok)
+	}
+	if _, err := task.run(h.t.Context()); err != nil {
+		h.t.Fatalf("run purge leave task: %v", err)
+	}
+	h.barrier(id)
+}
+
+const purgeOriginalOwner = `[{"status":"creator","user":{"id":81}}]`
+
+func failPurgeRequest(h *runtimeHarness, request sender.Request) {
+	h.t.Helper()
+	h.finishRequestStatus(request, http.StatusInternalServerError, `{"ok":false,"error_code":500,"description":"upstream failure"}`)
+}
+
+func finishPurgeProbe(h *runtimeHarness, probe sender.Request, member, owners string) {
+	h.t.Helper()
+	h.finishRequest(probe, deliveryProbeChat(probe.ChatID, models.ChatTypeChannel))
+	h.finishRequest(h.nextRequest("getChatMember"), member)
+	h.finishRequest(h.nextRequest("getChatAdministrators"), owners)
+	h.settleEffects(probe.ChatID)
 }
 
 func runPurgeLeaveRequest(t *testing.T, request sender.Request, wantCalls int) {

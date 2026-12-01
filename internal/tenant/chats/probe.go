@@ -54,6 +54,10 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 		if s.next.Record.State == NoRecord {
 			return
 		}
+	case ProbePurge:
+		if !canLeaveForPurge(s.next.Record.State, s.next.Record.PurgeRequested) {
+			return
+		}
 	case ProbeTransition, ProbeUnknown, ProbePermissionLost, ProbeOwnerStale:
 	default:
 		return
@@ -197,8 +201,8 @@ func (s *step) finishProbe(event ProbeFinished) {
 		}
 		s.notifyDowngrade(before == Active, "")
 	}
-	s.applyProbeOwner(event, resolution)
-	s.completeProbeActions(event.Request, resolution.state, accepted, idle)
+	s.applyProbeOwner(event, resolution.state, accepted)
+	s.completeProbeActions(event, resolution.state, accepted, idle)
 }
 
 func (s *step) applyProbeState(membership Membership, resolution probeResolution) {
@@ -225,22 +229,36 @@ func (s *step) applyProbeState(membership Membership, resolution probeResolution
 	}
 }
 
-func (s *step) applyProbeOwner(event ProbeFinished, resolution probeResolution) {
+func (s *step) applyProbeOwner(event ProbeFinished, observed ChatState, accepted bool) {
+	record := &s.next.Record
+	if !observed.isPresent() || !record.State.isPresent() {
+		return
+	}
+	creator := event.Admins.CreatorID
+	if accepted && creator != 0 && creator != record.OwnerID {
+		record.PurgeRequested = false
+	}
 	request := event.Request
 	ownerUnchanged := request.OwnerRevision == s.next.OwnerRevision && request.MemberEpoch == s.next.MemberEpoch
-	if !event.SkipOwner && resolution.state.isPresent() && s.next.Record.State.isPresent() && (s.newEpoch || ownerUnchanged) {
-		s.next.Record.OwnerID = event.Admins.CreatorID
+	if !event.SkipOwner && (s.newEpoch || ownerUnchanged) {
+		s.setOwnerID(creator)
 	}
 }
 
-func (s *step) completeProbeActions(request ProbeRequest, observed ChatState, accepted, idle bool) {
+func (s *step) completeProbeActions(event ProbeFinished, observed ChatState, accepted, idle bool) {
+	request := event.Request
 	actions := s.next.Probe.Actions
 	s.settleProbe(idle && !accepted)
-	record := s.next.Record
 	s.guideAfterProbe(request, actions)
-	if idle && accepted && observed.isPresent() && record.State.canLeaveIdle() && !record.EverActive &&
-		!s.newEpoch && request.MemberEpoch == s.next.MemberEpoch {
+	if !accepted || !observed.isPresent() || s.newEpoch || request.MemberEpoch != s.next.MemberEpoch {
+		return
+	}
+	record := s.next.Record
+	if idle && record.State.canLeaveIdle() && !record.EverActive {
 		s.leaveIdleChat(request.MemberEpoch)
+	}
+	if canLeaveForPurge(record.State, record.PurgeRequested) && event.Admins.CreatorID != 0 && event.Admins.CreatorID == record.OwnerID {
+		s.leaveForPurge()
 	}
 }
 
@@ -272,8 +290,6 @@ func (s *step) leaveIdleChat(epoch uint64) {
 		Source:      LeaveIdle,
 		Membership:  MembershipSnapshot{Exists: true, Epoch: epoch},
 		FactVersion: s.next.Version,
-		Class:       sender.Background,
-		NoRetry:     true,
 	})
 }
 

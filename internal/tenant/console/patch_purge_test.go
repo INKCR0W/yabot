@@ -19,6 +19,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/scheduler"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
@@ -29,7 +30,7 @@ import (
 )
 
 const (
-	livePatchWait        = 10 * time.Second
+	livePatchWait        = 15 * time.Second
 	persistedGeneralETag = `"1234567890abcdef1234567890abcdef"`
 	publicOwnerResponse  = `{"ok":true,"result":{"status":"creator","user":{"id":42},"is_anonymous":false}}`
 )
@@ -49,6 +50,7 @@ func TestPatchSettingsCannotRecreatePurgedChatData(t *testing.T) {
 func testPatchAfterPurge(t *testing.T, etag string) {
 	t.Helper()
 	leaving, leaveRelease := make(chan struct{}), make(chan struct{})
+	leaveSettled := make(chan struct{})
 	checking, checkRelease := make(chan struct{}), make(chan struct{})
 	finishLeave := sync.OnceFunc(func() { close(leaveRelease) })
 	finishCheck := sync.OnceFunc(func() { close(checkRelease) })
@@ -74,7 +76,7 @@ func testPatchAfterPurge(t *testing.T, etag string) {
 		default:
 			return nil, fmt.Errorf("unexpected Telegram method %q", method)
 		}
-	})
+	}, observeLeaveCompletion(leaveSettled))
 	sweep := f.tasks["chats_purge"]
 	if sweep == nil {
 		t.Fatal("chats purge task was not registered")
@@ -82,11 +84,13 @@ func testPatchAfterPurge(t *testing.T, etag string) {
 
 	purged, purgeDone := f.startRequest(t, ownerID, http.MethodPost, detailPath+"/purge", `{"confirm":"Main room"}`, "")
 	f.await(t, leaving, "leaveChat to start")
+	f.await(t, purgeDone, "purge response")
+	assertResponse(t, purged, http.StatusAccepted, `{"ok":true}`)
 	saved, saveDone := f.startRequest(t, ownerID, http.MethodPut, settingsURL+"/general", `{"language":"en"}`, etag)
 	f.await(t, checking, "save authorization to reach getChatMember")
 	finishLeave()
-	f.await(t, purgeDone, "purge response")
-	assertResponse(t, purged, http.StatusOK, `{"ok":true}`)
+	f.await(t, leaveSettled, "leaveChat completion to queue on the shard")
+	f.settleChatWrites(t)
 	if n, err := sweep(f.ctx); err != nil || n != 1 {
 		t.Fatalf("first purge sweep = (%d, %v), want (1, nil)", n, err)
 	}
@@ -241,12 +245,14 @@ func TestPatchSettingsMasksInFlightSaveAfterOwnerErasureAndReclaim(t *testing.T)
 
 type livePatchFixture struct {
 	*consoleFixture
-	db     *store.Store
-	chats  *chats.Chats
-	shards *dispatch.Dispatcher
-	router *dispatch.Router
-	tasks  consoleJanitorTasks
-	ctx    context.Context
+	db         *store.Store
+	chats      *chats.Chats
+	shards     *dispatch.Dispatcher
+	router     *dispatch.Router
+	tasks      consoleJanitorTasks
+	ctx        context.Context
+	shardClock *scheduler.FakeClock
+	shardTicks chan time.Time
 }
 
 func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, settingsEraser contract.UserEraser) []contract.UserEraser, transport transportFunc, configureChats ...func(*chats.Deps)) *livePatchFixture {
@@ -285,9 +291,10 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 	if err != nil {
 		t.Fatal(err)
 	}
+	shardClock, shardTicks := scheduler.NewFakeClock(time.Now()), make(chan time.Time)
 	shards, err := dispatch.New(dispatch.Deps{
 		Shards: 1, Inbox: 16, TicketsPerShard: 8, MailboxPerEntity: 8,
-		NewTicker: func(int, time.Duration) (<-chan time.Time, func()) { return nil, nil },
+		Now: shardClock.Now, NewTicker: func(int, time.Duration) (<-chan time.Time, func()) { return shardTicks, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +342,10 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), livePatchWait)
 	t.Cleanup(cancel)
-	return &livePatchFixture{consoleFixture: f, db: db, chats: chatService, shards: shards, router: router, tasks: tasks, ctx: ctx}
+	return &livePatchFixture{
+		consoleFixture: f, db: db, chats: chatService, shards: shards, router: router, tasks: tasks, ctx: ctx,
+		shardClock: shardClock, shardTicks: shardTicks,
+	}
 }
 
 func (f *livePatchFixture) startRequest(t *testing.T, userID int64, method, url, body, ifMatch string) (*httptest.ResponseRecorder, <-chan struct{}) {
@@ -371,18 +381,21 @@ func (f *livePatchFixture) await(t *testing.T, event <-chan struct{}, name strin
 	}
 }
 
-func (f *livePatchFixture) settleChatWrites(t *testing.T) {
+func (f *livePatchFixture) drainChatShard(t *testing.T) {
 	t.Helper()
 	barrier := func(_ context.Context, _ *dispatch.Shard, done func(error)) { done(nil) }
 	if err := f.shards.RunOnAll(f.ctx, barrier); err != nil {
 		t.Fatalf("drain shard work: %v", err)
 	}
+}
+
+func (f *livePatchFixture) settleChatWrites(t *testing.T) {
+	t.Helper()
+	f.drainChatShard(t)
 	if err := f.db.WriteWait(f.ctx, func(*sql.Tx) error { return nil }); err != nil {
 		t.Fatalf("drain queued writes: %v", err)
 	}
-	if err := f.shards.RunOnAll(f.ctx, barrier); err != nil {
-		t.Fatalf("drain write completions: %v", err)
-	}
+	f.drainChatShard(t)
 }
 
 func (f *livePatchFixture) assertChatRemoved(t *testing.T) {

@@ -399,7 +399,7 @@ func TestReporterAndClaimStateMatrix(t *testing.T) {
 				}
 				matrixPersist(t, decision, matrixPresent(from))
 				replies := matrixEffects[chats.Reply](decision)
-				if decision.Next != want || len(replies) != 1 || replies[0].Operation != chats.ReplySetOwner || replies[0].Status != status {
+				if decision.Next != want || len(replies) != 1 || replies[0].Status != status {
 					t.Fatalf("wrong claim decision: %+v, want state=%+v status=%s", decision, want, status)
 				}
 			})
@@ -412,6 +412,7 @@ func TestNonReporterProbeTriggerStateMatrix(t *testing.T) {
 	policy := matrixPolicy()
 	for _, from := range matrixStates() {
 		before := matrixState(from, now)
+		before.Record.PurgeRequested = from == chats.Active || from == chats.Degraded
 		for _, tc := range []struct {
 			trigger chats.ProbeTrigger
 			starts  bool
@@ -419,6 +420,7 @@ func TestNonReporterProbeTriggerStateMatrix(t *testing.T) {
 		}{
 			{chats.ProbeTransition, true, false},
 			{chats.ProbePeriodic, from != chats.NoRecord, false},
+			{chats.ProbePurge, before.Record.PurgeRequested, false},
 			{chats.ProbeIdle, from == chats.Onboarding || from == chats.Degraded, true},
 			{"unknown", false, false},
 		} {
@@ -540,51 +542,45 @@ func TestLeaveCompletionStateMatrix(t *testing.T) {
 						membership = chats.MembershipSnapshot{}
 					}
 					event := chats.LeaveFinished{Source: source, Membership: membership, FactVersion: before.Version, Result: result}
-					if source == chats.LeavePurge {
-						event.PurgeUserID = before.Record.OwnerID
-					}
 					decision := chats.Step(before, event, now, policy)
 					want := before
-					purge := source == chats.LeavePurge
-					staleIdle := source == chats.LeaveIdle && (from == chats.NoRecord || from == chats.Active)
-					expedite := source != chats.LeaveRejected && !staleIdle && from != chats.NoRecord && (tc.left || from == chats.Removed)
-					matrixPersist(t, decision, expedite)
-					if expedite {
-						want.Version++
+					stale := (source != chats.LeaveRejected && from == chats.NoRecord) ||
+						(source == chats.LeaveIdle && from == chats.Active)
+					idleRemoved := source == chats.LeaveIdle && from == chats.Removed
+					newRemoval := tc.left && matrixPresent(from) && source != chats.LeaveRejected && !stale
+					migrationDetails := source == chats.LeavePurge && from == chats.Removed && tc.outcome.Class == telegram.Migrated
+					matrixPersist(t, decision, idleRemoved || newRemoval || migrationDetails)
+					if idleRemoved {
 						want.Record.PurgeAfter = now.Unix()
-						if from != chats.Removed {
-							want.Record.State = chats.Removed
-							want.Record.BotRights = 0
-							want.Record.RemovedAt, want.Record.UpdatedAt = now.Unix(), now.Unix()
-							want.Record.RemovedReason = chats.RemovedByIdle
-							if purge {
-								want.Record.RemovedReason = chats.RemovedByPurge
-							}
-							if tc.outcome.Class == telegram.Migrated {
-								want.Record.RemovedReason, want.Record.MigratedTo = chats.RemovedMigrated, tc.outcome.MigrateTo
-							}
+					}
+					if migrationDetails {
+						want.Version++
+						want.Record.RemovedReason, want.Record.MigratedTo = chats.RemovedMigrated, tc.outcome.MigrateTo
+					}
+					if newRemoval {
+						want.Version++
+						want.Record.State = chats.Removed
+						want.Record.BotRights = 0
+						want.Record.RemovedAt, want.Record.UpdatedAt = now.Unix(), now.Unix()
+						want.Record.PurgeAfter = now.Unix()
+						want.Record.RemovedReason = chats.RemovedByIdle
+						if source == chats.LeavePurge {
+							want.Record.RemovedReason = chats.RemovedByPurge
+							want.Record.PurgeAfter = now.Add(policy.RemovedRetention).Unix()
+						}
+						if tc.outcome.Class == telegram.Migrated {
+							want.Record.RemovedReason, want.Record.MigratedTo = chats.RemovedMigrated, tc.outcome.MigrateTo
 						}
 					}
 					if decision.Next != want || decision.NewMemberEpoch || len(matrixEffects[chats.LeaveChat](decision)) != 0 ||
-						decision.Stale != staleIdle {
+						decision.Stale != stale {
 						t.Fatalf("leave completion got %+v, want state %+v and no additional leave", decision, want)
 					}
-					replies := matrixEffects[chats.Reply](decision)
-					if purge {
-						want := chats.Reply{Operation: chats.ReplyPurge, Status: chats.ReplyOK}
-						if matrixPresent(from) && !tc.left {
-							want.Status, want.Result = chats.ReplyNotLeft, result
-						}
-						if len(replies) != 1 || replies[0] != want {
-							t.Fatalf("purge reply=%+v, want %+v", replies, want)
-						}
-					} else if len(replies) != 0 {
-						t.Fatalf("%s leave replied to a caller: %+v", source, replies)
-					}
+					lifecycleForbid[chats.Reply](t, decision)
 					metrics := matrixEffects[chats.Metric](decision)
-					if staleIdle || source == chats.LeaveIdle && from == chats.Removed {
+					if stale || idleRemoved {
 						if len(metrics) != 0 {
-							t.Fatalf("idle leave outcome should have been ignored: %+v", metrics)
+							t.Fatalf("leave outcome should have been ignored: %+v", metrics)
 						}
 					} else if !tc.left {
 						if len(metrics) != 1 || metrics[0].Kind != chats.LeaveOutcome || metrics[0].Outcome != tc.outcome || metrics[0].Dropped != tc.drop {
@@ -632,7 +628,6 @@ func TestIdleLeaveCompletionAfterChatFactsChange(t *testing.T) {
 			want := before
 			if tc.expedite {
 				want.Record.PurgeAfter = now.Unix()
-				want.Version++
 			}
 			matrixPersist(t, decision, tc.expedite)
 			if decision.Next != want || decision.Stale != tc.stale || decision.NewMemberEpoch ||

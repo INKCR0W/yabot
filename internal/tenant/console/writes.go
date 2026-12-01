@@ -1,12 +1,14 @@
 package console
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
@@ -14,6 +16,9 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
+
+// Leave time to report a stalled write before the HTTP write deadline.
+const purgeRequestTimeout = 12 * time.Second
 
 func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 	chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -69,6 +74,8 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Console) purgeChat(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), purgeRequestTimeout)
+	defer cancel()
 	chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		c.writeError(w, r, 0, errBadRequest, nil)
@@ -84,7 +91,6 @@ func (c *Console) purgeChat(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, chatID, errBadRequest, nil)
 		return
 	}
-	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
 	before, _ := c.deps.Chats.State(chatID)
 	if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", authz.Edit); err != nil {
@@ -112,7 +118,7 @@ func (c *Console) purgeChat(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, chatID, err, nil)
 		return
 	}
-	c.writeOK(w)
+	c.writeOK(w, http.StatusAccepted)
 }
 
 func (c *Console) deleteUser(w http.ResponseWriter, r *http.Request) {
@@ -135,11 +141,11 @@ func (c *Console) deleteUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	c.writeOK(w)
+	c.writeOK(w, http.StatusOK)
 }
 
-func (c *Console) writeOK(w http.ResponseWriter) {
-	c.deps.API.WriteJSON(w, http.StatusOK, struct {
+func (c *Console) writeOK(w http.ResponseWriter, status int) {
+	c.deps.API.WriteJSON(w, status, struct {
 		OK bool `json:"ok"`
 	}{OK: true})
 }

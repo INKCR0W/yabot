@@ -124,6 +124,7 @@ func (c *Chats) eraseShardOwner(local *shardState, userID int64) {
 		erased := pending.entity.state.Record.OwnerID == userID
 		if next.Record.OwnerID == userID {
 			next.Record.OwnerID = 0
+			next.Record.PurgeRequested = false
 			erased = true
 		}
 		if erased {
@@ -134,6 +135,7 @@ func (c *Chats) eraseShardOwner(local *shardState, userID int64) {
 	for _, entity := range local.records {
 		if entity.state.Record.OwnerID == userID {
 			entity.state.Record.OwnerID = 0
+			entity.state.Record.PurgeRequested = false
 			entity.state.Version++
 			c.publish(entity)
 		}
@@ -166,7 +168,7 @@ func (c *Chats) eraseOwnerBatch(userID int64) (_ int64, err error) {
 	settled := make(chan error, 1)
 	var affected int64
 	if err := c.store.Write(func(tx *sql.Tx) error {
-		result, err := tx.Exec(`UPDATE chats SET owner_id = NULL
+		result, err := tx.Exec(`UPDATE chats SET owner_id = NULL, purge_requested = 0
 			WHERE chat_id IN (SELECT chat_id FROM chats WHERE owner_id = ? LIMIT ?)`, userID, eraseBatchRows)
 		if err != nil {
 			return err

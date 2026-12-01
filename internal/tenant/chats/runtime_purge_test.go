@@ -3,17 +3,13 @@ package chats
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
-	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
@@ -22,196 +18,210 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
 
-func TestRuntimePurgeLeaveOutcomes(t *testing.T) {
+func TestRuntimePurgeRejectsInvalidSnapshot(t *testing.T) {
 	t.Parallel()
+	const active, onboarding, missing = -100831, -100832, -100833
+	var watching atomic.Bool
+	var submissions atomic.Int32
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) {
+			h.seedActive(active, 1)
+			h.seedActive(onboarding, 1)
+			h.exec(`UPDATE chats SET state = ?, bot_rights = 0 WHERE chat_id = ?`, Onboarding, onboarding)
+		},
+		configure: func(d *Deps) {
+			actual := d.Dispatcher
+			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
+				if watching.Load() {
+					submissions.Add(1)
+				}
+				return actual.Submit(k, task)
+			}}
+		},
+	})
 	for _, tc := range []struct {
-		name    string
-		initial ChatState
-		result  sender.Result
-		removed RemovedReason
+		name  string
+		id    int64
+		user  int64
+		epoch uint64
+		want  error
 	}{
-		{name: "left", initial: Active, result: purgeLeaveResult(telegram.OK), removed: RemovedByPurge},
-		{name: "already gone", initial: Degraded, result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.ChatGone}}, removed: RemovedByPurge},
-		{name: "forbidden", initial: Degraded, result: purgeLeaveResult(telegram.Forbidden), removed: RemovedByPurge},
-		{name: "migrated", initial: Active, result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: runtimeMigrationTarget}}, removed: RemovedMigrated},
-		{name: "retry", initial: Active, result: purgeLeaveResult(telegram.Retry)},
-		{name: "dropped", initial: Degraded, result: sender.DroppedResult(sender.Expired, nil)},
-		{name: "unauthorized", initial: Degraded, result: purgeLeaveResult(telegram.Unauthorized)},
-		{name: "conflict", initial: Active, result: purgeLeaveResult(telegram.Conflict)},
-		{name: "permission", initial: Active, result: purgeLeaveResult(telegram.Permission)},
-		{name: "fatal", initial: Active, result: purgeLeaveResult(telegram.Fatal)},
-		{name: "unknown", initial: Active, result: purgeLeaveResult(telegram.Unknown)},
+		{"wrong owner", active, 999, h.snapshot(active).MemberEpoch, ErrForbidden},
+		{"changed membership", active, 81, h.snapshot(active).MemberEpoch + 1, ErrMembershipChanged},
+		{"changed membership and owner", active, 999, h.snapshot(active).MemberEpoch + 1, ErrMembershipChanged},
+		{"onboarding", onboarding, 81, h.snapshot(onboarding).MemberEpoch, ErrForbidden},
+		{"missing", missing, 81, 0, ErrMembershipChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			const id = -100831
-			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
-				h.seedActive(id, 1)
-				h.exec(`UPDATE chats SET state=?, guard_assigned=1, ever_active=? WHERE chat_id=?`, tc.initial, tc.initial == Active, id)
-			}})
-			want := h.snapshot(id)
-			h.advance(time.Minute)
-			leave, result := startRuntimePurge(h, t.Context(), id)
-			leave.Done(tc.result)
-			err := runtimeReceive(t, result)
-			if tc.removed == "" {
-				assertPurgeTelegramError(t, err, tc.result.Outcome)
-			} else if err != nil {
-				t.Fatalf("Purge returned %v, want success", err)
+			before, exists := h.chats.State(tc.id)
+			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
+			defer cancel()
+			watching.Store(true)
+			err := h.chats.Purge(ctx, tc.id, tc.user, tc.epoch)
+			watching.Store(false)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Purge returned %v, want %v", err, tc.want)
 			}
-			if tc.removed != "" {
-				want.State, want.BotRights = Removed, 0
-				want.RemovedAt, want.UpdatedAt, want.PurgeAfter = h.now().Unix(), h.now().Unix(), h.now().Unix()
-				want.RemovedReason, want.MigratedTo = tc.removed, tc.result.Outcome.MigrateTo
+			if got := submissions.Swap(0); got != 0 {
+				t.Fatalf("invalid Purge submitted %d shard tasks", got)
 			}
-			assertRuntimePurgeState(h, id, want, true)
-			assertRuntimePurgeState(h, runtimeMigrationTarget, ChatSnapshot{}, false)
+			assertRuntimePurgeState(h, tc.id, before, exists)
 			h.assertNoRequest()
 		})
 	}
 }
 
-func TestRuntimePurgeUsesMembershipAtVerdict(t *testing.T) {
+func TestRuntimePurgeDoesNotRewriteAnExpiredRemoval(t *testing.T) {
+	t.Parallel()
+	const id = -100858
+	var writes atomic.Int32
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) {
+			seedRemovedForSweep(h, id, h.now().Add(time.Hour).Unix())
+			h.exec(`UPDATE chats SET owner_id=81 WHERE chat_id=?`, id)
+		},
+		configure: func(d *Deps) {
+			actual := d.Store
+			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
+				writes.Add(1)
+				return actual.Write(op, done)
+			}}
+		},
+	})
+	before := h.snapshot(id)
+	if err := h.chats.Purge(t.Context(), id, before.OwnerID, before.MemberEpoch); err != nil {
+		t.Fatal(err)
+	}
+	before.PurgeAfter = h.now().Unix()
+	assertRuntimePurgeState(h, id, before, true)
+	h.advance(time.Second)
+	if err := h.chats.Purge(t.Context(), id, before.OwnerID, before.MemberEpoch); err != nil {
+		t.Fatal(err)
+	}
+	assertRuntimePurgeState(h, id, before, true)
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("chat writes after repeat purge = %d, want only the first write", got)
+	}
+	h.assertNoRequest()
+}
+
+func TestRuntimePurgeChecksChangesCommittedBeforeShardProcessing(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		steps   []string
-		outcome telegram.Outcome
-		changed bool
+		name      string
+		rejoin    bool
+		want      error
+		wantOwner int64
 	}{
-		{name: "left only", steps: []string{"left"}, outcome: telegram.Outcome{Class: telegram.Retry}},
-		{name: "left and rejoined", steps: []string{"left", "joined"}, outcome: telegram.Outcome{Class: telegram.OK}, changed: true},
-		{name: "old left ignored after rejoin", steps: []string{"joined", "left"}, outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: runtimeMigrationTarget}, changed: true},
-		{name: "permission change preserves epoch", steps: []string{"downgraded"}, outcome: telegram.Outcome{Class: telegram.OK}},
+		{"owner changes", false, ErrForbidden, 82},
+		{"membership changes", true, ErrMembershipChanged, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			const id = -100832
-			const setting = `{"language":"en"}`
-			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
-				h.seedActive(id, 1)
-				h.exec(`INSERT INTO chat_settings (chat_id, feature, version, rev, data, etag, updated_at)
-					VALUES (?, 'general', 1, 1, ?, 'saved', ?)`, id, setting, h.now().Unix())
-			}})
-			initial, _ := h.chats.State(id)
-			leave, result := startRuntimePurge(h, t.Context(), id)
-			for _, step := range tc.steps {
-				switch step {
-				case "left":
-					h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-				case "joined":
-					h.apply(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
-				case "downgraded":
-					h.apply(purgeMemberUpdate(h, id, 4, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false))
-				}
-			}
-			want := h.snapshot(id)
-			version := h.chats.Version()
-			if changed := initial.MemberEpoch != want.MemberEpoch; changed != tc.changed {
-				t.Fatalf("epoch %d → %d, want changed=%t", initial.MemberEpoch, want.MemberEpoch, tc.changed)
-			}
-			h.advance(time.Minute)
-			leave.Done(sender.Result{Outcome: tc.outcome})
-			err := runtimeReceive(t, result)
-			if tc.changed {
-				if !errors.Is(err, ErrMembershipChanged) {
-					t.Fatalf("Purge returned %v, want ErrMembershipChanged", err)
-				}
-			} else {
-				if err != nil {
-					t.Fatalf("Purge returned %v, want success", err)
-				}
-				if want.State == Degraded {
-					want.State, want.BotRights = Removed, 0
-					want.RemovedAt, want.UpdatedAt, want.RemovedReason = h.now().Unix(), h.now().Unix(), RemovedByPurge
-					version++
-				}
-				want.PurgeAfter = h.now().Unix()
-			}
-			assertRuntimePurgeState(h, id, want, true)
-			if got := h.chats.Version(); got != version {
-				t.Fatalf("view version = %d, want %d", got, version)
-			}
-			var data string
-			if err := h.store.Read().QueryRowContext(t.Context(), `SELECT data FROM chat_settings WHERE chat_id=?`, id).Scan(&data); err != nil || data != setting {
-				t.Fatalf("saved setting = %q (%v), want %q", data, err, setting)
-			}
-		})
-	}
-}
-
-func TestRuntimePurgeWaitsForExistingPersist(t *testing.T) {
-	t.Parallel()
-	for _, full := range []bool{false, true} {
-		name := "deferred"
-		if full {
-			name = "mailbox full"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			const id = -100833
+			const id = -100834
 			delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
-			delayed.open.Store(true)
+			deferred := make(chan struct{}, 1)
+			var watchPurge atomic.Bool
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
 				configure: func(d *Deps) {
-					delayed.Store = d.Store
-					d.Store = delayed
+					delayed.Store, d.Store = d.Store, delayed
+					actual := d.Dispatcher
+					d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
+						if !watchPurge.Swap(false) {
+							return actual.Submit(k, task)
+						}
+						return actual.Submit(k, func(ctx context.Context, sh *dispatch.Shard) {
+							task(ctx, sh)
+							deferred <- struct{}{}
+						})
+					}}
 				},
 			})
-			leave, result := startRuntimePurge(h, t.Context(), id)
-			h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-			removed := h.snapshot(id)
-			delayed.open.Store(false)
-			rejoin := h.update(purgeMemberUpdate(h, id, 3, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
+			defer delayed.resume(h)
+			before := h.snapshot(id)
+			var waitForChange func() error
+			if tc.rejoin {
+				receipt := h.update(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, true))
+				waitForChange = func() error { return receipt.Wait(runtimeWait) }
+			} else {
+				claim := make(chan error, 1)
+				go func() { claim <- h.setOwner(t.Context(), id, tc.wantOwner) }()
+				waitForChange = func() error { return runtimeReceive(t, claim) }
+			}
 			publish := runtimeReceive(t, delayed.callbacks)
 			defer publish()
-			if full {
-				filled := make(chan int, 1)
-				if err := h.dispatcher.Submit(keyOf(id), func(_ context.Context, sh *dispatch.Shard) {
-					item := dispatch.Item{Run: func(context.Context, *dispatch.Shard) {}, Abort: func(error) {}}
-					count := 0
-					for sh.Defer(keyOf(id), item) {
-						count++
-					}
-					filled <- count
-				}); err != nil {
-					t.Fatal(err)
-				}
-				if count := runtimeReceive(t, filled); count != 16 {
-					t.Fatalf("filled %d external slots, want 16", count)
-				}
+			watchPurge.Store(true)
+			result := requestRuntimePurge(h, t.Context(), before)
+			runtimeReceive(t, deferred)
+			assertPendingPurgeResult(t, result)
+			if got := h.snapshot(id); got != before {
+				t.Fatalf("in-flight write already published: %+v", got)
 			}
-			leave.Done(purgeLeaveResult(telegram.OK))
-			h.barrier(id)
-			select {
-			case err := <-result:
-				t.Fatalf("Purge settled before the existing Persist: %v", err)
-			default:
-			}
-			if got := h.snapshot(id); got != removed {
-				t.Fatalf("snapshot changed ahead of publication: got %+v, want %+v", got, removed)
-			}
+			h.assertNoRequest()
+
 			delayed.open.Store(true)
 			publish()
-			if err := rejoin.Wait(runtimeWait); err != nil {
-				t.Fatal(err)
+			if err := waitForChange(); err != nil {
+				t.Fatalf("commit change ahead of Purge: %v", err)
 			}
-			if err := runtimeReceive(t, result); !errors.Is(err, ErrMembershipChanged) {
-				t.Fatalf("deferred Purge returned %v, want ErrMembershipChanged", err)
+			if err := runtimeReceive(t, result); !errors.Is(err, tc.want) {
+				t.Fatalf("Purge returned %v, want %v", err, tc.want)
 			}
+			if tc.rejoin {
+				h.nextRequest("getChat").Done(purgeLeaveResult(telegram.Retry))
+			}
+			h.settleEffects(id)
 			got := h.snapshot(id)
-			if got.State != Active || got.PurgeAfter != 0 || got.MemberEpoch == removed.MemberEpoch || got.Watermark.ID != 3 {
-				t.Fatalf("Purge changed the committed rejoin: %+v", got)
+			if got.State != Active || got.OwnerID != tc.wantOwner || got.PurgeRequested ||
+				(got.MemberEpoch != before.MemberEpoch) != tc.rejoin {
+				t.Fatalf("snapshot after rejected Purge = %+v, prior snapshot = %+v", got, before)
 			}
 			assertRuntimePurgeState(h, id, got, true)
+			h.assertNoRequest()
 		})
 	}
 }
 
-func TestRuntimePurgeRejectsOverloadBeforeLeave(t *testing.T) {
+func TestRuntimePurgeCanceledBeforeShardRuns(t *testing.T) {
 	t.Parallel()
-	for _, capacity := range []string{"ticket", "mailbox"} {
+	const id = -100835
+	queued := make(chan struct{}, 1)
+	var watchPurge atomic.Bool
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+		configure: func(d *Deps) {
+			actual := d.Dispatcher
+			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
+				err := actual.Submit(k, task)
+				if err == nil && watchPurge.Swap(false) {
+					queued <- struct{}{}
+				}
+				return err
+			}}
+		},
+	})
+	release := blockRuntimePurgeShard(h, id)
+	defer release()
+	before := h.snapshot(id)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	watchPurge.Store(true)
+	result := requestRuntimePurge(h, ctx, before)
+	runtimeReceive(t, queued)
+	cancel()
+	if err := runtimeReceive(t, result); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Purge returned %v, want context.Canceled", err)
+	}
+	release()
+	h.settleEffects(id)
+	assertRuntimePurgeState(h, id, before, true)
+	h.assertNoRequest()
+}
+
+func TestRuntimePurgeRejectsOverloadBeforeWrite(t *testing.T) {
+	t.Parallel()
+	for _, capacity := range []string{"ticket", "mailbox", "inbox"} {
 		t.Run(capacity, func(t *testing.T) {
 			t.Parallel()
 			const id = -100843
@@ -219,9 +229,11 @@ func TestRuntimePurgeRejectsOverloadBeforeLeave(t *testing.T) {
 				tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
 			})
 			before := h.snapshot(id)
-			if capacity == "ticket" {
-				holdOnlyRuntimeTicket(t, h, id)
-			} else {
+			switch capacity {
+			case "ticket":
+				release := holdOnlyRuntimeTicket(t, h, id)
+				defer release()
+			case "mailbox":
 				if err := h.dispatcher.Submit(keyOf(id), func(_ context.Context, sh *dispatch.Shard) {
 					sh.Hold(keyOf(id))
 					item := dispatch.Item{Run: func(context.Context, *dispatch.Shard) {}, Abort: func(error) {}}
@@ -230,6 +242,10 @@ func TestRuntimePurgeRejectsOverloadBeforeLeave(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
+			case "inbox":
+				release := blockRuntimePurgeShard(h, id)
+				defer release()
+				fillRuntimePurgeInbox(h, id)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 			defer cancel()
@@ -242,391 +258,88 @@ func TestRuntimePurgeRejectsOverloadBeforeLeave(t *testing.T) {
 	}
 }
 
-func TestRuntimePurgeCompletesWithFullInbox(t *testing.T) {
+func TestRuntimePurgeReceiptArrivesWithFullInbox(t *testing.T) {
 	t.Parallel()
 	const id = -100844
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
 	})
-	leave, result := startRuntimePurge(h, t.Context(), id)
-	entered, resume := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(resume) })
-	defer release()
-	if err := h.dispatcher.Submit(keyOf(id), func(context.Context, *dispatch.Shard) {
-		close(entered)
-		<-resume
-	}); err != nil {
+	leave, accepted := startRuntimePurge(h, t.Context(), id)
+	if err := runtimeReceive(t, accepted); err != nil {
 		t.Fatal(err)
 	}
-	runtimeReceive(t, entered)
-	for {
-		err := h.dispatcher.Submit(keyOf(id), func(context.Context, *dispatch.Shard) {})
-		if errors.Is(err, dispatch.ErrBusy) {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
-	defer cancel()
-	before := h.snapshot(id)
-	if err := h.chats.Purge(ctx, id, before.OwnerID, before.MemberEpoch); !errors.Is(err, ErrBusy) {
-		t.Fatalf("Purge entry with inbox full returned %v, want ErrBusy", err)
-	}
-	leave.Done(purgeLeaveResult(telegram.OK))
+	release := blockRuntimePurgeShard(h, id)
+	defer release()
+	fillRuntimePurgeInbox(h, id)
+	h.finishRequest(leave, "true")
 	release()
-	if err := runtimeReceive(t, result); err != nil {
-		t.Fatalf("Purge completion with inbox full returned %v", err)
+	h.settleEffects(id)
+	got := h.snapshot(id)
+	if got.State != Removed || got.RemovedReason != RemovedByPurge || got.PurgeRequested ||
+		got.PurgeAfter != h.now().Unix() || got.RemovedAt != got.PurgeAfter {
+		t.Fatalf("receipt with full inbox published %+v, want immediate removal", got)
 	}
-	if got := h.snapshot(id); got.State != Removed || got.PurgeAfter != h.now().Unix() {
-		t.Fatalf("completion with inbox full published %+v", got)
-	}
+	assertRuntimePurgeState(h, id, got, true)
 	h.assertProbeTicket(0)
 	h.assertNoRequest()
 }
 
-func TestRuntimePurgeCancellationSettlesAcceptedWork(t *testing.T) {
-	t.Parallel()
-	for _, cancelAfterVerdict := range []bool{false, true} {
-		name := "leave in flight"
-		if cancelAfterVerdict {
-			name = "verdict awaiting publication"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			const id = -100834
-			delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
-			h := newRuntimeHarness(t, runtimeOptions{
-				tickets:     1,
-				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure: func(d *Deps) {
-					delayed.Store = d.Store
-					d.Store = delayed
-				},
-			})
-			defer delayed.resume(h)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			before := h.snapshot(id)
-			leave, result := startRuntimePurge(h, ctx, id)
-			h.assertProbeTicket(1)
-			var publish func()
-			if cancelAfterVerdict {
-				leave.Done(purgeLeaveResult(telegram.OK))
-				publish = runtimeReceive(t, delayed.callbacks)
-				defer publish()
-			}
-			cancel()
-			if err := runtimeReceive(t, result); !errors.Is(err, context.Canceled) {
-				t.Fatalf("Purge returned %v, want context.Canceled", err)
-			}
-			if got := h.snapshot(id); got != before {
-				t.Fatalf("Purge published before settlement: %+v", got)
-			}
-			if !cancelAfterVerdict {
-				assertRuntimePurgeState(h, id, before, true)
-				leave.Done(purgeLeaveResult(telegram.OK))
-				publish = runtimeReceive(t, delayed.callbacks)
-			}
-			delayed.open.Store(true)
-			publish()
-			h.settleEffects(id)
-			want := before
-			want.State, want.BotRights, want.RemovedReason = Removed, 0, RemovedByPurge
-			want.RemovedAt, want.UpdatedAt, want.PurgeAfter = h.now().Unix(), h.now().Unix(), h.now().Unix()
-			assertRuntimePurgeState(h, id, want, true)
-			h.assertProbeTicket(0)
-			h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-			if got := h.water(id).ID; got != 2 {
-				t.Fatalf("later member update did not settle: watermark=%d", got)
-			}
-		})
-	}
-}
-
-func TestRuntimePurgeUsesInteractiveSenderWithoutRetry(t *testing.T) {
-	t.Parallel()
-	const id = -100835
-	var calls atomic.Int32
-	transport := runtimeTransport(func(r *http.Request) (*http.Response, error) {
-		calls.Add(1)
-		if err := errors.Join(r.ParseMultipartForm(1<<20), r.Body.Close()); err != nil {
-			return nil, err
-		}
-		if err := r.MultipartForm.RemoveAll(); err != nil {
-			return nil, err
-		}
-		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/leaveChat") || r.FormValue("chat_id") != "-100835" {
-			t.Errorf("unexpected SDK request: %s %s chat_id=%s", r.Method, r.URL.Path, r.FormValue("chat_id"))
-		}
-		return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(runtimeRetryLeaveEnvelope)), Header: make(http.Header)}, nil
-	})
-	upstream, err := bot.New("12345:test", bot.WithSkipGetMe(), bot.WithServerURL("https://telegram.test"),
-		bot.WithHTTPClient(0, &http.Client{Transport: transport}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := sender.New(sender.Deps{
-		Bot: upstream, Workers: 1, CapInteractive: 1, CapBackground: 1, GlobalRPS: 25, GlobalBurst: 5,
-		ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 16, MaxRetries: 2,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	requests, completed := make(chan sender.Request, 1), make(chan sender.Result, 1)
-	h := newRuntimeHarness(t, runtimeOptions{
-		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
-			d.Now = time.Now
-			d.Sender = purgeSenderFunc(func(request sender.Request) error {
-				requests <- request
-				done := request.Done
-				request.Done = func(result sender.Result) {
-					completed <- result
-					done(result)
-				}
-				return s.Enqueue(request)
-			})
-		},
-	})
-	if err := s.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { runtimeStop(t, s.Stop) })
-	before := h.snapshot(id)
-	ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
-	defer cancel()
-	err = h.chats.Purge(ctx, id, before.OwnerID, before.MemberEpoch)
-	assertPurgeTelegramError(t, err, telegram.Outcome{Class: telegram.Retry})
-	request := runtimeReceive(t, requests)
-	if request.Class != sender.Interactive || !request.NoRetry || request.Deadline.IsZero() {
-		t.Fatalf("leaveChat class=%v NoRetry=%t deadline=%v", request.Class, request.NoRetry, request.Deadline)
-	}
-	if got := runtimeReceive(t, completed); got.Attempts != 1 || got.Dropped != 0 || calls.Load() != 1 {
-		t.Fatalf("leaveChat made %d HTTP calls, result=%+v", calls.Load(), got)
-	}
-	assertRuntimePurgeState(h, id, before, true)
-}
-
-func TestRuntimeQueuedPurgeShutdownSettlesRemovedOwner(t *testing.T) {
-	for _, tc := range []struct {
-		name                  string
-		eraseBeforeSettlement bool
-	}{
-		{name: "owner erased before settlement", eraseBeforeSettlement: true},
-		{name: "owner erased after an aborted commit"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			testRuntimeQueuedPurgeShutdown(t, tc.eraseBeforeSettlement)
-		})
-	}
-}
-
-func testRuntimeQueuedPurgeShutdown(t *testing.T, eraseBeforeSettlement bool) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		const id = -100852
-		var leaveCalls int
-		outbound, err := sender.New(sender.Deps{
-			Bot: successfulRuntimeLeaveBot(t, &leaveCalls), Workers: 1, CapInteractive: 1, CapBackground: 1,
-			GlobalRPS: 25, GlobalBurst: 5, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 16,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		queued, completed := make(chan struct{}), make(chan sender.Result, 1)
-		writeDone := make(chan error, 1)
-		var watchWrite atomic.Bool
-		h := newRuntimeHarness(t, runtimeOptions{
-			beforeStart: func(h *runtimeHarness) {
-				h.clock.Store(time.Now().UnixNano())
-				h.seedActive(id, 1)
-			},
-			configure: func(d *Deps) {
-				writer := d.Store
-				d.Store = maintenanceStore{Store: writer, write: func(op store.Op, done func(error)) error {
-					if !watchWrite.Swap(false) {
-						return writer.Write(op, done)
-					}
-					return writer.Write(op, func(err error) {
-						done(err)
-						writeDone <- err
-					})
-				}}
-				d.Sender = purgeSenderFunc(func(request sender.Request) error {
-					if request.Method != "leaveChat" {
-						return outbound.Enqueue(request)
-					}
-					done := request.Done
-					request.Done = func(result sender.Result) {
-						completed <- result
-						done(result)
-					}
-					if err := outbound.Enqueue(request); err != nil {
-						return err
-					}
-					close(queued)
-					return nil
-				})
-			},
-		})
-		restoreCommit := blockRuntimePurgeCommit(h)
-		if err := outbound.Start(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { runtimeStop(t, outbound.Stop) })
-
-		// Occupy the only worker until shutdown so the purge stays queued.
-		workerStarted := make(chan struct{})
-		if err := outbound.Enqueue(sender.Request{
-			Class: sender.Background, Method: "getChat",
-			Do: func(ctx context.Context, _ *bot.Bot) error {
-				close(workerStarted)
-				<-ctx.Done()
-				return ctx.Err()
-			},
-			Done: func(sender.Result) {},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		runtimeReceive(t, workerStarted)
-		ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
-		defer cancel()
-		before := h.snapshot(id)
-		purged := make(chan error, 1)
-		go func() { purged <- h.chats.Purge(ctx, id, before.OwnerID, before.MemberEpoch) }()
-		runtimeReceive(t, queued)
-
-		h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-		removed := h.snapshot(id)
-		const retentionSeconds = int64(30 * 24 * time.Hour / time.Second)
-		if removed.State != Removed || removed.OwnerID != before.OwnerID || removed.MemberEpoch != before.MemberEpoch || removed.PurgeAfter != removed.RemovedAt+retentionSeconds {
-			t.Fatalf("chat before shutdown = %+v, want removed with the original owner and epoch and 30-day retention", removed)
-		}
-		if eraseBeforeSettlement {
-			if err := h.eraseUser(ctx, before.OwnerID); err != nil {
-				t.Fatal(err)
-			}
-			removed.OwnerID = 0
-			assertRuntimePurgeState(h, id, removed, true)
-		}
-		h.advance(time.Minute)
-		watchWrite.Store(true)
-
-		if err := outbound.Stop(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if got := runtimeReceive(t, completed); got.Dropped != sender.Shutdown || got.Attempts != 0 {
-			t.Errorf("sender result = %+v, want Shutdown before the first attempt", got)
-		}
-		if !eraseBeforeSettlement {
-			if err := runtimeReceive(t, writeDone); !errors.Is(err, store.ErrAborted) {
-				t.Fatalf("first Purge write returned %v, want a batch abort", err)
-			}
-			h.barrier(id)
-			h.assertCounter("yabot_store_batch_aborts_total", 1)
-			assertRuntimePurgeState(h, id, removed, true)
-			if err := h.eraseUser(ctx, before.OwnerID); err != nil {
-				t.Fatal(err)
-			}
-			removed.OwnerID = 0
-			assertRuntimePurgeState(h, id, removed, true)
-		}
-		restoreCommit()
-		h.advance(time.Second)
-		h.tick()
-		h.settleEffects(id)
-
-		var wantErr error
-		var wantAborts uint64
-		if eraseBeforeSettlement {
-			wantErr = ErrForbidden
-		} else {
-			wantAborts = 1
-			removed.PurgeAfter = h.now().Unix()
-		}
-		if err := runtimeReceive(t, purged); !errors.Is(err, wantErr) {
-			t.Errorf("Purge returned %v, want %v", err, wantErr)
-		}
-		h.assertCounter("yabot_store_batch_aborts_total", wantAborts)
-		if leaveCalls != 0 {
-			t.Errorf("leaveChat calls = %d, want 0", leaveCalls)
-		}
-		assertRuntimePurgeState(h, id, removed, true)
-		assertStoredOwner(t, h, id, 0)
-	})
-}
-
-func blockRuntimePurgeCommit(h *runtimeHarness) func() {
-	h.exec(`CREATE TABLE purge_targets (id INTEGER PRIMARY KEY)`)
-	h.exec(`CREATE TABLE purge_audit (target_id INTEGER REFERENCES purge_targets(id) DEFERRABLE INITIALLY DEFERRED)`)
-	h.exec(`CREATE TRIGGER audit_purge AFTER UPDATE ON chats
-		WHEN NEW.state = 'removed' AND NEW.purge_after <= NEW.removed_at + 3600
-		BEGIN INSERT INTO purge_audit VALUES (1); END`)
-	return func() { h.exec(`INSERT INTO purge_targets VALUES (1)`) }
-}
-
-func TestRuntimePurgeReplaysAbortedWrite(t *testing.T) {
+func TestRuntimePurgeReplaysAbortedIntentWrite(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name               string
-		leftFirst          bool
-		cancel             bool
-		eraseDuringBackoff bool
+		name      string
+		cancel    bool
+		erase     bool
+		queueLeft bool
 	}{
-		{name: "left before verdict", leftFirst: true},
-		{name: "left after verdict"},
-		{name: "caller canceled during backoff", cancel: true},
-		{name: "owner erased before replay of expired leave", leftFirst: true, eraseDuringBackoff: true},
+		{name: "left queued behind replay", queueLeft: true},
+		{name: "caller cancels", cancel: true},
+		{name: "owner erased", erase: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			const id = -100840
-			writeDone := make(chan error, 1)
+			aborted := make(chan error, 1)
 			var watchWrite atomic.Bool
 			h := newRuntimeHarness(t, runtimeOptions{
-				tickets: 2, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
 				configure: func(d *Deps) {
-					writer := d.Store
-					d.Store = maintenanceStore{Store: writer, write: func(op store.Op, done func(error)) error {
+					actual := d.Store
+					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 						if !watchWrite.Swap(false) {
-							return writer.Write(op, done)
+							return actual.Write(op, done)
 						}
-						return writer.Write(op, func(err error) {
+						return actual.Write(op, func(err error) {
 							done(err)
-							writeDone <- err
+							aborted <- err
 						})
 					}}
 				},
 			})
-			restoreCommit := blockRuntimePurgeCommit(h)
+			h.exec(`CREATE TABLE purge_targets (id INTEGER PRIMARY KEY)`)
+			h.exec(`CREATE TABLE purge_audit (target_id INTEGER REFERENCES purge_targets(id) DEFERRABLE INITIALLY DEFERRED)`)
+			h.exec(`CREATE TRIGGER audit_purge AFTER UPDATE ON chats WHEN NEW.purge_requested = 1
+				BEGIN INSERT INTO purge_audit VALUES (1); END`)
+
+			before := h.snapshot(id)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			leave, result := startRuntimePurge(h, ctx, id)
-			left := runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false)
-			if tc.leftFirst {
-				h.apply(left)
-			}
-			before := h.snapshot(id)
-			h.advance(time.Minute)
 			watchWrite.Store(true)
-			outcome := purgeLeaveResult(telegram.OK)
-			if tc.eraseDuringBackoff {
-				outcome = sender.DroppedResult(sender.Expired, nil)
-			}
-			leave.Done(outcome)
-			if err := runtimeReceive(t, writeDone); !errors.Is(err, store.ErrAborted) {
-				t.Fatalf("first Purge write returned %v, want a batch abort", err)
+			result := requestRuntimePurge(h, ctx, before)
+			if err := runtimeReceive(t, aborted); !errors.Is(err, store.ErrAborted) {
+				t.Fatalf("first write returned %v, want a batch abort", err)
 			}
 			h.barrier(id)
+			assertPendingPurgeResult(t, result)
+			assertRuntimePurgeState(h, id, before, true)
+			h.assertNoRequest()
 			h.assertCounter("yabot_store_batch_aborts_total", 1)
 			h.assertCounter(`yabot_chats_write_failures_total{outcome="retry"}`, 1)
-			assertRuntimePurgeState(h, id, before, true)
-			h.assertProbeTicket(0)
-			var receipt dispatch.Receipt
-			if !tc.leftFirst {
-				receipt = h.update(left)
+
+			var left dispatch.Receipt
+			leftDate := h.now().Unix()
+			if tc.queueLeft {
+				left = h.update(runtimeUpdate(id, 2, leftDate, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
 				h.barrier(id)
 				assertRuntimePurgeState(h, id, before, true)
 			}
@@ -636,36 +349,41 @@ func TestRuntimePurgeReplaysAbortedWrite(t *testing.T) {
 					t.Fatalf("Purge returned %v, want context.Canceled", err)
 				}
 			}
-			if tc.eraseDuringBackoff {
+			if tc.erase {
 				if err := h.eraseUser(t.Context(), before.OwnerID); err != nil {
 					t.Fatal(err)
 				}
 			}
-			restoreCommit()
+			h.exec(`INSERT INTO purge_targets VALUES (1)`)
 			h.advance(time.Second)
 			h.tick()
 			h.settleEffects(id)
-			h.assertNoRequest()
 			want := before
-			want.PurgeAfter = h.now().Unix()
-			if tc.eraseDuringBackoff {
+			if tc.erase {
 				want.OwnerID = 0
-				assertStoredOwner(t, h, id, 0)
-			}
-			if !tc.cancel {
-				if err := runtimeReceive(t, result); err != nil {
-					t.Fatalf("Purge returned %v after transient write failure, want nil", err)
+				if err := runtimeReceive(t, result); !errors.Is(err, ErrForbidden) {
+					t.Fatalf("replayed Purge returned %v, want ErrForbidden", err)
+				}
+			} else {
+				want.PurgeRequested = true
+				finishUncertainPurgeLeave(h, id)
+				if !tc.cancel {
+					if err := runtimeReceive(t, result); err != nil {
+						t.Fatalf("replayed Purge returned %v", err)
+					}
 				}
 			}
-			if !tc.leftFirst {
-				if err := receipt.Wait(runtimeWait); err != nil {
-					t.Fatalf("left queued during Purge backoff: %v", err)
+			if tc.queueLeft {
+				if err := left.Wait(runtimeWait); err != nil {
+					t.Fatalf("left queued behind replay was not committed: %v", err)
 				}
-				want.State, want.BotRights, want.RemovedReason = Removed, 0, RemovedByPurge
-				want.RemovedAt, want.UpdatedAt = h.now().Unix(), h.now().Unix()
-				want.Watermark = dispatch.Order{Date: int64(left.MyChatMember.Date), ID: left.ID}
+				want.State, want.BotRights, want.RemovedReason = Removed, 0, RemovedLeft
+				want.RemovedAt, want.UpdatedAt, want.PurgeAfter = h.now().Unix(), h.now().Unix(), h.now().Unix()
+				want.PurgeRequested = false
+				want.Watermark = dispatch.Order{Date: leftDate, ID: 2}
 			}
 			assertRuntimePurgeState(h, id, want, true)
+			h.assertNoRequest()
 			h.assertCounter("yabot_store_batch_aborts_total", 1)
 			h.assertProbeTicket(0)
 		})
@@ -677,63 +395,82 @@ func TestRuntimePurgeReplaysSynchronousWriteRejection(t *testing.T) {
 	const id = -100841
 	var reject atomic.Bool
 	reject.Store(true)
+	rejected := make(chan struct{}, 1)
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
 		configure: func(d *Deps) {
-			writer := d.Store
-			d.Store = maintenanceStore{Store: writer, write: func(op store.Op, done func(error)) error {
+			actual := d.Store
+			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 				if reject.Swap(false) {
+					rejected <- struct{}{}
 					return store.ErrBusy
 				}
-				return writer.Write(op, done)
+				return actual.Write(op, done)
 			}}
 		},
 	})
 	before := h.snapshot(id)
-	leave, result := startRuntimePurge(h, t.Context(), id)
-	leave.Done(purgeLeaveResult(telegram.OK))
+	result := requestRuntimePurge(h, t.Context(), before)
+	runtimeReceive(t, rejected)
 	h.barrier(id)
 	h.assertCounter(`yabot_chats_write_failures_total{outcome="retry"}`, 1)
+	assertPendingPurgeResult(t, result)
 	assertRuntimePurgeState(h, id, before, true)
+	h.assertNoRequest()
 	h.assertProbeTicket(0)
 	h.advance(time.Second)
 	h.tick()
-	h.settleEffects(id)
-	h.assertNoRequest()
 	if err := runtimeReceive(t, result); err != nil {
 		t.Fatalf("Purge returned %v after transient queue rejection", err)
 	}
-	if got := h.snapshot(id); got.State != Removed || got.PurgeAfter != h.now().Unix() {
-		t.Fatalf("Purge replay published %+v", got)
-	}
+	finishUncertainPurgeLeave(h, id)
+	before.PurgeRequested = true
+	assertRuntimePurgeState(h, id, before, true)
 	h.assertProbeTicket(0)
+	h.assertNoRequest()
 }
 
 func TestRuntimePurgeAbandonsRepeatedOperationErrors(t *testing.T) {
 	t.Parallel()
 	const id = -100836
 	const raw = "private SQLite failure details"
+	writes := make(chan error, 1)
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets: 1,
 		beforeStart: func(h *runtimeHarness) {
 			h.seedActive(id, 1)
-			h.exec(`CREATE TRIGGER reject_purge BEFORE UPDATE ON chats WHEN NEW.removed_reason = 'purge'
+			h.exec(`CREATE TRIGGER reject_purge BEFORE UPDATE ON chats WHEN NEW.purge_requested = 1
 				BEGIN SELECT raise(ABORT, 'private SQLite failure details'); END`)
+		},
+		configure: func(d *Deps) {
+			actual := d.Store
+			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
+				return actual.Write(op, func(err error) {
+					done(err)
+					if err != nil {
+						writes <- err
+					}
+				})
+			}}
 		},
 	})
 	before := h.snapshot(id)
-	leave, result := startRuntimePurge(h, t.Context(), id)
-	leave.Done(purgeLeaveResult(telegram.OK))
-	h.settleEffects(id)
-	h.assertCounter(`yabot_chats_write_failures_total{outcome="op_error"}`, 1)
-	for attempt := 1; attempt <= 3; attempt++ {
+	result := requestRuntimePurge(h, t.Context(), before)
+	for attempt := range 4 {
+		var opErr *store.OpError
+		if err := runtimeReceive(t, writes); !errors.As(err, &opErr) {
+			t.Fatalf("write attempt %d returned %v, want a store operation error", attempt+1, err)
+		}
+		h.barrier(id)
+		h.assertCounter(`yabot_chats_write_failures_total{outcome="op_error"}`, uint64(attempt+1))
 		assertRuntimePurgeState(h, id, before, true)
 		h.assertProbeTicket(0)
-		h.advance(5 * time.Second)
-		h.tick()
-		h.settleEffects(id)
 		h.assertNoRequest()
-		h.assertCounter(`yabot_chats_write_failures_total{outcome="op_error"}`, uint64(attempt+1))
+		if attempt < 3 {
+			assertPendingPurgeResult(t, result)
+			h.advance(5 * time.Second)
+			h.tick()
+		}
 	}
 	err := runtimeReceive(t, result)
 	var opErr *store.OpError
@@ -749,174 +486,173 @@ func TestRuntimePurgeAbandonsRepeatedOperationErrors(t *testing.T) {
 	if loggedRaw {
 		t.Fatal("Purge logged the original SQLite error")
 	}
-	assertRuntimePurgeState(h, id, before, true)
-	h.assertProbeTicket(0)
-	h.apply(runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true))
+	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true))
 	if got := h.water(id).ID; got != 2 {
 		t.Fatalf("later member update did not settle: watermark=%d", got)
 	}
 }
 
-func TestRuntimePurgeSettlesSynchronousSenderRejection(t *testing.T) {
+func TestRuntimePurgeWaitsForIntentPublication(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		err  error
-		drop sender.DropReason
-	}{
-		{name: "busy", err: sender.ErrBusy, drop: sender.Busy},
-		{name: "closed", err: sender.ErrClosed, drop: sender.Shutdown},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, cancelCaller := range []bool{false, true} {
+		name := "caller waits"
+		if cancelCaller {
+			name = "caller cancels"
+		}
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			const id = -100838
+			const id = -100839
+			delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
 			h := newRuntimeHarness(t, runtimeOptions{
-				tickets:     1,
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
 				configure: func(d *Deps) {
-					d.Sender = purgeSenderFunc(func(sender.Request) error { return tc.err })
+					delayed.Store, d.Store = d.Store, delayed
 				},
 			})
-			before := h.snapshot(id)
-			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
+			defer delayed.resume(h)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			err := h.chats.Purge(ctx, id, before.OwnerID, before.MemberEpoch)
-			assertPurgeTelegramError(t, err, telegram.Outcome{Class: telegram.Retry})
-			if !errors.Is(err, tc.err) {
-				t.Fatalf("Purge = %v, want cause %v", err, tc.err)
+			before := h.snapshot(id)
+			result := requestRuntimePurge(h, ctx, before)
+			publish := runtimeReceive(t, delayed.callbacks)
+			defer publish()
+			h.barrier(id)
+			assertPendingPurgeResult(t, result)
+			if got := h.snapshot(id); got != before {
+				t.Fatalf("snapshot changed before the commit callback: %+v", got)
 			}
-			h.assertCounter(`yabot_chats_effects_total{effect="leave_outcome",outcome="`+tc.drop.String()+`"}`, 1)
+			h.assertNoRequest()
+			if cancelCaller {
+				cancel()
+				if err := runtimeReceive(t, result); !errors.Is(err, context.Canceled) {
+					t.Fatalf("Purge returned %v, want context.Canceled", err)
+				}
+			}
+			publish()
+			if !cancelCaller {
+				if err := runtimeReceive(t, result); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finishUncertainPurgeLeave(h, id)
+			before.PurgeRequested = true
 			assertRuntimePurgeState(h, id, before, true)
-			h.assertProbeTicket(0)
+			h.assertNoRequest()
 		})
 	}
 }
 
-func TestRuntimePurgeExpeditesRemovedChatWhenSenderRejects(t *testing.T) {
+func TestRuntimeIdleLeaveHonorsPendingPurge(t *testing.T) {
 	t.Parallel()
-	const id = -100842
-	delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
-	entryRan := make(chan struct{}, 1)
-	attempted := make(chan struct{}, 1)
-	var watchEntry atomic.Bool
-	h := newRuntimeHarness(t, runtimeOptions{
-		tickets:     1,
-		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
-			delayed.Store = d.Store
-			d.Store = delayed
-			actual := d.Dispatcher
-			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
-				if !watchEntry.Load() {
-					return actual.Submit(k, task)
-				}
-				return actual.Submit(k, func(ctx context.Context, sh *dispatch.Shard) {
-					task(ctx, sh)
-					entryRan <- struct{}{}
-				})
-			}}
-			d.Sender = purgeSenderFunc(func(sender.Request) error {
-				attempted <- struct{}{}
-				return sender.ErrBusy
-			})
-		},
-	})
-	before := h.snapshot(id)
-	leftAt := h.now().Unix()
-	left := h.update(runtimeUpdate(id, 2, leftAt, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-	publish := runtimeReceive(t, delayed.callbacks)
-	defer publish()
-	h.advance(time.Minute)
-	watchEntry.Store(true)
-	result := make(chan error, 1)
-	go func() { result <- h.chats.Purge(t.Context(), id, before.OwnerID, before.MemberEpoch) }()
-	runtimeReceive(t, entryRan)
-	watchEntry.Store(false)
-	select {
-	case <-attempted:
-		t.Fatal("Purge called sender while the left update was still pending")
-	default:
+	for _, tc := range []struct {
+		name    string
+		outcome telegram.Class
+		reason  RemovedReason
+	}{
+		{"idle leave completes purge", telegram.OK, RemovedByIdle},
+		{"idle retry allows purge leave", telegram.Retry, RemovedByPurge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const id = -100837
+			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+				seedIdleChat(h, id, h.now().Add(-8*24*time.Hour).Unix(), false)
+				h.exec(`UPDATE chats SET owner_id=71, state=? WHERE chat_id=?`, Degraded, id)
+			}})
+			if n, err := h.janitor["chats_idle"].run(t.Context()); n != 1 || err != nil {
+				t.Fatalf("idle scan accepted %d chats with error %v", n, err)
+			}
+			finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
+			idle := h.nextRequest("leaveChat")
+			leave := acceptRuntimePurge(h, id)
+			before := h.snapshot(id)
+			leave.Done(purgeLeaveResult(telegram.Retry))
+			h.settleEffects(id)
+
+			h.advance(ProbeInterval + time.Second)
+			runPurgeRetry(h, id)
+			h.assertNoRequest()
+			h.chats.ReportPermissionLost(id)
+			h.tick()
+			finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
+			h.settleEffects(id)
+			h.assertCounter(`yabot_chats_probe_total{trigger="report_permission_lost",outcome="ok"}`, 1)
+			h.assertNoRequest()
+			assertRuntimePurgeState(h, id, before, true)
+
+			if tc.outcome == telegram.OK {
+				h.finishRequest(idle, "true")
+				h.settleEffects(id)
+			} else {
+				idle.Done(purgeLeaveResult(tc.outcome))
+				h.settleEffects(id)
+				assertRuntimePurgeState(h, id, before, true)
+				h.assertProbeTicket(0)
+
+				h.advance(ProbeInterval + time.Second)
+				runPurgeRetry(h, id)
+				finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
+				retry := h.nextRequest("leaveChat")
+				assertPurgeLeaveRequest(t, id, retry)
+				runPurgeLeaveRequest(t, retry, 1)
+				h.settleEffects(id)
+			}
+			assertStoredPurgeRemoval(h, id, tc.reason, 0)
+			h.assertProbeTicket(0)
+			h.assertNoRequest()
+		})
 	}
-	delayed.open.Store(true)
-	publish()
-	if err := left.Wait(runtimeWait); err != nil {
-		t.Fatal(err)
-	}
-	runtimeReceive(t, attempted)
-	if err := runtimeReceive(t, result); err != nil {
-		t.Fatalf("Purge returned %v after the sender rejected an already removed chat", err)
-	}
-	want := before
-	want.State, want.BotRights, want.RemovedReason = Removed, 0, RemovedLeft
-	want.RemovedAt, want.UpdatedAt, want.PurgeAfter = leftAt, leftAt, h.now().Unix()
-	want.Watermark = dispatch.Order{Date: leftAt, ID: 2}
-	assertRuntimePurgeState(h, id, want, true)
-	h.assertCounter(`yabot_chats_effects_total{effect="leave_outcome",outcome="busy"}`, 1)
-	h.assertProbeTicket(0)
 }
 
-func TestRuntimePurgeWaitsForCommitPublication(t *testing.T) {
-	t.Parallel()
-	const id = -100839
-	delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
-	h := newRuntimeHarness(t, runtimeOptions{
-		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
-			delayed.Store = d.Store
-			d.Store = delayed
-		},
-	})
-	before := h.snapshot(id)
-	leave, result := startRuntimePurge(h, t.Context(), id)
-	leave.Done(purgeLeaveResult(telegram.OK))
-	publish := runtimeReceive(t, delayed.callbacks)
-	defer publish()
-	h.barrier(id)
+func blockRuntimePurgeShard(h *runtimeHarness, id int64) func() {
+	h.t.Helper()
+	entered, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	h.t.Cleanup(release)
+	if err := h.dispatcher.Submit(keyOf(id), func(context.Context, *dispatch.Shard) {
+		close(entered)
+		<-resume
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+	runtimeReceive(h.t, entered)
+	return release
+}
+
+func fillRuntimePurgeInbox(h *runtimeHarness, id int64) {
+	h.t.Helper()
+	for {
+		err := h.dispatcher.Submit(keyOf(id), func(context.Context, *dispatch.Shard) {})
+		if errors.Is(err, dispatch.ErrBusy) {
+			return
+		}
+		if err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+func assertPendingPurgeResult(t *testing.T, result <-chan error) {
+	t.Helper()
 	select {
 	case err := <-result:
-		t.Fatalf("Purge returned before the commit callback: %v", err)
+		t.Fatalf("Purge settled early: %v", err)
 	default:
 	}
-	if got := h.snapshot(id); got != before {
-		t.Fatalf("snapshot changed before the commit callback: %+v", got)
-	}
-	publish()
-	if err := runtimeReceive(t, result); err != nil {
-		t.Fatal(err)
-	}
-	want := before
-	want.State, want.BotRights, want.RemovedReason = Removed, 0, RemovedByPurge
-	want.RemovedAt, want.UpdatedAt, want.PurgeAfter = h.now().Unix(), h.now().Unix(), h.now().Unix()
-	assertRuntimePurgeState(h, id, want, true)
 }
 
-func TestRuntimePurgeCoexistsWithIdleLeave(t *testing.T) {
-	t.Parallel()
-	const id = -100837
-	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
-		seedIdleChat(h, id, h.now().Add(-8*24*time.Hour).Unix(), false)
-		h.exec(`UPDATE chats SET owner_id=71, state=? WHERE chat_id=?`, Degraded, id)
-	}})
-	if n, err := h.janitor["chats_idle"].run(t.Context()); n != 1 || err != nil {
-		t.Fatalf("idle scan accepted %d chats with error %v", n, err)
-	}
-	finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-	idle := h.nextRequest("leaveChat")
-	leave, result := startRuntimePurge(h, t.Context(), id)
-	leave.Done(purgeLeaveResult(telegram.OK))
-	if err := runtimeReceive(t, result); err != nil {
-		t.Fatal(err)
-	}
-	want := h.snapshot(id)
-	if want.State != Removed || want.RemovedReason != RemovedByPurge || want.PurgeAfter != h.now().Unix() {
-		t.Fatalf("snapshot after Purge = %+v, want immediate removal", want)
-	}
-	h.advance(time.Minute)
-	idle.Done(purgeLeaveResult(telegram.Retry))
+func requestRuntimePurge(h *runtimeHarness, ctx context.Context, before ChatSnapshot) <-chan error {
+	result := make(chan error, 1)
+	go func() { result <- h.chats.Purge(ctx, before.ChatID, before.OwnerID, before.MemberEpoch) }()
+	return result
+}
+
+func finishUncertainPurgeLeave(h *runtimeHarness, id int64) {
+	h.t.Helper()
+	leave := h.nextRequest("leaveChat")
+	assertPurgeLeaveRequest(h.t, id, leave)
+	leave.Done(purgeLeaveResult(telegram.Retry))
 	h.settleEffects(id)
-	want.PurgeAfter = h.now().Unix()
-	assertRuntimePurgeState(h, id, want, true)
-	h.assertProbeTicket(0)
 }
 
 type purgeSenderFunc func(sender.Request) error
@@ -925,14 +661,17 @@ func (f purgeSenderFunc) Enqueue(request sender.Request) error { return f(reques
 
 func startRuntimePurge(h *runtimeHarness, ctx context.Context, id int64) (sender.Request, <-chan error) {
 	h.t.Helper()
-	before := h.snapshot(id)
-	result := make(chan error, 1)
-	go func() { result <- h.chats.Purge(ctx, id, before.OwnerID, before.MemberEpoch) }()
+	result := requestRuntimePurge(h, ctx, h.snapshot(id))
 	leave := h.nextRequest("leaveChat")
-	if leave.ChatID != id || leave.Class != sender.Interactive || !leave.NoRetry || !leave.Deadline.Equal(h.now().Add(5*time.Second)) {
-		h.t.Fatalf("unexpected Purge leaveChat: chat_id=%d class=%v NoRetry=%t deadline=%v", leave.ChatID, leave.Class, leave.NoRetry, leave.Deadline)
-	}
+	assertPurgeLeaveRequest(h.t, id, leave)
 	return leave, result
+}
+
+func assertPurgeLeaveRequest(t *testing.T, id int64, leave sender.Request) {
+	t.Helper()
+	if leave.ChatID != id || leave.Class != sender.Background || !leave.NoRetry || !leave.Deadline.IsZero() {
+		t.Fatalf("unexpected Purge leaveChat: chat_id=%d class=%v NoRetry=%t deadline=%v", leave.ChatID, leave.Class, leave.NoRetry, leave.Deadline)
+	}
 }
 
 func purgeLeaveResult(class telegram.Class) sender.Result {
@@ -943,14 +682,6 @@ func purgeMemberUpdate(h *runtimeHarness, id, order int64, old, next models.Chat
 	update := runtimeUpdate(id, order, h.now().Unix(), old, next, invite)
 	update.MyChatMember.Chat.Type = models.ChatTypeChannel
 	return update
-}
-
-func assertPurgeTelegramError(t *testing.T, err error, want telegram.Outcome) {
-	t.Helper()
-	var typed *telegram.Error
-	if !errors.As(err, &typed) || typed.Outcome != want {
-		t.Fatalf("Purge returned %v (%+v), want Telegram outcome %+v", err, typed, want)
-	}
 }
 
 func assertRuntimePurgeState(h *runtimeHarness, id int64, want ChatSnapshot, exists bool) {
@@ -973,7 +704,7 @@ func assertRuntimePurgeState(h *runtimeHarness, id int64, want ChatSnapshot, exi
 		ChatID: want.ChatID, Type: want.Type, Title: want.Title, State: want.State, BotRights: want.BotRights,
 		GuardAssigned: want.GuardAssigned, OwnerID: want.OwnerID, AddedAt: want.AddedAt, UpdatedAt: want.UpdatedAt,
 		EverActive: want.EverActive, RemovedAt: want.RemovedAt, RemovedReason: want.RemovedReason,
-		MigratedTo: want.MigratedTo, PurgeAfter: want.PurgeAfter, Watermark: want.Watermark,
+		MigratedTo: want.MigratedTo, PurgeAfter: want.PurgeAfter, PurgeRequested: want.PurgeRequested, Watermark: want.Watermark,
 	}
 	if row != wantRow || found != exists {
 		h.t.Fatalf("stored chat %d = %+v (%t), want %+v (%t)", id, row, found, wantRow, exists)

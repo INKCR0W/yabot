@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
@@ -314,12 +313,12 @@ func TestPurgeConfirmationAndResults(t *testing.T) {
 		{"authorization denied", `{"confirm":"Main room"}`, errorJSON("forbidden", "Access denied."), 403, otherUserID, fixtureChatID, nil, false},
 		{"non-owner with different title", `{"confirm":"Main Room"}`, errorJSON("forbidden", "Access denied."), 403, otherUserID, fixtureChatID, nil, false},
 		{"unknown chat", `{"confirm":"Any room"}`, errorJSON("forbidden", "Access denied."), 403, ownerID, missingChatID, nil, false},
-		{"purge triggered", `{"confirm":"Main room"}`, `{"ok":true}`, 200, ownerID, fixtureChatID, nil, true},
+		{"purge accepted", `{"confirm":"Main room"}`, `{"ok":true}`, 202, ownerID, fixtureChatID, nil, true},
 		{"membership changed", `{"confirm":"Main room"}`, errorJSON("conflict", "The request conflicts with the current state."), 409, ownerID, fixtureChatID, chats.ErrMembershipChanged, true},
 		{"owner changed", `{"confirm":"Main room"}`, errorJSON("forbidden", "Access denied."), 403, ownerID, fixtureChatID, chats.ErrForbidden, true},
 		{"queue busy", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID, chats.ErrBusy, true},
-		{"leave failed", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID,
-			&telegram.Error{Outcome: telegram.Outcome{Class: telegram.Retry}}, true},
+		{"request timed out", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID, context.DeadlineExceeded, true},
+		{"request canceled", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID, context.Canceled, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			authorized, purged := 0, 0

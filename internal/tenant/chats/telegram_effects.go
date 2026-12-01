@@ -172,18 +172,38 @@ func (p *probeDelivery) getAdmins() {
 	})
 }
 
-const errIdleLeaveCanceled chatError = "idle chat leave canceled before execution"
+const (
+	errIdleLeaveCanceled  chatError = "idle chat leave canceled before execution"
+	errPurgeLeaveCanceled chatError = "chat purge leave canceled before execution"
+)
 
-func (c *Chats) sendLeave(k dispatch.Key, ticket dispatch.Ticket, effect LeaveChat) bool {
+type leaveFlight struct {
+	chatID int64
+	epoch  uint64
+}
+
+func (s *shardState) updateLeaveFlights(flight leaveFlight, delta int) {
+	remaining := s.leaves[flight] + delta
+	if remaining == 0 {
+		delete(s.leaves, flight)
+	} else {
+		s.leaves[flight] = remaining
+	}
+}
+
+func (c *Chats) sendLeave(sh *dispatch.Shard, k dispatch.Key, ticket dispatch.Ticket, effect LeaveChat) bool {
+	local := c.local(sh)
+	flight := leaveFlight{chatID: k.A, epoch: effect.Membership.Epoch}
+	trackFlight := effect.Source == LeavePurge || effect.Source == LeaveIdle
 	done := func(result sender.Result) {
 		ticket.Complete(func(_ context.Context, sh *dispatch.Shard) {
-			if errors.Is(result.Err, errIdleLeaveCanceled) {
-				c.count(`yabot_chats_effects_total{effect="leave_outcome",outcome="canceled"}`)
-				c.log.Info("idle chat leave canceled before execution", "chat_id", k.A)
+			work := &eventWork{
+				event: LeaveFinished{Source: effect.Source, Membership: effect.Membership, FactVersion: effect.FactVersion, Result: result},
 			}
-			c.enqueueInternal(sh, k, LeaveFinished{
-				Source: effect.Source, Membership: effect.Membership, FactVersion: effect.FactVersion, Result: result,
-			})
+			if trackFlight {
+				work.reply = func(error) { local.updateLeaveFlights(flight, -1) }
+			}
+			c.enqueueInternalWork(sh, k, work)
 			if effect.Source == LeaveRejected && hasLeft(result) && result.Outcome.Class != telegram.OK {
 				c.enqueueMigrationResult(sh, k, result)
 				c.observeMetric(k.A, Metric{Kind: LeaveOutcome, Outcome: result.Outcome})
@@ -191,8 +211,15 @@ func (c *Chats) sendLeave(k dispatch.Key, ticket dispatch.Ticket, effect LeaveCh
 		})
 	}
 	request := telegramRequest(sender.Request{
-		Class: effect.Class, ChatID: k.A, Method: "leaveChat", NoRetry: effect.NoRetry,
+		Class: sender.Background, ChatID: k.A, Method: "leaveChat",
+		NoRetry: effect.Source == LeavePurge || effect.Source == LeaveIdle,
 		Do: func(ctx context.Context, b *bot.Bot) error {
+			if effect.Source == LeavePurge {
+				snapshot, _ := c.State(k.A)
+				if !canLeaveForPurge(snapshot.State, snapshot.PurgeRequested) || snapshot.MemberEpoch != effect.Membership.Epoch {
+					return &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Unknown}, Err: errPurgeLeaveCanceled}
+				}
+			}
 			if effect.Source == LeaveIdle && !c.canExecuteIdleLeave(k.A, effect) {
 				// There is no Telegram outcome for a request canceled locally.
 				return &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Unknown}, Err: errIdleLeaveCanceled}
@@ -205,7 +232,14 @@ func (c *Chats) sendLeave(k dispatch.Key, ticket dispatch.Ticket, effect LeaveCh
 			c.count(`yabot_chats_overload_total{source="sender_queue"}`)
 			return false
 		}
-		request.Done(sender.DroppedResult(sender.Busy, err))
+		reason := sender.Busy
+		if effect.Source == LeavePurge && errors.Is(err, sender.ErrClosed) {
+			reason = sender.Shutdown
+		}
+		request.Done(sender.DroppedResult(reason, err))
+	}
+	if trackFlight {
+		local.updateLeaveFlights(flight, 1)
 	}
 	return true
 }

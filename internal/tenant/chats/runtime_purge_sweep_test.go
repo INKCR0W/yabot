@@ -368,11 +368,10 @@ func TestRuntimePurgeClearsDataThroughScheduledJanitor(t *testing.T) {
 				}
 			},
 		})
-		leave, result := startRuntimePurge(h, t.Context(), id)
+		leave := acceptRuntimePurge(h, id)
 		runPurgeLeaveRequest(t, leave, 1)
-		if err := runtimeReceive(t, result); err != nil {
-			t.Fatal(err)
-		}
+		h.settleEffects(id)
+		assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
 		removed, version := h.snapshot(id), h.chats.Version()
 		if removed.State != Removed || removed.PurgeAfter != h.now().Unix() {
 			t.Fatalf("purge entry published %+v, want removed with immediate deadline", removed)
@@ -409,6 +408,45 @@ func TestRuntimePurgeClearsDataThroughScheduledJanitor(t *testing.T) {
 		synctest.Wait()
 		h.assertCounter(`yabot_janitor_runs_total{task="chats_purge"}`, 2)
 	})
+}
+
+func TestRuntimePurgeOfRemovedChatSurvivesOwnerErasure(t *testing.T) {
+	t.Parallel()
+	const id = -602
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) {
+			h.seedActive(id, 1)
+			seedPurgeSettings(h, id)
+		},
+		configure: func(d *Deps) { d.Purgers = []contract.ChatPurger{d.Settings} },
+	})
+	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+	before := h.snapshot(id)
+	h.advance(time.Minute)
+	if err := h.chats.Purge(t.Context(), id, before.OwnerID, before.MemberEpoch); err != nil {
+		t.Fatal(err)
+	}
+	want := before
+	want.PurgeAfter = h.now().Unix()
+	assertRuntimePurgeState(h, id, want, true)
+	assertStoredPurgeIntent(h, id, false)
+	h.assertNoRequest()
+	if err := h.eraseUser(t.Context(), want.OwnerID); err != nil {
+		t.Fatal(err)
+	}
+	want.OwnerID = 0
+	assertRuntimePurgeState(h, id, want, true)
+	version := h.chats.Version()
+	if n, err := h.janitor["chats_purge"].run(t.Context()); n != 1 || err != nil {
+		t.Fatalf("purge sweep = (%d, %v), want (1, nil)", n, err)
+	}
+	assertPublishedClear(h, id, version)
+	var rows int
+	err := h.store.Read().QueryRowContext(t.Context(), `SELECT count(*) FROM chat_settings WHERE chat_id = ?`, id).Scan(&rows)
+	if err != nil || rows != 0 {
+		t.Fatalf("settings after purge = %d rows (%v), want 0", rows, err)
+	}
+	h.assertNoRequest()
 }
 
 func assertPublishedClear(h *runtimeHarness, id int64, version uint64) {

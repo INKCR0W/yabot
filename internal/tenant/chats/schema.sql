@@ -13,6 +13,7 @@ CREATE TABLE chats (
     removed_reason TEXT,
     migrated_to INTEGER,
     purge_after INTEGER,
+    purge_requested INTEGER NOT NULL DEFAULT 0,
     member_event_date INTEGER NOT NULL DEFAULT 0,
     member_event_update_id INTEGER NOT NULL DEFAULT 0
 );

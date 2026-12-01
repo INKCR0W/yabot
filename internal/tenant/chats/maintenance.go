@@ -26,8 +26,8 @@ type idleCandidate struct {
 }
 
 type maintenanceEvent struct {
-	id      int64
-	trigger ProbeTrigger
+	id   int64
+	task string
 }
 
 func (c *Chats) periodicProbe(ctx context.Context) (int, error) {
@@ -39,7 +39,7 @@ func (c *Chats) periodicProbe(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	c.periodicAfter = id
-	submitted, err := c.submitMaintenance(id, ProbePeriodic, "chats_probe")
+	submitted, err := c.submitMaintenance(id, ProbeTriggered{Trigger: ProbePeriodic}, "chats_probe")
 	if err != nil {
 		if errors.Is(err, dispatch.ErrBusy) {
 			return 0, nil
@@ -62,7 +62,7 @@ func (c *Chats) idleSweep(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return accepted, err
 		}
-		submitted, err := c.submitMaintenance(candidate.id, ProbeIdle, "chats_idle")
+		submitted, err := c.submitMaintenance(candidate.id, ProbeTriggered{Trigger: ProbeIdle}, "chats_idle")
 		if err != nil && !errors.Is(err, dispatch.ErrBusy) {
 			return accepted, err
 		}
@@ -100,8 +100,37 @@ func (c *Chats) idleCandidates(ctx context.Context) (candidates []idleCandidate,
 	return candidates, rows.Err()
 }
 
-func (c *Chats) submitMaintenance(id int64, trigger ProbeTrigger, task string) (bool, error) {
-	candidate := maintenanceEvent{id: id, trigger: trigger}
+func (c *Chats) purgeLeaveSweep(ctx context.Context) (int, error) {
+	accepted := 0
+	for i := range c.buckets {
+		if err := ctx.Err(); err != nil {
+			return accepted, err
+		}
+		rows := c.buckets[i].Load()
+		if rows == nil {
+			continue
+		}
+		for id, entry := range *rows {
+			if !canLeaveForPurge(entry.snapshot.State, entry.snapshot.PurgeRequested) {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return accepted, err
+			}
+			submitted, err := c.submitMaintenance(id, ProbeTriggered{Trigger: ProbePurge}, "chats_purge_leave")
+			if err != nil && !errors.Is(err, dispatch.ErrBusy) {
+				return accepted, err
+			}
+			if submitted {
+				accepted++
+			}
+		}
+	}
+	return accepted, nil
+}
+
+func (c *Chats) submitMaintenance(id int64, event Event, task string) (bool, error) {
+	candidate := maintenanceEvent{id: id, task: task}
 	if _, alreadyQueued := c.queued.LoadOrStore(candidate, struct{}{}); alreadyQueued {
 		return false, nil
 	}
@@ -113,7 +142,7 @@ func (c *Chats) submitMaintenance(id int64, trigger ProbeTrigger, task string) (
 	}()
 	key := keyOf(id)
 	err := c.dispatch.Submit(key, func(_ context.Context, sh *dispatch.Shard) {
-		work := &eventWork{event: ProbeTriggered{Trigger: trigger}, entered: func() { c.queued.Delete(candidate) }}
+		work := &eventWork{event: event, entered: func() { c.queued.Delete(candidate) }}
 		c.enqueueInternalWork(sh, key, work)
 	})
 	if errors.Is(err, dispatch.ErrBusy) {

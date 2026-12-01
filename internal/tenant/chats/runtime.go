@@ -10,7 +10,6 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
 
 const maxOpReplays = 3
@@ -150,15 +149,30 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 		work.answer(err)
 		return
 	}
+	if _, purge := work.event.(purgeRequested); purge && work.caller != nil {
+		err := work.caller.Err()
+		work.caller = nil
+		if err != nil {
+			work.answer(err)
+			return
+		}
+	}
 	now := c.now()
 	local := c.local(sh)
 	entity := c.entity(sh, local, k.A, now)
-	if trigger, ok := work.event.(ProbeTriggered); ok && trigger.Trigger == ProbePeriodic &&
-		within(now, entity.state.Probe.LastStarted, c.probePeriodic) {
-		return
-	}
 	event := work.event
 	switch ev := event.(type) {
+	case ProbeTriggered:
+		switch ev.Trigger {
+		case ProbePeriodic:
+			if within(now, entity.state.Probe.LastStarted, c.probePeriodic) {
+				return
+			}
+		case ProbePurge:
+			if !local.canProbePurge(entity.state) {
+				return
+			}
+		}
 	case OwnerSet:
 		if err := work.caller.Err(); err != nil {
 			work.answer(err)
@@ -167,6 +181,21 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 		if reason := c.invalidClaimReason(work.claim, k.A, ev.UserID, &entity.state); reason != "" {
 			work.answer(c.rejectClaim(k.A, ev.UserID, reason))
 			return
+		}
+	case purgeRequested:
+		if err := ev.check(entity.state.Record.State, entity.state.Record.OwnerID, entity.state.MemberEpoch); err != nil {
+			work.answer(err)
+			return
+		}
+	case LeaveFinished:
+		if err := ev.Result.Err; errors.Is(err, errPurgeLeaveCanceled) || errors.Is(err, errIdleLeaveCanceled) {
+			c.count(`yabot_chats_effects_total{effect="leave_outcome",outcome="canceled"}`)
+			if ev.Source == LeavePurge {
+				c.log.Info("chat purge leave canceled before execution", "chat_id", k.A)
+				work.answer(nil)
+				return
+			}
+			c.log.Info("idle chat leave canceled before execution", "chat_id", k.A)
 		}
 	case ProbeFinished:
 		if ev.Admins.CreatorID != 0 && !c.erasure.Clean(ev.Admins.CreatorID, ev.Request.Erasure) {
@@ -185,9 +214,6 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 	if len(decision.Effects) != 0 {
 		switch effect := decision.Effects[0].(type) {
 		case Persist:
-			if decision.replayEvent != nil {
-				work.event = decision.replayEvent
-			}
 			c.persist(ctx, sh, k, work, entity, decision, now, "upsert_chat", writeRecord(effect.Record))
 			return
 		case DeleteRecord:
@@ -210,6 +236,12 @@ func (c *Chats) persist(ctx context.Context, sh *dispatch.Shard, k dispatch.Key,
 	}
 	ticket, ok := sh.Admit()
 	if !ok {
+		if _, purge := work.event.(purgeRequested); purge && work.attempt == 0 {
+			c.count(`yabot_chats_overload_total{source="purge_write_admission"}`)
+			c.log.Info("chat purge write admission unavailable", "chat_id", k.A)
+			work.answer(ErrBusy)
+			return
+		}
 		c.writeFailed(ctx, sh, k, work, entity, operation, ErrBusy, false)
 		return
 	}
@@ -281,6 +313,9 @@ func (c *Chats) finishWrite(ctx context.Context, sh *dispatch.Shard, k dispatch.
 	c.install(sh, local, pending.entity, decision.Next, pending.proposed)
 	if claimErased {
 		work.answer(c.rejectClaim(k.A, claim.UserID, "erasure"))
+	}
+	if _, purge := work.event.(purgeRequested); purge {
+		work.answer(nil)
 	}
 	requeued = c.runEffects(ctx, sh, k, pending.entity, work, decision.Effects, 0)
 	work.answer(nil)
@@ -373,7 +408,7 @@ func (c *Chats) runEffects(ctx context.Context, sh *dispatch.Shard, k dispatch.K
 			if !c.ensureRecordlessMemory(sh, entity) {
 				continue
 			}
-			if !c.sendEffect(sh, k, entity, effect) {
+			if !c.sendEffect(sh, k, entity, effect, work.event) {
 				c.log.Info("chat effect waiting for sender admission", "chat_id", k.A, "effect", fmt.Sprintf("%T", effect))
 				requeue(sh, k, entity, dispatch.Item{
 					Run: func(ctx context.Context, sh *dispatch.Shard) {
@@ -394,22 +429,39 @@ func (c *Chats) runEffects(ctx context.Context, sh *dispatch.Shard, k dispatch.K
 	return false
 }
 
-func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntity, effect Effect) bool {
+func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntity, effect Effect, cause Event) bool {
 	if message, onboarding := effect.(OnboardingMessage); onboarding &&
 		c.onboardingBlocked(sh, k.A, entity.state.MemberEpoch, message.Language.Actor) {
 		return true
 	}
 	record := entity.state.Record
-	var permit *periodicProbePermit
-	if probe, ok := effect.(StartProbe); ok && probe.Trigger == ProbePeriodic {
-		now := c.now()
-		if !record.State.canProbePeriodically(record.PurgeAfter, now.Unix()) {
+	if leave, ok := effect.(LeaveChat); ok && leave.Source == LeavePurge {
+		if !canLeaveForPurge(record.State, record.PurgeRequested) || leave.Membership != entity.state.MembershipSnapshot() {
 			return true
 		}
-		permit = c.periodicStart.reserve(now)
-		if permit == nil {
-			c.observeMetric(k.A, Metric{Kind: ProbeLimited, Trigger: ProbePeriodic})
+		_, first := cause.(purgeRequested)
+		flight := leaveFlight{chatID: k.A, epoch: leave.Membership.Epoch}
+		if !first && c.local(sh).leaves[flight] != 0 {
 			return true
+		}
+	}
+	var permit *periodicProbePermit
+	if probe, ok := effect.(StartProbe); ok {
+		switch probe.Trigger {
+		case ProbePurge:
+			if !c.local(sh).canProbePurge(entity.state) {
+				return true
+			}
+		case ProbePeriodic:
+			now := c.now()
+			if !record.State.canProbePeriodically(record.PurgeAfter, now.Unix()) {
+				return true
+			}
+			permit = c.periodicStart.reserve(now)
+			if permit == nil {
+				c.observeMetric(k.A, Metric{Kind: ProbeLimited, Trigger: ProbePeriodic})
+				return true
+			}
 		}
 	}
 	handedOff := false
@@ -445,7 +497,7 @@ func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntit
 		c.install(sh, c.local(sh), entity, state, probeAt)
 		c.sendProbe(k, ticket, request, permit)
 	case LeaveChat:
-		if !c.sendLeave(k, ticket, effect) {
+		if !c.sendLeave(sh, k, ticket, effect) {
 			return false
 		}
 	case OnboardingMessage:
@@ -463,10 +515,6 @@ func replyError(reply Reply) error {
 		return nil
 	case ReplyForbidden:
 		return ErrForbidden
-	case ReplyMembershipChanged:
-		return ErrMembershipChanged
-	case ReplyNotLeft:
-		return &telegram.Error{Outcome: reply.Result.Outcome, Err: reply.Result.Err}
 	default:
 		panic("chats: unexpected reply")
 	}

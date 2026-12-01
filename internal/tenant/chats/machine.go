@@ -51,21 +51,22 @@ const (
 
 // Record uses Unix seconds for stored times and zero for absent optional values.
 type Record struct {
-	ChatID        int64
-	Type          models.ChatType
-	Title         string
-	State         ChatState
-	BotRights     BotRights
-	GuardAssigned bool
-	OwnerID       int64
-	AddedAt       int64
-	UpdatedAt     int64
-	EverActive    bool
-	RemovedAt     int64
-	RemovedReason RemovedReason
-	MigratedTo    int64
-	PurgeAfter    int64
-	Watermark     dispatch.Order
+	ChatID         int64
+	Type           models.ChatType
+	Title          string
+	State          ChatState
+	BotRights      BotRights
+	GuardAssigned  bool
+	OwnerID        int64
+	AddedAt        int64
+	UpdatedAt      int64
+	EverActive     bool
+	RemovedAt      int64
+	RemovedReason  RemovedReason
+	MigratedTo     int64
+	PurgeAfter     int64
+	PurgeRequested bool
+	Watermark      dispatch.Order
 }
 
 // State belongs to one chat. Keep Record.ChatID set even when Record.State is NoRecord.
@@ -119,6 +120,7 @@ const (
 	ProbePermissionLost ProbeTrigger = "report_permission_lost"
 	ProbeOwnerStale     ProbeTrigger = "report_owner_stale"
 	ProbePeriodic       ProbeTrigger = "periodic"
+	ProbePurge          ProbeTrigger = "purge"
 	ProbeIdle           ProbeTrigger = "idle"
 )
 
@@ -203,14 +205,16 @@ type MigrationReported struct{ To int64 }
 
 type OwnerSet struct{ UserID int64 }
 
+type purgeRequested struct {
+	userID int64
+	epoch  uint64
+}
+
 type LeaveFinished struct {
 	Source      LeaveSource
 	Membership  MembershipSnapshot
 	FactVersion uint64 // From the idle leave request.
-	PurgeUserID int64
 	Result      sender.Result
-
-	purgeOwnerVerified bool
 }
 
 type ClearFinished struct {
@@ -223,6 +227,7 @@ func (ProbeTriggered) isEvent()    {}
 func (ProbeFinished) isEvent()     {}
 func (MigrationReported) isEvent() {}
 func (OwnerSet) isEvent()          {}
+func (purgeRequested) isEvent()    {}
 func (LeaveFinished) isEvent()     {}
 func (ClearFinished) isEvent()     {}
 
@@ -258,30 +263,17 @@ type LeaveChat struct {
 	Source      LeaveSource
 	Membership  MembershipSnapshot
 	FactVersion uint64 // Version verified by the idle Probe.
-	Class       sender.Class
-	NoRetry     bool
 }
-
-type ReplyOperation string
-
-const (
-	ReplySetOwner ReplyOperation = "set_owner"
-	ReplyPurge    ReplyOperation = "purge"
-)
 
 type ReplyStatus string
 
 const (
-	ReplyOK                ReplyStatus = "ok"
-	ReplyForbidden         ReplyStatus = "forbidden"
-	ReplyMembershipChanged ReplyStatus = "membership_changed"
-	ReplyNotLeft           ReplyStatus = "not_left"
+	ReplyOK        ReplyStatus = "ok"
+	ReplyForbidden ReplyStatus = "forbidden"
 )
 
 type Reply struct {
-	Operation ReplyOperation
-	Status    ReplyStatus
-	Result    sender.Result
+	Status ReplyStatus
 }
 
 type MetricKind string
@@ -321,14 +313,11 @@ type Decision struct {
 	// An ignored Probe completion is reported by a ProbeStaleResult metric instead.
 	// Any returned effects still apply.
 	Stale bool
-
-	replayEvent Event
 }
 
 // Step proposes state and effects for one chat. If the first effect is Persist or DeleteRecord, publish Next
 // and run remaining effects after commit, assigning a fresh shard sequence to Next.MemberEpoch if NewMemberEpoch is set.
-// On write failure, discard the proposed record and post-commit effects. The runtime uses the Decision's replay event,
-// when present, to replace the pending event and preserve a successful owner check for expedited purge.
+// On write failure, discard the proposed record and post-commit effects.
 // To permanently discard a ProbeFinished, apply AbandonProbe to the current state.
 func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	s := step{next: state, now: now, policy: policy}
@@ -343,6 +332,15 @@ func Step(state State, event Event, now time.Time, policy Policy) Decision {
 		s.reportMigration(ev)
 	case OwnerSet:
 		s.setOwner(ev)
+	case purgeRequested:
+		if s.next.Record.State == Removed {
+			if s.next.Record.PurgeAfter > now.Unix() {
+				s.next.Record.PurgeAfter = now.Unix()
+			}
+		} else if !s.next.Record.PurgeRequested {
+			s.next.Record.PurgeRequested = true
+			s.leaveForPurge()
+		}
 	case LeaveFinished:
 		s.leaveFinished(ev)
 	case ClearFinished:
@@ -353,13 +351,13 @@ func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	if s.next.Record.State != NoRecord && s.next.Record != state.Record {
 		s.effects = append([]Effect{Persist{Record: s.next.Record}}, s.effects...)
 	}
-	if advancesVersion(event, s.effects, s.newEpoch) {
+	if advancesVersion(event, s.effects, state.Record, s.next.Record, s.newEpoch) {
 		s.next.Version++
 	}
-	return Decision{Next: s.next, Effects: s.effects, NewMemberEpoch: s.newEpoch, Stale: s.stale, replayEvent: s.replayEvent}
+	return Decision{Next: s.next, Effects: s.effects, NewMemberEpoch: s.newEpoch, Stale: s.stale}
 }
 
-func advancesVersion(event Event, effects []Effect, newEpoch bool) bool {
+func advancesVersion(event Event, effects []Effect, before, after Record, newEpoch bool) bool {
 	switch event.(type) {
 	case ProbeTriggered, ProbeFinished:
 		return false
@@ -369,7 +367,10 @@ func advancesVersion(event Event, effects []Effect, newEpoch bool) bool {
 	}
 	for _, effect := range effects {
 		switch effect.(type) {
-		case Persist, DeleteRecord, UpdateWatermark:
+		case Persist:
+			before.PurgeRequested, before.PurgeAfter = after.PurgeRequested, after.PurgeAfter
+			return before != after
+		case DeleteRecord, UpdateWatermark:
 			return true
 		}
 	}
@@ -377,11 +378,10 @@ func advancesVersion(event Event, effects []Effect, newEpoch bool) bool {
 }
 
 type step struct {
-	next        State
-	now         time.Time
-	policy      Policy
-	effects     []Effect
-	newEpoch    bool
-	stale       bool
-	replayEvent Event
+	next     State
+	now      time.Time
+	policy   Policy
+	effects  []Effect
+	newEpoch bool
+	stale    bool
 }

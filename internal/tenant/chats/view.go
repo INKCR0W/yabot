@@ -27,24 +27,25 @@ type View interface {
 
 // ChatSnapshot uses Unix seconds for times and zero for absent optional values.
 type ChatSnapshot struct {
-	ChatID        int64
-	Type          models.ChatType
-	Title         string
-	State         ChatState
-	BotRights     BotRights
-	GuardAssigned bool
-	GuardKnown    bool
-	JoinByRequest bool
-	OwnerID       int64
-	AddedAt       int64
-	UpdatedAt     int64
-	EverActive    bool
-	RemovedAt     int64
-	RemovedReason RemovedReason
-	MigratedTo    int64
-	PurgeAfter    int64
-	MemberEpoch   uint64
-	Watermark     dispatch.Order
+	ChatID         int64
+	Type           models.ChatType
+	Title          string
+	State          ChatState
+	BotRights      BotRights
+	GuardAssigned  bool
+	GuardKnown     bool
+	JoinByRequest  bool
+	OwnerID        int64
+	AddedAt        int64
+	UpdatedAt      int64
+	EverActive     bool
+	RemovedAt      int64
+	RemovedReason  RemovedReason
+	MigratedTo     int64
+	PurgeAfter     int64
+	PurgeRequested bool
+	MemberEpoch    uint64
+	Watermark      dispatch.Order
 }
 
 // Change reports NoRecord when the chat row was deleted.
@@ -158,7 +159,8 @@ func (v *view) publish(entity *chatEntity) {
 				BotRights: record.BotRights, GuardAssigned: record.GuardAssigned, GuardKnown: s.GuardKnown, JoinByRequest: s.JoinByRequest,
 				OwnerID: record.OwnerID, AddedAt: record.AddedAt, UpdatedAt: record.UpdatedAt,
 				EverActive: record.EverActive, RemovedAt: record.RemovedAt, RemovedReason: record.RemovedReason,
-				MigratedTo: record.MigratedTo, PurgeAfter: record.PurgeAfter, MemberEpoch: s.MemberEpoch, Watermark: record.Watermark,
+				MigratedTo: record.MigratedTo, PurgeAfter: record.PurgeAfter, PurgeRequested: record.PurgeRequested,
+				MemberEpoch: s.MemberEpoch, Watermark: record.Watermark,
 			},
 			lastProbe:   s.Probe.LastStarted,
 			factVersion: s.Version,

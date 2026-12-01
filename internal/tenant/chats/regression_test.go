@@ -243,7 +243,6 @@ func TestIdleCheckRequiresCurrentProbeVersionAndMembership(t *testing.T) {
 			if ok {
 				want := chats.LeaveChat{
 					Source: chats.LeaveIdle, Membership: state.MembershipSnapshot(), FactVersion: state.Version,
-					Class: sender.Background, NoRetry: true,
 				}
 				if leave != want {
 					t.Fatalf("idle leave = %+v, want %+v", leave, want)
@@ -651,10 +650,12 @@ func TestClearDiscardsQueuedProbeWork(t *testing.T) {
 			state = lifecycleCommit(change, now.Add(time.Second), &seq)
 
 			migrated := sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: -100456}}
+			state = chats.Step(state, chats.OwnerSet{UserID: 4}, now.Add(time.Second), policy).Next
+			state.Record.PurgeRequested = true
 			leave := chats.LeaveFinished{Source: chats.LeavePurge, Membership: state.MembershipSnapshot(), Result: migrated}
 			now = now.Add(2 * time.Second)
 			purged := chats.Step(state, leave, now, policy)
-			if row := lifecycleRequire[chats.Persist](t, purged).Record; row.State != chats.Removed || row.MigratedTo != migrated.Outcome.MigrateTo || row.PurgeAfter != now.Unix() {
+			if row := lifecycleRequire[chats.Persist](t, purged).Record; row.State != chats.Removed || row.MigratedTo != migrated.Outcome.MigrateTo || row.PurgeAfter != now.Unix() || row.PurgeRequested {
 				t.Fatalf("Purge did not record the migration for immediate clearance: %+v", row)
 			}
 			state = lifecycleCommit(purged, now, &seq)
@@ -756,39 +757,28 @@ func TestClearKeepsInFlightProbeWithoutItsActions(t *testing.T) {
 	}
 }
 
-func TestSameSecondLeaveCompletionKeepsRecoveryProbeValid(t *testing.T) {
-	for _, source := range []chats.LeaveSource{chats.LeavePurge, chats.LeaveIdle} {
-		t.Run(string(source), func(t *testing.T) {
-			now, policy := lifecycleNow(), lifecyclePolicy()
-			state := lifecycleState(chats.Removed)
-			seq := state.MemberEpoch
-			leave := chats.LeaveFinished{
-				Source: source, Membership: state.MembershipSnapshot(), FactVersion: state.Version, Result: lifecycleResult(telegram.OK),
-			}
-			first := chats.Step(state, leave, now, policy)
-			if row := lifecycleRequire[chats.Persist](t, first).Record; row.PurgeAfter != now.Unix() {
-				t.Fatalf("first completion did not set the deadline: %+v", row)
-			}
-			state = lifecycleCommit(first, now, &seq)
-			unknown := chats.ProbeTriggered{Trigger: chats.ProbeUnknown}
-			state = lifecycleCommit(chats.Step(state, unknown, now.Add(time.Millisecond), policy), now.Add(time.Millisecond), &seq)
-			if source == chats.LeavePurge {
-				leave.Result = lifecycleResult(telegram.Retry)
-			}
-			second := chats.Step(state, leave, now.Add(2*time.Millisecond), policy)
-			lifecycleForbid[chats.Persist](t, second)
-			if source == chats.LeavePurge && lifecycleRequire[chats.Reply](t, second).Status != chats.ReplyOK {
-				t.Fatalf("duplicate Purge did not succeed: %+v", second)
-			}
-			if second.Next != state {
-				t.Fatalf("equal-second deadline changed the state or fact version: %+v", second)
-			}
-			result := lifecycleProbe(state.Probe.InFlight, models.ChatMemberTypeMember, 0)
-			finished := chats.Step(second.Next, result, now.Add(time.Second), policy)
-			if row := lifecycleRequire[chats.Persist](t, finished).Record; row.State != chats.Onboarding || row.OwnerID != result.Admins.CreatorID || !finished.NewMemberEpoch {
-				t.Fatalf("no-op leave completion invalidated recovery: %+v", finished)
-			}
-		})
+func TestIdleLeaveDeadlineKeepsRecoveryProbeValid(t *testing.T) {
+	now, policy := lifecycleNow(), lifecyclePolicy()
+	state := lifecycleState(chats.Removed)
+	seq := state.MemberEpoch
+	unknown := chats.ProbeTriggered{Trigger: chats.ProbeUnknown}
+	state = lifecycleCommit(chats.Step(state, unknown, now, policy), now, &seq)
+	leave := chats.LeaveFinished{
+		Source: chats.LeaveIdle, Membership: state.MembershipSnapshot(), FactVersion: state.Version, Result: lifecycleResult(telegram.OK),
+	}
+	first := chats.Step(state, leave, now, policy)
+	if row := lifecycleRequire[chats.Persist](t, first).Record; row.PurgeAfter != now.Unix() || first.Next.Version != state.Version {
+		t.Fatalf("idle completion did not set the deadline without invalidating facts: %+v", first)
+	}
+	second := chats.Step(first.Next, leave, now.Add(time.Millisecond), policy)
+	lifecycleForbid[chats.Persist](t, second)
+	if second.Next != first.Next {
+		t.Fatalf("equal-second deadline changed the state or fact version: %+v", second)
+	}
+	result := lifecycleProbe(state.Probe.InFlight, models.ChatMemberTypeMember, 0)
+	finished := chats.Step(second.Next, result, now.Add(time.Second), policy)
+	if row := lifecycleRequire[chats.Persist](t, finished).Record; row.State != chats.Onboarding || row.OwnerID != result.Admins.CreatorID || !finished.NewMemberEpoch {
+		t.Fatalf("idle leave completion invalidated recovery: %+v", finished)
 	}
 }
 

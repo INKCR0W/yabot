@@ -90,6 +90,8 @@ type Deps struct {
 	IdleLeaveAfter   time.Duration
 	ProbePeriodic    time.Duration
 	ProbePeriodicRPS float64
+	// PurgeLeaveEvery defaults to five minutes when zero, otherwise it must be at least one second.
+	PurgeLeaveEvery time.Duration
 }
 
 type General struct {
@@ -149,6 +151,13 @@ func New(d Deps) (*Chats, error) {
 	if removed < time.Second || idle < time.Second || periodic < time.Second {
 		return nil, errors.New("chats: retention and probe intervals must be at least one second")
 	}
+	purgeLeaveEvery := d.PurgeLeaveEvery
+	if purgeLeaveEvery == 0 {
+		purgeLeaveEvery = 5 * time.Minute
+	}
+	if purgeLeaveEvery < time.Second {
+		return nil, errors.New("chats: purge leave interval must be at least one second")
+	}
 	rps := d.ProbePeriodicRPS
 	if rps == 0 {
 		rps = 0.2
@@ -194,6 +203,7 @@ func New(d Deps) (*Chats, error) {
 	d.Janitor.Register("chats_probe", c.periodicStart.interval, c.periodicProbe)
 	d.Janitor.Register("chats_idle", time.Hour, c.idleSweep)
 	d.Janitor.Register("chats_purge", time.Minute, c.purgeSweep)
+	d.Janitor.Register("chats_purge_leave", purgeLeaveEvery, c.purgeLeaveSweep)
 	return c, nil
 }
 

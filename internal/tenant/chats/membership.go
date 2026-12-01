@@ -180,6 +180,9 @@ func (s *step) setState(to ChatState) {
 			s.next.MemoryWatermark = dispatch.Order{}
 			s.next.MemoryEverActive = false
 		}
+		if to == Onboarding {
+			record.PurgeRequested = false
+		}
 		record.State = to
 		record.UpdatedAt = s.now.Unix()
 	}
@@ -197,6 +200,7 @@ func (s *step) enterMembership(to ChatState) {
 	record.RemovedReason = ""
 	record.MigratedTo = 0
 	record.PurgeAfter = 0
+	record.PurgeRequested = false
 	s.next.GuardKnown = false
 	s.next.JoinByRequest = false
 	s.newEpoch = true
@@ -210,13 +214,14 @@ func (s *step) remove(reason RemovedReason, migratedTo int64, purgeNow bool) {
 	record.RemovedReason = reason
 	record.MigratedTo = migratedTo
 	record.PurgeAfter = s.now.Add(s.policy.RemovedRetention).Unix()
-	if purgeNow {
+	if purgeNow || record.PurgeRequested {
 		record.PurgeAfter = record.RemovedAt
 	}
+	record.PurgeRequested = false
 }
 
 func (s *step) rejectChat() {
-	s.effects = append(s.effects, LeaveChat{Source: LeaveRejected, Class: sender.Background})
+	s.effects = append(s.effects, LeaveChat{Source: LeaveRejected})
 }
 
 func (s *step) reportMigration(event MigrationReported) {
@@ -231,27 +236,28 @@ func (s *step) reportMigration(event MigrationReported) {
 
 func (s *step) setOwner(event OwnerSet) {
 	if !s.next.Record.State.isPresent() {
-		s.effects = append(s.effects, Reply{Operation: ReplySetOwner, Status: ReplyForbidden})
+		s.effects = append(s.effects, Reply{Status: ReplyForbidden})
 		return
 	}
-	s.next.Record.OwnerID = event.UserID
+	s.setOwnerID(event.UserID)
 	s.next.OwnerRevision++
-	s.effects = append(s.effects, Reply{Operation: ReplySetOwner, Status: ReplyOK})
+	s.effects = append(s.effects, Reply{Status: ReplyOK})
+}
+
+func (s *step) setOwnerID(userID int64) {
+	record := &s.next.Record
+	if record.OwnerID != userID {
+		record.OwnerID = userID
+		record.PurgeRequested = false
+	}
 }
 
 func (s *step) leaveFinished(event LeaveFinished) {
-	if event.Source == LeavePurge {
-		if rejection := purgeLeaveRejection(event.Result.Err); rejection != "" {
-			s.stale = rejection == ReplyMembershipChanged
-			s.effects = append(s.effects, Reply{Operation: ReplyPurge, Status: rejection})
-			return
-		}
+	if (event.Source == LeavePurge || event.Source == LeaveIdle) && !s.sameMembership(event.Membership) {
+		s.stale = true
+		return
 	}
 	if event.Source == LeaveIdle {
-		if !s.sameMembership(event.Membership) {
-			s.stale = true
-			return
-		}
 		if s.next.Record.State == Removed && !s.next.Record.EverActive {
 			s.next.Record.PurgeAfter = s.now.Unix()
 			return
@@ -261,19 +267,26 @@ func (s *step) leaveFinished(event LeaveFinished) {
 			return
 		}
 	}
-	left := hasLeft(event.Result)
-	if !left {
+	if !hasLeft(event.Result) {
 		s.effects = append(s.effects, Metric{
 			Kind: LeaveOutcome, Outcome: event.Result.Outcome, Dropped: event.Result.Dropped,
 			Error: event.Result.Outcome.Class != telegram.Retry,
 		})
+		return
 	}
+	outcome := event.Result.Outcome
 	switch event.Source {
 	case LeavePurge:
-		s.finishPurge(event, left)
+		if outcome.Class == telegram.Migrated {
+			s.reportMigration(MigrationReported{To: outcome.MigrateTo})
+		} else if s.next.Record.State.isPresent() {
+			s.remove(RemovedByPurge, 0, false)
+		}
 	case LeaveIdle:
-		if left {
-			s.expediteRemoval(event.Result.Outcome, RemovedByIdle)
+		if outcome.Class == telegram.Migrated {
+			s.remove(RemovedMigrated, outcome.MigrateTo, true)
+		} else {
+			s.remove(RemovedByIdle, 0, true)
 		}
 	}
 }
@@ -292,45 +305,6 @@ func hasLeft(result sender.Result) bool {
 
 func (s *step) sameMembership(snapshot MembershipSnapshot) bool {
 	return snapshot.Exists && snapshot == s.next.MembershipSnapshot()
-}
-
-func (s *step) finishPurge(event LeaveFinished, left bool) {
-	reply := Reply{Operation: ReplyPurge, Status: ReplyOK}
-	switch {
-	case s.next.Record.State == NoRecord:
-	case !s.sameMembership(event.Membership):
-		s.stale = true
-		reply.Status = ReplyMembershipChanged
-	case s.next.Record.State == Removed:
-		if event.Result.Attempts == 0 && !event.purgeOwnerVerified {
-			if s.next.Record.OwnerID != event.PurgeUserID {
-				reply.Status = ReplyForbidden
-				break
-			}
-			// Persist retries preserve this verdict even if erasure changes the record.
-			event.purgeOwnerVerified = true
-			s.replayEvent = event
-		}
-		s.expediteRemoval(event.Result.Outcome, RemovedByPurge)
-	case left:
-		s.expediteRemoval(event.Result.Outcome, RemovedByPurge)
-	default:
-		reply.Status = ReplyNotLeft
-		reply.Result = event.Result
-	}
-	s.effects = append(s.effects, reply)
-}
-
-func (s *step) expediteRemoval(outcome telegram.Outcome, reason RemovedReason) {
-	if s.next.Record.State == Removed {
-		s.next.Record.PurgeAfter = s.now.Unix()
-		return
-	}
-	if outcome.Class == telegram.Migrated {
-		s.remove(RemovedMigrated, outcome.MigrateTo, true)
-		return
-	}
-	s.remove(reason, 0, true)
 }
 
 func (s *step) clearFinished(event ClearFinished) {

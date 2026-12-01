@@ -13,8 +13,54 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
+
+func TestNewValidatesPurgeLeaveInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		every   time.Duration
+		wantErr bool
+	}{
+		{"negative", -time.Second, true},
+		{"default", 0, false},
+		{"below minimum", time.Second - time.Nanosecond, true},
+		{"minimum", time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dispatcher, err := dispatch.New(dispatch.Deps{Shards: 1, Inbox: 32, TicketsPerShard: 16, MailboxPerEntity: 16})
+			if err != nil {
+				t.Fatal(err)
+			}
+			db := &store.Store{}
+			catalog := i18n.New(i18n.Deps{})
+			janitor := make(runtimeJanitor)
+			gate := erasure.New()
+			registry, err := settings.New(settings.Deps{
+				Store: db, Catalog: catalog, Janitor: janitor, Erasure: gate, AuditRetention: time.Hour,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service, err := New(Deps{
+				Store: db, Dispatcher: dispatcher, Router: dispatch.NewRouter(dispatcher, dispatch.RouterDeps{}),
+				Sender: &runtimeSender{}, Janitor: janitor, Catalog: catalog, Settings: registry, Erasure: gate,
+				BotID: runtimeBotID, BotUsername: "ExampleGuardBot", PurgeLeaveEvery: tc.every,
+			})
+			if tc.wantErr {
+				if service != nil || err == nil || !strings.Contains(err.Error(), "purge leave interval") {
+					t.Fatalf("New with interval %v returned service=%t, error=%v, want a purge leave interval error", tc.every, service != nil, err)
+				}
+			} else if service == nil || err != nil {
+				t.Fatalf("New with interval %v returned service=%t, error=%v, want a service", tc.every, service != nil, err)
+			}
+		})
+	}
+}
 
 func TestRuntimePreloadRejectsInvalidStoredRows(t *testing.T) {
 	t.Parallel()
@@ -174,11 +220,11 @@ func TestRuntimePreloadDoesNotPublishWhenIterationFailsAfterAValidRow(t *testing
 	h.exec("ALTER TABLE chats RENAME TO preload_fixture")
 	h.exec(`CREATE VIEW chats AS
 		SELECT chat_id, type, title, state, bot_rights, guard_assigned, owner_id, added_at,
-			updated_at, ever_active, removed_at, removed_reason, migrated_to, purge_after, member_event_date, member_event_update_id
+			updated_at, ever_active, removed_at, removed_reason, migrated_to, purge_after, purge_requested, member_event_date, member_event_update_id
 		FROM preload_fixture
 		UNION ALL
 		SELECT -611, 'group', '', 'active', abs(-9223372036854775808), 0, NULL, NULL,
-			1, 0, NULL, NULL, NULL, NULL, 0, 0`)
+			1, 0, NULL, NULL, NULL, NULL, 0, 0, 0`)
 	err := h.chats.Start(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "read chats for preload") {
 		t.Fatalf("preload error = %v, want SQLite iteration error", err)

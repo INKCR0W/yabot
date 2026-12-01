@@ -18,10 +18,10 @@ func Migrations() []store.Migration {
 }
 
 const chatColumns = `chat_id, type, title, state, bot_rights, guard_assigned, owner_id, added_at,
-updated_at, ever_active, removed_at, removed_reason, migrated_to, purge_after, member_event_date, member_event_update_id`
+updated_at, ever_active, removed_at, removed_reason, migrated_to, purge_after, purge_requested, member_event_date, member_event_update_id`
 
 const upsertChat = `INSERT INTO chats (` + chatColumns + `)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(chat_id) DO UPDATE SET
     type = excluded.type,
     title = excluded.title,
@@ -36,6 +36,7 @@ ON CONFLICT(chat_id) DO UPDATE SET
     removed_reason = excluded.removed_reason,
     migrated_to = excluded.migrated_to,
     purge_after = excluded.purge_after,
+    purge_requested = excluded.purge_requested,
     member_event_date = excluded.member_event_date,
     member_event_update_id = excluded.member_event_update_id`
 
@@ -44,7 +45,7 @@ func writeRecord(record Record) store.Op {
 		_, err := tx.Exec(upsertChat, record.ChatID, record.Type, record.Title, record.State, record.BotRights, record.GuardAssigned,
 			optionalChatValue(record.OwnerID), optionalChatValue(record.AddedAt), record.UpdatedAt,
 			record.EverActive, optionalChatValue(record.RemovedAt), optionalChatValue(record.RemovedReason), optionalChatValue(record.MigratedTo),
-			optionalChatValue(record.PurgeAfter), record.Watermark.Date, record.Watermark.ID)
+			optionalChatValue(record.PurgeAfter), record.PurgeRequested, record.Watermark.Date, record.Watermark.ID)
 		return err
 	}
 }
@@ -95,7 +96,7 @@ func scanChatRecord(rows *sql.Rows) (Record, error) {
 	var removedReason sql.NullString
 	err := rows.Scan(&record.ChatID, &record.Type, &record.Title, &record.State, &record.BotRights, &record.GuardAssigned,
 		&ownerID, &addedAt, &record.UpdatedAt, &record.EverActive, &removedAt, &removedReason, &migratedTo,
-		&purgeAfter, &record.Watermark.Date, &record.Watermark.ID)
+		&purgeAfter, &record.PurgeRequested, &record.Watermark.Date, &record.Watermark.ID)
 	if err != nil {
 		// Scan errors may include the raw column value.
 		return Record{}, fmt.Errorf("decode stored chat record %d", record.ChatID)
