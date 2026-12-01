@@ -3,12 +3,11 @@ package settings
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/VictoriaMetrics/metrics"
 )
-
-const maxPendingPatchLogs = 256
 
 type registryMetrics struct {
 	patchOK       *metrics.Counter
@@ -16,7 +15,7 @@ type registryMetrics struct {
 	patchConflict *metrics.Counter
 	patchError    *metrics.Counter
 	patchRejected *metrics.Counter
-	patchLogWait  *metrics.Counter
+	logsDropped   *metrics.Counter
 	loadErrors    *metrics.Counter
 }
 
@@ -30,52 +29,25 @@ func newRegistryMetrics(set *metrics.Set) registryMetrics {
 		patchConflict: set.GetOrCreateCounter(`yabot_settings_patch_total{outcome="conflict"}`),
 		patchError:    set.GetOrCreateCounter(`yabot_settings_patch_total{outcome="error"}`),
 		patchRejected: set.GetOrCreateCounter(`yabot_settings_patch_total{outcome="rejected"}`),
-		patchLogWait:  set.GetOrCreateCounter("yabot_settings_patch_log_wait_total"),
+		logsDropped:   set.GetOrCreateCounter("yabot_settings_logs_dropped_total"),
 		loadErrors:    set.GetOrCreateCounter("yabot_settings_load_errors_total"),
-	}
-}
-
-func (r *Registry) reservePatchLog(ctx context.Context) error {
-	if r.patchLogSlots == nil {
-		return nil
-	}
-	// Reserve capacity before enqueueing so done can hand off log I/O without blocking the writer.
-	select {
-	case r.patchLogSlots <- struct{}{}:
-		return nil
-	default:
-	}
-	if r.metrics.patchLogWait != nil {
-		r.metrics.patchLogWait.Inc()
-	}
-	select {
-	case r.patchLogSlots <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 }
 
 func (r *Registry) reportPatch(ctx context.Context, chatID int64, feature string, err error) {
 	expected := r.countPatch(err)
-	if r.log != nil && err != nil {
-		r.logPatch(ctx, chatID, feature, err, expected)
-	}
-}
-
-func (r *Registry) reportWrittenPatch(ctx context.Context, chatID int64, feature string, err error) {
-	expected := r.countPatch(err)
-	if r.patchLogSlots == nil {
+	if r.log == nil || err == nil {
 		return
 	}
-	if err == nil {
-		<-r.patchLogSlots
+	level := slog.LevelError
+	if expected {
+		level = slog.LevelInfo
+	}
+	ctx = context.WithoutCancel(ctx)
+	if !r.log.Enabled(ctx, level) {
 		return
 	}
-	go func() {
-		defer func() { <-r.patchLogSlots }()
-		r.logPatch(context.WithoutCancel(ctx), chatID, feature, err, expected)
-	}()
+	r.queuePatchLog(patchLogEntry{ctx: ctx, chatID: chatID, feature: feature, err: err, level: level})
 }
 
 func (r *Registry) countPatch(err error) (expected bool) {
@@ -96,12 +68,4 @@ func (r *Registry) countPatch(err error) (expected bool) {
 		counter.Inc()
 	}
 	return expected
-}
-
-func (r *Registry) logPatch(ctx context.Context, chatID int64, feature string, err error, expected bool) {
-	if expected {
-		r.log.InfoContext(ctx, "settings patch rejected", "chat_id", chatID, "feature", feature, "error", err)
-	} else {
-		r.log.ErrorContext(ctx, "settings patch failed", "chat_id", chatID, "feature", feature, "error", err)
-	}
 }

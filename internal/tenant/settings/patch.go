@@ -90,21 +90,15 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 }
 
 func (r *Registry) writePatch(ctx context.Context, key rowKey, next entry, op store.Op) (bool, error) {
-	if err := r.reservePatchLog(ctx); err != nil {
-		return false, err
-	}
 	done := make(chan error, 1)
 	err := r.store.Write(op, func(err error) {
 		if err == nil {
 			r.publish(key, next)
 		}
-		r.reportWrittenPatch(ctx, key.chatID, key.feature, err)
+		r.reportPatch(ctx, key.chatID, key.feature, err)
 		done <- err
 	})
 	if err != nil {
-		if r.patchLogSlots != nil {
-			<-r.patchLogSlots
-		}
 		return false, fmt.Errorf("submit settings patch: %w", err)
 	}
 	select {

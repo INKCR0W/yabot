@@ -17,6 +17,8 @@ import (
 	"github.com/VictoriaMetrics/metrics"
 )
 
+const testStoreWriteQueueCapacity = 256
+
 type testJanitor struct {
 	name  string
 	every time.Duration
@@ -57,7 +59,7 @@ func newTestRegistry(t *testing.T, setup func(*Deps)) (*Registry, *store.Store) 
 	}
 	set := metrics.NewSet()
 	s, err := store.Open(ctx, store.Deps{
-		Dir: dir, CacheKiB: 8000, WriteQueue: 256, CheckpointInterval: time.Hour, BackupKeep: 7,
+		Dir: dir, CacheKiB: 8000, WriteQueue: testStoreWriteQueueCapacity, CheckpointInterval: time.Hour, BackupKeep: 7,
 		Metrics: set, Health: obs.NewHealth(), Fatal: func(component string, err error) { t.Errorf("%s fatal: %v", component, err) },
 	})
 	if err != nil {

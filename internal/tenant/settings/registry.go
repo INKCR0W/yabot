@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"reflect"
 	"sync"
@@ -34,9 +35,14 @@ type Janitor interface {
 	Register(name string, every time.Duration, fn func(context.Context) (int, error))
 }
 
+type Catalog interface {
+	Register(namespace string, fsys fs.FS) error
+	T(lang, key string, args i18n.Args) string
+}
+
 type Deps struct {
 	Store          Store
-	Catalog        *i18n.Catalog
+	Catalog        Catalog
 	Janitor        Janitor
 	Erasure        *erasure.Gate
 	AuditRetention time.Duration
@@ -48,14 +54,14 @@ type Deps struct {
 }
 
 type Registry struct {
-	store         Store
-	catalog       *i18n.Catalog
-	erasure       *erasure.Gate
-	log           *slog.Logger
-	now           func() time.Time
-	random        io.Reader
-	metrics       registryMetrics
-	patchLogSlots chan struct{}
+	store     Store
+	catalog   Catalog
+	erasure   *erasure.Gate
+	log       *slog.Logger
+	now       func() time.Time
+	random    io.Reader
+	metrics   registryMetrics
+	patchLogs patchLogQueue
 
 	registration sync.Mutex
 	frozen       atomic.Bool
@@ -87,7 +93,7 @@ func New(d Deps) (*Registry, error) {
 		metrics: newRegistryMetrics(d.Metrics), features: make(map[string]*registeredSpec),
 	}
 	if d.Log != nil {
-		r.patchLogSlots = make(chan struct{}, maxPendingPatchLogs)
+		r.patchLogs.pending = make(chan patchLogEntry, maxPendingPatchLogs)
 	}
 	d.Janitor.Register("settings_audit", time.Hour, func(ctx context.Context) (int, error) {
 		return r.sweepAudit(ctx, d.AuditRetention)
@@ -129,8 +135,6 @@ func (r *Registry) Start(ctx context.Context) error {
 	r.Freeze()
 	return r.Preload(ctx)
 }
-
-func (r *Registry) Stop(context.Context) error { return nil }
 
 // PermGroup returns false for an unregistered feature.
 func (r *Registry) PermGroup(feature string) (string, bool) {
