@@ -16,7 +16,7 @@ func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
 	userID := identity.UserID
-	if !c.claimByUser.Allow(userID, c.deps.Now()) {
+	if !c.claimByUser.Allow(userID, c.claimWindow()) {
 		c.rejectClaim(w, r, 0, "user_rate_limited", errRateLimited)
 		return
 	}
@@ -39,10 +39,7 @@ func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
 		c.rejectClaim(w, r, chatID, "chat_forbidden", authz.ErrForbidden)
 		return
 	}
-	// Refill the request budget together at each minute boundary, using elapsed process time.
-	elapsed := c.deps.Now().Sub(c.claimWindowOrigin)
-	window := c.claimWindowOrigin.Add(elapsed.Truncate(time.Minute))
-	if !c.claimRequests.Allow(chatID, window) {
+	if !c.claimRequests.Allow(chatID, c.claimWindow()) {
 		c.rejectClaim(w, r, chatID, "chat_request_rate_limited", errRateLimited)
 		return
 	}
@@ -60,7 +57,7 @@ func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
 		c.rejectClaim(w, r, chatID, "not_creator", authz.ErrForbidden)
 		return
 	}
-	if !c.claimSubmissions.Allow(chatID, c.deps.Now()) {
+	if !c.claimSubmissions.Allow(chatID, c.claimWindow()) {
 		c.rejectClaim(w, r, chatID, "chat_submission_rate_limited", errRateLimited)
 		return
 	}
@@ -80,6 +77,12 @@ func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
 	}
 	c.countClaim("ok")
 	c.deps.API.WriteJSON(w, http.StatusOK, response)
+}
+
+func (c *Console) claimWindow() time.Time {
+	// Whole-minute steps refill the entire budget at each boundary using elapsed process time.
+	elapsed := c.deps.Now().Sub(c.claimWindowOrigin)
+	return c.claimWindowOrigin.Add(elapsed.Truncate(time.Minute))
 }
 
 func (c *Console) rejectClaim(w http.ResponseWriter, r *http.Request, chatID int64, outcome string, err error) {

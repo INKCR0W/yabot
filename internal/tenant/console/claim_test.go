@@ -108,6 +108,34 @@ func TestClaimUserLimitRunsBeforeValidationAndChatLookup(t *testing.T) {
 	}
 }
 
+func TestClaimQuotasRefillAcrossMinuteBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		secondUser int64
+		secondURL  string
+	}{
+		{name: "same user and different chat", secondUser: otherUserID, secondURL: otherClaimURL},
+		{name: "different user and same chat", secondUser: ownerID, secondURL: claimURL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, view := newClaimFixture(t, func(r *http.Request) (*http.Response, error) {
+				return claimMemberResponse(r, "creator")
+			})
+			f.now = f.now.Add(59 * time.Second)
+			if w := f.claim(t, otherUserID, claimURL); w.Code != http.StatusOK {
+				t.Fatalf("claim at 59 seconds = %d %s, want 200", w.Code, w.Body)
+			}
+			f.now = f.now.Add(2 * time.Second)
+			if w := f.claim(t, tc.secondUser, tc.secondURL); w.Code != http.StatusOK {
+				t.Fatalf("claim at 61 seconds = %d %s, want 200", w.Code, w.Body)
+			}
+			if calls := f.telegramCalls.Load(); calls != 2 || view.ownerWrites != 2 {
+				t.Fatalf("Telegram calls = %d, owner writes = %d, want two each", calls, view.ownerWrites)
+			}
+		})
+	}
+}
+
 func TestClaimUnconfirmedChatLimitCapsTelegramChecks(t *testing.T) {
 	f, view := newClaimFixture(t, func(r *http.Request) (*http.Response, error) {
 		return claimMemberResponse(r, "member")
