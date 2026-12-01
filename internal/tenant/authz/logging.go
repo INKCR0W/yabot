@@ -51,13 +51,17 @@ func (z *Authz) queueLog(ctx context.Context, level slog.Level, message string, 
 	if q.pending == nil {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
+	if !z.deps.Log.Enabled(ctx, level) {
+		return
+	}
 	q.mu.Lock()
 	if q.done != nil {
 		q.mu.Unlock()
 		z.count("yabot_authz_logs_dropped_total")
 		return
 	}
-	entry := logEntry{ctx: context.WithoutCancel(ctx), level: level, message: message, args: args}
+	entry := logEntry{ctx: ctx, level: level, message: message, args: args}
 	select {
 	case q.pending <- entry:
 		if !q.running {

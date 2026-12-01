@@ -324,6 +324,7 @@ func TestCanceledConfirmationStillObservesSenderExpiry(t *testing.T) {
 
 type loggerFunc func()
 
+func (loggerFunc) Enabled(context.Context, slog.Level) bool          { return true }
 func (f loggerFunc) Log(context.Context, slog.Level, string, ...any) { f() }
 
 func TestEditSettlesBeforeOwnershipLoggerReturns(t *testing.T) {

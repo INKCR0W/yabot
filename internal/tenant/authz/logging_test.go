@@ -46,6 +46,62 @@ func TestCloseWithLoggingDisabledDoesNotCountDrops(t *testing.T) {
 	assertCounter(t, counters, "yabot_authz_logs_dropped_total", 0)
 }
 
+func TestFilteredInfoLogsLeaveRoomForErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logging := make(chan struct{})
+		releaseLog := make(chan struct{})
+		markLogging := sync.OnceFunc(func() { close(logging) })
+		unblock := sync.OnceFunc(func() { close(releaseLog) })
+		defer unblock()
+		var logs bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(logWriterFunc(func(p []byte) (int, error) {
+			markLogging()
+			<-releaseLog
+			return logs.Write(p)
+		}), &slog.HandlerOptions{Level: slog.LevelWarn}))
+		counters := metrics.NewSet()
+		z := newAuthz(t, authz.Deps{
+			Chats:    chatSnapshots{},
+			Reporter: reporterFunc(func(id int64) { t.Errorf("unexpected stale report for %d", id) }),
+			Sender:   senderFunc(func(sender.Request) error { return sender.ErrInvalidRequest }),
+			Log:      log,
+			Metrics:  counters,
+		})
+		check := func(chat int64) {
+			t.Helper()
+			result := make(chan confirmation, 1)
+			go func() {
+				creator, anonymous, err := z.ConfirmOwner(t.Context(), userID, chat)
+				result <- confirmation{creator, anonymous, err}
+			}()
+			checkConfirmation(t, result, confirmation{err: authz.ErrUnavailable})
+		}
+		check(1)
+		receive(t, logging)
+
+		const rejected = 256
+		for range rejected {
+			if _, err := z.Authorize(t.Context(), userID, chatID, "", authz.View); !errors.Is(err, authz.ErrForbidden) {
+				t.Fatalf("Authorize = %v, want forbidden", err)
+			}
+		}
+		check(2)
+		assertCounter(t, counters, `yabot_authz_decisions_total{op="view",outcome="forbidden"}`, rejected)
+		assertCounter(t, counters, `yabot_authz_owner_checks_total{outcome="enqueue_error"}`, 2)
+		assertCounter(t, counters, "yabot_authz_logs_dropped_total", 0)
+
+		unblock()
+		if err := z.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		got := logs.String()
+		if strings.Count(got, "\n") != 2 || strings.Count(got, `"level":"ERROR"`) != 2 ||
+			!strings.Contains(got, `"chat_id":1,`) || !strings.Contains(got, `"chat_id":2,`) {
+			t.Errorf("logs after Close = %q, want one ERROR each for chats 1 and 2", got)
+		}
+	})
+}
+
 func TestCloseDrainsSenderShutdownLog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		requestStarted := make(chan struct{})

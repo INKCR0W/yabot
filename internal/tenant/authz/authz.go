@@ -49,6 +49,8 @@ type Deps struct {
 	}
 	Sender interface{ Enqueue(sender.Request) error }
 	Log    interface {
+		// Enabled runs on the caller's path and must be non-blocking.
+		Enabled(context.Context, slog.Level) bool
 		Log(context.Context, slog.Level, string, ...any)
 	}
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
