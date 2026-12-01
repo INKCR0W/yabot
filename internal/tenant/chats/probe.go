@@ -212,6 +212,9 @@ func (s *step) applyProbeState(membership Membership, resolution probeResolution
 	record := &s.next.Record
 	switch {
 	case resolution.reason == RemovedMigrated:
+		if record.State == NoRecord {
+			return
+		}
 		s.reportMigration(MigrationReported{To: resolution.result.Outcome.MigrateTo})
 	case resolution.state == Removed:
 		if record.State.isPresent() {

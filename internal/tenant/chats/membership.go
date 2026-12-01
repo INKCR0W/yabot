@@ -147,6 +147,11 @@ func (s *step) applyMembership(event MemberUpdate, after ChatState, reason Remov
 
 	record.Type = event.Type
 	record.Title = event.Title
+	oldState, _ := event.Old.state()
+	if before.isPresent() && oldState == Onboarding {
+		// The newer update can supersede the demotion that invalidates the purge.
+		record.PurgeRequested = false
+	}
 	if after == Removed {
 		if before.isPresent() {
 			s.remove(reason, 0, false)
@@ -155,7 +160,6 @@ func (s *step) applyMembership(event MemberUpdate, after ChatState, reason Remov
 	}
 
 	record.BotRights = event.New.Rights
-	oldState, _ := event.Old.state()
 	if !before.isPresent() || oldState == Removed {
 		s.enterMembership(after)
 		if oldState == Removed {

@@ -312,7 +312,7 @@ func TestProbeCompletionStateMatrix(t *testing.T) {
 
 func matrixProbeRemoval(t *testing.T, decision chats.Decision, before chats.State, reason chats.RemovedReason, migrated int64, now time.Time, policy chats.Policy) {
 	t.Helper()
-	if before.Record.State == chats.Removed || (before.Record.State == chats.NoRecord && reason != chats.RemovedMigrated) {
+	if before.Record.State == chats.Removed || before.Record.State == chats.NoRecord {
 		matrixPersist(t, decision, false)
 		if decision.Next.Record != before.Record || decision.Next.MemberEpoch != before.MemberEpoch || decision.NewMemberEpoch {
 			t.Fatalf("probe changed the existing removal or created a departure record: %+v", decision)

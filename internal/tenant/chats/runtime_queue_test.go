@@ -408,16 +408,21 @@ func TestRuntimeRecordlessWriteReplayPreservesWatermark(t *testing.T) {
 			d.Store = &rejectFirstChatWrite{Store: d.Store, reject: store.ErrBusy}
 		},
 	})
-	h.apply(runtimeUpdate(id, 5, h.now().Unix(), models.ChatMemberTypeMember, models.ChatMemberTypeLeft, false))
-	h.finishRequestEnvelope(h.startReportedProbe(id), runtimeMigrationEnvelope)
+	watermark := dispatch.Order{Date: h.now().Unix(), ID: 5}
+	h.apply(runtimeUpdate(id, watermark.ID, watermark.Date, models.ChatMemberTypeMember, models.ChatMemberTypeLeft, false))
+	h.finishRequest(h.startReportedProbe(id), deliveryProbeChat(id, models.ChatTypeChannel))
+	finishDeliveryMembership(h, models.ChatMemberTypeAdministrator, true)
 	h.settleEffects(id)
 	h.assertCounter(`yabot_chats_write_failures_total{outcome="retry"}`, 1)
 
 	h.advance(memoryTTL)
 	h.tick()
 	h.settleEffects(id)
-	if got := h.snapshot(id); got.State != Removed || got.MigratedTo != runtimeMigrationTarget || got.Watermark.ID != 5 {
-		t.Fatalf("replayed migration did not retain its previous watermark: %+v", got)
+	if got := h.snapshot(id); got.State != Active || got.Watermark != watermark {
+		t.Fatalf("replayed Probe activation did not retain its previous watermark: %+v", got)
+	}
+	if got := h.water(id); got != watermark {
+		t.Fatalf("stored watermark = %+v, want %+v", got, watermark)
 	}
 	h.assertCounter(`yabot_chats_memory_evictions_total{reason="ttl"}`, 0)
 }

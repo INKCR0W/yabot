@@ -194,7 +194,9 @@ func TestRuntimePurgeIntentSurvivesPermissionChanges(t *testing.T) {
 		{Degraded, false, `{"status":"administrator","user":{"id":44,"is_bot":true}}`},
 		{Active, true, runtimeProbeAdmin},
 	} {
-		h.apply(purgeMemberUpdate(h, id, int64(i)+2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, tc.invite))
+		update := purgeMemberUpdate(h, id, int64(i)+2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, tc.invite)
+		update.MyChatMember.OldChatMember.Administrator.CanInviteUsers = !tc.invite
+		h.apply(update)
 		finishPurgeProbe(h, h.nextRequest("getChat"), tc.member, purgeOriginalOwner)
 		if got := h.snapshot(id); got.State != tc.state {
 			t.Fatalf("chat state = %s, want %s", got.State, tc.state)

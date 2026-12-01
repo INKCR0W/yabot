@@ -1195,6 +1195,33 @@ func successfulRuntimeLeaveBot(t *testing.T, calls *int) *bot.Bot {
 	return upstream
 }
 
+func TestRuntimeChatLanguageReadsCurrentSetting(t *testing.T) {
+	t.Parallel()
+	const chatID = -100780
+	h := newRuntimeHarness(t, runtimeOptions{})
+	etag := `"0"`
+	for _, tc := range []struct {
+		setting, want string
+	}{
+		{},
+		{setting: "zh-Hans", want: "zh-Hans"},
+		{setting: "en", want: "en"},
+		{setting: "auto"},
+	} {
+		if tc.setting != "" {
+			patch := map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", tc.setting))}
+			result, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{}, patch, etag, func() bool { return true })
+			if err != nil {
+				t.Fatalf("patch language %q: %v", tc.setting, err)
+			}
+			etag = result.ETag
+		}
+		if got := h.chats.Language(chatID); got != tc.want {
+			t.Fatalf("language with setting %q = %q, want %q", tc.setting, got, tc.want)
+		}
+	}
+}
+
 func TestRuntimeGeneralLanguageSchemaRendersRegisteredTranslations(t *testing.T) {
 	t.Parallel()
 	h := newRuntimeHarness(t, runtimeOptions{})

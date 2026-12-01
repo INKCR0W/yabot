@@ -77,6 +77,22 @@ func TestRuntimeProbeSDKMigrationAtEachStage(t *testing.T) {
 	}
 }
 
+func TestRuntimeProbeMigrationDoesNotCreateRecordsForUnknownChat(t *testing.T) {
+	t.Parallel()
+	const chatID = -100724
+	h := newRuntimeHarness(t, runtimeOptions{configure: func(deps *Deps) {
+		deps.AcceptNewChats = false
+	}})
+	version := h.chats.Version()
+	getChat := h.startReportedProbe(chatID)
+	h.finishRequestEnvelope(getChat, runtimeMigrationEnvelope)
+	h.settleEffects(chatID)
+
+	assertNoRuntimeMigrationRecords(h, chatID, runtimeMigrationTarget, version)
+	h.assertProbeOutcome(chatID, ProbeUnknown, "migrated", slog.LevelInfo)
+	h.assertNoRequest()
+}
+
 type runtimeTransport func(*http.Request) (*http.Response, error)
 
 func (rt runtimeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return rt(r) }

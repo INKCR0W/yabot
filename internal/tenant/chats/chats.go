@@ -239,6 +239,15 @@ func keyOf(id int64) dispatch.Key { return dispatch.Key{Space: SpaceChat, A: id}
 
 func (c *Chats) Name() string { return "chats" }
 
+// Language returns the explicit group language, or an empty string for automatic selection.
+func (c *Chats) Language(chatID int64) string {
+	language := c.general.Get(chatID).Language
+	if language == "auto" {
+		return ""
+	}
+	return language
+}
+
 // Start requires a running store and dispatcher, a migrated schema, and a frozen settings registry.
 // Call New to register the general Spec, then wait for settings.Registry.Start to return successfully before calling Start.
 func (c *Chats) Start(ctx context.Context) error {

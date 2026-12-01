@@ -274,7 +274,7 @@ func (c *Chats) sendOnboarding(sh *dispatch.Shard, k dispatch.Key, ticket dispat
 }
 
 func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.SendMessageParams {
-	lang := i18n.Resolve(c.general.Get(chatID).Language, effect.Language.Actor)
+	lang := i18n.Resolve(c.Language(chatID), effect.Language.Actor)
 	guardKey := "chats.onboarding.guard_unknown"
 	if effect.GuardKnown {
 		guardKey = "chats.onboarding.guard_unassigned"
@@ -307,7 +307,7 @@ func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.Sen
 
 func (c *Chats) sendDowngrade(k dispatch.Key, ticket dispatch.Ticket, effect DowngradeMessage) {
 	c.sendChatMessage(k.A, func() bot.SendMessageParams {
-		lang := i18n.Resolve(c.general.Get(k.A).Language, effect.Language.Actor)
+		lang := i18n.Resolve(c.Language(k.A), effect.Language.Actor)
 		return bot.SendMessageParams{
 			ChatID: k.A, Text: c.catalog.HTML(lang, "chats.downgrade.notice", nil), ParseMode: models.ParseModeHTML,
 			ReplyMarkup: models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{c.inviteButton(lang)}}}, DisableNotification: true,

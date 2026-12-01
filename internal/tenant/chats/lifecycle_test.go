@@ -543,7 +543,7 @@ func TestAdmissionDisabledKeepsWatermarkWithoutAcceptingChat(t *testing.T) {
 	}
 }
 
-func TestProbeMigrationCopiesWatermarkAndCreatesARecord(t *testing.T) {
+func TestProbeMigrationKeepsRecordlessWatermark(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	s := lifecycleState(chats.NoRecord)
 	s.MemoryWatermark = dispatch.Order{Date: now.Unix(), ID: 11}
@@ -554,15 +554,9 @@ func TestProbeMigrationCopiesWatermarkAndCreatesARecord(t *testing.T) {
 		Chat:    chats.ProbeChat{Result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: -100456}}},
 	}
 	d := chats.Step(s, probe, now, policy)
-	if row := lifecycleRequire[chats.Persist](t, d).Record; row.Watermark != s.MemoryWatermark || d.Next.MemoryWatermark != (dispatch.Order{}) ||
-		row.State != chats.Removed || row.MigratedTo != -100456 || d.NewMemberEpoch {
-		t.Fatalf("migration lost known watermark or allocated membership %+v", d)
-	}
-	s = lifecycleCommit(d, now, &seq)
-	d = chats.Step(s, chats.LeaveFinished{Source: chats.LeavePurge, Membership: s.MembershipSnapshot(), Result: lifecycleResult(telegram.OK)}, now, policy)
 	lifecycleForbid[chats.Persist](t, d)
-	if d.Stale || d.Next != s {
-		t.Fatalf("leave completion changed an existing removal %+v", d)
+	if d.Next.Record != s.Record || d.Next.MemoryWatermark != s.MemoryWatermark || d.NewMemberEpoch {
+		t.Fatalf("migration changed the recordless chat or its watermark: %+v", d)
 	}
 }
 

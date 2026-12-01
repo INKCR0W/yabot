@@ -285,7 +285,7 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 	if !current {
 		effects = append(effects, "metric")
 	}
-	if current && outcome == chats.Removed && !keepsRemoval {
+	if current && outcome == chats.Removed && hasReferenceMembership(previous.status) {
 		for _, stage := range []sender.Result{event.Chat.Result, event.Member.Result, event.Admins.Result} {
 			if stage.Outcome.Class == telegram.Migrated {
 				m.migrate(stage.Outcome.MigrateTo, now)
