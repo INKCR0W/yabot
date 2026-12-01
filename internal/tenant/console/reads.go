@@ -88,29 +88,11 @@ func (c *Console) loadView(ctx context.Context, identity initdata.Identity, chat
 	if err != nil {
 		return nil, err
 	}
-	chat, err := c.recheckView(ctx, identity.UserID, chatID, group)
+	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View)
 	if err != nil {
 		return nil, err
 	}
-	return buildResponse(chat), nil
-}
-
-func (c *Console) recheckView(ctx context.Context, userID, chatID int64, group string) (chats.ChatSnapshot, error) {
-	if _, err := c.deps.Authz.Authorize(ctx, userID, chatID, group, authz.View); err != nil {
-		return chats.ChatSnapshot{}, err
-	}
-	chat, ok := c.deps.Chats.State(chatID)
-	if !ok || chat.OwnerID == 0 || chat.OwnerID != userID {
-		return chats.ChatSnapshot{}, viewSnapshotError{authz.ErrForbidden}
-	}
-	switch chat.State {
-	case chats.Active, chats.Degraded:
-		return chat, nil
-	case chats.Onboarding:
-		return chats.ChatSnapshot{}, viewSnapshotError{authz.ErrBotNotAdmin}
-	default:
-		return chats.ChatSnapshot{}, viewSnapshotError{authz.ErrForbidden}
-	}
+	return buildResponse(grant.Chat), nil
 }
 
 func (c *Console) chatDetail(ctx context.Context, chatID int64, identity initdata.Identity) (viewResponse, error) {

@@ -230,7 +230,7 @@ func TestAuthorizeSnapshot(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			snapshots := chatSnapshots{}
 			if tt.state != chats.NoRecord {
-				snapshots[chatID] = chats.ChatSnapshot{State: tt.state, OwnerID: tt.owner}
+				snapshots[chatID] = chats.ChatSnapshot{ChatID: chatID, State: tt.state, OwnerID: tt.owner, Title: "Chat title", MemberEpoch: 3}
 			}
 			counters := metrics.NewSet()
 			z := newAuthz(t, authz.Deps{
@@ -243,8 +243,12 @@ func TestAuthorizeSnapshot(t *testing.T) {
 			})
 			for _, op := range tt.ops {
 				grant, err := z.Authorize(context.Background(), tt.actor, chatID, "future_group", op)
-				if grant != (authz.Grant{}) || !errors.Is(err, tt.want) {
-					t.Errorf("Authorize(%v) = (%+v, %v), want (zero Grant, %v)", op, grant, err, tt.want)
+				var wantGrant authz.Grant
+				if tt.want == nil {
+					wantGrant.Chat = snapshots[chatID]
+				}
+				if grant != wantGrant || !errors.Is(err, tt.want) {
+					t.Errorf("Authorize(%v) = (%+v, %v), want (%+v, %v)", op, grant, err, wantGrant, tt.want)
 				}
 				opLabel := map[authz.Op]string{authz.View: "view", authz.Edit: "edit", 0: "unknown"}[op]
 				assertCounter(t, counters, fmt.Sprintf(`yabot_authz_decisions_total{op=%q,outcome=%q}`, opLabel, tt.result), 1)
@@ -256,7 +260,8 @@ func TestAuthorizeSnapshot(t *testing.T) {
 func TestEditChecksCurrentOwnership(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)
-		f.snapshots[chatID] = chats.ChatSnapshot{State: chats.Degraded, OwnerID: userID}
+		snapshot := chats.ChatSnapshot{ChatID: chatID, State: chats.Degraded, OwnerID: userID, Title: "Chat title", MemberEpoch: 3}
+		f.snapshots[chatID] = snapshot
 		for _, step := range []struct {
 			body   string
 			public bool
@@ -271,7 +276,13 @@ func TestEditChecksCurrentOwnership(t *testing.T) {
 			if err := complete(t, f.request(t, chatID), userID, chatID, step.body); err != nil {
 				t.Fatal(err)
 			}
-			checkEdit(t, done, step.public, step.want)
+			var wantGrant authz.Grant
+			if step.want == nil {
+				wantGrant = authz.Grant{Public: step.public, Chat: snapshot}
+			}
+			if got := receive(t, done); got.grant != wantGrant || !errors.Is(got.err, step.want) {
+				t.Fatalf("Edit = (%+v, %v), want (%+v, %v)", got.grant, got.err, wantGrant, step.want)
+			}
 			if step.want == authz.ErrForbidden {
 				if id := receive(t, f.stale); id != chatID {
 					t.Fatalf("stale owner report for %d, want %d", id, chatID)

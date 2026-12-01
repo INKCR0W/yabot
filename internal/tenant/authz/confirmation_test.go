@@ -60,8 +60,12 @@ func TestConcurrentEditsAcrossGroupsShareCheck(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFixture(t)
+				firstSnapshot := f.snapshots[chatID]
 				first := startEdit(f.check, t.Context(), userID, chatID, "general")
 				request := f.request(t, chatID)
+				secondSnapshot := firstSnapshot
+				secondSnapshot.State = chats.Degraded
+				f.snapshots[chatID] = secondSnapshot
 				second := startEdit(f.check, t.Context(), userID, chatID, "")
 				synctest.Wait()
 				if len(first) != 0 || len(second) != 0 {
@@ -81,8 +85,18 @@ func TestConcurrentEditsAcrossGroupsShareCheck(t *testing.T) {
 						t.Error(err)
 					}
 				}
-				checkEdit(t, first, !tt.drop, tt.err)
-				checkEdit(t, second, !tt.drop, tt.err)
+				for _, edit := range []struct {
+					done     <-chan editDecision
+					snapshot chats.ChatSnapshot
+				}{{first, firstSnapshot}, {second, secondSnapshot}} {
+					var wantGrant authz.Grant
+					if !tt.drop {
+						wantGrant = authz.Grant{Public: true, Chat: edit.snapshot}
+					}
+					if got := receive(t, edit.done); got.grant != wantGrant || !errors.Is(got.err, tt.err) {
+						t.Errorf("Edit = (%+v, %v), want (%+v, %v)", got.grant, got.err, wantGrant, tt.err)
+					}
+				}
 				decision, check := "ok", "creator"
 				if tt.drop {
 					decision, check = "unavailable", "expired"

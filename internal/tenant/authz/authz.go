@@ -33,7 +33,11 @@ type authzError string
 func (e authzError) Error() string { return string(e) }
 
 // Grant.Public is true only for an Edit confirmed with is_anonymous=false.
-type Grant struct{ Public bool }
+// Grant.Chat is the snapshot used for the authorization decision.
+type Grant struct {
+	Public bool
+	Chat   chats.ChatSnapshot
+}
 
 type ChatRef = chats.ChatRef
 
@@ -77,7 +81,7 @@ func New(deps Deps) (*Authz, error) {
 	return z, nil
 }
 
-// Authorize reserves group for future permission rules. View returns a zero Grant.
+// Authorize reserves group for future permission rules.
 func (z *Authz) Authorize(ctx context.Context, userID, chatID int64, group string, op Op) (grant Grant, err error) {
 	defer func() { z.observeDecision(ctx, userID, chatID, op, err) }()
 
@@ -94,9 +98,13 @@ func (z *Authz) Authorize(ctx context.Context, userID, chatID int64, group strin
 	}
 	switch op {
 	case View:
-		return Grant{}, nil
+		return Grant{Chat: snapshot}, nil
 	case Edit:
-		return z.authorizeEdit(ctx, userID, chatID)
+		public, err := z.authorizeEdit(ctx, userID, chatID)
+		if err != nil {
+			return Grant{}, err
+		}
+		return Grant{Public: public, Chat: snapshot}, nil
 	default:
 		return Grant{}, ErrForbidden
 	}
@@ -106,9 +114,9 @@ func (z *Authz) ChatsOf(userID int64) []ChatRef {
 	return z.deps.Chats.OwnedBy(userID)
 }
 
-func (z *Authz) authorizeEdit(ctx context.Context, userID, chatID int64) (Grant, error) {
+func (z *Authz) authorizeEdit(ctx context.Context, userID, chatID int64) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return Grant{}, err
+		return false, err
 	}
 	key := strconv.FormatInt(chatID, 10) + ":" + strconv.FormatInt(userID, 10)
 	result := z.edits.DoChan(key, func() (any, error) {
@@ -126,19 +134,19 @@ func (z *Authz) authorizeEdit(ctx context.Context, userID, chatID int64) (Grant,
 			z.deps.Reporter.ReportOwnerStale(chatID)
 			return nil, ErrForbidden
 		}
-		return Grant{Public: !owner.anonymous}, nil
+		return !owner.anonymous, nil
 	})
 	select {
 	case <-ctx.Done():
-		return Grant{}, ctx.Err()
+		return false, ctx.Err()
 	case checked := <-result:
 		if err := ctx.Err(); err != nil {
-			return Grant{}, err
+			return false, err
 		}
 		if checked.Err != nil {
-			return Grant{}, checked.Err
+			return false, checked.Err
 		}
-		return checked.Val.(Grant), nil
+		return checked.Val.(bool), nil
 	}
 }
 

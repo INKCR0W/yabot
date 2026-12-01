@@ -152,6 +152,33 @@ func TestReadErrors(t *testing.T) {
 	}
 }
 
+func TestAdministratorWithViewGrantCanReadChat(t *testing.T) {
+	f := newReadFixture(t, func(d *Deps) {
+		snapshot := d.Chats.(fixtureChats)[0]
+		snapshot.Title = "Authorized room"
+		d.Authz = administratorViews{Authz: d.Authz.(*authz.Authz), chat: snapshot}
+	})
+	authorization := signedAuthorization(otherUserID, "en", f.now)
+	for _, test := range []struct{ name, path, response string }{
+		{"details", detailPath, `{
+			"id":-1001234567890,"title":"Authorized room","state":"active","guard_assigned":true,
+			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
+				"pin_messages":false,"promote_members":false,"change_info":true},"summaries":[]
+		}`},
+		{"settings", settingsURL, `{"schema_version":1,"specs":[{
+			"feature":"guard","title":"Verification","groups":[{"id":"general","title":"General"}],
+			"fields":[{"key":"enabled","type":"bool","label":"Enabled","help":"Enable verification.","group":"general","default":true},
+				{"key":"mode","type":"enum","label":"Mode","group":"general","default":"strict",
+					"options":[{"value":"strict","label":"Strict"}],"visible_if":{"all":[{"field":"enabled","eq":true}]}}],
+			"values":{"enabled":true,"mode":"strict"},"etag":"\"0\""
+		}]}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertResponse(t, f.get(t, test.path, authorization, "en"), http.StatusOK, test.response)
+		})
+	}
+}
+
 func TestDetailReauthorizesAfterSummary(t *testing.T) {
 	for _, test := range []struct {
 		name, code, message string
@@ -160,6 +187,7 @@ func TestDetailReauthorizesAfterSummary(t *testing.T) {
 		missing             bool
 	}{
 		{"missing snapshot", "forbidden", "Access denied.", 0, "", true},
+		{"owner erased", "forbidden", "Access denied.", 0, chats.Active, false},
 		{"replaced owner", "forbidden", "Access denied.", otherUserID, chats.Active, false},
 		{"removed chat", "forbidden", "Access denied.", ownerID, chats.Removed, false},
 		{"bot lost administrator status", "bot_not_admin", "The bot must be a chat administrator.", ownerID, chats.Onboarding, false},
@@ -197,7 +225,7 @@ func TestDetailReauthorizesAfterSummary(t *testing.T) {
 	}
 }
 
-func TestDetailUsesSnapshotAfterFinalAuthorization(t *testing.T) {
+func TestDetailUsesFinalAuthorizationSnapshot(t *testing.T) {
 	for _, test := range []struct {
 		name  string
 		state chats.ChatState
@@ -221,11 +249,19 @@ func TestDetailUsesSnapshotAfterFinalAuthorization(t *testing.T) {
 					summarized = true
 					return contract.Summary{}, false
 				})}
-				d.Authz = stagedViews{Authz: d.Authz.(*authz.Authz), beforeAuthorize: func() {
-					if summarized {
-						view[0] = refreshed
-					}
-				}}
+				d.Authz = stagedViews{
+					Authz: d.Authz.(*authz.Authz),
+					beforeAuthorize: func() {
+						if summarized {
+							view[0] = refreshed
+						}
+					},
+					afterAuthorize: func() {
+						if summarized {
+							view[0] = chats.ChatSnapshot{}
+						}
+					},
+				}
 			})
 			response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
 			assertResponse(t, response, http.StatusOK, `{
@@ -234,47 +270,6 @@ func TestDetailUsesSnapshotAfterFinalAuthorization(t *testing.T) {
 					"pin_messages":false,"promote_members":false,"change_info":false},
 				"summaries":[]
 			}`)
-		})
-	}
-}
-
-func TestDetailRejectsUnauthorizedSnapshotAfterFinalAuthorization(t *testing.T) {
-	for _, test := range []struct {
-		name, code, message string
-		owner               int64
-		state               chats.ChatState
-	}{
-		{"owner erased", "forbidden", "Access denied.", 0, chats.Active},
-		{"snapshot disappeared", "forbidden", "Access denied.", 0, ""},
-		{"bot left the chat", "forbidden", "Access denied.", ownerID, chats.Removed},
-		{"bot lost administrator status", "bot_not_admin", "The bot must be a chat administrator.", ownerID, chats.Onboarding},
-		{"bot lost administrator status and owner changed", "forbidden", "Access denied.", otherUserID, chats.Onboarding},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			summarized := false
-			f := newReadFixture(t, func(d *Deps) {
-				view := d.Chats.(fixtureChats)
-				d.Summarizers = []contract.Summarizer{summarizeFunc(func(context.Context, int64, string) (contract.Summary, bool) {
-					summarized = true
-					return contract.Summary{}, false
-				})}
-				d.Authz = stagedViews{Authz: d.Authz.(*authz.Authz), afterAuthorize: func() {
-					if summarized {
-						if test.state == "" {
-							view[0] = chats.ChatSnapshot{}
-						}
-						view[0].State = test.state
-						view[0].OwnerID = test.owner
-					}
-				}}
-			})
-			response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
-			assertResponse(t, response, http.StatusForbidden, errorJSON(test.code, test.message))
-			f.assertBusinessLogs(t, "console request failed")
-			counter := fmt.Sprintf(`yabot_console_errors_total{code=%q,level="info"}`, test.code)
-			if got := f.metrics.GetOrCreateCounter(counter).Get(); got != 1 {
-				t.Errorf("%s = %d, want 1", counter, got)
-			}
 		})
 	}
 }
@@ -734,6 +729,18 @@ type rejectedViews struct {
 
 func (r rejectedViews) Authorize(context.Context, int64, int64, string, authz.Op) (authz.Grant, error) {
 	return authz.Grant{}, r.err
+}
+
+type administratorViews struct {
+	*authz.Authz
+	chat chats.ChatSnapshot
+}
+
+func (a administratorViews) Authorize(ctx context.Context, userID, chatID int64, group string, op authz.Op) (authz.Grant, error) {
+	if op == authz.View && userID == otherUserID && chatID == a.chat.ChatID {
+		return authz.Grant{Chat: a.chat}, nil
+	}
+	return a.Authz.Authorize(ctx, userID, chatID, group, op)
 }
 
 type stagedViews struct {
