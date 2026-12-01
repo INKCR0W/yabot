@@ -22,7 +22,6 @@ import (
 
 type Deps struct {
 	API interface {
-		Mount(api.Routes)
 		Error(http.ResponseWriter, *http.Request, int, string)
 		ErrorFor(*http.Request, string) api.ErrorBody
 		WriteJSON(http.ResponseWriter, int, any)
@@ -65,8 +64,7 @@ type Console struct {
 	claimWindowOrigin time.Time
 }
 
-// New mounts the console on the shared Mini App API before the HTTP server starts.
-// At least one user eraser is required.
+// New requires at least one user eraser. The caller mounts the result on the shared Mini App API before the server starts.
 func New(deps Deps) (*Console, error) {
 	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil ||
 		deps.Erasure == nil || deps.Log == nil || deps.Metrics == nil {
@@ -86,7 +84,7 @@ func New(deps Deps) (*Console, error) {
 		requestsPerMinute    = 10
 		secondsPerMinute     = float64(time.Minute / time.Second)
 	)
-	c := &Console{
+	return &Console{
 		deps:              deps,
 		claimWindowOrigin: deps.Now(),
 		claimByUser: httpx.NewKeyedLimiter[int64](1/secondsPerMinute, 1, claimLimiterCapacity,
@@ -95,9 +93,7 @@ func New(deps Deps) (*Console, error) {
 			deps.Metrics.GetOrCreateCounter(`yabot_console_claim_limiter_evictions_total{scope="chat_request"}`).Inc),
 		claimSubmissions: httpx.NewKeyedLimiter[int64](1/secondsPerMinute, 1, claimLimiterCapacity,
 			deps.Metrics.GetOrCreateCounter(`yabot_console_claim_limiter_evictions_total{scope="chat_submission"}`).Inc),
-	}
-	deps.API.Mount(c)
-	return c, nil
+	}, nil
 }
 
 // Routes supplies relative paths and handlers to the Mini App authentication middleware.

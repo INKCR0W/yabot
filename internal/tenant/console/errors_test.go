@@ -153,7 +153,7 @@ func TestValidationErrorResponse(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newReadFixture(t, nil)
-			f.console.deps.API.Mount(validationRoute{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			f.miniApp.Mount(validationRoute{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				f.console.writeError(w, r, -1001234567890, settings.ErrInvalid, test.fields)
 			})})
 			response := f.get(t, "/api/v1/validation", signedAuthorization(ownerID, "zh-Hans", f.now), "en")

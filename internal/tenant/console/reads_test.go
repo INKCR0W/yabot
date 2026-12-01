@@ -458,8 +458,21 @@ func TestPrivacyWithNoConfiguredCategories(t *testing.T) {
 	assertResponse(t, response, 200, `{"policy_url":"https://example.test/privacy","data":[]}`)
 }
 
+func TestCallerMountsConsoleRoutes(t *testing.T) {
+	f := newUnmountedConsoleFixture(t, fixtureOptions{}, nil)
+	authorization := signedAuthorization(ownerID, "en", f.now)
+	if response := f.get(t, privacyPath, authorization, "en"); response.Code != http.StatusNotFound {
+		t.Fatalf("privacy status before mounting = %d, want %d", response.Code, http.StatusNotFound)
+	}
+
+	f.miniApp.Mount(f.console)
+	response := f.get(t, privacyPath, authorization, "en")
+	assertResponse(t, response, http.StatusOK, `{"policy_url":"https://example.test/privacy","data":["guard_history","settings_audit","chats_owner"]}`)
+}
+
 type consoleFixture struct {
 	console       *Console
+	miniApp       *api.API
 	server        *httpx.Server
 	metrics       *metrics.Set
 	logs          consoleTestLogs
@@ -509,6 +522,13 @@ type fixtureOptions struct {
 
 func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Deps)) *consoleFixture {
 	t.Helper()
+	f := newUnmountedConsoleFixture(t, options, configure)
+	f.miniApp.Mount(f.console)
+	return f
+}
+
+func newUnmountedConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Deps)) *consoleFixture {
+	t.Helper()
 	f := &consoleFixture{
 		metrics: metrics.NewSet(), now: time.Unix(1800000000, 0),
 		logs: consoleTestLogs{written: make(chan struct{}, 1)},
@@ -518,7 +538,8 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	f.server = httpx.New(httpx.Deps{Metrics: f.metrics, Log: log, Now: clock})
 	catalog := i18n.New(i18n.Deps{Metrics: f.metrics, Log: log})
 	defaults := config.Default()
-	miniApp, err := api.New(api.Deps{
+	var err error
+	f.miniApp, err = api.New(api.Deps{
 		Server: f.server, BotToken: testToken, MaxAge: defaults.Security.InitDataMaxAge.Std(),
 		UserRPS: defaults.HTTP.UserRPS, UserBurst: defaults.HTTP.UserBurst,
 		Catalog: catalog, Metrics: f.metrics, Log: log, Now: clock,
@@ -557,7 +578,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	gate := erasure.New()
 	registry := fixtureSettings(t, catalog, options.settingsStore, gate)
 	deps := Deps{
-		API: miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate,
+		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate,
 		UserErasers: []contract.UserEraser{registry},
 		PolicyURL:   "https://example.test/privacy", Data: []string{"guard_history", "settings_audit", "chats_owner"},
 		Log: log, Metrics: f.metrics, Now: clock,
