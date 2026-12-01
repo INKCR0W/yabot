@@ -9,8 +9,29 @@ const (
 )
 
 type deletionBucket struct {
-	// Read the generation and active count together so a Patch sees the start of an erasure atomically.
+	// Read the generation and active count together when issuing an identity token.
 	state atomic.Uint64
+}
+
+// IdentityToken is scoped to the issuing registry and user. Its zero value masks the actor.
+type IdentityToken struct {
+	bucket *deletionBucket
+	userID int64
+	state  uint64
+}
+
+// IdentityToken captures erasure state before live authorization. An erasure in the same bucket
+// invalidates the token if it is active at capture or starts before the write check.
+func (r *Registry) IdentityToken(userID int64) IdentityToken {
+	bucket := r.deletionBucket(userID)
+	return IdentityToken{bucket: bucket, userID: userID, state: bucket.state.Load()}
+}
+
+func (r *Registry) validIdentityToken(userID int64, token IdentityToken) bool {
+	bucket := r.deletionBucket(userID)
+	return token.bucket == bucket && token.userID == userID &&
+		token.state&deletionActiveMask == 0 &&
+		token.state>>deletionActiveBits == bucket.state.Load()>>deletionActiveBits
 }
 
 func (r *Registry) deletionBucket(userID int64) *deletionBucket {
@@ -36,9 +57,4 @@ func (b *deletionBucket) begin() bool {
 
 func (b *deletionBucket) finish() {
 	b.state.Add(^uint64(0))
-}
-
-func (b *deletionBucket) permitsIdentity(initial uint64) bool {
-	return initial&deletionActiveMask == 0 &&
-		initial>>deletionActiveBits == b.state.Load()>>deletionActiveBits
 }

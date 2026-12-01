@@ -270,15 +270,15 @@ func TestPatchChecksExactETagIncludingNoOp(t *testing.T) {
 
 func TestPatchActorAndAuditDiff(t *testing.T) {
 	now := time.Unix(560, 234)
-	_, h, s := newSampleRegistry(t, func(d *Deps) { d.Now = func() time.Time { return now } })
+	r, h, s := newSampleRegistry(t, func(d *Deps) { d.Now = func() time.Time { return now } })
 	etag := defaultETag
 	for _, tc := range []struct {
 		name, patch, diff string
 		actor             Actor
 		wantActor         sql.NullInt64
 	}{
-		{"public", `{"enabled":true}`, `{"enabled":{"old":false,"new":true}}`, Actor{UserID: 42, Public: true}, sql.NullInt64{Int64: 42, Valid: true}},
-		{"private", `{"enabled":true,"mode":"fast","delay":720}`, `{"delay":{"old":300,"new":720},"mode":{"old":"normal","new":"fast"}}`, Actor{UserID: 73}, sql.NullInt64{}},
+		{"public", `{"enabled":true}`, `{"enabled":{"old":false,"new":true}}`, Actor{UserID: 42, Public: true, Token: r.IdentityToken(42)}, sql.NullInt64{Int64: 42, Valid: true}},
+		{"private", `{"enabled":true,"mode":"fast","delay":720}`, `{"delay":{"old":300,"new":720},"mode":{"old":"normal","new":"fast"}}`, Actor{UserID: 73, Token: r.IdentityToken(73)}, sql.NullInt64{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := h.Patch(t.Context(), 1, tc.actor, parsePatch(t, tc.patch), etag, alwaysValid)
@@ -310,10 +310,21 @@ func TestPatchRejectsUnavailableChatWithoutChangingExistingSettings(t *testing.T
 	const chatID = 1
 	initial := patchSample(t, h, chatID, `{"mode":"fast"}`, defaultETag)
 	before := h.Get(chatID)
-	actor := Actor{UserID: 42, Public: true}
-	_, err := h.Patch(t.Context(), chatID, actor, parsePatch(t, `{"enabled":true}`), initial.ETag, func() bool { return false })
-	if err != ErrChatUnavailable {
-		t.Errorf("Patch = %v, want ErrChatUnavailable", err)
+	actor := Actor{UserID: 42, Public: true, Token: r.IdentityToken(42)}
+	for _, tc := range []struct {
+		name, patch, etag string
+	}{
+		{"changed values", `{"enabled":true}`, initial.ETag},
+		{"stale etag", `{"enabled":true}`, defaultETag},
+		{"unchanged values", `{"mode":"fast"}`, initial.ETag},
+		{"invalid values", `{"mode":"unknown"}`, initial.ETag},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := h.Patch(t.Context(), chatID, actor, parsePatch(t, tc.patch), tc.etag, func() bool { return false })
+			if err != ErrChatUnavailable {
+				t.Errorf("Patch = %v, want ErrChatUnavailable", err)
+			}
+		})
 	}
 	if got := storedSample(t, s, chatID); got != before {
 		t.Errorf("stored settings = %+v, want %+v", got, before)

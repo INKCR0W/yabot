@@ -10,6 +10,62 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/store"
 )
 
+func TestPatchIdentityTokenAcrossUserErasure(t *testing.T) {
+	const (
+		beforeErasure = iota
+		duringErasure
+		afterErasure
+		noToken
+		otherUser
+	)
+	const userID = 42
+	for _, tc := range []struct {
+		name string
+		when int
+		want sql.NullInt64
+	}{
+		{name: "issued before erasure", when: beforeErasure},
+		{name: "issued during erasure", when: duringErasure},
+		{name: "issued after erasure", when: afterErasure, want: sql.NullInt64{Int64: userID, Valid: true}},
+		{name: "zero value", when: noToken},
+		{name: "issued to another user", when: otherUser},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pause, erasing, resume := pauseWrite()
+				defer resume()
+				r, h, s := newSampleRegistry(t, interceptWrite(1, beforeWrite(pause)))
+				actor := Actor{UserID: userID, Public: true}
+				if tc.when == beforeErasure {
+					actor.Token = r.IdentityToken(userID)
+				}
+				erased := startDeleteUser(t, r, userID)
+				<-erasing
+				if tc.when == duringErasure {
+					actor.Token = r.IdentityToken(userID)
+				}
+				resume()
+				requireFinished(t, "DeleteUser", erased)
+				switch tc.when {
+				case afterErasure:
+					actor.Token = r.IdentityToken(userID)
+				case otherUser:
+					actor.Token = r.IdentityToken(userID + 1)
+				}
+				const chatID = 1
+				result, err := h.Patch(t.Context(), chatID, actor, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !storedSample(t, s, chatID).Enabled || result.ETag == defaultETag {
+					t.Fatalf("Patch did not save changed settings: %+v", result)
+				}
+				requireStoredActor(t, s, chatID, tc.want)
+			})
+		})
+	}
+}
+
 func TestDeleteUserAnonymizesPatchWaitingToSubmit(t *testing.T) {
 	for _, tc := range []struct {
 		name                string
@@ -29,7 +85,7 @@ func TestDeleteUserAnonymizesPatchWaitingToSubmit(t *testing.T) {
 					hooks[2], hooks[3] = beforeWrite(pauseDelete), beforeWrite(pausePatch)
 				}
 				r, h, s := newSampleRegistry(t, interceptWrites(hooks))
-				actor := Actor{UserID: 42, Public: true}
+				actor := Actor{UserID: 42, Public: true, Token: r.IdentityToken(42)}
 				initial, err := h.Patch(t.Context(), 1, actor, parsePatch(t, `{"mode":"fast"}`), defaultETag, alwaysValid)
 				if err != nil {
 					t.Fatal(err)
@@ -199,14 +255,15 @@ func TestFailedDeleteUserDoesNotLeaveBucketActive(t *testing.T) {
 	r, h, s := newSampleRegistry(t, interceptWrite(1, func(Store, store.Op, func(error)) error {
 		return store.ErrBusy
 	}))
-	const actor = 42
-	if err := r.DeleteUser(t.Context(), actor); !errors.Is(err, store.ErrBusy) {
+	const userID = 42
+	if err := r.DeleteUser(t.Context(), userID); !errors.Is(err, store.ErrBusy) {
 		t.Fatalf("DeleteUser = %v, want ErrBusy", err)
 	}
-	if _, err := h.Patch(t.Context(), 1, Actor{UserID: actor, Public: true}, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid); err != nil {
+	actor := Actor{UserID: userID, Public: true, Token: r.IdentityToken(userID)}
+	if _, err := h.Patch(t.Context(), 1, actor, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid); err != nil {
 		t.Fatal(err)
 	}
-	requireActorRows(t, s, actor, 1)
+	requireActorRows(t, s, userID, 1)
 }
 
 func beforeWrite(pause func()) writeHook {
@@ -225,9 +282,10 @@ func startDeleteUser(t *testing.T, r *Registry, userID int64) <-chan error {
 func startPublicPatch(t *testing.T, h *Handle[sampleSettings], chatID, userID int64, raw, etag string) <-chan error {
 	t.Helper()
 	patch := parsePatch(t, raw)
+	actor := Actor{UserID: userID, Public: true, Token: h.registry.IdentityToken(userID)}
 	done := make(chan error, 1)
 	go func(ctx context.Context) {
-		_, err := h.Patch(ctx, chatID, Actor{UserID: userID, Public: true}, patch, etag, alwaysValid)
+		_, err := h.Patch(ctx, chatID, actor, patch, etag, alwaysValid)
 		done <- err
 	}(t.Context())
 	return done
@@ -249,6 +307,16 @@ func requireFinished(t *testing.T, operation string, done <-chan error) {
 func requireAnonymousUpdate(t *testing.T, r *Registry, h *Handle[sampleSettings], s *store.Store, previousETag string) {
 	t.Helper()
 	const chatID = 1
+	requireStoredActor(t, s, chatID, sql.NullInt64{})
+	etag, stored := storedETag(t, s, chatID), storedSample(t, s, chatID)
+	if !stored.Enabled || etag == previousETag {
+		t.Errorf("anonymous write left stale settings: %+v, etag %q", stored, etag)
+	}
+	requireSampleSnapshot(t, r, h, chatID, stored, etag)
+}
+
+func requireStoredActor(t *testing.T, s *store.Store, chatID int64, want sql.NullInt64) {
+	t.Helper()
 	var updatedBy, auditActor sql.NullInt64
 	db := s.Read()
 	if err := db.QueryRowContext(t.Context(), `SELECT updated_by FROM chat_settings WHERE chat_id = ?`, chatID).Scan(&updatedBy); err != nil {
@@ -257,12 +325,7 @@ func requireAnonymousUpdate(t *testing.T, r *Registry, h *Handle[sampleSettings]
 	if err := db.QueryRowContext(t.Context(), `SELECT actor FROM settings_audit WHERE chat_id = ? ORDER BY id DESC LIMIT 1`, chatID).Scan(&auditActor); err != nil {
 		t.Fatal(err)
 	}
-	if updatedBy.Valid || auditActor.Valid {
-		t.Errorf("updated_by = %v, audit actor = %v, want NULL for both", updatedBy, auditActor)
+	if updatedBy != want || auditActor != want {
+		t.Errorf("updated_by = %v, audit actor = %v, want %v for both", updatedBy, auditActor, want)
 	}
-	etag, stored := storedETag(t, s, chatID), storedSample(t, s, chatID)
-	if !stored.Enabled || etag == previousETag {
-		t.Errorf("anonymous write left stale settings: %+v, etag %q", stored, etag)
-	}
-	requireSampleSnapshot(t, r, h, chatID, stored, etag)
 }

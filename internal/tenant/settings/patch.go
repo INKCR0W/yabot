@@ -21,8 +21,8 @@ const (
 	unknownKeyKey   = "settings.error.unknown_key"
 )
 
-// Patch panics if valid is nil. The writer calls valid before persisting a change,
-// so it must return quickly without waiting for the store.
+// Patch panics if valid is nil. Patch checks valid on entry and again in the write
+// transaction, so valid must return quickly without waiting for the store.
 func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, actor Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (_ PatchResult, err error) {
 	r.requireFrozen()
 	if valid == nil {
@@ -34,18 +34,15 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 			r.reportPatch(ctx, chatID, feature, err)
 		}
 	}()
+	if !valid() {
+		return PatchResult{}, ErrChatUnavailable
+	}
 	if err := ctx.Err(); err != nil {
 		return PatchResult{}, err
 	}
 	spec := r.features[feature]
 	if spec == nil {
 		return PatchResult{}, ErrUnknownFeature
-	}
-	var bucket *deletionBucket
-	var deletionState uint64
-	if actor.Public {
-		bucket = r.deletionBucket(actor.UserID)
-		deletionState = bucket.state.Load()
 	}
 	current := r.current(spec, chatID)
 	value, fields, err := spec.applyPatch(current.value, patch)
@@ -81,7 +78,7 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 			return ErrChatUnavailable
 		}
 		var actorID any
-		if bucket != nil && bucket.permitsIdentity(deletionState) {
+		if actor.Public && r.validIdentityToken(actor.UserID, actor.Token) {
 			actorID = actor.UserID
 		}
 		return persistPatch(tx, key, spec.Version, current, next, data, diff, actorID, updatedAt)

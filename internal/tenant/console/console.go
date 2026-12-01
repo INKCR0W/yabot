@@ -40,6 +40,7 @@ type Deps struct {
 	Settings interface {
 		Render(chatID int64, lang string) settings.Schema
 		PermGroup(feature string) (string, bool)
+		IdentityToken(userID int64) settings.IdentityToken
 		Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (settings.PatchResult, error)
 		LocalizeFields(lang string, result settings.PatchResult) map[string]settings.LocalizedFieldResult
 	}

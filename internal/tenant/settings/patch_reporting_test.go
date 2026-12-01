@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -39,11 +40,14 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 				defer resume()
 				writerResult := make(chan error, 1)
 				var logs bytes.Buffer
+				var valid atomic.Bool
+				valid.Store(true)
 				set := metrics.NewSet()
 				_, h, s := newSampleRegistry(t, func(d *Deps) {
 					d.Log = slog.New(slog.NewTextHandler(&logs, nil))
 					d.Metrics = set
 					interceptWrite(1, func(st Store, op store.Op, done func(error)) error {
+						valid.Store(!tc.deny)
 						return st.Write(afterOp(op, pause), func(err error) {
 							done(err)
 							writerResult <- err
@@ -58,7 +62,7 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 				patch := parsePatch(t, `{"enabled":true}`)
 				callerResult := make(chan error, 1)
 				go func() {
-					_, err := h.Patch(ctx, 1, Actor{}, patch, defaultETag, func() bool { return !tc.deny })
+					_, err := h.Patch(ctx, 1, Actor{}, patch, defaultETag, valid.Load)
 					callerResult <- err
 				}()
 				<-opRan

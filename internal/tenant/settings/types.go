@@ -86,6 +86,7 @@ type FieldError struct {
 type Actor struct {
 	UserID int64
 	Public bool
+	Token  IdentityToken
 }
 
 // Seconds stores an integer number of seconds, including in JSON.

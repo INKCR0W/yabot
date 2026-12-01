@@ -53,7 +53,7 @@ func TestPatchRejectsWhenValidityChangesInWriteQueue(t *testing.T) {
 	patch := parsePatch(t, `{"enabled":true}`)
 	returned := make(chan error, 1)
 	go func() {
-		_, err := h.Patch(t.Context(), chatID, Actor{UserID: 42, Public: true}, patch, defaultETag, valid.Load)
+		_, err := h.Patch(t.Context(), chatID, Actor{UserID: 42, Public: true, Token: r.IdentityToken(42)}, patch, defaultETag, valid.Load)
 		returned <- err
 	}()
 	requireWriteQueued(t, queued, returned)

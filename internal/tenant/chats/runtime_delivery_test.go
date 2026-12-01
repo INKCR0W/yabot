@@ -62,7 +62,7 @@ func TestRuntimeGroupOnboardingDelivery(t *testing.T) {
 			const chatID int64 = -100781
 			h := newRuntimeHarness(t, runtimeOptions{tickets: 1})
 			if tc.english {
-				_, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{UserID: 70, Public: true},
+				_, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{UserID: 70, Public: true, Token: h.settings.IdentityToken(70)},
 					map[string]json.RawMessage{"language": json.RawMessage(`"en"`)}, `"0"`, func() bool { return true })
 				if err != nil {
 					t.Fatal(err)
@@ -249,7 +249,7 @@ func TestRuntimeDeferredOnboardingResolvesLanguageWhenSent(t *testing.T) {
 			h := newRuntimeHarness(t, runtimeOptions{})
 			patch := func(ifMatch, language string) string {
 				t.Helper()
-				result, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true},
+				result, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true, Token: h.settings.IdentityToken(70)},
 					map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", language))}, ifMatch, func() bool { return true })
 				if err != nil {
 					t.Fatal(err)
@@ -298,7 +298,7 @@ func TestRuntimeQueuedDowngradeUsesCurrentLanguage(t *testing.T) {
 			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
 			patch := func(etag, language string) string {
 				t.Helper()
-				result, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true},
+				result, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true, Token: h.settings.IdentityToken(70)},
 					map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", language))}, etag, func() bool { return true })
 				if err != nil {
 					t.Fatal(err)
@@ -330,7 +330,7 @@ func TestRuntimeProbeDowngradeUsesEnglishWithAutoLanguage(t *testing.T) {
 	t.Parallel()
 	const id int64 = -100800
 	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
-	_, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true},
+	_, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true, Token: h.settings.IdentityToken(70)},
 		map[string]json.RawMessage{"language": json.RawMessage(`"auto"`)}, `"0"`, func() bool { return true })
 	if err != nil {
 		t.Fatal(err)

@@ -43,17 +43,18 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
-	// Keep the membership seen before the live check, which may finish after a rejoin.
+	// The live check can overlap membership, ownership, or erasure changes.
 	chat, exists := c.deps.Chats.State(chatID)
+	token := c.deps.Settings.IdentityToken(identity.UserID)
 	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.Edit)
 	if err != nil {
 		c.writeAuthzError(w, r, chatID, err)
 		return
 	}
-	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public}
+	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public, Token: token}
 	result, err := c.deps.Settings.Patch(ctx, feature, chatID, actor, patch, ifMatch, func() bool {
 		current, ok := c.deps.Chats.State(chatID)
-		return exists && ok && current.MemberEpoch == chat.MemberEpoch &&
+		return exists && ok && current.MemberEpoch == chat.MemberEpoch && current.OwnerID == identity.UserID &&
 			(current.State == chats.Active || current.State == chats.Degraded)
 	})
 	if err != nil {
