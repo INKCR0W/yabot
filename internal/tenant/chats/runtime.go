@@ -208,7 +208,7 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 			event = ev
 		}
 	}
-	decision := Step(entity.state, event, now, c.policy)
+	decision := Step(entity.state, event, now, c.chatPolicy(k.A))
 	if decision.Stale {
 		if update, member := event.(MemberUpdate); member {
 			c.count(`yabot_dispatch_stale_updates_total{route="my_chat_member"}`)
@@ -369,7 +369,7 @@ func (c *Chats) writeFailed(ctx context.Context, sh *dispatch.Shard, k dispatch.
 				"operation", operation, "sqlite_code", sqliteErrorCode(err))
 			if event, ok := work.event.(ProbeFinished); ok {
 				now := c.now()
-				decision := AbandonProbe(entity.state, event.Request, now, c.policy)
+				decision := AbandonProbe(entity.state, event.Request, now, c.chatPolicy(k.A))
 				c.install(sh, c.local(sh), entity, decision.Next, now)
 				return c.runEffects(ctx, sh, k, entity, work, decision.Effects, 0)
 			}
@@ -418,6 +418,10 @@ func (c *Chats) runEffects(ctx context.Context, sh *dispatch.Shard, k dispatch.K
 		case DowngradeMessage:
 			c.notifyPermissionLost(entity.state.Record, effect.Language.Actor)
 		case StartProbe, OnboardingMessage, LeaveChat:
+			if leave, ok := effect.(LeaveChat); ok && leave.Source == LeaveBanned {
+				c.sendBannedLeave(sh, k)
+				continue
+			}
 			if !c.ensureRecordlessMemory(sh, entity) {
 				continue
 			}

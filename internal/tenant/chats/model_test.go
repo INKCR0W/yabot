@@ -18,6 +18,7 @@ import (
 )
 
 type referenceChat struct {
+	banned           bool
 	status           chats.ChatState
 	watermark        dispatch.Order
 	owner            int64
@@ -226,6 +227,9 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 			effects = append(effects, "probe")
 		}
 	}
+	if m.banned {
+		return append(effects, "banned-leave"), false
+	}
 	if startsMembership {
 		return effects, false
 	}
@@ -326,11 +330,11 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 		effects = append(effects, "persist")
 	}
 
-	if current {
+	if current && !m.banned {
 		effects = m.downgrade(previous.status, effects)
 	}
 	inMembershipThatRequestedGuide := m.guideAfterProbe && m.epoch == event.Request.MemberEpoch
-	if (discoversMembership || inMembershipThatRequestedGuide) && hasReferenceMembership(m.status) && m.chatType != models.ChatTypeChannel {
+	if !m.banned && (discoversMembership || inMembershipThatRequestedGuide) && hasReferenceMembership(m.status) && m.chatType != models.ChatTypeChannel {
 		effects = append(effects, "onboarding")
 	}
 	if wasIdle {
@@ -353,6 +357,9 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 	} else if m.idleWaiting && !now.Before(m.lastProbe.Add(10*time.Minute)) {
 		m.offerProbe(chats.ProbeIdle, false)
 		effects = append(effects, "probe")
+	}
+	if m.banned && current && hasReferenceMembership(m.status) {
+		effects = append(effects, "banned-leave")
 	}
 	return effects
 }
@@ -605,7 +612,7 @@ func (e *modelEvents) probeResult(request chats.ProbeRequest, chatType models.Ch
 func modelEffectKinds(effects []chats.Effect) []string {
 	var kinds []string
 	for _, effect := range effects {
-		switch effect.(type) {
+		switch effect := effect.(type) {
 		case chats.Persist:
 			kinds = append(kinds, "persist")
 		case chats.UpdateWatermark:
@@ -623,7 +630,11 @@ func modelEffectKinds(effects []chats.Effect) []string {
 		case chats.DowngradeMessage:
 			kinds = append(kinds, "downgrade")
 		case chats.LeaveChat:
-			kinds = append(kinds, "leave")
+			if effect.Source == chats.LeaveBanned {
+				kinds = append(kinds, "banned-leave")
+			} else {
+				kinds = append(kinds, "leave")
+			}
 		default:
 			kinds = append(kinds, fmt.Sprintf("%T", effect))
 		}
@@ -830,6 +841,7 @@ func runReferenceSequence(t *testing.T, chatType models.ChatType, seed uint64, p
 	commitSequence := initialSequence
 	now := time.Unix(1_764_000_000, 0).UTC()
 	generator := modelEvents{random: rand.New(rand.NewPCG(seed, seed+1))}
+	banChanges := rand.New(rand.NewPCG(seed, seed+2))
 	sequence := make([]string, 0, 500)
 	var staleUpdates, staleProbeVersions, staleProbeClaims, staleProbeEpochs int
 
@@ -847,7 +859,11 @@ func runReferenceSequence(t *testing.T, chatType models.ChatType, seed uint64, p
 			}
 			event = generator.next(model, index, now, chatType)
 		}
-		sequence = append(sequence, fmt.Sprintf("%d %s %T %+v", index, now.Format(time.RFC3339), event, event))
+		if banChanges.IntN(5) == 0 {
+			model.banned = !model.banned
+		}
+		policy.Banned = model.banned
+		sequence = append(sequence, fmt.Sprintf("%d %s banned=%v %T %+v", index, now.Format(time.RFC3339), policy.Banned, event, event))
 		fail := func(format string, values ...any) {
 			t.Helper()
 			t.Fatalf("seed %d, step %d: %s\nevent sequence:\n%s", seed, index, fmt.Sprintf(format, values...), strings.Join(sequence, "\n"))

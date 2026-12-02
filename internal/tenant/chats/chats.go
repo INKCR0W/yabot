@@ -81,6 +81,7 @@ type Deps struct {
 	Router           Router
 	Sender           Sender
 	Notifier         Notifier
+	Banned           func(chatID int64) bool // Required and safe to call concurrently.
 	Janitor          Janitor
 	Purgers          []contract.ChatPurger
 	Catalog          Catalog
@@ -111,6 +112,7 @@ type Chats struct {
 	dispatch      Dispatcher
 	sender        Sender
 	notifier      Notifier
+	banned        func(int64) bool
 	purgers       []contract.ChatPurger
 	catalog       Catalog
 	general       *settings.Handle[General]
@@ -140,6 +142,9 @@ func New(d Deps) (*Chats, error) {
 	if d.Store == nil || d.Dispatcher == nil || d.Router == nil || d.Sender == nil || d.Notifier == nil ||
 		d.Janitor == nil || d.Catalog == nil || d.Settings == nil || d.Erasure == nil {
 		return nil, errors.New("chats: store, dispatcher, router, sender, notifier, janitor, catalog, settings and erasure gate are required")
+	}
+	if d.Banned == nil {
+		return nil, errors.New("chats: banned lookup is required")
 	}
 	if d.BotID <= 0 || !validUsername(d.BotUsername) {
 		return nil, errors.New("chats: a bot ID and username are required")
@@ -183,6 +188,7 @@ func New(d Deps) (*Chats, error) {
 	}
 	c := &Chats{
 		store: d.Store, dispatch: d.Dispatcher, sender: d.Sender, notifier: d.Notifier, catalog: d.Catalog, erasure: d.Erasure,
+		banned:  d.Banned,
 		purgers: append([]contract.ChatPurger(nil), d.Purgers...),
 		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername,
 		policy:        Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},

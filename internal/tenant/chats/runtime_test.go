@@ -286,6 +286,7 @@ func newRuntimeHarness(t *testing.T, opts runtimeOptions) *runtimeHarness {
 	deps := Deps{
 		Store: h.store, Dispatcher: h.dispatcher, Router: h.router, Sender: h.sender, Janitor: h.janitor,
 		Notifier: runtimeDiscardNotifier{},
+		Banned:   func(int64) bool { return false },
 		Settings: h.settings, Erasure: h.erasure, Catalog: h.catalog, Metrics: h.metrics, Log: logger, Now: h.now,
 		BotID: runtimeBotID, BotUsername: "ExampleGuardBot",
 		AcceptNewChats: true, RemovedRetention: 720 * time.Hour, IdleLeaveAfter: 168 * time.Hour,

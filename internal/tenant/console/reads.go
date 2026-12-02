@@ -49,7 +49,9 @@ func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 	refs := c.deps.Authz.ChatsOf(identity.UserID)
 	entries := make([]chatListEntry, 0, len(refs))
 	for _, ref := range refs {
-		entries = append(entries, chatListEntry(ref))
+		entries = append(entries, chatListEntry{
+			ID: ref.ID, Title: ref.Title, Type: ref.Type, State: ref.State, GuardAssigned: ref.GuardAssigned,
+		})
 	}
 	c.deps.API.WriteJSON(w, http.StatusOK, struct {
 		Chats []chatListEntry `json:"chats"`

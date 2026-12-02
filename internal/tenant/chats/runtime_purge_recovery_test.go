@@ -329,6 +329,7 @@ func startPurgeIntentRunner(t *testing.T, dir string, id int64, seed bool, retry
 	h.chats, err = New(Deps{
 		Store: db, Dispatcher: dispatcher, Router: router, Sender: outbox, Janitor: j, Catalog: catalog,
 		Notifier: runtimeDiscardNotifier{},
+		Banned:   func(int64) bool { return false },
 		Settings: registry, Erasure: gate, Metrics: set, Purgers: []contract.ChatPurger{registry},
 		Now: h.now, BotID: runtimeBotID, BotUsername: "ExampleGuardBot", AcceptNewChats: true, PurgeLeaveEvery: retryEvery,
 	})

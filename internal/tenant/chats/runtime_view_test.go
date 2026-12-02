@@ -18,6 +18,29 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/store"
 )
 
+func TestPresentListsMemberChatsByIDWithOwners(t *testing.T) {
+	var v view
+	for _, record := range []Record{
+		{ChatID: -300, State: Active, Type: models.ChatTypeSupergroup, Title: "Active", OwnerID: 20, GuardAssigned: true},
+		{ChatID: -400, State: Removed, Type: models.ChatTypeSupergroup, Title: "Removed", OwnerID: 20},
+		{ChatID: -200, State: Degraded, Type: models.ChatTypeChannel, Title: "Channel", OwnerID: 10},
+		{ChatID: -500, State: Onboarding, Type: models.ChatTypeGroup, Title: "New group"},
+	} {
+		v.publish(&chatEntity{state: State{Record: record}})
+	}
+	want := []ChatRef{
+		{ID: -500, State: Onboarding, Type: models.ChatTypeGroup, Title: "New group"},
+		{ID: -300, State: Active, Type: models.ChatTypeSupergroup, Title: "Active", OwnerID: 20, GuardAssigned: true},
+		{ID: -200, State: Degraded, Type: models.ChatTypeChannel, Title: "Channel", OwnerID: 10},
+	}
+	if got := v.Present(); !slices.Equal(got, want) {
+		t.Fatalf("Present() = %+v, want %+v", got, want)
+	}
+	if got := v.OwnedBy(0); len(got) != 0 {
+		t.Fatalf("OwnedBy(0) = %+v, want no chats", got)
+	}
+}
+
 func TestRuntimeReporterDeduplicatesAndConsumesReportsOnTick(t *testing.T) {
 	t.Parallel()
 	const oldID, newID = -11006, -11005
@@ -169,6 +192,59 @@ func (d *rejectReportDispatcher) Submit(k dispatch.Key, task dispatch.Task) erro
 		return d.err
 	}
 	return d.Dispatcher.Submit(k, task)
+}
+
+func TestRuntimeBannedLeaveRejectionWaitsForPeriodicProbe(t *testing.T) {
+	const id int64 = -2000
+	for _, refusal := range []string{"dispatcher", "sender"} {
+		t.Run(refusal, func(t *testing.T) {
+			dispatcher := &rejectReportDispatcher{key: keyOf(id), err: dispatch.ErrBusy}
+			h := newRuntimeHarness(t, runtimeOptions{
+				tickets:     1,
+				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+				configure: func(deps *Deps) {
+					deps.Banned = func(chatID int64) bool { return chatID == id }
+					dispatcher.Dispatcher = deps.Dispatcher
+					deps.Dispatcher = dispatcher
+				},
+			})
+			if refusal == "dispatcher" {
+				dispatcher.rejectNext.Store(true)
+			} else {
+				h.sender.mu.Lock()
+				h.sender.reject = "leaveChat"
+				h.sender.mu.Unlock()
+			}
+			h.chats.Evict(id)
+			h.barrier(id)
+			if refusal == "dispatcher" {
+				h.assertCounter(`yabot_chats_evictions_dropped_total{reason="dispatch_rejected"}`, 1)
+				h.assertLog(slog.LevelInfo, "banned chat eviction could not be submitted", "chat_id", id)
+			} else {
+				h.assertCounter(`yabot_chats_banned_leave_total{outcome="busy"}`, 1)
+				h.assertLog(slog.LevelInfo, "banned chat leave result", "chat_id", id, "outcome", "busy")
+				h.sender.mu.Lock()
+				h.sender.reject = ""
+				h.sender.mu.Unlock()
+			}
+			h.advance(time.Minute)
+			h.tick()
+			h.barrier(id)
+			h.assertNoRequest()
+
+			if count, err := h.janitor["chats_probe"].run(t.Context()); count != 1 || err != nil {
+				t.Fatalf("periodic probes = %d, error = %v, want one successful submission", count, err)
+			}
+			h.finishRequest(h.nextRequest("getChat"), deliveryProbeChat(id, models.ChatTypeSupergroup))
+			finishDeliveryMembership(h, models.ChatMemberTypeAdministrator, true)
+			h.finishRequest(h.nextRequest("leaveChat"), "true")
+			h.settleEffects(id)
+			if got := h.snapshot(id).State; got != Active {
+				t.Fatalf("state after leave receipt = %v, want active", got)
+			}
+			h.assertNoRequest()
+		})
+	}
 }
 
 func TestRuntimeReporterRetriesOnlyBusySubmissions(t *testing.T) {

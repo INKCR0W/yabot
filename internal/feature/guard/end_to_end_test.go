@@ -194,6 +194,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 		AuditRetention: 90 * 24 * time.Hour, Now: clock.Now})
 	requireE2E(t, err)
 	view, err := chats.New(chats.Deps{Store: db, Dispatcher: r.dispatcher, Router: r.router, Sender: outbound, Notifier: discardChatNotices{},
+		Banned:  func(int64) bool { return false },
 		Janitor: jobs, Catalog: catalog, Settings: registry, Erasure: gate, Now: clock.Now, BotID: 123456, BotUsername: "guard_bot"})
 	requireE2E(t, err)
 	server := httpx.New(httpx.Deps{Now: clock.Now, Metrics: metricSet})

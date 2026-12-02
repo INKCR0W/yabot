@@ -447,8 +447,8 @@ func TestRuntimeOwnerWritesCommitBeforeReplyAndListOnlyPresentChats(t *testing.T
 		t.Fatalf("removed group claim = %v, want ErrForbidden", err)
 	}
 	want := []ChatRef{
-		{ID: first, Title: "Initial title", Type: models.ChatTypeSupergroup, State: Degraded, GuardAssigned: true},
-		{ID: third, Title: "Initial title", Type: models.ChatTypeSupergroup, State: Active},
+		{ID: first, Title: "Initial title", Type: models.ChatTypeSupergroup, State: Degraded, GuardAssigned: true, OwnerID: 81},
+		{ID: third, Title: "Initial title", Type: models.ChatTypeSupergroup, State: Active, OwnerID: 81},
 	}
 	if got := h.chats.OwnedBy(81); !slices.Equal(got, want) {
 		t.Fatalf("previous owner's chats = %+v, want %+v", got, want)

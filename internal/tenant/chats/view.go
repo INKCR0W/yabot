@@ -61,6 +61,7 @@ type ChatRef struct {
 	Type          models.ChatType
 	State         ChatState
 	GuardAssigned bool
+	OwnerID       int64 // Zero when the owner is unknown.
 }
 
 type viewEntry struct {
@@ -126,16 +127,27 @@ func (v *view) ChangesSince(version uint64) (changes []Change, now uint64, full 
 
 // OwnedBy scans the snapshot and sorts matching chats by ID in ascending order.
 func (v *view) OwnedBy(userID int64) []ChatRef {
-	refs := make([]ChatRef, 0)
 	if userID == 0 {
-		return refs
+		return []ChatRef{}
 	}
+	return v.listPresent(userID)
+}
+
+// Present lists all chats whose published state has the bot as a member, sorted by ascending ID.
+func (v *view) Present() []ChatRef {
+	return v.listPresent(0)
+}
+
+func (v *view) listPresent(ownerID int64) []ChatRef {
+	refs := make([]ChatRef, 0)
 	for i := range v.buckets {
 		if rows := v.buckets[i].Load(); rows != nil {
 			for _, entry := range *rows {
 				s := entry.snapshot
-				if s.OwnerID == userID && s.State.isPresent() {
-					refs = append(refs, ChatRef{ID: s.ChatID, Title: s.Title, Type: s.Type, State: s.State, GuardAssigned: s.GuardAssigned})
+				if s.State.isPresent() && (ownerID == 0 || s.OwnerID == ownerID) {
+					refs = append(refs, ChatRef{
+						ID: s.ChatID, Title: s.Title, Type: s.Type, State: s.State, GuardAssigned: s.GuardAssigned, OwnerID: s.OwnerID,
+					})
 				}
 			}
 		}

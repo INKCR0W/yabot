@@ -50,6 +50,7 @@ func TestNewValidatesPurgeLeaveInterval(t *testing.T) {
 				Store: db, Dispatcher: dispatcher, Router: dispatch.NewRouter(dispatcher, dispatch.RouterDeps{}),
 				Sender: &runtimeSender{}, Janitor: janitor, Catalog: catalog, Settings: registry, Erasure: gate,
 				Notifier: runtimeDiscardNotifier{},
+				Banned:   func(int64) bool { return false },
 				BotID:    runtimeBotID, BotUsername: "ExampleGuardBot", PurgeLeaveEvery: tc.every,
 			})
 			if tc.wantErr {

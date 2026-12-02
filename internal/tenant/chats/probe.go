@@ -39,6 +39,7 @@ func AbandonProbe(state State, request ProbeRequest, now time.Time, policy Polic
 	s := step{next: state, now: now, policy: policy}
 	s.settleProbe(state.Probe.IdlePending)
 	s.guideAfterProbe(request, state.Probe.Actions)
+	s.applyBan(false)
 	return Decision{Next: s.next, Effects: s.effects}
 }
 
@@ -162,11 +163,11 @@ func unexpectedOutcome(result sender.Result) bool {
 	}
 }
 
-func (s *step) finishProbe(event ProbeFinished) {
+func (s *step) finishProbe(event ProbeFinished) bool {
 	probe := &s.next.Probe
 	if event.Request.Trigger == "" || probe.InFlight != event.Request {
 		s.effects = append(s.effects, Metric{Kind: ProbeStaleResult, Trigger: event.Request.Trigger})
-		return
+		return false
 	}
 
 	resolution := resolveProbe(event)
@@ -203,6 +204,7 @@ func (s *step) finishProbe(event ProbeFinished) {
 	}
 	s.applyProbeOwner(event, resolution.state, accepted)
 	s.completeProbeActions(event, resolution.state, accepted, idle)
+	return accepted
 }
 
 func (s *step) applyProbeState(membership Membership, resolution probeResolution) {

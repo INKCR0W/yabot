@@ -101,11 +101,11 @@ func (m Membership) state() (ChatState, RemovedReason) {
 	}
 }
 
-func (s *step) memberUpdate(event MemberUpdate) {
+func (s *step) memberUpdate(event MemberUpdate) bool {
 	after, reason := event.New.state()
 	if after == NoRecord {
 		s.effects = append(s.effects, Metric{Kind: InvalidMember, Error: true})
-		return
+		return false
 	}
 	record := &s.next.Record
 	watermark := record.Watermark
@@ -114,16 +114,17 @@ func (s *step) memberUpdate(event MemberUpdate) {
 	}
 	if !event.Order.After(watermark) {
 		s.stale = true
-		return
+		return false
 	}
 
 	s.applyMembership(event, after, reason)
 	if record.State == NoRecord {
 		s.next.MemoryWatermark = event.Order
 		s.effects = append([]Effect{UpdateWatermark{Order: event.Order}}, s.effects...)
-		return
+	} else {
+		record.Watermark = event.Order
 	}
-	record.Watermark = event.Order
+	return true
 }
 
 func (s *step) applyMembership(event MemberUpdate, after ChatState, reason RemovedReason) {

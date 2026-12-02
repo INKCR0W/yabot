@@ -94,6 +94,7 @@ type MembershipSnapshot struct {
 
 type Policy struct {
 	AcceptNewChats   bool
+	Banned           bool
 	RemovedRetention time.Duration
 	IdleLeaveAfter   time.Duration
 }
@@ -174,6 +175,7 @@ const (
 	LeaveRejected LeaveSource = "rejected"
 	LeavePurge    LeaveSource = "purge"
 	LeaveIdle     LeaveSource = "idle"
+	LeaveBanned   LeaveSource = "banned"
 )
 
 type Event interface{ isEvent() }
@@ -318,13 +320,14 @@ type Decision struct {
 // To permanently discard a ProbeFinished, apply AbandonProbe to the current state.
 func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	s := step{next: state, now: now, policy: policy}
+	var acceptedMembership bool
 	switch ev := event.(type) {
 	case MemberUpdate:
-		s.memberUpdate(ev)
+		acceptedMembership = s.memberUpdate(ev)
 	case ProbeTriggered:
 		s.triggerProbe(ev.Trigger, FollowUp{})
 	case ProbeFinished:
-		s.finishProbe(ev)
+		acceptedMembership = s.finishProbe(ev)
 	case MigrationReported:
 		if s.next.Record.State != NoRecord {
 			s.reportMigration(ev)
@@ -349,6 +352,7 @@ func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	default:
 		panic("chats: unsupported event")
 	}
+	s.applyBan(acceptedMembership)
 	if s.next.Record.State != NoRecord && s.next.Record != state.Record {
 		s.effects = append([]Effect{Persist{Record: s.next.Record}}, s.effects...)
 	}
