@@ -592,6 +592,50 @@ func TestMailboxStopDrainsAcceptedInbox(t *testing.T) {
 	}
 }
 
+func TestMailboxStopRunsAcceptedDropDuringReplayBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deps := testDeps()
+		newMailboxLifecycleClock(&deps)
+		d := startTestDispatcher(t, deps)
+		key := Key{A: 41}
+		requeued, resume := make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(resume) })
+		defer unblock()
+		aborted := make(chan error, 1)
+		if err := d.Submit(key, func(_ context.Context, sh *Shard) {
+			sh.Requeue(key, Item{
+				Run:   func(context.Context, *Shard) { t.Error("replay ran before its backoff elapsed") },
+				Abort: func(err error) { aborted <- err },
+			}, 0)
+			close(requeued)
+			<-resume
+		}); err != nil {
+			t.Fatal(err)
+		}
+		await(t, requeued)
+		reason := errors.New("entity deleted")
+		if err := d.Submit(key, func(_ context.Context, sh *Shard) {
+			sh.Drop(key, reason)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		stopped := make(chan error, 1)
+		go func() { stopped <- d.Stop(ctx) }()
+		await(t, d.closing)
+		unblock()
+
+		if err := await(t, stopped); err != nil {
+			t.Fatalf("Stop without advancing the replay clock = %v, want nil", err)
+		}
+		if err := await(t, aborted); err != reason {
+			t.Errorf("replay abort = %v, want %v", err, reason)
+		}
+	})
+}
+
 func TestMailboxCanceledDrainRunsAcceptedItems(t *testing.T) {
 	for _, prefetched := range []bool{false, true} {
 		name := "queued"
