@@ -33,9 +33,9 @@ func TestRuntimeSenderLogsTelegramAPIDescriptions(t *testing.T) {
 		want    string
 	}{
 		{name: "bad request", status: http.StatusBadRequest,
-			body: fmt.Sprintf(`{"ok":false,"error_code":400,"description":"Bad Request: USER_ID_INVALID (%s, %s, %s)"}`,
+			body: fmt.Sprintf(`{"ok":false,"error_code":400,"description":"Bad Request: malformed chat ID (%s, %s, %s)"}`,
 				telegramLogTestToken, encoded, encodedLower),
-			outcome: telegram.Outcome{Class: telegram.Fatal}, want: "Bad Request: USER_ID_INVALID (***, ***, ***)"},
+			outcome: telegram.Outcome{Class: telegram.Fatal}, want: "Bad Request: malformed chat ID (***, ***, ***)"},
 		{name: "forbidden", status: http.StatusForbidden,
 			body:    `{"ok":false,"error_code":403,"description":"Forbidden: bot cannot access this chat"}`,
 			outcome: telegram.Outcome{Class: telegram.Forbidden}, want: "Forbidden: bot cannot access this chat"},

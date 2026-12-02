@@ -1,6 +1,14 @@
 package sender
 
-import "testing"
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/VictoriaMetrics/metrics"
+
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
+)
 
 func (class methodClass) String() string {
 	switch class {
@@ -30,7 +38,8 @@ func TestClassifyMethod(t *testing.T) {
 			"sendMediaGroup", "copyMessage", "forwardMessage",
 		}},
 		{methodOther, "other", []string{
-			"getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage", "unknownMethod", "SendMessage", "",
+			"getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage",
+			"banChatMember", "unbanChatMember", "answerCallbackQuery", "unknownMethod", "SendMessage", "",
 		}},
 	}
 	for _, tt := range tests {
@@ -40,6 +49,30 @@ func TestClassifyMethod(t *testing.T) {
 				if class != tt.class {
 					t.Errorf("classifyMethod(%q) = %s (%d), want %s (%d)", method, class, class, tt.label, tt.class)
 				}
+			}
+		})
+	}
+}
+
+func TestMethodAttemptLabels(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		label  string
+	}{
+		{"banChatMember", "banChatMember"},
+		{"unbanChatMember", "unbanChatMember"},
+		{"answerCallbackQuery", "answerCallbackQuery"},
+		{"unknownMethod", "other"},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			set := metrics.NewSet()
+			m := newSenderMetrics(set)
+			m.countAttempt(Request{Method: tc.method, Class: Interactive}, telegram.OK)
+			var b bytes.Buffer
+			set.WritePrometheus(&b)
+			want := `yabot_sender_requests_total{method="` + tc.label + `",class="interactive",outcome="ok"} 1`
+			if !strings.Contains(b.String(), want+"\n") {
+				t.Errorf("metrics missing %q", want)
 			}
 		})
 	}

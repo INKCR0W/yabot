@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -91,7 +89,7 @@ func (z *Authz) submitOwnerCheck(logCtx context.Context, userID, chatID int64) (
 func fetchOwner(ctx context.Context, b *bot.Bot, userID, chatID int64) (ownership, error) {
 	member, err := b.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: chatID, UserID: userID})
 	if err != nil {
-		return ownership{}, safeOwnerCheckError(err, b.Token())
+		return ownership{}, telegram.SafeError(err, b.Token())
 	}
 	if member == nil {
 		return ownership{}, errors.New("getChatMember returned no member")
@@ -103,47 +101,6 @@ func fetchOwner(ctx context.Context, b *bot.Bot, userID, chatID int64) (ownershi
 		return ownership{}, errors.New("getChatMember returned no creator data")
 	}
 	return ownership{creator: true, anonymous: member.Owner.IsAnonymous}, nil
-}
-
-func safeOwnerCheckError(err error, token string) error {
-	outcome := telegram.Classify(err)
-	cause := errors.Unwrap(err)
-	if description := ownerCheckDescription(err, cause); description != "" {
-		if token != "" {
-			escaped := url.QueryEscape(token)
-			description = strings.NewReplacer(token, "***", url.PathEscape(token), "***", escaped, "***",
-				strings.ReplaceAll(escaped, "%3A", "%3a"), "***").Replace(description)
-		}
-		return &telegram.Error{Outcome: outcome, Err: errors.New(description)}
-	}
-	if cause == nil {
-		cause = err
-	}
-	return &telegram.Error{Outcome: outcome, Err: fmt.Errorf("getChatMember failed (%T)", cause)}
-}
-
-func ownerCheckDescription(err, cause error) string {
-	// The SDK wraps known response codes with sentinels and returns structured rate-limit and migration errors.
-	switch cause {
-	case bot.ErrorBadRequest, bot.ErrorUnauthorized, bot.ErrorForbidden, bot.ErrorNotFound, bot.ErrorConflict:
-		_, description, _ := strings.Cut(err.Error(), ", ")
-		return description
-	}
-	// The platform HTTP client can return a typed API error through the SDK's HTTP error wrapper.
-	if classified, ok := cause.(*telegram.Error); ok {
-		cause = classified.Err
-	}
-	for _, candidate := range []error{err, cause} {
-		switch apiErr := candidate.(type) {
-		case *bot.TooManyRequestsError:
-			_, description, _ := strings.Cut(apiErr.Message, ", ")
-			return description
-		case *bot.MigrateError:
-			_, description, _ := strings.Cut(apiErr.Message, ": ")
-			return description
-		}
-	}
-	return ""
 }
 
 func rejectedOwnerCheck(err error) ownerCheck {
@@ -167,7 +124,7 @@ func confirmationFailure(result sender.Result) (string, slog.Level) {
 	case telegram.Fatal, telegram.Unknown, telegram.Unauthorized, telegram.Conflict:
 		return result.Outcome.Class.String(), slog.LevelError
 	case telegram.Done:
-		if result.Outcome.Reason != telegram.ChatGone {
+		if result.Outcome.Reason != telegram.ChatGone && result.Outcome.Reason != telegram.UserMissing {
 			return telegram.Fatal.String(), slog.LevelError
 		}
 	case telegram.Migrated:

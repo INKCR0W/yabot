@@ -28,6 +28,7 @@ func (c *Config) Validate() error {
 	errs.positiveDuration("tenant.idle_leave_after", c.Tenant.IdleLeaveAfter)
 	errs.positiveDuration("tenant.probe_periodic", c.Tenant.ProbePeriodic)
 	errs.positiveRate("tenant.probe_periodic_rps", c.Tenant.ProbePeriodicRPS)
+	errs.validateMaintainer(c.Maintainer)
 	// Recovery rebuilds one hour of recent applications from history.
 	errs.require(c.Retention.GuardHistory.Std() >= time.Hour, "retention.guard_history", "must be >= 1h")
 	errs.positiveDuration("retention.settings_audit", c.Retention.SettingsAudit)
@@ -305,5 +306,19 @@ func (e *validationErrors) validateSecurity(c SecurityConfig) {
 	e.positiveDuration("security.initdata_max_age", c.InitDataMaxAge)
 	if _, err := c.HMACKeyBytes(); err != nil {
 		*e = append(*e, err)
+	}
+}
+
+func (e *validationErrors) validateMaintainer(c MaintainerConfig) {
+	const path = "maintainer.user_ids"
+	seen := make(map[int64]struct{}, len(c.UserIDs))
+	for index, id := range c.UserIDs {
+		if id <= 0 {
+			e.add(path, fmt.Sprintf("ID at index %d must be > 0", index))
+		}
+		if _, duplicate := seen[id]; duplicate {
+			e.add(path, fmt.Sprintf("ID at index %d duplicates an earlier ID", index))
+		}
+		seen[id] = struct{}{}
 	}
 }

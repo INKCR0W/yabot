@@ -7,6 +7,7 @@ poll_timeout = "25s"
 settle_timeout = "5s"
 transient_budget = "2m"
 poison_threshold = 3
+commands = true               # Subscribe to message and callback_query updates for /start, /ban, and /unban.
 
 [http]
 listen = "127.0.0.1:8080"     # Caddy proxies to this IPv4 loopback address.
@@ -72,6 +73,9 @@ accept_new_chats = true
 idle_leave_after = "168h"
 probe_periodic = "24h"         # How often to check bot status and chat ownership.
 probe_periodic_rps = 0.2
+
+[maintainer]
+user_ids = []                 # Telegram user IDs allowed to access maintainer features.
 
 [retention]
 guard_history = "720h"

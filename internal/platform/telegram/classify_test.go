@@ -39,6 +39,14 @@ func TestClassifyTelegramResponses(t *testing.T) {
 		{"blocked", 403, "Forbidden: bot was blocked by the user", nil, Outcome{Class: Forbidden, Reason: BotBlocked}},
 		{"deactivated user", 403, "Forbidden: user is deactivated", nil, Outcome{Class: Forbidden}},
 		{"other forbidden", 403, "Forbidden: operation is forbidden", nil, Outcome{Class: Forbidden}},
+		{"member not found", 400, "Bad Request: MeMbEr NoT FoUnD", nil, Outcome{Class: Done, Reason: UserMissing}},
+		{"user not found", 400, "Bad Request: user not found", nil, Outcome{Class: Done, Reason: UserMissing}},
+		{"invalid participant", 400, "Bad Request: PARTICIPANT_ID_INVALID", nil, Outcome{Class: Done, Reason: UserMissing}},
+		{"invalid user ID", 400, "Bad Request: USER_ID_INVALID", nil, Outcome{Class: Done, Reason: UserMissing}},
+		{"message unchanged", 400, "Bad Request: message is not modified: reply markup is the same", nil, Outcome{Class: Done, Reason: MessageGone}},
+		{"message to edit missing", 400, "Bad Request: MESSAGE TO EDIT NOT FOUND", nil, Outcome{Class: Done, Reason: MessageGone}},
+		{"message to delete missing", 400, "Bad Request: message to delete not found in the chat", nil, Outcome{Class: Done, Reason: MessageGone}},
+		{"message cannot be deleted", 400, "Bad Request: message can't be deleted for everyone", nil, Outcome{Class: Done, Reason: MessageGone}},
 		{"request missing", 400, "Bad Request: HIDE_REQUESTER_MISSING", nil, Outcome{Class: Done, Reason: RequestMissing}},
 		{"already participant", 400, "Bad Request: USER_ALREADY_PARTICIPANT", nil, Outcome{Class: Done, Reason: AlreadyParticipant}},
 		{"invalid query code", 400, "Bad Request: QUERY_ID_INVALID", nil, Outcome{Class: Done, Reason: QueryExpired}},
@@ -97,6 +105,7 @@ func TestClassifyDistinguishesChatAndRequestErrors(t *testing.T) {
 		{"Forbidden: CHAT_ADMIN_REQUIRED to handle the join request", Outcome{Class: Permission}},
 		{"Forbidden: HIDE_REQUESTER_MISSING in the chat", Outcome{Class: Done, Reason: RequestMissing}},
 		{"Forbidden: chat not found when handling the request", Outcome{Class: Done, Reason: ChatGone}},
+		{"Forbidden: HIDE_REQUESTER_MISSING (USER_ID_INVALID)", Outcome{Class: Done, Reason: RequestMissing}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.description, func(t *testing.T) {
@@ -107,6 +116,20 @@ func TestClassifyDistinguishesChatAndRequestErrors(t *testing.T) {
 				t.Errorf("Classify(%v) = %+v, want %+v", err, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDoneReasonLabels(t *testing.T) {
+	for _, tc := range []struct {
+		reason Reason
+		want   string
+	}{
+		{UserMissing, "user_missing"},
+		{MessageGone, "message_gone"},
+	} {
+		if got := tc.reason.String(); got != tc.want {
+			t.Errorf("reason label = %q, want %q", got, tc.want)
+		}
 	}
 }
 

@@ -22,7 +22,8 @@ func methodInfo(method string) (methodClass, string) {
 		"sendPhoto", "sendDocument", "sendVideo", "sendAnimation", "sendAudio", "sendVoice", "sendSticker",
 		"sendMediaGroup", "copyMessage", "forwardMessage":
 		return methodMessage, method
-	case "getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage":
+	case "getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage",
+		"banChatMember", "unbanChatMember", "answerCallbackQuery":
 		return methodOther, method
 	default:
 		return methodOther, "other"

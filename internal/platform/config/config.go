@@ -10,19 +10,20 @@ import (
 const mibInBytes = 1024 * 1024
 
 type Config struct {
-	Telegram  TelegramConfig  `toml:"telegram"`
-	HTTP      HTTPConfig      `toml:"http"`
-	Admin     AdminConfig     `toml:"admin"`
-	Log       LogConfig       `toml:"log"`
-	Store     StoreConfig     `toml:"store"`
-	Dispatch  DispatchConfig  `toml:"dispatch"`
-	Sender    SenderConfig    `toml:"sender"`
-	Guard     GuardConfig     `toml:"guard"`
-	Turnstile TurnstileConfig `toml:"turnstile"`
-	Security  SecurityConfig  `toml:"security"`
-	Tenant    TenantConfig    `toml:"tenant"`
-	Retention RetentionConfig `toml:"retention"`
-	Runtime   RuntimeConfig   `toml:"runtime"`
+	Telegram   TelegramConfig   `toml:"telegram"`
+	HTTP       HTTPConfig       `toml:"http"`
+	Admin      AdminConfig      `toml:"admin"`
+	Log        LogConfig        `toml:"log"`
+	Store      StoreConfig      `toml:"store"`
+	Dispatch   DispatchConfig   `toml:"dispatch"`
+	Sender     SenderConfig     `toml:"sender"`
+	Guard      GuardConfig      `toml:"guard"`
+	Turnstile  TurnstileConfig  `toml:"turnstile"`
+	Security   SecurityConfig   `toml:"security"`
+	Tenant     TenantConfig     `toml:"tenant"`
+	Maintainer MaintainerConfig `toml:"maintainer"`
+	Retention  RetentionConfig  `toml:"retention"`
+	Runtime    RuntimeConfig    `toml:"runtime"`
 }
 
 type TelegramConfig struct {
@@ -32,6 +33,7 @@ type TelegramConfig struct {
 	SettleTimeout   Duration `toml:"settle_timeout"`
 	TransientBudget Duration `toml:"transient_budget"`
 	PoisonThreshold int      `toml:"poison_threshold"`
+	Commands        bool     `toml:"commands"`
 }
 
 type HTTPConfig struct {
@@ -145,6 +147,10 @@ type TenantConfig struct {
 	ProbePeriodicRPS float64  `toml:"probe_periodic_rps"`
 }
 
+type MaintainerConfig struct {
+	UserIDs []int64 `toml:"user_ids"`
+}
+
 type RetentionConfig struct {
 	GuardHistory  Duration `toml:"guard_history"`
 	SettingsAudit Duration `toml:"settings_audit"`
@@ -165,6 +171,7 @@ func Default() Config {
 			SettleTimeout:   Duration(5 * time.Second),
 			TransientBudget: Duration(2 * time.Minute),
 			PoisonThreshold: 3,
+			Commands:        true,
 		},
 		HTTP: HTTPConfig{
 			Listen:             "127.0.0.1:8080",
@@ -220,6 +227,7 @@ func Default() Config {
 			ProbePeriodic:    Duration(24 * time.Hour),
 			ProbePeriodicRPS: 0.2,
 		},
+		Maintainer: MaintainerConfig{UserIDs: []int64{}},
 		Retention: RetentionConfig{
 			GuardHistory:  Duration(720 * time.Hour),
 			SettingsAudit: Duration(2160 * time.Hour),

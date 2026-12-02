@@ -63,6 +63,8 @@ const (
 	QueryExpired
 	ChatGone
 	BotBlocked
+	UserMissing
+	MessageGone
 )
 
 func (r Reason) String() string {
@@ -79,6 +81,10 @@ func (r Reason) String() string {
 		return "chat_gone"
 	case BotBlocked:
 		return "bot_blocked"
+	case UserMissing:
+		return "user_missing"
+	case MessageGone:
+		return "message_gone"
 	default:
 		return "unknown"
 	}
@@ -173,12 +179,8 @@ func apiErrorDetails(err error) (description string, code int) {
 			}
 			continue
 		}
-		// rawRequest wraps known codes as "<sentinel>, <description>".
-		switch sentinel := errors.Unwrap(cause); sentinel {
-		case bot.ErrorBadRequest, bot.ErrorUnauthorized, bot.ErrorForbidden, bot.ErrorNotFound, bot.ErrorConflict:
-			if description, ok := strings.CutPrefix(cause.Error(), sentinel.Error()+", "); ok {
-				return description, 0
-			}
+		if description, ok := sentinelDescription(cause); ok {
+			return description, 0
 		}
 
 		// Other codes are available only in rawRequest's formatted error.
@@ -193,6 +195,16 @@ func apiErrorDetails(err error) (description string, code int) {
 		}
 	}
 	return "", 0
+}
+
+func sentinelDescription(err error) (string, bool) {
+	// rawRequest wraps known codes as "<sentinel>, <description>".
+	switch cause := errors.Unwrap(err); cause {
+	case bot.ErrorBadRequest, bot.ErrorUnauthorized, bot.ErrorForbidden, bot.ErrorNotFound, bot.ErrorConflict:
+		return strings.CutPrefix(err.Error(), cause.Error()+", ")
+	default:
+		return "", false
+	}
 }
 
 // Chat access descriptions come from Client.cpp and the TDLib errors it forwards.
@@ -219,6 +231,11 @@ func classifyDescription(description string) Outcome {
 		return Outcome{Class: Forbidden, Reason: BotBlocked}
 	case strings.Contains(description, "user is deactivated"):
 		return Outcome{Class: Forbidden}
+	case containsAny(description, "member not found", "user not found", "participant_id_invalid", "user_id_invalid"):
+		return Outcome{Class: Done, Reason: UserMissing}
+	case containsAny(description, "message is not modified", "message to edit not found",
+		"message to delete not found", "message can't be deleted"):
+		return Outcome{Class: Done, Reason: MessageGone}
 	default:
 		return Outcome{}
 	}

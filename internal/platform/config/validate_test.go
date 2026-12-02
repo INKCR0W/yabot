@@ -120,6 +120,27 @@ func TestValidateFieldBoundaries(t *testing.T) {
 	}
 }
 
+func TestValidateMaintainerUserIDs(t *testing.T) {
+	cases := []struct {
+		name string
+		ids  []int64
+		want string
+	}{
+		{"empty list", []int64{}, ""},
+		{"positive distinct IDs", []int64{1, math.MaxInt64}, ""},
+		{"zero ID", []int64{1, 0}, "maintainer.user_ids: ID at index 1 must be > 0"},
+		{"negative ID", []int64{-1, 1}, "maintainer.user_ids: ID at index 0 must be > 0"},
+		{"duplicate ID", []int64{1, 2, 1}, "maintainer.user_ids: ID at index 2 duplicates an earlier ID"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := validConfigForValidation()
+			c.Maintainer.UserIDs = tc.ids
+			requireValidation(t, c, tc.want)
+		})
+	}
+}
+
 func TestValidateMemoryLimitMiBBoundary(t *testing.T) {
 	if strconv.IntSize == 32 {
 		t.Skip("memory limit boundary exceeds the range of a 32-bit int")

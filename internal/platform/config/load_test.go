@@ -49,8 +49,10 @@ hmac_key = %q
 	fromFile.Security.HMACKey = newSecret(fileKey)
 	partial := fromEnv
 	partial.Telegram.PollTimeout = Duration(30 * time.Second)
+	partial.Telegram.Commands = false
 	partial.Sender.Reserved.Decision = 3
 	partial.Guard.MaxActivePerChat = 500
+	partial.Maintainer.UserIDs = []int64{1, 9223372036854775807}
 
 	tests := []struct {
 		name      string
@@ -72,10 +74,13 @@ hmac_key = %q
 			input: requiredTOML + `
 [telegram]
 poll_timeout = "30s"
+commands = false
 [sender]
 reserved = { decision = 3 }
 [guard]
 max_active_per_chat = 500
+[maintainer]
+user_ids = [1, 9223372036854775807]
 `,
 			lookupEnv: lookup,
 			want:      partial,
@@ -154,6 +159,18 @@ max_active_per_chat = 500
 			input:     requiredTOML + "[telegram]\ntoken = true\n",
 			lookupEnv: lookup,
 			wantErrs:  []string{"telegram.token", "string"},
+		},
+		{
+			name:      "commands requires TOML boolean",
+			input:     requiredTOML + "[telegram]\ncommands = 'false'\n",
+			lookupEnv: lookup,
+			wantErrs:  []string{"telegram.commands", "decode TOML"},
+		},
+		{
+			name:      "maintainer IDs require TOML integers",
+			input:     requiredTOML + "[maintainer]\nuser_ids = [1, '2']\n",
+			lookupEnv: lookup,
+			wantErrs:  []string{"maintainer.user_ids", "decode TOML"},
 		},
 	}
 

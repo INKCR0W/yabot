@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -527,6 +526,7 @@ func TestNonOKChecksAreUnavailable(t *testing.T) {
 		{"retry", sender.Result{Outcome: telegram.Outcome{Class: telegram.Retry}}, "retry", "INFO"},
 		{"shutdown", sender.DroppedResult(sender.Shutdown, nil), "shutdown", "INFO"},
 		{"chat gone", sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.ChatGone}}, "chat_gone", "INFO"},
+		{"user missing", sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.UserMissing}}, "user_missing", "INFO"},
 		{"forbidden", sender.Result{Outcome: telegram.Outcome{Class: telegram.Forbidden}}, "forbidden", "INFO"},
 		{"permission", sender.Result{Outcome: telegram.Outcome{Class: telegram.Permission}}, "permission", "INFO"},
 		{"missing migration target", sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated}}, "fatal", "ERROR"},
@@ -683,108 +683,28 @@ func TestRejectedOwnerCheckLogsSafeOutcome(t *testing.T) {
 	}
 }
 
-func TestSDKFailureKeepsClassification(t *testing.T) {
-	for _, tt := range []struct {
-		body       string
-		want       telegram.Outcome
-		diagnostic string
-	}{
-		{`{"ok":false,"error_code":429,"description":"API rate limit","parameters":{"retry_after":2}}`,
-			telegram.Outcome{Class: telegram.Retry, RetryAfter: 2 * time.Second}, "API rate limit"},
-		{`{"ok":false,"error_code":400,"description":"API chat migration","parameters":{"migrate_to_chat_id":-123}}`,
-			telegram.Outcome{Class: telegram.Migrated, MigrateTo: -123}, "API chat migration"},
-		{`{"ok":false,"error_code":500,"description":"private response fragment"}`, telegram.Outcome{Class: telegram.Retry},
-			"getChatMember failed (*errors.errorString)"},
-		{`{"ok":true,"result":null}`, telegram.Outcome{Class: telegram.Fatal}, "getChatMember returned no member"},
-	} {
-		synctest.Test(t, func(t *testing.T) {
-			f := newFixture(t)
-			check := startConfirmation(f.check, t.Context())
-			err := complete(t, f.request(t, chatID), userID, chatID, tt.body)
-			if got := telegram.Classify(err); got != tt.want {
-				t.Fatalf("SDK result = %v, classified as %+v, want %+v", err, got, tt.want)
-			}
-			if err == nil || err.Error() != tt.diagnostic {
-				t.Errorf("SDK result = %v, want %q", err, tt.diagnostic)
-			}
-			checkConfirmation(t, check, confirmation{err: authz.ErrUnavailable})
-			if tt.want.Class == telegram.Migrated {
-				f.assertMigration(t, migrationReport{chatID, tt.want.MigrateTo})
-			}
-			f.assertIdle(t)
-		})
-	}
+func TestCheckErrorsOmitResponseBodies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const private = "private response fragment"
+		f := newFixture(t)
+		check := startConfirmation(f.check, t.Context())
+		err := complete(t, f.request(t, chatID), userID, chatID, `{"ok":false,"description":"`+private)
+		if err == nil || strings.Contains(err.Error(), private) {
+			t.Errorf("error returned to sender = %v, want one without the response body", err)
+		}
+		checkConfirmation(t, check, confirmation{err: authz.ErrUnavailable})
+	})
 }
 
-func TestSenderLogsAPIErrorDetailsWithoutResponseBodiesOrTokens(t *testing.T) {
-	const token = "123:fake-token"
-	const rawBodyMarker = "private response fragment"
-	const displayName = "test display name"
-	for _, tt := range []struct {
-		name         string
-		body         string
-		want         string
-		networkError error
-	}{
-		{name: "bad request", body: fmt.Sprintf(`{"ok":false,"error_code":400,"description":"Bad Request: USER_ID_INVALID (%s, %s, %s)"}`,
-			token, url.QueryEscape(token), strings.ReplaceAll(url.QueryEscape(token), "%3A", "%3a")),
-			want: "Bad Request: USER_ID_INVALID (***, ***, ***)"},
-		{name: "not found", body: `{"ok":false,"error_code":404,"description":"Not Found: method unavailable"}`,
-			want: "Not Found: method unavailable"},
-		{name: "other API code", body: `{"ok":false,"error_code":418,"description":"` + rawBodyMarker + `"}`,
-			want: "getChatMember failed (*errors.errorString)"},
-		{name: "missing API code", body: `{"description":"` + displayName + `"}`, want: "getChatMember failed (*errors.errorString)"},
-		{name: "zero API code", body: `{"error_code":0,"description":"` + displayName + `"}`, want: "getChatMember failed (*errors.errorString)"},
-		{name: "truncated envelope", body: `{"ok":false,"description":"` + rawBodyMarker, want: "getChatMember failed (*json.SyntaxError)"},
-		{name: "invalid result", body: `{"ok":true,"result":{"status":"creator","is_anonymous":"` + rawBodyMarker + `"}}`,
-			want: "getChatMember failed (*json.UnmarshalTypeError)"},
-		{name: "network error with API-like text", networkError: errors.New("error response from telegram for method getChatMember, 418 " + rawBodyMarker),
-			want: "getChatMember failed (*url.Error)"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
-					if tt.networkError != nil {
-						return nil, tt.networkError
-					}
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tt.body))}, nil
-				})}
-				b, err := bot.New(token, bot.WithSkipGetMe(), bot.WithHTTPClient(time.Second, client))
-				if err != nil {
-					t.Fatal(err)
-				}
-				var logs bytes.Buffer
-				s, err := sender.New(sender.Deps{
-					Bot: b, Log: slog.New(slog.NewJSONHandler(&logs, nil)),
-					Workers: 1, CapInteractive: 1, CapBackground: 1,
-					GlobalRPS: 25, GlobalBurst: 1, ChatQueue: 1, ClassWeights: [4]int{8, 4, 2, 1},
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := s.Start(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-				defer func() {
-					if err := s.Stop(context.Background()); err != nil {
-						t.Error(err)
-					}
-				}()
-				z := newAuthz(t, authz.Deps{
-					Chats: chatSnapshots{}, Sender: s,
-					Reporter: reporterFunc(func(id int64) { t.Errorf("unexpected stale report for %d", id) }),
-				})
-				checkConfirmation(t, startConfirmation(z, t.Context()), confirmation{err: authz.ErrUnavailable})
-				log := logs.String()
-				if !strings.Contains(log, `"level":"ERROR"`) || !strings.Contains(log, tt.want) {
-					t.Errorf("sender logs = %s, want ERROR with %q", log, tt.want)
-				}
-				for _, private := range []string{token, url.QueryEscape(token), strings.ReplaceAll(url.QueryEscape(token), "%3A", "%3a"), rawBodyMarker, displayName} {
-					if strings.Contains(log, private) {
-						t.Errorf("sender logs contain unsanitized text %q: %s", private, log)
-					}
-				}
-			})
-		})
-	}
+func TestNullChatMemberIsUnavailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		check := startConfirmation(f.check, t.Context())
+		err := complete(t, f.request(t, chatID), userID, chatID, `{"ok":true,"result":null}`)
+		if got := telegram.Classify(err).Class; got != telegram.Fatal {
+			t.Errorf("null chat member classified as %s, want fatal", got)
+		}
+		checkConfirmation(t, check, confirmation{err: authz.ErrUnavailable})
+		f.assertIdle(t)
+	})
 }
