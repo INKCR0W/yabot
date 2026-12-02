@@ -16,7 +16,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
 
-func TestRuntimeNoRetryDeliversDoneWhileLogWriterIsBlocked(t *testing.T) {
+func TestRuntimeNoRetryDeliversRetryResultWhileLogWriterIsBlocked(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		err        error
