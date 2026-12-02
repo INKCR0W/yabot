@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	defaultEndpoint  = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+	siteverifyURL    = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 	maxResponseBytes = 16 << 10
 )
 
@@ -43,7 +43,7 @@ func (v *Verifier) siteverify(parent context.Context, token, key string) (siteve
 		return reply, fmt.Errorf("turnstile siteverify: %w", err)
 	}
 	form := url.Values{"secret": {v.secret}, "response": {token}, "idempotency_key": {key}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, v.endpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, siteverifyURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return reply, errors.New("could not create turnstile siteverify request")
 	}

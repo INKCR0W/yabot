@@ -129,7 +129,7 @@ func TestWriteJSONWriteFailureIsCountedByHTTPX(t *testing.T) {
 	server := httpx.New(httpx.Deps{Metrics: set, Log: d.Log, Now: d.Now})
 	d.Server = server
 	a := mustNewAPI(t, d)
-	a.Mount(testRoutes{{http.MethodGet, "/json", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	a.Mount(testRoutes{{Method: http.MethodGet, Path: "/json", Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		a.WriteJSON(w, http.StatusOK, true)
 	})}})
 

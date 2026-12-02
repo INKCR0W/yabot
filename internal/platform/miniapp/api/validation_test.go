@@ -9,7 +9,7 @@ import (
 
 func TestErrorForComposesFieldValidationResponse(t *testing.T) {
 	a, mux, _, _ := newTestAPI(t)
-	a.Mount(testRoutes{{http.MethodPut, "/settings", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	a.Mount(testRoutes{{Method: http.MethodPut, Path: "/settings", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.WriteJSON(w, http.StatusUnprocessableEntity, struct {
 			Error  ErrorBody                    `json:"error"`
 			Fields map[string]map[string]string `json:"fields"`

@@ -176,8 +176,9 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 		return http.StatusOK, fmt.Sprintf(`{"success":true,"hostname":"guard.example","action":"guard","cdata":%q,"challenge_ts":%q}`,
 			cdata, clock.Now().UTC().Format(time.RFC3339Nano)), nil
 	})}
+	catalog := i18n.New(i18n.Deps{})
 	v, err := turnstile.New(turnstile.Deps{SiteKey: "fixture-key", Secret: e2eSecret, Hostname: "guard.example",
-		HMACKey: make([]byte, 32), Timeout: 3 * time.Second, Concurrency: 1, HTTPClient: siteClient})
+		HMACKey: make([]byte, 32), Timeout: 3 * time.Second, Concurrency: 1, Catalog: catalog, HTTPClient: siteClient})
 	requireE2E(t, err)
 	r.dispatcher, err = dispatch.New(dispatch.Deps{Shards: 1, Inbox: 32, TicketsPerShard: 8, MailboxPerEntity: 8, Now: clock.Now})
 	requireE2E(t, err)
@@ -187,7 +188,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	outbound, err := sender.New(sender.Deps{Bot: upstream, Workers: 1, CapInteractive: 1, CapBackground: 1,
 		GlobalRPS: 25, GlobalBurst: 8, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 8, MaxRetries: 4})
 	requireE2E(t, err)
-	catalog, gate := i18n.New(i18n.Deps{}), erasure.New()
+	gate := erasure.New()
 	jobs := janitor.New(janitor.Deps{Now: clock.Now, Metrics: metricSet})
 	registry, err := settings.New(settings.Deps{Store: db, Catalog: catalog, Janitor: jobs, Erasure: gate,
 		AuditRetention: 90 * 24 * time.Hour, Now: clock.Now})

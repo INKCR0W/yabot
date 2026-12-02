@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/verifier"
 	"github.com/INKCR0W/yabot/internal/verifier/turnstile"
 )
@@ -21,11 +22,11 @@ const (
 	testHostname = "guard.example.test"
 )
 
-func testDeps(endpoint string) turnstile.Deps {
+func testDeps(client *http.Client) turnstile.Deps {
 	return turnstile.Deps{
 		SiteKey: testSiteKey, Secret: testSecret, Hostname: testHostname,
 		HMACKey: []byte("0123456789abcdef0123456789abcdef"), Timeout: 3 * time.Second,
-		Concurrency: 2, Endpoint: endpoint,
+		Concurrency: 2, Catalog: i18n.New(i18n.Deps{}), HTTPClient: client,
 	}
 }
 
@@ -71,7 +72,7 @@ func publicCData(t *testing.T, v *turnstile.Verifier, in verifier.CheckInput) st
 }
 
 func TestBeginBindsCDataToApplication(t *testing.T) {
-	v := newVerifier(t, testDeps(""))
+	v := newVerifier(t, testDeps(nil))
 	base := testInput(t, "token-for-test")
 	const expected = "e514skxcOtxABhC5nQ_v60"
 	for range 2 {
@@ -109,7 +110,7 @@ func TestBeginBindsCDataToApplication(t *testing.T) {
 
 func TestCheckValidatesBindingBeforeTimestamp(t *testing.T) {
 	in := testInput(t, "token-for-test")
-	cdata := publicCData(t, newVerifier(t, testDeps("")), in)
+	cdata := publicCData(t, newVerifier(t, testDeps(nil)), in)
 	oldest := in.ReceivedAt.Add(-60 * time.Second)
 	cases := []struct {
 		name      string
@@ -152,7 +153,7 @@ func TestCheckValidatesBindingBeforeTimestamp(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			outcome, err := newVerifier(t, testDeps(server.URL)).Check(t.Context(), in)
+			outcome, err := newVerifier(t, testDeps(siteverifyClient(t, server))).Check(t.Context(), in)
 			if outcome != tc.want || (err != nil) != tc.wantErr {
 				t.Errorf("Check() = (%v, %v), want (%v, error: %t)", outcome, err, tc.want, tc.wantErr)
 			}
@@ -178,7 +179,7 @@ func TestCheckIdempotencyKeyBindsReservationAndToken(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	v := newVerifier(t, testDeps(server.URL))
+	v := newVerifier(t, testDeps(siteverifyClient(t, server)))
 	const token = "token-for-test"
 	base := testInput(t, token)
 	const expected = "c20ad88f-c5b4-5fbc-a986-8ab2a444b341"
@@ -236,7 +237,7 @@ func TestCheckRejectsInvalidPayloadWithoutRequest(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	v := newVerifier(t, testDeps(server.URL))
+	v := newVerifier(t, testDeps(siteverifyClient(t, server)))
 	cases := []struct{ name, payload string }{
 		{"malformed", `{"token":`},
 		{"array", `["token"]`},

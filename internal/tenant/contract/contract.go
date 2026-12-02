@@ -24,7 +24,7 @@ type UserEraser interface {
 }
 
 type ChatPurger interface {
-	// Calls valid before each batch and returns ErrAborted if it is false.
+	// Calls valid before each batch and aborts if it is false, with errors.Is(err, ErrAborted) reporting true.
 	// A nil return means the deletions have committed.
 	PurgeChat(ctx context.Context, chatID int64, valid func() bool) error
 }

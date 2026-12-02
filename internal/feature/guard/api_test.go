@@ -61,6 +61,8 @@ func (v apiVerifier) Check(ctx context.Context, in verifier.CheckInput) (verifie
 	return verifier.Retry, nil
 }
 
+func (apiVerifier) Privacy(string) verifier.Privacy { return verifier.Privacy{} }
+
 func guardVerifierRegistry(t *testing.T, verifiers ...verifier.Verifier) *verifier.Registry {
 	t.Helper()
 	registry := new(verifier.Registry)

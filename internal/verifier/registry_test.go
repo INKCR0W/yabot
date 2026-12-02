@@ -20,6 +20,8 @@ func (*stubVerifier) Check(context.Context, verifier.CheckInput) (verifier.Outco
 	return verifier.Retry, nil
 }
 
+func (*stubVerifier) Privacy(string) verifier.Privacy { return verifier.Privacy{} }
+
 func TestRegistryRejectsInvalidRegistrations(t *testing.T) {
 	for _, tc := range []struct {
 		name string

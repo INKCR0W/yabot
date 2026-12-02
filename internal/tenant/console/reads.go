@@ -37,6 +37,13 @@ type summary struct {
 	Lines   []string `json:"lines"`
 }
 
+type VerifierPrivacy struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Data      string `json:"data"`
+	PolicyURL string `json:"policy_url"`
+}
+
 func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 	identity, _ := api.IdentityFrom(r.Context())
 	refs := c.deps.Authz.ChatsOf(identity.UserID)
@@ -118,9 +125,16 @@ func (c *Console) chatSettings(_ context.Context, chatID int64, identity initdat
 	return func(chats.ChatSnapshot) any { return schema }
 }
 
-func (c *Console) privacy(w http.ResponseWriter, _ *http.Request) {
+func (c *Console) privacy(w http.ResponseWriter, r *http.Request) {
+	var verifiers []VerifierPrivacy
+	if c.deps.VerifierPrivacy != nil {
+		verifiers = c.deps.VerifierPrivacy(api.RequestLanguage(r))
+	}
+	if verifiers == nil {
+		verifiers = []VerifierPrivacy{}
+	}
 	c.deps.API.WriteJSON(w, http.StatusOK, struct {
-		PolicyURL string   `json:"policy_url"`
-		Data      []string `json:"data"`
-	}{PolicyURL: c.deps.PolicyURL, Data: c.deps.Data})
+		Data      []string          `json:"data"`
+		Verifiers []VerifierPrivacy `json:"verifiers"`
+	}{Data: c.deps.Data, Verifiers: verifiers})
 }

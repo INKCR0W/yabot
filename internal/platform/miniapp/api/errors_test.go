@@ -27,7 +27,7 @@ func TestErrorsUseOnlyTheApplicableLanguage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, mux, _, _ := newTestAPI(t)
-			a.Mount(testRoutes{{http.MethodGet, "/restricted", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a.Mount(testRoutes{{Method: http.MethodGet, Path: "/restricted", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				a.Error(w, r, http.StatusForbidden, CodeForbidden)
 			})}})
 			r := makeRequest(http.MethodGet, "/api/v1/restricted", "")

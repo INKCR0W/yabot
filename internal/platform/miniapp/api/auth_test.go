@@ -70,7 +70,7 @@ func TestAuthenticationPassesVerifiedIdentity(t *testing.T) {
 		JoinQueryID: "query+42", StartParam: "entry",
 	}
 	calls := 0
-	a.Mount(testRoutes{{http.MethodGet, "/identity", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	a.Mount(testRoutes{{Method: http.MethodGet, Path: "/identity", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		got, ok := IdentityFrom(r.Context())
 		if !ok || got.UserID != want.UserID || got.Lang != want.Lang || !got.AuthDate.Equal(want.AuthDate) ||
@@ -127,7 +127,7 @@ func TestAuthenticationFailuresShareResponseAndCountReason(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			a, mux, set, logs := newTestAPI(t)
-			a.Mount(testRoutes{{http.MethodGet, "/identity", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			a.Mount(testRoutes{{Method: http.MethodGet, Path: "/identity", Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				t.Error("unauthenticated request reached the handler")
 			})}})
 			r := makeRequest(http.MethodGet, "/api/v1/identity", "")
@@ -179,7 +179,10 @@ func TestUserLimitOnlyChargesAuthenticatedUserAcrossRoutes(t *testing.T) {
 		handlerCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
-	a.Mount(testRoutes{{http.MethodGet, "/first", handler}, {http.MethodGet, "/second", handler}})
+	a.Mount(testRoutes{
+		{Method: http.MethodGet, Path: "/first", Handler: handler},
+		{Method: http.MethodGet, Path: "/second", Handler: handler},
+	})
 	const userID = 42
 	firstValues := initDataValues(t, userID, "en", now.Add(-time.Second))
 	firstValues.Set("chat", `{"id":-100123}`)
@@ -254,7 +257,7 @@ func TestAuthenticationInternalErrorUsesRequestLanguage(t *testing.T) {
 			a, mux, set, logs := newTestAPI(t)
 			// Bypass constructor validation to exercise the runtime verifier error.
 			a.maxAge = 0
-			a.Mount(testRoutes{{http.MethodGet, "/identity", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			a.Mount(testRoutes{{Method: http.MethodGet, Path: "/identity", Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				t.Error("authentication error reached the handler")
 			})}})
 			r := makeRequest(http.MethodGet, "/api/v1/identity", validAuthorization(t, 42, "en"))
@@ -275,7 +278,7 @@ func TestUserLimitCountsEvictionsAtCapacity(t *testing.T) {
 	d, mux, set, _ := testDeps()
 	d.UserBurst = 1
 	a := mustNewAPI(t, d)
-	a.Mount(testRoutes{{http.MethodGet, "/limit", http.HandlerFunc(
+	a.Mount(testRoutes{{Method: http.MethodGet, Path: "/limit", Handler: http.HandlerFunc(
 		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
 	)}})
 	const capacity = 10_000

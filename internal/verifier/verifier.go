@@ -14,6 +14,11 @@ type Verifier interface {
 	// Check runs outside the shard and must return when ctx expires.
 	// A service failure returns Retry with an error. A rejected submission returns an outcome with no error.
 	Check(ctx context.Context, in CheckInput) (Outcome, error)
+	Privacy(lang string) Privacy
+}
+
+type Privacy struct {
+	Name, Data, PolicyURL string
 }
 
 type Challenge struct {

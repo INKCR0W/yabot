@@ -157,7 +157,7 @@ func TestNewRejectsInvalidDeps(t *testing.T) {
 
 func TestMountDispatchesMethodAndPath(t *testing.T) {
 	a, mux, set, _ := newTestAPI(t)
-	a.Mount(testRoutes{{http.MethodPut, "/chats/{id}/settings/{feature}", http.HandlerFunc(
+	a.Mount(testRoutes{{Method: http.MethodPut, Path: "/chats/{id}/settings/{feature}", Handler: http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			if r.Pattern != "PUT /api/v1/chats/{id}/settings/{feature}" ||
 				r.PathValue("id") != "-100123" || r.PathValue("feature") != "guard" {
@@ -193,17 +193,55 @@ func TestMountDispatchesMethodAndPath(t *testing.T) {
 	}
 }
 
+func TestPublicRouteSkipsAuthenticationAndUserRateLimit(t *testing.T) {
+	d, mux, _, _ := testDeps()
+	d.UserBurst = 1
+	a := mustNewAPI(t, d)
+	a.Mount(testRoutes{
+		{Method: http.MethodGet, Path: "/public", Public: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := IdentityFrom(r.Context()); ok {
+				t.Error("public handler received an authenticated identity")
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})},
+		{Method: http.MethodGet, Path: "/private", Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})},
+	})
+	authorization := validAuthorization(t, 42, "en")
+	for _, tc := range []struct {
+		name, path, authorization string
+		status                    int
+	}{
+		{"first anonymous request", "/public", "", http.StatusNoContent},
+		{"second anonymous request", "/public", "", http.StatusNoContent},
+		{"invalid credentials ignored", "/public", "Bearer invalid", http.StatusNoContent},
+		{"valid credentials ignored", "/public", authorization, http.StatusNoContent},
+		{"private route requires credentials", "/private", "", http.StatusUnauthorized},
+		{"private route has a token", "/private", authorization, http.StatusNoContent},
+		{"private route token exhausted", "/private", authorization, http.StatusTooManyRequests},
+		{"public route works with private limit exhausted", "/public", authorization, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := serve(mux, makeRequest(http.MethodGet, "/api/v1"+tc.path, tc.authorization))
+			if w.Code != tc.status {
+				t.Errorf("status = %d, want %d; body = %s", w.Code, tc.status, w.Body)
+			}
+		})
+	}
+}
+
 func TestMountPanicsForInvalidRoutes(t *testing.T) {
 	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 	for _, tc := range []struct {
 		name   string
 		routes testRoutes
 	}{
-		{"duplicate", testRoutes{{http.MethodGet, "/same", handler}, {http.MethodGet, "/same", handler}}},
-		{"missing slash", testRoutes{{http.MethodGet, "relative", handler}}},
-		{"missing method", testRoutes{{"", "/relative", handler}}},
-		{"invalid method", testRoutes{{"GET extra", "/relative", handler}}},
-		{"missing handler", testRoutes{{http.MethodGet, "/relative", nil}}},
+		{"duplicate", testRoutes{{Method: http.MethodGet, Path: "/same", Handler: handler}, {Method: http.MethodGet, Path: "/same", Handler: handler}}},
+		{"missing slash", testRoutes{{Method: http.MethodGet, Path: "relative", Handler: handler}}},
+		{"missing method", testRoutes{{Path: "/relative", Handler: handler}}},
+		{"invalid method", testRoutes{{Method: "GET extra", Path: "/relative", Handler: handler}}},
+		{"missing handler", testRoutes{{Method: http.MethodGet, Path: "/relative"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, _, _, _ := newTestAPI(t)
@@ -222,7 +260,7 @@ func TestWithHTTPXRecordsRouteAndRequestID(t *testing.T) {
 	server := httpx.New(httpx.Deps{Metrics: set, Log: d.Log, Now: d.Now})
 	d.Server = server
 	a := mustNewAPI(t, d)
-	a.Mount(testRoutes{{http.MethodGet, "/identity/{label}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	a.Mount(testRoutes{{Method: http.MethodGet, Path: "/identity/{label}", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, ok := IdentityFrom(r.Context())
 		if !ok || identity.UserID != 42 {
 			t.Errorf("identity = %+v, ok = %t", identity, ok)
@@ -299,7 +337,7 @@ func TestWithHTTPXLocalizesMiddlewareErrors(t *testing.T) {
 			server.Handle("GET /ready", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNoContent)
 			}))
-			a.Mount(testRoutes{{http.MethodGet, "/panic", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			a.Mount(testRoutes{{Method: http.MethodGet, Path: "/panic", Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				panic("handler failed")
 			})}})
 			request := func(path, peer, authorization string) *httptest.ResponseRecorder {

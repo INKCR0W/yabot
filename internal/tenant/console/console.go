@@ -47,9 +47,10 @@ type Deps struct {
 	Erasure     *erasure.Gate
 	Summarizers []contract.Summarizer
 	UserErasers []contract.UserEraser
-	PolicyURL   string
 	Data        []string
-	Log         interface {
+	// VerifierPrivacy is optional and may be called concurrently.
+	VerifierPrivacy func(lang string) []VerifierPrivacy
+	Log             interface {
 		Log(context.Context, slog.Level, string, ...any)
 	}
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
@@ -96,7 +97,6 @@ func New(deps Deps) (*Console, error) {
 	}, nil
 }
 
-// Routes supplies relative paths and handlers to the Mini App authentication middleware.
 func (c *Console) Routes() []api.Route {
 	return []api.Route{
 		{Method: http.MethodGet, Path: "/me/chats", Handler: http.HandlerFunc(c.listChats)},
@@ -105,7 +105,7 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(c.chatSettings)},
 		{Method: http.MethodPut, Path: "/chats/{id}/settings/{feature}", Handler: http.HandlerFunc(c.patchSettings)},
 		{Method: http.MethodPost, Path: "/chats/{id}/purge", Handler: http.HandlerFunc(c.purgeChat)},
-		{Method: http.MethodGet, Path: "/me/privacy", Handler: http.HandlerFunc(c.privacy)},
+		{Method: http.MethodGet, Path: "/privacy", Handler: http.HandlerFunc(c.privacy), Public: true},
 		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
 	}
 }

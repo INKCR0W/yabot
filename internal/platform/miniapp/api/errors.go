@@ -27,7 +27,7 @@ var translations embed.FS
 
 // Error writes a localized response. The code must identify a bundled translation.
 func (a *API) Error(w http.ResponseWriter, r *http.Request, status int, code string) {
-	a.writeError(w, requestLanguage(r), status, code)
+	a.writeError(w, RequestLanguage(r), status, code)
 }
 
 // ErrorBody is the shared error object. Responses that carry more than the error, such as
@@ -39,7 +39,7 @@ type ErrorBody struct {
 
 // ErrorFor returns the localized error object for code without writing a response.
 func (a *API) ErrorFor(r *http.Request, code string) ErrorBody {
-	return a.errorBody(requestLanguage(r), code)
+	return a.errorBody(RequestLanguage(r), code)
 }
 
 func (a *API) errorBody(lang, code string) ErrorBody {
@@ -51,7 +51,8 @@ func (a *API) writeError(w http.ResponseWriter, lang string, status int, code st
 	httpx.WriteError(w, status, body.Code, body.Message)
 }
 
-func requestLanguage(r *http.Request) string {
+// RequestLanguage resolves the identity's language on authenticated requests and Accept-Language on others.
+func RequestLanguage(r *http.Request) string {
 	if identity, ok := IdentityFrom(r.Context()); ok {
 		return i18n.Resolve(identity.Lang)
 	}

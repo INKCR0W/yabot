@@ -20,7 +20,7 @@ func TestCheckLimitsConcurrentRequests(t *testing.T) {
 		entered := make(chan struct{}, limit+1)
 		release := make(chan struct{}, limit+1)
 		defer close(release)
-		deps := testDeps("")
+		deps := testDeps(nil)
 		deps.Concurrency = limit
 		deps.HTTPClient = blockingClient(entered, release)
 		v := newVerifier(t, deps)
@@ -70,7 +70,7 @@ func TestCheckRetryKeepsItsSlot(t *testing.T) {
 			reply chan string
 		}
 		requests := make(chan request, 3)
-		deps := testDeps("")
+		deps := testDeps(nil)
 		deps.Concurrency = 1
 		deps.Timeout = attemptTimeout
 		deps.HTTPClient = &http.Client{Transport: timingTransport(func(req *http.Request) (*http.Response, error) {
@@ -157,7 +157,7 @@ func TestCheckDeadlineWhileWaitingForSlot(t *testing.T) {
 		entered := make(chan struct{}, 2)
 		release := make(chan struct{}, 1)
 		defer close(release)
-		deps := testDeps("")
+		deps := testDeps(nil)
 		deps.Concurrency = 1
 		deps.Timeout = 3 * time.Second
 		deps.HTTPClient = blockingClient(entered, release)
@@ -207,7 +207,7 @@ func TestCheckReturnsAtDeadline(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				deps := testDeps("")
+				deps := testDeps(nil)
 				deps.Timeout = attemptTimeout
 				calls := 0
 				deps.HTTPClient = &http.Client{Transport: timingTransport(func(req *http.Request) (*http.Response, error) {

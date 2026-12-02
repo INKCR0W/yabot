@@ -52,7 +52,7 @@ func TestSiteverifyFailureMapping(t *testing.T) {
 			defer srv.Close()
 
 			var logs bytes.Buffer
-			deps := testDeps(srv.URL)
+			deps := testDeps(siteverifyClient(t, srv))
 			deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
 			v := newVerifier(t, deps)
 			in := testInput(t, siteverifyToken)
@@ -92,7 +92,7 @@ func TestSiteverifyHTTPAndDecodeFailures(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			deps := testDeps(srv.URL)
+			deps := testDeps(siteverifyClient(t, srv))
 			deps.Concurrency = 1
 			v := newVerifier(t, deps)
 			// The second check can only reach the server if the failed one released its slot.
@@ -106,11 +106,13 @@ func TestSiteverifyHTTPAndDecodeFailures(t *testing.T) {
 
 func TestSiteverifyStopsReadingOversizedBody(t *testing.T) {
 	body := &io.LimitedReader{R: siteverifySpaces{}, N: 1 << 20}
-	deps := testDeps("https://siteverify.example.test")
-	deps.HTTPClient = &http.Client{Transport: siteverifyFailureTransport(func(*http.Request) (*http.Response, error) {
+	deps := testDeps(&http.Client{Transport: siteverifyTransport(func(r *http.Request) (*http.Response, error) {
+		if err := r.Body.Close(); err != nil {
+			return nil, err
+		}
 		reader := io.MultiReader(strings.NewReader(invalidResponse), body)
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(reader)}, nil
-	})}
+	})})
 	assertSiteverifyResult(t, newVerifier(t, deps), testInput(t, siteverifyToken), verifier.Retry, true)
 	if read := 1<<20 - body.N; read > 64<<10 {
 		t.Errorf("read %d bytes of an oversized response", read)
@@ -126,21 +128,37 @@ func (siteverifySpaces) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-type siteverifyFailureTransport func(*http.Request) (*http.Response, error)
+type siteverifyTransport func(*http.Request) (*http.Response, error)
 
-func (f siteverifyFailureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (f siteverifyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+func siteverifyClient(t *testing.T, server *httptest.Server) *http.Client {
+	t.Helper()
+	return &http.Client{Transport: siteverifyTransport(func(r *http.Request) (*http.Response, error) {
+		const wantURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+		if got := r.URL.String(); got != wantURL {
+			t.Errorf("siteverify request URL = %q, want %q", got, wantURL)
+			return nil, errors.Join(errors.New("unexpected siteverify URL"), r.Body.Close())
+		}
+		local := r.Clone(r.Context())
+		local.URL.Scheme = "http"
+		local.URL.Host = server.Listener.Addr().String()
+		local.Host = local.URL.Host
+		return server.Client().Transport.RoundTrip(local)
+	})}
+}
+
 func TestSiteverifyNetworkFailureIsSanitizedAndDoesNotRetry(t *testing.T) {
-	deps := testDeps("https://siteverify.example.test")
 	var calls atomic.Int32
 	var logs bytes.Buffer
-	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
-	deps.HTTPClient = &http.Client{Transport: siteverifyFailureTransport(func(*http.Request) (*http.Response, error) {
+	client := &http.Client{Transport: siteverifyTransport(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
-		return nil, errors.New("network failure containing " + testSecret + " and " + siteverifyToken)
+		return nil, errors.Join(errors.New("network failure containing "+testSecret+" and "+siteverifyToken), r.Body.Close())
 	})}
+	deps := testDeps(client)
+	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
 	v := newVerifier(t, deps)
 	err := assertSiteverifyResult(t, v, testInput(t, siteverifyToken), verifier.Retry, true)
 	assertSiteverifyCallCount(t, &calls, 1)
@@ -148,30 +166,36 @@ func TestSiteverifyNetworkFailureIsSanitizedAndDoesNotRetry(t *testing.T) {
 }
 
 func TestSiteverifyDoesNotFollowRedirects(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		client *http.Client
-	}{
-		{"default client", nil},
-		{"injected client", &http.Client{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls atomic.Int32
-			dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				calls.Add(1)
-				writeSiteverifyBody(t, w, invalidResponse)
-			}))
-			defer dest.Close()
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				http.Redirect(w, r, dest.URL, http.StatusTemporaryRedirect)
-			}))
-			defer srv.Close()
-
-			deps := testDeps(srv.URL)
-			deps.HTTPClient = tc.client
-			v := newVerifier(t, deps)
+	for _, injected := range []bool{false, true} {
+		t.Run(fmt.Sprintf("injected client %t", injected), func(t *testing.T) {
+			calls := 0
+			transport := siteverifyTransport(func(r *http.Request) (*http.Response, error) {
+				if err := r.Body.Close(); err != nil {
+					return nil, err
+				}
+				calls++
+				if calls > 1 {
+					return timingReply(invalidResponse), nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusTemporaryRedirect,
+					Header:     http.Header{"Location": {"https://redirect.example.test/"}},
+					Body:       http.NoBody,
+				}, nil
+			})
+			var client *http.Client
+			if injected {
+				client = &http.Client{Transport: transport}
+			} else {
+				original := http.DefaultTransport
+				http.DefaultTransport = transport
+				defer func() { http.DefaultTransport = original }()
+			}
+			v := newVerifier(t, testDeps(client))
 			assertSiteverifyResult(t, v, testInput(t, siteverifyToken), verifier.Retry, true)
-			assertSiteverifyCallCount(t, &calls, 0)
+			if calls != 1 {
+				t.Errorf("requests = %d, want only the initial request", calls)
+			}
 		})
 	}
 }
@@ -212,7 +236,7 @@ func TestSiteverifyRetriesInternalErrorWithSameKey(t *testing.T) {
 			defer srv.Close()
 
 			var logs bytes.Buffer
-			deps := testDeps(srv.URL)
+			deps := testDeps(siteverifyClient(t, srv))
 			deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
 			v := newVerifier(t, deps)
 			in := testInput(t, token)
@@ -252,7 +276,7 @@ func TestSiteverifyReportsReplayedTokenAsRetry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	v := newVerifier(t, testDeps(srv.URL))
+	v := newVerifier(t, testDeps(siteverifyClient(t, srv)))
 	in := testInput(t, siteverifyToken)
 	firstResponse <- successResponse(t, v, in, testHostname)
 	assertSiteverifyResult(t, v, in, verifier.Pass, false)
@@ -275,7 +299,7 @@ func TestSiteverifyMetricsAndPrivacy(t *testing.T) {
 	defer srv.Close()
 
 	var logs bytes.Buffer
-	deps := testDeps(srv.URL)
+	deps := testDeps(siteverifyClient(t, srv))
 	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
 	deps.Metrics = metrics.NewSet()
 	v := newVerifier(t, deps)
