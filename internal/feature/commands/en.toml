@@ -1,0 +1,30 @@
+[settings]
+title = "Moderation commands"
+permissions = "Permissions"
+access = "Who can use /ban and /unban"
+access_help = "People on the command allowlist can use these commands regardless of this setting. If another bot also handles /ban, use /ban@YourBotUsername with this bot’s username."
+admins = "Group owner and admins with permission to ban"
+owner = "Group owner only"
+
+[start]
+welcome = "I can verify join requests and help you manage your groups’ blacklists. Open Settings to manage your groups."
+settings = "Open Settings"
+
+[menu]
+start = "Open group settings"
+ban = "Add a user to this group’s blacklist and remove them"
+unban = "Remove a user from this group’s blacklist"
+
+[result]
+usage_ban = "Reply to a user’s message with /ban or use /ban USER_ID. Use /ban@{username} to address this bot."
+usage_unban = "Reply to a user’s message with /unban or use /unban USER_ID."
+identity_unavailable = "This command cannot be used on a channel or anonymous identity."
+target_admin = 'Cannot add group owner or admin <a href="tg://user?id={id}">{id}</a> to the blacklist.'
+full = "This group’s blacklist is full."
+unavailable = "Please try again later."
+ban_removed = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist and removed them from the group.'
+ban_absent = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist. They are already outside the group.'
+ban_not_removed = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist, but could not remove them from the group.'
+ban_no_permission = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist, but I need permission to ban users to remove them.'
+unban_removed = 'Removed <a href="tg://user?id={id}">{id}</a> from this group’s blacklist.'
+not_listed = '<a href="tg://user?id={id}">{id}</a> is not on this group’s blacklist.'

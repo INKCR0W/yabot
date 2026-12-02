@@ -1,0 +1,30 @@
+[settings]
+title = "群管理命令"
+permissions = "使用权限"
+access = "谁可以使用 /ban 和 /unban"
+access_help = "命令白名单里的用户不受此设置限制。如果另一个机器人也响应 /ban，可用 /ban@本机器人的用户名 指定由我处理。"
+admins = "群主和有封禁权限的管理员"
+owner = "仅群主"
+
+[start]
+welcome = "我可以核验入群申请，也可以帮你管理群黑名单。点击下方按钮打开群设置。"
+settings = "打开设置"
+
+[menu]
+start = "打开群设置"
+ban = "把用户加入本群黑名单并移出群"
+unban = "把用户移出本群黑名单"
+
+[result]
+usage_ban = "请回复用户的消息并发送 /ban，或发送 /ban 用户 ID。可用 /ban@{username} 指定由我处理。"
+usage_unban = "请回复用户的消息并发送 /unban，或发送 /unban 用户 ID。"
+identity_unavailable = "无法对频道或匿名身份使用此命令。"
+target_admin = '不能把群主或管理员 <a href="tg://user?id={id}">{id}</a> 加入黑名单。'
+full = "本群黑名单已满。"
+unavailable = "请稍后再试。"
+ban_removed = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单并移出群。'
+ban_absent = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单，该用户已不在群里。'
+ban_not_removed = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单，但未能将其移出群。'
+ban_no_permission = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单，但我缺少封禁权限，未能将其移出群。'
+unban_removed = '已把 <a href="tg://user?id={id}">{id}</a> 移出本群黑名单。'
+not_listed = '<a href="tg://user?id={id}">{id}</a> 不在本群黑名单中。'

@@ -1,0 +1,145 @@
+package commands
+
+import (
+	"testing"
+
+	"github.com/go-telegram/bot/models"
+)
+
+func TestParseMessageCommand(t *testing.T) {
+	const username = "OurBot"
+	for _, tc := range []struct {
+		name     string
+		chatType models.ChatType
+		text     string
+		length   int
+		username string
+		edit     func(*models.Message)
+		want     commandName
+		args     string
+	}{
+		{name: "group ban without username", chatType: models.ChatTypeGroup, text: "/ban 12", length: 4, want: banCommand, args: "12"},
+		{name: "supergroup unban with username", chatType: models.ChatTypeSupergroup, text: "/UNbAN@oURbOT  12 ", length: 13, want: unbanCommand, args: "12"},
+		{name: "private start with payload", chatType: models.ChatTypePrivate, text: "/START@ourbot s_payload", length: 13, want: startCommand, args: "s_payload"},
+		{name: "private start without payload", chatType: models.ChatTypePrivate, text: "/start", length: 6, want: startCommand},
+		{name: "another bot", chatType: models.ChatTypeGroup, text: "/ban@OtherBot 12", length: 13},
+		{name: "empty username suffix", chatType: models.ChatTypeGroup, text: "/ban@ 12", length: 5},
+		{name: "unknown command", chatType: models.ChatTypeGroup, text: "/block 12", length: 6},
+		{name: "private ban", chatType: models.ChatTypePrivate, text: "/ban 12", length: 4},
+		{name: "private unban", chatType: models.ChatTypePrivate, text: "/unban 12", length: 6},
+		{name: "group start", chatType: models.ChatTypeGroup, text: "/start", length: 6},
+		{name: "supergroup start", chatType: models.ChatTypeSupergroup, text: "/start", length: 6},
+		{name: "channel command", chatType: models.ChatTypeChannel, text: "/ban 12", length: 4},
+		{name: "text without entity", chatType: models.ChatTypeGroup, text: "/ban 12", length: 4,
+			edit: func(m *models.Message) { m.Entities = nil }},
+		{name: "command entity outside start", chatType: models.ChatTypeGroup, text: "🙂 /ban 12", length: 4,
+			edit: func(m *models.Message) { m.Entities[0].Offset = 3 }},
+		{name: "first entity is not a command", chatType: models.ChatTypeGroup, text: "/ban 12", length: 4,
+			edit: func(m *models.Message) {
+				m.Entities = append([]models.MessageEntity{{Type: models.MessageEntityTypeBold, Length: 4}}, m.Entities...)
+			}},
+		{name: "command entity without slash", chatType: models.ChatTypeGroup, text: "ban 12", length: 3},
+		{name: "zero length", chatType: models.ChatTypeGroup, text: "/ban 12"},
+		{name: "negative length", chatType: models.ChatTypeGroup, text: "/ban 12", length: -1},
+		{name: "entity past end", chatType: models.ChatTypeGroup, text: "/ban", length: 5},
+		{name: "UTF-16 command length", chatType: models.ChatTypeGroup, username: "測🙂Bot", text: "/ban@測🙂Bot 12", length: 11, want: banCommand, args: "12"},
+		{name: "entity ending inside surrogate pair", chatType: models.ChatTypeGroup, username: "測🙂Bot", text: "/ban@測🙂Bot 12", length: 7},
+		{name: "sender absent", chatType: models.ChatTypeGroup, text: "/ban 12", length: 4,
+			edit: func(m *models.Message) { m.From = nil }},
+		{name: "anonymous administrator", chatType: models.ChatTypeSupergroup, text: "/ban 12", length: 4,
+			edit: func(m *models.Message) { m.SenderChat = &m.Chat }},
+		{name: "channel identity", chatType: models.ChatTypeSupergroup, text: "/ban 12", length: 4,
+			edit: func(m *models.Message) { m.SenderChat = &models.Chat{ID: -200, Type: models.ChatTypeChannel} }},
+		{name: "reply thread outside a forum", chatType: models.ChatTypeSupergroup, text: "/ban", length: 4, want: banCommand,
+			edit: func(m *models.Message) { m.IsTopicMessage = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			message := commandInput(tc.chatType, tc.text, tc.length)
+			if tc.edit != nil {
+				tc.edit(message)
+			}
+			botUsername := username
+			if tc.username != "" {
+				botUsername = tc.username
+			}
+			got, ok := parse(message, botUsername)
+			if wantMatch := tc.want != ""; ok != wantMatch {
+				t.Fatalf("parse matched = %t, want %t", ok, wantMatch)
+			}
+			if !ok {
+				return
+			}
+			want := messageCommand{
+				chatID: -100, chatType: tc.chatType, userID: 23, userLanguage: "zh-CN",
+				name: tc.want, args: tc.args, messageID: 9,
+			}
+			if message.IsTopicMessage {
+				want.threadID = message.MessageThreadID
+			}
+			if tc.chatType == models.ChatTypePrivate {
+				want.chatID = 23
+			}
+			if got != want {
+				t.Fatalf("parse = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestMessageCommandTarget(t *testing.T) {
+	person := &models.User{ID: 21}
+	channel := &models.Chat{ID: -200, Type: models.ChatTypeChannel}
+	for _, tc := range []struct {
+		name      string
+		args      string
+		reply     *models.Message
+		wantID    int64
+		wantError commandResult
+	}{
+		{name: "explicit ID", args: " 12 ", wantID: 12},
+		{name: "reply to a user", reply: &models.Message{From: person}, wantID: 21},
+		{name: "parameter wins over reply", args: "12", reply: &models.Message{From: person}, wantID: 12},
+		{name: "parameter wins over unavailable identity", args: "12", reply: &models.Message{From: person, SenderChat: channel}, wantID: 12},
+		{name: "no argument or reply", wantError: resultUsage},
+		{name: "whitespace uses reply", args: " \t ", reply: &models.Message{From: person}, wantID: 21},
+		{name: "invalid ID does not fall back", args: "12x", reply: &models.Message{From: person}, wantError: resultUsage},
+		{name: "negative ID does not fall back", args: "-12", reply: &models.Message{From: person}, wantError: resultUsage},
+		{name: "zero ID does not fall back", args: "0", reply: &models.Message{From: person}, wantError: resultUsage},
+		{name: "more than one argument", args: "12 21", reply: &models.Message{From: person}, wantError: resultUsage},
+		{name: "integer overflow does not fall back", args: "9223372036854775808", reply: &models.Message{From: person}, wantError: resultUsage},
+		{name: "highest supported ID", args: "4503599627370495", wantID: 4503599627370495},
+		{name: "topic creator is not a reply target", reply: &models.Message{From: person, ForumTopicCreated: &models.ForumTopicCreated{}}, wantError: resultUsage},
+		{name: "explicit ID still works in new topic", args: "12", reply: &models.Message{From: person, ForumTopicCreated: &models.ForumTopicCreated{}}, wantID: 12},
+		{name: "reply to channel identity", reply: &models.Message{From: person, SenderChat: channel}, wantError: resultIdentityUnavailable},
+		{name: "reply to anonymous administrator", reply: &models.Message{From: person, SenderChat: &models.Chat{ID: -100, Type: models.ChatTypeSupergroup}}, wantError: resultIdentityUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			message := commandInput(models.ChatTypeSupergroup, "/ban "+tc.args, 4)
+			message.ReplyToMessage = tc.reply
+			command, ok := parse(message, "OurBot")
+			if !ok {
+				t.Fatal("expected a command so the caller can check permission before resolving the target")
+			}
+			id, result := command.target()
+			if id != tc.wantID || result != tc.wantError {
+				t.Fatalf("target = (%d, %q), want (%d, %q)", id, result, tc.wantID, tc.wantError)
+			}
+		})
+	}
+}
+
+func commandInput(chatType models.ChatType, text string, length int) *models.Message {
+	chatID, threadID := int64(-100), 0
+	switch chatType {
+	case models.ChatTypePrivate:
+		chatID = 23
+	case models.ChatTypeSupergroup:
+		threadID = 7
+	}
+	return &models.Message{
+		Chat: models.Chat{ID: chatID, Type: chatType},
+		From: &models.User{ID: 23, LanguageCode: "zh-CN"},
+		ID:   9, MessageThreadID: threadID, IsTopicMessage: threadID != 0,
+		Text: text, Entities: []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Length: length}},
+	}
+}

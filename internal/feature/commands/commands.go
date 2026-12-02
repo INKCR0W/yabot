@@ -1,0 +1,169 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/VictoriaMetrics/metrics"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/tenant/authz"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/INKCR0W/yabot/internal/tenant/settings"
+)
+
+const (
+	SpaceCommand   dispatch.Space = 3
+	feature                       = "commands"
+	commandTimeout                = 30 * time.Second
+	requestTimeout                = 5 * time.Second
+)
+
+type Deps struct {
+	Router     interface{ Register(dispatch.Route) }
+	Dispatcher interface{ RegisterSpace(string, dispatch.Space) }
+	Sender     interface{ Enqueue(sender.Request) error }
+	Chats      interface {
+		State(chatID int64) (chats.ChatSnapshot, bool)
+	}
+	Authz interface {
+		Authorize(ctx context.Context, userID, chatID int64, group string, op authz.Op) (authz.Grant, error)
+		Member(ctx context.Context, userID, chatID int64) (authz.Member, error)
+	}
+	Lists interface {
+		Operator(chatID, userID int64) bool
+		Add(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) error
+		Remove(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error)
+	}
+	Settings *settings.Registry
+	Catalog  interface {
+		Register(string, fs.FS) error
+		T(string, string, i18n.Args) string
+		HTML(string, string, i18n.Args) string
+	}
+	Language      func(chatID int64) string
+	BotID         int64
+	BotUsername   string
+	PublicBaseURL string
+	// Log may be called on the shard goroutine and must return promptly.
+	Log interface {
+		Log(context.Context, slog.Level, string, ...any)
+	}
+	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
+	Now     func() time.Time
+}
+
+type Commands struct {
+	deps     Deps
+	settings interface{ Get(int64) commandSettings }
+	webApp   string
+}
+
+// New registers the message route and settings, so call it before Router.AllowedUpdates, the dispatcher, and the registry start.
+func New(d Deps) (*Commands, error) {
+	if d.Router == nil || d.Dispatcher == nil || d.Sender == nil || d.Chats == nil ||
+		d.Authz == nil || d.Lists == nil || d.Settings == nil || d.Catalog == nil || d.Language == nil ||
+		d.BotID <= 0 || d.BotUsername == "" || d.PublicBaseURL == "" {
+		return nil, errors.New("commands: missing required dependency")
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Log == nil {
+		d.Log = slog.New(slog.DiscardHandler)
+	}
+	if err := d.Catalog.Register(feature, translations); err != nil {
+		return nil, err
+	}
+	c := &Commands{
+		deps: d, settings: registerSettings(d.Settings),
+		webApp: strings.TrimSuffix(d.PublicBaseURL, "/") + "/s/",
+	}
+	d.Dispatcher.RegisterSpace(feature, SpaceCommand)
+	d.Router.Register(dispatch.Route{
+		Name: feature, Kinds: dispatch.KindMessage.Mask(),
+		Match: func(u *models.Update) bool {
+			_, ok := parse(u.Message, d.BotUsername)
+			return ok
+		},
+		Key:    func(u *models.Update) dispatch.Key { return commandKey(u.Message.Chat.ID) },
+		Handle: c.handleMessage,
+	})
+	return c, nil
+}
+
+func commandKey(chatID int64) dispatch.Key { return dispatch.Key{Space: SpaceCommand, A: chatID} }
+
+func (c *Commands) handleMessage(ctx context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
+	m, ok := parse(u.Message, c.deps.BotUsername)
+	if !ok {
+		return
+	}
+	key := commandKey(m.chatID)
+	var epoch uint64
+	if m.name != startCommand {
+		snapshot, _ := c.deps.Chats.State(m.chatID)
+		epoch = snapshot.MemberEpoch
+	}
+
+	item := dispatch.Item{
+		Name: feature,
+		Run: func(ctx context.Context, sh *dispatch.Shard) {
+			if ctx.Err() != nil {
+				c.drop(ctx, m)
+				return
+			}
+			ticket, ok := sh.Admit()
+			if !ok {
+				c.drop(ctx, m)
+				return
+			}
+			sh.Hold(key)
+			ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+			go c.run(ctx, cancel, ticket, m, epoch)
+		},
+		Abort: func(error) { c.drop(ctx, m) },
+	}
+	if !sh.Defer(key, item) {
+		c.drop(ctx, m)
+	}
+}
+
+func (c *Commands) run(ctx context.Context, cancel context.CancelFunc, ticket dispatch.Ticket, m messageCommand, epoch uint64) {
+	key := commandKey(m.chatID)
+	defer ticket.Complete(func(_ context.Context, sh *dispatch.Shard) { sh.Release(key) })
+	defer cancel()
+	outcome := "panic"
+	defer func() {
+		if value := recover(); value != nil {
+			c.log(ctx, slog.LevelError, fmt.Sprintf("command panicked (%T)\n%s", value, debug.Stack()), m.chatID, m.name, outcome)
+		}
+		c.count(m.name, outcome)
+	}()
+	outcome = c.process(ctx, m, epoch)
+}
+
+func (c *Commands) drop(ctx context.Context, m messageCommand) {
+	c.count(m.name, "dropped")
+	c.log(ctx, slog.LevelInfo, "command dropped", m.chatID, m.name, "dropped")
+}
+
+func (c *Commands) count(name commandName, outcome string) {
+	if c.deps.Metrics != nil {
+		c.deps.Metrics.GetOrCreateCounter(fmt.Sprintf(`yabot_commands_total{command=%q,outcome=%q}`, name, outcome)).Inc()
+	}
+}
+
+func (c *Commands) log(ctx context.Context, level slog.Level, message string, chatID int64, name commandName, outcome string) {
+	c.deps.Log.Log(ctx, level, message, "chat_id", chatID, "command", string(name), "outcome", outcome)
+}
