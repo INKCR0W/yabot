@@ -156,7 +156,7 @@ func TestPrivacyPurgeChatRevalidatesBetweenBatches(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 			defer cancel()
-			if err := r.g.PurgeChat(ctx, apiChat, valid.Load); err != tc.wantErr {
+			if err := r.g.PurgeChat(ctx, apiChat, valid.Load); !errors.Is(err, tc.wantErr) {
 				t.Errorf("PurgeChat = %v, want %v", err, tc.wantErr)
 			}
 			assertPrivacyRowCounts(t, base, apiChat, tc.wantSession, tc.wantHistory)
@@ -204,8 +204,9 @@ func TestPrivacyPurgeChatAbortsQueuedBatchWhenInvalidated(t *testing.T) {
 		if err := takeRuntime(t, settled); err != nil {
 			t.Fatal(err)
 		}
-		if err := takeRuntime(t, result); err != contract.ErrAborted {
-			t.Errorf("PurgeChat = %v, want %v", err, contract.ErrAborted)
+		err := takeRuntime(t, result)
+		if _, ok := errors.AsType[*store.OpError](err); !ok || !errors.Is(err, contract.ErrAborted) {
+			t.Errorf("PurgeChat = %v, want store operation error wrapping %v", err, contract.ErrAborted)
 		}
 		assertPrivacyRowCounts(t, base, apiChat, 1, 1)
 	})

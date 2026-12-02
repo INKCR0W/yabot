@@ -88,6 +88,9 @@ func (g *Guard) submit(ctx context.Context, w *eventWork, payload json.RawMessag
 	default:
 		ev.CheckOutcome, ev.VerifierError = outcome, false
 	}
+	if report := g.deps.VerifierResult; report != nil && (err != nil || ev.CheckOutcome == verifier.Pass) {
+		report(grant.kind, err == nil)
+	}
 	returned = true
 }
 

@@ -36,15 +36,11 @@ func (g *Guard) DeleteUser(ctx context.Context, userID int64) error {
 // PurgeChat calls valid before clearing each shard and before each write batch.
 // valid must return quickly and must never wait for a shard or store write.
 func (g *Guard) PurgeChat(ctx context.Context, chatID int64, valid func() bool) error {
-	err := g.deleteData(ctx, func(k dispatch.Key, _ time.Time) bool {
+	return g.deleteData(ctx, func(k dispatch.Key, _ time.Time) bool {
 		return k.A == chatID
 	}, valid, func(deleted *int) store.Op {
 		return deleteChatBatch(chatID, deleted)
 	})
-	if errors.Is(err, contract.ErrAborted) {
-		return contract.ErrAborted
-	}
-	return err
 }
 
 func (g *Guard) deleteData(ctx context.Context, matches privacyMatch, valid func() bool, batch func(*int) store.Op) error {

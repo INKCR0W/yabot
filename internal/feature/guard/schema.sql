@@ -21,7 +21,7 @@ CREATE TABLE guard_sessions (
 CREATE INDEX guard_sessions_user_id ON guard_sessions (user_id);
 
 CREATE TABLE guard_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY,
     chat_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
     query_hash BLOB NOT NULL,

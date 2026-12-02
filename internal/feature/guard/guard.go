@@ -80,6 +80,9 @@ type Deps struct {
 	MaxActiveTotal   int
 	RaidWeight       float64
 	HistoryRetention time.Duration
+
+	// VerifierResult, when set, runs on the verification goroutine and must return quickly.
+	VerifierResult func(kind string, ok bool)
 }
 
 type Guard struct {

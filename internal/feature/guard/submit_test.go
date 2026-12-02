@@ -168,14 +168,19 @@ func TestSubmitCheckSurvivesFirstOpenCommit(t *testing.T) {
 func TestSubmitClientDisconnectKeepsCheckAlive(t *testing.T) {
 	entered := make(chan context.Context, 1)
 	release := make(chan struct{}, 1)
-	r := newSubmitRuntime(t, func(ctx context.Context, _ verifier.CheckInput) (verifier.Outcome, error) {
-		entered <- ctx
-		select {
-		case <-ctx.Done():
-			return verifier.Retry, ctx.Err()
-		case <-release:
-			return verifier.Fail, nil
-		}
+	reports := make(chan bool, 1)
+	r := newRuntime(t, func(d *Deps, sh *dispatch.Deps) {
+		d.Verifiers = guardVerifierRegistry(t, apiVerifier{check: func(ctx context.Context, _ verifier.CheckInput) (verifier.Outcome, error) {
+			entered <- ctx
+			select {
+			case <-ctx.Done():
+				return verifier.Retry, ctx.Err()
+			case <-release:
+				return verifier.Pass, nil
+			}
+		}})
+		d.VerifierResult = func(_ string, ok bool) { reports <- ok }
+		sh.TicketsPerShard = 8
 	})
 	defer close(release)
 	prepareSubmit(t, r, submitQuery, 1, true)
@@ -189,6 +194,9 @@ func TestSubmitClientDisconnectKeepsCheckAlive(t *testing.T) {
 		t.Fatalf("client disconnect canceled check: %v", err)
 	}
 	release <- struct{}{}
+	if !takeRuntime(t, reports) {
+		t.Error("passed check was reported as a service failure")
+	}
 	r.write().done(nil)
 	answer := r.send()
 	if answer.Method != answerMethod {
@@ -198,7 +206,7 @@ func TestSubmitClientDisconnectKeepsCheckAlive(t *testing.T) {
 	r.write().done(nil)
 	r.flush(keyOf(apiChat, apiUser))
 	assertGuardJSON(t, r.guardRequest(t.Context(), "submit", submitQuery, r.clock.Now(), submitFirst),
-		http.StatusOK, `{"result":"declined"}`)
+		http.StatusOK, `{"result":"approved"}`)
 	assertSubmitTicketsReturned(t, r, 8)
 }
 
@@ -263,6 +271,93 @@ func TestSubmitCheckFailuresReturnRetryAndReleaseTicket(t *testing.T) {
 			r.write().done(nil)
 			assertGuardJSON(t, takeRuntime(t, first), http.StatusOK, `{"result":"retry","attempt":2}`)
 			assertSubmitTicketsReturned(t, r, 8)
+		})
+	}
+}
+
+func TestSubmitReportsVerifierResultBeforeCommit(t *testing.T) {
+	type observation struct {
+		kind string
+		ok   bool
+	}
+	healthy := []observation{{kind: "test", ok: true}}
+	unhealthy := []observation{{kind: "test", ok: false}}
+	for _, tc := range []struct {
+		name        string
+		outcome     verifier.Outcome
+		err         error
+		timeout     bool
+		noCallback  bool
+		panicReport bool
+		want        []observation
+		result      string
+	}{
+		{name: "error", outcome: verifier.Pass, err: errors.New("injected service error"), want: unhealthy, result: "retry"},
+		{name: "service timeout", err: context.DeadlineExceeded, want: unhealthy, result: "retry"},
+		{name: "timeout", timeout: true, want: unhealthy, result: "retry"},
+		{name: "pass", outcome: verifier.Pass, want: healthy, result: "approved"},
+		{name: "retry", outcome: verifier.Retry, result: "retry"},
+		{name: "fail", outcome: verifier.Fail, result: "declined"},
+		{name: "invalid", outcome: 255, result: "retry"},
+		{name: "nil callback", outcome: verifier.Pass, noCallback: true, result: "approved"},
+		{name: "callback panic", outcome: verifier.Pass, panicReport: true, want: healthy, result: "approved"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				checked := make(chan struct{})
+				reports := make(chan observation, 2)
+				r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+					d.Verifiers = guardVerifierRegistry(t, apiVerifier{check: func(ctx context.Context, _ verifier.CheckInput) (verifier.Outcome, error) {
+						defer close(checked)
+						if tc.timeout {
+							<-ctx.Done()
+							return verifier.Retry, ctx.Err()
+						}
+						return tc.outcome, tc.err
+					}})
+					if !tc.noCallback {
+						d.VerifierResult = func(kind string, ok bool) {
+							reports <- observation{kind: kind, ok: ok}
+							if tc.panicReport {
+								panic("injected callback panic")
+							}
+						}
+					}
+				})
+				prepareSubmit(t, r, submitQuery, 1, true)
+				reply := requestSubmit(r, t.Context(), submitQuery, submitFirst)
+				select {
+				case <-checked:
+				case <-time.After(checkTimeout + runtimeWait):
+					t.Fatal("check did not return")
+				}
+				write := r.write()
+				for _, want := range tc.want {
+					select {
+					case got := <-reports:
+						if got != want {
+							t.Errorf("verifier result = %+v, want %+v", got, want)
+						}
+					default:
+						t.Error("missing verifier result before commit")
+					}
+				}
+				write.done(nil)
+				body := `{"result":"` + tc.result + `"}`
+				if tc.result == "retry" {
+					body = `{"result":"retry","attempt":2}`
+				} else {
+					r.send().Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+					r.write().done(nil)
+				}
+				assertGuardJSON(t, takeRuntime(t, reply), http.StatusOK, body)
+				synctest.Wait()
+				assertFlowEmpty(t, reports)
+				panics := r.metrics.GetOrCreateCounter(`yabot_guard_events_total{reason="check_panic"}`).Get()
+				if got := panics > 0; got != tc.panicReport {
+					t.Errorf("reported callback panic = %t, want %t", got, tc.panicReport)
+				}
+			})
 		})
 	}
 }
