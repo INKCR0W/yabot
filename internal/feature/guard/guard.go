@@ -102,10 +102,6 @@ func New(d Deps) (*Guard, error) {
 	if d.HistoryRetention <= 0 {
 		return nil, errors.New("guard: history retention must be positive")
 	}
-	if d.PresentBudget <= 0 || d.PresentBudget >= d.BacklogCutoff || d.BacklogCutoff >= 10*time.Second ||
-		d.MaxActivePerChat <= 0 || d.MaxActiveTotal <= 0 || !(d.RaidWeight > 0 && d.RaidWeight <= 1) {
-		return nil, errors.New("guard: invalid time budget, session quota or raid weight")
-	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}

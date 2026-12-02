@@ -417,6 +417,51 @@ func TestRuntimeRaidUsesLiveSettingsAndWeightsChat(t *testing.T) {
 	}
 }
 
+func TestRuntimeAppliesEachOutcomeSetting(t *testing.T) {
+	keys := []string{"on_fail", "on_timeout", "on_client_fail"}
+	for _, trigger := range keys {
+		for _, queued := range keys {
+			t.Run(trigger+" with "+queued+" set to queue", func(t *testing.T) {
+				r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+					d.Verifiers = guardVerifierRegistry(t, apiVerifier{check: func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+						return verifier.Fail, nil
+					}})
+				})
+				for _, key := range keys {
+					value := `"decline"`
+					if key == queued {
+						value = `"queue"`
+					}
+					patchRuntimeSettings(t, r, apiChat, key, value)
+				}
+				p0 := privacyApply(t, r, 1, apiQuery)
+				db.hold.Store(true)
+				p0.Done(flowResult(telegram.OK, telegram.ReasonNone))
+				takeRuntime(t, db.done)()
+				r.flush(keyOf(apiChat, apiUser))
+
+				switch trigger {
+				case "on_fail":
+					r.startGuardRequest("submit", apiQuery, submitFirst)
+				case "on_timeout":
+					r.advance(300 * time.Second)
+				case "on_client_fail":
+					r.startGuardRequest("report", apiQuery, apiReportBody)
+				}
+				answer := r.send()
+				want := DecisionDecline
+				if trigger == queued {
+					want = DecisionQueue
+				}
+				if got := readGuardSessions(t, db.Store); len(got) != 1 || got[0].Decision != want {
+					t.Errorf("sessions = %+v, want decision %q", got, want)
+				}
+				answer.Done(runtimeShutdownResult())
+			})
+		}
+	}
+}
+
 func patchRuntimeSettings(t *testing.T, r *runtimeHarness, chat int64, key, value string) {
 	t.Helper()
 	registry := r.g.deps.Settings
