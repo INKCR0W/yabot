@@ -1,0 +1,336 @@
+package turnstile_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/VictoriaMetrics/metrics"
+
+	"github.com/INKCR0W/yabot/internal/verifier"
+	"github.com/INKCR0W/yabot/internal/verifier/turnstile"
+)
+
+const (
+	siteverifyToken = "token-for-siteverify-test"
+	internalFailure = `{"success":false,"error-codes":["internal-error"]}`
+	invalidResponse = `{"success":false,"error-codes":["invalid-input-response"]}`
+)
+
+func TestSiteverifyFailureMapping(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		wantErr  bool
+		logError bool
+	}{
+		{"timeout-or-duplicate", `{"success":false,"error-codes":["timeout-or-duplicate"]}`, false, false},
+		{"invalid-input-response", invalidResponse, false, false},
+		{"missing-input-response", `{"success":false,"error-codes":["missing-input-response"]}`, false, false},
+		{"invalid-input-secret", `{"success":false,"error-codes":["invalid-input-secret"]}`, true, true},
+		{"missing-input-secret", `{"success":false,"error-codes":["missing-input-secret"]}`, true, true},
+		{"bad-request", `{"success":false,"error-codes":["bad-request"]}`, true, false},
+		{"unknown", `{"success":false,"error-codes":["new-error-code"]}`, true, false},
+		{"missing", `{"success":false}`, true, false},
+		{"empty", `{"success":false,"error-codes":[]}`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				writeSiteverifyBody(t, w, tc.body)
+			}))
+			defer srv.Close()
+
+			var logs bytes.Buffer
+			deps := testDeps(srv.URL)
+			deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+			v := newVerifier(t, deps)
+			in := testInput(t, siteverifyToken)
+			if err := assertSiteverifyResult(t, v, in, verifier.Retry, tc.wantErr); err != nil {
+				assertSiteverifyNoDisclosure(t, err.Error(), testSecret, siteverifyToken, in.QueryID)
+			}
+			if tc.logError && !strings.Contains(logs.String(), `"level":"ERROR"`) {
+				t.Error("siteverify secret failure was not logged at error level")
+			}
+			assertSiteverifyNoDisclosure(t, logs.String(), testSecret, siteverifyToken, in.QueryID)
+			assertSiteverifyCallCount(t, &calls, 1)
+		})
+	}
+}
+
+func TestSiteverifyHTTPAndDecodeFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"HTTP 5xx", http.StatusBadGateway, internalFailure},
+		{"non-JSON", http.StatusOK, `not JSON`},
+		{"missing success", http.StatusOK, `{"error-codes":["invalid-input-response"]}`},
+		{"null success", http.StatusOK, `{"success":null,"error-codes":["invalid-input-response"]}`},
+		{"trailing JSON", http.StatusOK, invalidResponse + `{}`},
+		{"oversized body", http.StatusOK, invalidResponse + strings.Repeat(" ", 1<<20)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tc.status)
+				if _, err := io.WriteString(w, tc.body); err != nil {
+					t.Log("client closed the response body before the server finished writing")
+				}
+			}))
+			defer srv.Close()
+
+			deps := testDeps(srv.URL)
+			deps.Concurrency = 1
+			v := newVerifier(t, deps)
+			// The second check can only reach the server if the failed one released its slot.
+			for call := range 2 {
+				assertSiteverifyResult(t, v, testInput(t, siteverifyToken), verifier.Retry, true)
+				assertSiteverifyCallCount(t, &calls, int32(call+1))
+			}
+		})
+	}
+}
+
+type siteverifyFailureTransport func(*http.Request) (*http.Response, error)
+
+func (f siteverifyFailureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestSiteverifyNetworkFailureIsSanitizedAndDoesNotRetry(t *testing.T) {
+	deps := testDeps("https://siteverify.example.test")
+	var calls atomic.Int32
+	var logs bytes.Buffer
+	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	deps.HTTPClient = &http.Client{Transport: siteverifyFailureTransport(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("network failure containing " + testSecret + " and " + siteverifyToken)
+	})}
+	v := newVerifier(t, deps)
+	err := assertSiteverifyResult(t, v, testInput(t, siteverifyToken), verifier.Retry, true)
+	assertSiteverifyCallCount(t, &calls, 1)
+	assertSiteverifyNoDisclosure(t, err.Error()+logs.String(), testSecret, siteverifyToken)
+}
+
+func TestSiteverifyDoesNotFollowRedirects(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		client *http.Client
+	}{
+		{"default client", nil},
+		{"injected client", &http.Client{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				writeSiteverifyBody(t, w, invalidResponse)
+			}))
+			defer dest.Close()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, dest.URL, http.StatusTemporaryRedirect)
+			}))
+			defer srv.Close()
+
+			deps := testDeps(srv.URL)
+			deps.HTTPClient = tc.client
+			v := newVerifier(t, deps)
+			assertSiteverifyResult(t, v, testInput(t, siteverifyToken), verifier.Retry, true)
+			assertSiteverifyCallCount(t, &calls, 0)
+		})
+	}
+}
+
+func TestSiteverifyRetriesInternalErrorWithSameKey(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outcome verifier.Outcome
+		wantErr bool
+	}{
+		{"second request succeeds", verifier.Pass, false},
+		{"second request still fails", verifier.Retry, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const token = "opaque+token/with&escaping?"
+			var calls atomic.Int32
+			keys := make(chan string, 2)
+			secondResponse := make(chan string, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				call := calls.Add(1)
+				if err := r.ParseForm(); err != nil {
+					t.Error("siteverify request form could not be parsed")
+				}
+				if r.Method != http.MethodPost || r.URL.RawQuery != "" || len(r.PostForm) != 3 ||
+					r.PostForm.Get("secret") != testSecret || r.PostForm.Get("response") != token ||
+					r.PostForm.Has("remoteip") {
+					t.Error("siteverify request did not contain exactly the permitted POST form fields")
+				}
+				if call <= 2 {
+					keys <- r.PostForm.Get("idempotency_key")
+				}
+				body := internalFailure
+				if call == 2 {
+					body = <-secondResponse
+				}
+				writeSiteverifyBody(t, w, body)
+			}))
+			defer srv.Close()
+
+			var logs bytes.Buffer
+			deps := testDeps(srv.URL)
+			deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+			v := newVerifier(t, deps)
+			in := testInput(t, token)
+			body := internalFailure
+			if tc.outcome == verifier.Pass {
+				body = successResponse(t, v, in, testHostname)
+			}
+			secondResponse <- body
+			assertSiteverifyResult(t, v, in, tc.outcome, tc.wantErr)
+			assertSiteverifyCallCount(t, &calls, 2)
+			if !strings.Contains(logs.String(), "retrying turnstile siteverify") {
+				t.Error("siteverify retry was not logged")
+			}
+			if len(keys) != 2 {
+				t.Fatal("siteverify request keys were not captured")
+			}
+			first, second := <-keys, <-keys
+			if first == "" || first != second {
+				t.Error("siteverify retry did not reuse a nonempty idempotency key")
+			}
+		})
+	}
+}
+
+func TestSiteverifyReportsReplayedTokenAsRetry(t *testing.T) {
+	var calls atomic.Int32
+	firstResponse := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil || r.PostForm.Get("response") != siteverifyToken {
+			t.Error("siteverify did not receive the same token on each check")
+		}
+		if calls.Add(1) == 1 {
+			writeSiteverifyBody(t, w, <-firstResponse)
+			return
+		}
+		writeSiteverifyBody(t, w, `{"success":false,"error-codes":["timeout-or-duplicate"]}`)
+	}))
+	defer srv.Close()
+
+	v := newVerifier(t, testDeps(srv.URL))
+	in := testInput(t, siteverifyToken)
+	firstResponse <- successResponse(t, v, in, testHostname)
+	assertSiteverifyResult(t, v, in, verifier.Pass, false)
+	in.Seq++
+	assertSiteverifyResult(t, v, in, verifier.Retry, false)
+	assertSiteverifyCallCount(t, &calls, 2)
+}
+
+func TestSiteverifyMetricsAndPrivacy(t *testing.T) {
+	responses := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case body := <-responses:
+			writeSiteverifyBody(t, w, body)
+		default:
+			t.Error("unexpected additional siteverify request")
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	var logs bytes.Buffer
+	deps := testDeps(srv.URL)
+	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	deps.Metrics = metrics.NewSet()
+	v := newVerifier(t, deps)
+	in := testInput(t, siteverifyToken)
+	cdata := publicCData(t, v, in)
+	for _, tc := range []struct {
+		label   string
+		body    string
+		outcome verifier.Outcome
+		wantErr bool
+	}{
+		{"pass", successResponse(t, v, in, testHostname), verifier.Pass, false},
+		{"retry", invalidResponse, verifier.Retry, false},
+		{"fail", successResponse(t, v, in, "unexpected.example.test"), verifier.Fail, false},
+		{"error", fmt.Sprintf(`{"success":false,"error-codes":[%q]}`, strings.Join([]string{testSecret, siteverifyToken, cdata, in.QueryID}, " ")), verifier.Retry, true},
+	} {
+		responses <- tc.body
+		if err := assertSiteverifyResult(t, v, in, tc.outcome, tc.wantErr); err != nil {
+			assertSiteverifyNoDisclosure(t, err.Error(), testSecret, siteverifyToken, cdata, in.QueryID)
+		}
+	}
+	const metricPrefix = `yabot_turnstile_verify_total{`
+	registered := deps.Metrics.ListMetricNames()
+	series := 0
+	for _, name := range registered {
+		if strings.HasPrefix(name, metricPrefix) {
+			series++
+		}
+	}
+	if series != 4 {
+		t.Errorf("verification metric series = %d, want 4", series)
+	}
+	for _, label := range []string{"pass", "retry", "fail", "error"} {
+		metric := metricPrefix + `outcome="` + label + `"}`
+		if got := deps.Metrics.GetOrCreateCounter(metric).Get(); got != 1 {
+			t.Errorf("metric %s = %d, want 1", metric, got)
+		}
+	}
+	assertSiteverifyNoDisclosure(t, logs.String(), testSecret, siteverifyToken, cdata, in.QueryID)
+	assertSiteverifyNoDisclosure(t, strings.Join(registered, "\n"), testSecret, siteverifyToken, cdata, in.QueryID)
+}
+
+func writeSiteverifyBody(t *testing.T, w http.ResponseWriter, body string) {
+	t.Helper()
+	w.Header().Set("Content-Type", "application/json")
+	if _, err := io.WriteString(w, body); err != nil {
+		t.Error("siteverify response could not be written")
+	}
+}
+
+func successResponse(t *testing.T, v *turnstile.Verifier, in verifier.CheckInput, host string) string {
+	t.Helper()
+	return fmt.Sprintf(`{"success":true,"hostname":%q,"action":"guard","cdata":%q,"challenge_ts":%q}`,
+		host, publicCData(t, v, in), in.ReceivedAt.Format(time.RFC3339Nano))
+}
+
+func assertSiteverifyResult(t *testing.T, v *turnstile.Verifier, in verifier.CheckInput, want verifier.Outcome, wantErr bool) error {
+	t.Helper()
+	got, err := v.Check(context.Background(), in)
+	if got != want || (err != nil) != wantErr {
+		t.Fatalf("Check outcome = %d, error present = %t, want %d, %t", got, err != nil, want, wantErr)
+	}
+	return err
+}
+
+func assertSiteverifyCallCount(t *testing.T, calls *atomic.Int32, want int32) {
+	t.Helper()
+	if got := calls.Load(); got != want {
+		t.Fatalf("siteverify calls = %d, want %d", got, want)
+	}
+}
+
+func assertSiteverifyNoDisclosure(t *testing.T, output string, privateValues ...string) {
+	t.Helper()
+	for i, value := range privateValues {
+		if strings.Contains(output, value) {
+			t.Errorf("private field %d was disclosed", i)
+		}
+	}
+}
