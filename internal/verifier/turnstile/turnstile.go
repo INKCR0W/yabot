@@ -76,9 +76,8 @@ func New(deps Deps) (*Verifier, error) {
 	case deps.Concurrency <= 0:
 		return nil, errors.New("turnstile concurrency must be positive")
 	}
-	endpoint, err := siteverifyEndpoint(deps.Endpoint)
-	if err != nil {
-		return nil, err
+	if deps.Endpoint == "" {
+		deps.Endpoint = defaultEndpoint
 	}
 	client := newHTTPClient(deps.HTTPClient)
 	if deps.Log == nil {
@@ -87,7 +86,7 @@ func New(deps Deps) (*Verifier, error) {
 	v := &Verifier{
 		siteKey: deps.SiteKey, secret: deps.Secret, hostname: deps.Hostname,
 		hmacKey: [32]byte(deps.HMACKey), timeout: deps.Timeout, slots: make(chan struct{}, deps.Concurrency),
-		client: client, endpoint: endpoint, log: deps.Log,
+		client: client, endpoint: deps.Endpoint, log: deps.Log,
 	}
 	copy(v.namespace[:], sign(v.hmacKey[:], []byte("yabot/turnstile/idempotency")))
 	if deps.Metrics != nil {

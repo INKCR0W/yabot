@@ -75,11 +75,11 @@ func TestSiteverifyHTTPAndDecodeFailures(t *testing.T) {
 		body   string
 	}{
 		{"HTTP 5xx", http.StatusBadGateway, internalFailure},
+		{"HTTP 400 for an invalid secret", http.StatusBadRequest, `{"success":false,"error-codes":["invalid-input-secret"]}`},
 		{"non-JSON", http.StatusOK, `not JSON`},
 		{"missing success", http.StatusOK, `{"error-codes":["invalid-input-response"]}`},
 		{"null success", http.StatusOK, `{"success":null,"error-codes":["invalid-input-response"]}`},
 		{"trailing JSON", http.StatusOK, invalidResponse + `{}`},
-		{"oversized body", http.StatusOK, invalidResponse + strings.Repeat(" ", 1<<20)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -102,6 +102,28 @@ func TestSiteverifyHTTPAndDecodeFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSiteverifyStopsReadingOversizedBody(t *testing.T) {
+	body := &io.LimitedReader{R: siteverifySpaces{}, N: 1 << 20}
+	deps := testDeps("https://siteverify.example.test")
+	deps.HTTPClient = &http.Client{Transport: siteverifyFailureTransport(func(*http.Request) (*http.Response, error) {
+		reader := io.MultiReader(strings.NewReader(invalidResponse), body)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(reader)}, nil
+	})}
+	assertSiteverifyResult(t, newVerifier(t, deps), testInput(t, siteverifyToken), verifier.Retry, true)
+	if read := 1<<20 - body.N; read > 64<<10 {
+		t.Errorf("read %d bytes of an oversized response", read)
+	}
+}
+
+type siteverifySpaces struct{}
+
+func (siteverifySpaces) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = ' '
+	}
+	return len(p), nil
 }
 
 type siteverifyFailureTransport func(*http.Request) (*http.Response, error)
@@ -312,7 +334,9 @@ func successResponse(t *testing.T, v *turnstile.Verifier, in verifier.CheckInput
 
 func assertSiteverifyResult(t *testing.T, v *turnstile.Verifier, in verifier.CheckInput, want verifier.Outcome, wantErr bool) error {
 	t.Helper()
-	got, err := v.Check(context.Background(), in)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got, err := v.Check(ctx, in)
 	if got != want || (err != nil) != wantErr {
 		t.Fatalf("Check outcome = %d, error present = %t, want %d, %t", got, err != nil, want, wantErr)
 	}

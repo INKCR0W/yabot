@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -49,6 +50,50 @@ func TestCheckLimitsConcurrentRequests(t *testing.T) {
 		for range limit + 1 {
 			result := <-done
 			if result.outcome != verifier.Retry || result.err != nil {
+				t.Errorf("Check = (%v, %v), want Retry without error", result.outcome, result.err)
+			}
+		}
+	})
+}
+
+func TestCheckRetryKeepsItsSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		keys := make(chan string, 3)
+		replies := make(chan string, 3)
+		deps := testDeps("")
+		deps.Concurrency = 1
+		deps.HTTPClient = &http.Client{Transport: timingTransport(func(req *http.Request) (*http.Response, error) {
+			form, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			values, err := url.ParseQuery(string(form))
+			if err != nil {
+				return nil, err
+			}
+			keys <- values.Get("idempotency_key")
+			return timingReply(<-replies), nil
+		})}
+		v := newVerifier(t, deps)
+		done := make(chan timingCheckResult, 2)
+		for _, query := range []string{"retrying", "waiting"} {
+			in := testInput(t, query)
+			go func() {
+				outcome, err := v.Check(t.Context(), in)
+				done <- timingCheckResult{outcome, err}
+			}()
+			synctest.Wait()
+		}
+
+		// The second check is already queued when the first one learns that it must retry.
+		replies <- `{"success":false,"error-codes":["internal-error"]}`
+		synctest.Wait()
+		if first, next := <-keys, <-keys; next != first {
+			t.Error("a waiting check was sent before the retry")
+		}
+		for range 2 {
+			replies <- `{"success":false,"error-codes":["invalid-input-response"]}`
+			if result := <-done; result.outcome != verifier.Retry || result.err != nil {
 				t.Errorf("Check = (%v, %v), want Retry without error", result.outcome, result.err)
 			}
 		}

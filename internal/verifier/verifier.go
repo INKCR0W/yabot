@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// Verifier methods may be called concurrently on the same instance.
 type Verifier interface {
 	Kind() string
 	// Begin runs on the owning shard and must be pure computation.

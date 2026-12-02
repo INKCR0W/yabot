@@ -25,18 +25,6 @@ type siteverifyResponse struct {
 	ErrorCodes  []string        `json:"error-codes"`
 }
 
-func siteverifyEndpoint(endpoint string) (string, error) {
-	if endpoint == "" {
-		return defaultEndpoint, nil
-	}
-	parsed, err := url.Parse(endpoint)
-	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" ||
-		parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" || strings.Contains(endpoint, "#") {
-		return "", errors.New("turnstile endpoint must be an absolute HTTP or HTTPS URL without credentials, query, or fragment")
-	}
-	return endpoint, nil
-}
-
 func newHTTPClient(injected *http.Client) http.Client {
 	var client http.Client
 	if injected != nil {
