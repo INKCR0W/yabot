@@ -1,0 +1,30 @@
+[settings]
+title = "Join request verification"
+enabled = "Require verification"
+enabled_help = "When verification is off, join requests go to administrators for review."
+verifier = "Verification provider"
+verifier_help = "Choose the service applicants use to verify their join requests."
+timeout = "Time limit"
+timeout_help = "The time limit starts when Telegram launches the verification page for the applicant, so page loading counts toward it."
+max_attempts = "Maximum attempts"
+max_attempts_help = "Set how many verification attempts each join request gets."
+on_fail = "When verification fails"
+on_fail_help = "Choose how to handle failed verification, including when the applicant runs out of attempts. If the last attempt fails within the time limit because of a service error, \"When verification is unavailable\" applies instead."
+on_timeout = "When time runs out"
+on_timeout_help = "Choose how to handle requests when the verification time limit expires."
+on_client_fail = "When verification is unavailable"
+on_client_fail_help = "Choose how to handle requests when the verification page does not work or a service error fails the last attempt within the time limit."
+raid_policy = "During a flood of join requests"
+raid_policy_help = "Choose how to handle new requests when many applicants arrive at once."
+
+[settings.groups]
+verification = "Verification"
+handling = "Request handling"
+
+[settings.options]
+turnstile = "Cloudflare Turnstile"
+custom_verifier = "Custom verifier"
+decline = "Decline the request"
+queue = "Send for manual review"
+challenge = "Verify as usual"
+ignore = "Ignore the request"

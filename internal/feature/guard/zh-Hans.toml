@@ -1,0 +1,30 @@
+[settings]
+title = "入群验证"
+enabled = "要求验证"
+enabled_help = "关闭后，入群申请交由管理员审核。"
+verifier = "验证服务"
+verifier_help = "选择申请人完成入群验证时使用的服务。"
+timeout = "验证时限"
+timeout_help = "从 Telegram 成功为申请人拉起验证页面时开始计时，页面加载也算在内。"
+max_attempts = "尝试次数上限"
+max_attempts_help = "设置每次入群申请可以尝试验证的次数。"
+on_fail = "验证失败时"
+on_fail_help = "验证未通过或用完尝试次数时，按此方式处理申请。在时限内因核验服务出错而用完次数的，按“无法验证时”处理。"
+on_timeout = "验证超时时"
+on_timeout_help = "验证到期时，按此方式处理申请。"
+on_client_fail = "无法验证时"
+on_client_fail_help = "验证页面无法使用，或在时限内的最后一次尝试因核验服务出错而失败时，按此方式处理申请。"
+raid_policy = "入群申请激增时"
+raid_policy_help = "设置短时间内收到大量入群申请时，如何处理新申请。"
+
+[settings.groups]
+verification = "验证流程"
+handling = "申请处理"
+
+[settings.options]
+turnstile = "Cloudflare Turnstile"
+custom_verifier = "自定义验证器"
+decline = "拒绝申请"
+queue = "交由管理员审核"
+challenge = "照常验证"
+ignore = "不处理申请"

@@ -1,0 +1,250 @@
+package guard
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/store"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+func Migrations() []store.Migration {
+	return []store.Migration{{Component: "guard", Version: 1, SQL: schemaSQL}}
+}
+
+const sessionColumns = `chat_id, user_id, query_id, state, attempts, opened, req_date, update_id,
+recv_at, present_by, deadline, decision, reason, deciding_since, p0_ambiguous, seq`
+
+const upsertSession = `INSERT INTO guard_sessions (` + sessionColumns + `)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (chat_id, user_id) DO UPDATE SET
+    query_id = excluded.query_id,
+    state = excluded.state,
+    attempts = excluded.attempts,
+    opened = excluded.opened,
+    req_date = excluded.req_date,
+    update_id = excluded.update_id,
+    recv_at = excluded.recv_at,
+    present_by = excluded.present_by,
+    deadline = excluded.deadline,
+    decision = excluded.decision,
+    reason = excluded.reason,
+    deciding_since = excluded.deciding_since,
+    p0_ambiguous = excluded.p0_ambiguous,
+    seq = excluded.seq`
+
+func upsertOp(s Session) store.Op {
+	return func(tx *sql.Tx) error { return writeSession(tx, s) }
+}
+
+func closeOp(s Session, result Result, closedAt time.Time) store.Op {
+	return func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM guard_sessions WHERE chat_id = ? AND user_id = ?`, s.Chat, s.User); err != nil {
+			return err
+		}
+		return insertHistory(tx, s, result, closedAt)
+	}
+}
+
+// supersedeOp requires old and next to belong to the same chat and user.
+func supersedeOp(old, next Session, closedAt time.Time) store.Op {
+	return func(tx *sql.Tx) error {
+		if err := insertHistory(tx, old, ResultSuperseded, closedAt); err != nil {
+			return err
+		}
+		return writeSession(tx, next)
+	}
+}
+
+func writeSession(tx *sql.Tx, s Session) error {
+	_, err := tx.Exec(upsertSession, s.Chat, s.User, s.QueryID, s.State, s.Attempts, s.Opened, s.ReqDate, s.UpdateID,
+		storedTime(s.RecvAt), storedTime(s.PresentBy), storedTime(s.Deadline), s.Decision, s.Reason,
+		storedTime(s.DecidingSince), s.P0Ambiguous, s.Seq)
+	return err
+}
+
+func insertHistory(tx *sql.Tx, s Session, result Result, closedAt time.Time) error {
+	hash := hashQuery(s.QueryID)
+	_, err := tx.Exec(`INSERT INTO guard_history
+    (chat_id, user_id, query_hash, req_date, update_id, result, reason, recv_at, deadline, deciding_since, closed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.Chat, s.User, hash[:], s.ReqDate, s.UpdateID, result, s.Reason,
+		storedTime(s.RecvAt), storedTime(s.Deadline), storedTime(s.DecidingSince), storedTime(closedAt))
+	return err
+}
+
+func storedTime(t time.Time) sql.NullInt64 {
+	if t.IsZero() {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: t.UnixMilli(), Valid: true}
+}
+
+func loadedTime(t sql.NullInt64) time.Time {
+	if !t.Valid {
+		return time.Time{}
+	}
+	return time.UnixMilli(t.Int64).UTC()
+}
+
+// readSessions calls visit for each row and stops at the first error. Recovery owns state transitions.
+func readSessions(ctx context.Context, db *sql.DB, visit func(Session) error) error {
+	return readRows(ctx, db, "guard sessions", `SELECT `+sessionColumns+` FROM guard_sessions`, scanSession, visit)
+}
+
+type historyRow struct {
+	Chat, User int64
+	Order      dispatch.Order
+	RecvAt     time.Time
+	QueryHash  [16]byte
+	Result     Result
+	ClosedAt   time.Time
+}
+
+// readRecentHistory visits rows closed strictly after since in closure-time order, stopping at the first error.
+func readRecentHistory(ctx context.Context, db *sql.DB, since time.Time, visit func(historyRow) error) error {
+	return readRows(ctx, db, "guard history", `SELECT chat_id, user_id, req_date, update_id, recv_at, query_hash, result, closed_at
+FROM guard_history WHERE closed_at > ? ORDER BY closed_at`, scanRecentHistory, visit, since.UnixMilli())
+}
+
+func readRows[T any](ctx context.Context, db *sql.DB, name, query string, scan func(*sql.Rows) (T, error), visit func(T) error, args ...any) (err error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("query %s: %w", name, err)
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close %s rows: %w", name, closeErr))
+		}
+	}()
+	for rows.Next() {
+		row, err := scan(rows)
+		if err != nil {
+			return err
+		}
+		if err := visit(row); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+	return nil
+}
+
+func scanSession(rows *sql.Rows) (Session, error) {
+	var s Session
+	var recvAt, presentBy, deadline, decidingSince sql.NullInt64
+	if err := rows.Scan(&s.Chat, &s.User, &s.QueryID, &s.State, &s.Attempts, &s.Opened, &s.ReqDate, &s.UpdateID,
+		&recvAt, &presentBy, &deadline, &s.Decision, &s.Reason, &decidingSince, &s.P0Ambiguous, &s.Seq); err != nil {
+		// Scan errors can expose stored values.
+		return Session{}, fmt.Errorf("decode guard session for chat %d user %d", s.Chat, s.User)
+	}
+	switch {
+	case !validStoredState(s.State):
+		return Session{}, fmt.Errorf("invalid state for guard session for chat %d user %d", s.Chat, s.User)
+	case !validDecision(s.Decision):
+		return Session{}, fmt.Errorf("invalid decision for guard session for chat %d user %d", s.Chat, s.User)
+	}
+	s.RecvAt, s.PresentBy = loadedTime(recvAt), loadedTime(presentBy)
+	s.Deadline, s.DecidingSince = loadedTime(deadline), loadedTime(decidingSince)
+	return s, nil
+}
+
+func scanRecentHistory(rows *sql.Rows) (historyRow, error) {
+	var row historyRow
+	var recvAt, closedAt sql.NullInt64
+	var hash []byte
+	if err := rows.Scan(&row.Chat, &row.User, &row.Order.Date, &row.Order.ID, &recvAt, &hash, &row.Result, &closedAt); err != nil {
+		return historyRow{}, fmt.Errorf("decode guard history for chat %d user %d update %d", row.Chat, row.User, row.Order.ID)
+	}
+	if len(hash) != len(row.QueryHash) {
+		return historyRow{}, fmt.Errorf("invalid query hash for guard history for chat %d user %d update %d", row.Chat, row.User, row.Order.ID)
+	}
+	if !validResult(row.Result) {
+		return historyRow{}, fmt.Errorf("invalid result for guard history for chat %d user %d update %d", row.Chat, row.User, row.Order.ID)
+	}
+	row.QueryHash = [16]byte(hash)
+	row.RecvAt, row.ClosedAt = loadedTime(recvAt), loadedTime(closedAt)
+	return row, nil
+}
+
+func validStoredState(s State) bool {
+	switch s {
+	case StatePresenting, StatePresented, StateVerifying, StateDeciding:
+		return true
+	}
+	return false
+}
+
+func validDecision(d Decision) bool {
+	switch d {
+	case "", DecisionApprove, DecisionDecline, DecisionQueue:
+		return true
+	}
+	return false
+}
+
+func validResult(r Result) bool {
+	return r == ResultBotLostRights || r == ResultError || r.APIResult() != "error"
+}
+
+const privacyBatchRows = 500
+
+// deleteUserBatch deletes up to 500 rows across both tables. Read deleted after a successful commit.
+func deleteUserBatch(userID int64, cutoff time.Time, deleted *int) store.Op {
+	return func(tx *sql.Tx) error {
+		var err error
+		*deleted, err = deleteBatch(tx, `DELETE FROM guard_sessions WHERE rowid IN (
+    SELECT rowid FROM guard_sessions WHERE user_id = ? AND recv_at <= ? LIMIT ?
+)`, `DELETE FROM guard_history WHERE id IN (
+    SELECT id FROM guard_history WHERE user_id = ? AND recv_at <= ? LIMIT ?
+)`, userID, cutoff.UnixMilli())
+		return err
+	}
+}
+
+// deleteChatBatch deletes up to 500 rows across both tables. Read deleted after a successful commit.
+func deleteChatBatch(chatID int64, deleted *int) store.Op {
+	return func(tx *sql.Tx) error {
+		var err error
+		*deleted, err = deleteBatch(tx, `DELETE FROM guard_sessions WHERE rowid IN (
+    SELECT rowid FROM guard_sessions WHERE chat_id = ? LIMIT ?
+)`, `DELETE FROM guard_history WHERE id IN (
+    SELECT id FROM guard_history WHERE chat_id = ? LIMIT ?
+)`, chatID)
+		return err
+	}
+}
+
+func deleteBatch(tx *sql.Tx, sessionsSQL, historySQL string, args ...any) (int, error) {
+	sessions, err := affectedRows(tx.Exec(sessionsSQL, append(args, privacyBatchRows)...))
+	if err != nil {
+		return 0, err
+	}
+	history, err := affectedRows(tx.Exec(historySQL, append(args, privacyBatchRows-sessions)...))
+	return sessions + history, err
+}
+
+// deleteExpiredHistory deletes up to limit rows closed strictly before cutoff. The caller owns the transaction.
+func deleteExpiredHistory(cutoff time.Time) func(tx *sql.Tx, limit int) (int, error) {
+	return func(tx *sql.Tx, limit int) (int, error) {
+		return affectedRows(tx.Exec(`DELETE FROM guard_history WHERE id IN (
+    SELECT id FROM guard_history WHERE closed_at < ? ORDER BY closed_at LIMIT ?
+)`, cutoff.UnixMilli(), limit))
+	}
+}
+
+func affectedRows(result sql.Result, err error) (int, error) {
+	if err != nil {
+		return 0, err
+	}
+	rows, err := result.RowsAffected()
+	return int(rows), err
+}
