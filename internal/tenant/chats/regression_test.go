@@ -417,11 +417,12 @@ func TestPendingIdleProbeRechecksEligibility(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		old, new  models.ChatMemberType
+		oldRights chats.BotRights
 		wantProbe bool
 	}{
-		{"reentry", models.ChatMemberTypeLeft, models.ChatMemberTypeMember, true},
-		{"state changed", models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator, true},
-		{"previously active", models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false},
+		{"reentry", models.ChatMemberTypeLeft, models.ChatMemberTypeMember, 0, true},
+		{"state changed", models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator, 0, true},
+		{"previously active", models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, chats.InviteUsers, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
@@ -435,6 +436,7 @@ func TestPendingIdleProbeRechecksEligibility(t *testing.T) {
 			}
 
 			update := lifecycleUpdate(1, tc.old, tc.new, 0)
+			update.Old.Rights = tc.oldRights
 			changeAt := now.Add(2 * time.Second)
 			changed := chats.Step(limited.Next, update, changeAt, policy)
 			if tc.wantProbe {

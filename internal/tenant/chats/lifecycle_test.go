@@ -357,13 +357,14 @@ func TestIdleLeaveCarriesVerifiedFactsAndPreservesRemoval(t *testing.T) {
 	}
 }
 
-func TestOldAdminBackfillsEverActiveAndStopsIdleLeave(t *testing.T) {
+func TestOldActiveIdentityBackfillsEverActiveAndStopsIdleLeave(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	s := lifecycleState(chats.Onboarding)
 	ev := lifecycleUpdate(1, models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, 0)
+	ev.Old.Rights = chats.InviteUsers
 	d := chats.Step(s, ev, now, policy)
 	if row := lifecycleRequire[chats.Persist](t, d).Record; !row.EverActive || row.UpdatedAt != s.Record.UpdatedAt || row.State != chats.Onboarding {
-		t.Fatalf("same-state update lost historical admin evidence %+v", d)
+		t.Fatalf("same-state update lost evidence of prior invite permission: %+v", d)
 	}
 	d = chats.Step(d.Next, chats.ProbeTriggered{Trigger: chats.ProbeIdle}, now, policy)
 	if len(d.Effects) != 0 {
@@ -371,7 +372,7 @@ func TestOldAdminBackfillsEverActiveAndStopsIdleLeave(t *testing.T) {
 	}
 }
 
-func TestRecordlessDeparturePreservesAdministratorEvidence(t *testing.T) {
+func TestRecordlessDepartureDoesNotCarryActiveEvidenceIntoLaterRecord(t *testing.T) {
 	admin, member, left := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, models.ChatMemberTypeLeft
 	for _, recoverBy := range []string{"member update", "Probe"} {
 		for _, old := range []models.ChatMemberType{admin, member} {
@@ -384,6 +385,9 @@ func TestRecordlessDeparturePreservesAdministratorEvidence(t *testing.T) {
 				}
 				d := chats.Step(state, departure, now, policy)
 				lifecycleForbid[chats.Persist](t, d)
+				if d.Next.Record != state.Record || d.Next.MemoryWatermark != departure.Order {
+					t.Fatalf("recordless departure did not just advance the watermark: %+v", d)
+				}
 				state = d.Next
 
 				promotion := lifecycleUpdate(1, member, admin, chats.InviteUsers)
@@ -401,15 +405,15 @@ func TestRecordlessDeparturePreservesAdministratorEvidence(t *testing.T) {
 					d = chats.Step(state, lifecycleProbe(request, member, 0), now, policy)
 				}
 				row := lifecycleRequire[chats.Persist](t, d).Record
-				if row.State != chats.Onboarding || row.EverActive != (old == admin) || d.Next.MemoryEverActive {
-					t.Fatalf("record creation retained the wrong administrator history: %+v", d)
+				if row.State != chats.Onboarding || row.EverActive {
+					t.Fatalf("record creation inherited active evidence from a recordless departure: %+v", d)
 				}
 			})
 		}
 	}
 }
 
-func TestOldAdminEvidenceRequiresAValidUpdate(t *testing.T) {
+func TestRejectedOrInvalidUpdateRecordsActiveEvidenceOnlyOnAnExistingRow(t *testing.T) {
 	admin, member, left := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, models.ChatMemberTypeLeft
 	for _, tc := range []struct {
 		name           string
@@ -417,7 +421,7 @@ func TestOldAdminEvidenceRequiresAValidUpdate(t *testing.T) {
 		new            models.ChatMemberType
 		wantEverActive bool
 	}{
-		{"rejected without a record", chats.NoRecord, member, true},
+		{"rejected without a record", chats.NoRecord, member, false},
 		{"rejected with a removed record", chats.Removed, member, true},
 		{"unrecognized new status", chats.NoRecord, "unknown", false},
 	} {
@@ -425,14 +429,19 @@ func TestOldAdminEvidenceRequiresAValidUpdate(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
 			policy.AcceptNewChats = false
 			state := lifecycleState(tc.before)
-			d := chats.Step(state, lifecycleUpdate(1, admin, tc.new, 0), now, policy)
+			update := lifecycleUpdate(1, admin, tc.new, 0)
+			update.Old.Rights = chats.InviteUsers
+			d := chats.Step(state, update, now, policy)
 			if d.Next.Record.State != tc.before || d.NewMemberEpoch {
 				t.Fatalf("chat was admitted: %+v", d)
+			}
+			if d.Next.Record.EverActive != tc.wantEverActive {
+				t.Fatalf("update recorded the wrong active history: %+v", d)
 			}
 			policy.AcceptNewChats = true
 			joined := chats.Step(d.Next, lifecycleUpdate(2, left, member, 0), now, policy)
 			if row := lifecycleRequire[chats.Persist](t, joined).Record; row.State != chats.Onboarding || row.EverActive != tc.wantEverActive {
-				t.Fatalf("joining produced the wrong administrator history: %+v", row)
+				t.Fatalf("joining produced the wrong active history: %+v", row)
 			}
 		})
 	}
@@ -704,7 +713,7 @@ func TestDowngradeNotificationCooldownAndChannels(t *testing.T) {
 	}
 }
 
-func TestNewerDemotionRecordsAdministratorEvidenceWithoutDowngradeNotice(t *testing.T) {
+func TestNewerDemotionRecordsActiveEvidenceWithoutDowngradeNoticeOrIdleLeave(t *testing.T) {
 	admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	for _, target := range []models.ChatMemberType{member, admin, models.ChatMemberTypeRestricted} {
@@ -729,6 +738,10 @@ func TestNewerDemotionRecordsAdministratorEvidenceWithoutDowngradeNotice(t *test
 			stale := chats.Step(d.Next, promoted, now, policy)
 			if !stale.Stale || stale.Next != d.Next || len(stale.Effects) != 0 {
 				t.Fatalf("older promotion changed the applied downgrade: %+v", stale)
+			}
+			idle := chats.Step(d.Next, chats.ProbeTriggered{Trigger: chats.ProbeIdle}, now.Add(policy.IdleLeaveAfter), policy)
+			if idle.Next != d.Next || len(idle.Effects) != 0 {
+				t.Fatalf("idle sweep requested work for a previously active chat: %+v", idle)
 			}
 		})
 	}

@@ -129,16 +129,12 @@ func (s *step) memberUpdate(event MemberUpdate) {
 func (s *step) applyMembership(event MemberUpdate, after ChatState, reason RemovedReason) {
 	record := &s.next.Record
 	before := record.State
-	if event.Old.Status == models.ChatMemberTypeAdministrator {
-		if before == NoRecord {
-			s.next.MemoryEverActive = true
-		} else {
-			record.EverActive = true
-		}
-	}
-
 	if after == Removed && before == NoRecord {
 		return
+	}
+	oldState, _ := event.Old.state()
+	if oldState == Active && (before != NoRecord || s.policy.AcceptNewChats) {
+		record.EverActive = true
 	}
 	if after != Removed && !before.isPresent() && !s.policy.AcceptNewChats {
 		s.rejectChat()
@@ -155,7 +151,6 @@ func (s *step) applyMembership(event MemberUpdate, after ChatState, reason Remov
 	}
 
 	record.BotRights = event.New.Rights
-	oldState, _ := event.Old.state()
 	if !before.isPresent() || oldState == Removed {
 		s.enterMembership(after)
 		s.triggerProbe(ProbeTransition, FollowUp{Onboarding: true, LanguageCode: event.LanguageCode})
@@ -173,9 +168,7 @@ func (s *step) setState(to ChatState) {
 	if record.State != to {
 		if record.State == NoRecord {
 			record.Watermark = s.next.MemoryWatermark
-			record.EverActive = s.next.MemoryEverActive
 			s.next.MemoryWatermark = dispatch.Order{}
-			s.next.MemoryEverActive = false
 		}
 		if to == Onboarding {
 			record.PurgeRequested = false

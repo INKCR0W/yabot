@@ -73,9 +73,7 @@ type Record struct {
 type State struct {
 	Record          Record
 	MemoryWatermark dispatch.Order
-	// MemoryEverActive carries administrator evidence alongside the recordless watermark.
-	MemoryEverActive bool
-	MemberEpoch      uint64
+	MemberEpoch     uint64
 	// Version tracks changes to chat facts outside Probe triggers and completions.
 	// Retain it with a recordless chat's memory watermark.
 	Version       uint64

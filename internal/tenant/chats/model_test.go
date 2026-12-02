@@ -26,7 +26,7 @@ type referenceChat struct {
 	version          uint64
 	claimCount       uint64
 	rights           chats.BotRights
-	hadAdmin         bool
+	everActive       bool
 	chatType         models.ChatType
 	title            string
 	guardAssigned    bool
@@ -55,7 +55,7 @@ type referenceChat struct {
 type modelSnapshot struct {
 	status        chats.ChatState
 	rights        chats.BotRights
-	hadAdmin      bool
+	everActive    bool
 	watermark     dispatch.Order
 	owner         int64
 	epoch         uint64
@@ -77,7 +77,7 @@ func (m referenceChat) snapshot() modelSnapshot {
 		addedAt = m.addedAt.Unix()
 	}
 	return modelSnapshot{
-		status: m.status, rights: m.rights, hadAdmin: m.hadAdmin, watermark: m.watermark, owner: m.owner, epoch: m.epoch, version: m.version, claimCount: m.claimCount,
+		status: m.status, rights: m.rights, everActive: m.everActive, watermark: m.watermark, owner: m.owner, epoch: m.epoch, version: m.version, claimCount: m.claimCount,
 		chatType: m.chatType, title: m.title, guardBot: m.guardAssigned, guardKnown: m.guardKnown,
 		joinByRequest: m.joinByRequest, migratedTo: m.migratedTo, addedAt: addedAt, purgeAfter: m.purgeAfter,
 	}
@@ -154,7 +154,7 @@ func (m *referenceChat) applyEvent(event chats.Event, now time.Time) ([]string, 
 			return nil, true
 		}
 		m.status, m.watermark, m.epoch, m.claimCount = chats.NoRecord, dispatch.Order{}, 0, 0
-		m.rights, m.owner, m.hadAdmin = 0, 0, false
+		m.rights, m.owner, m.everActive = 0, 0, false
 		m.chatType, m.title, m.migratedTo, m.removedReason = "", "", 0, ""
 		m.guardKnown, m.guardAssigned, m.joinByRequest = false, false, false
 		m.addedAt, m.updatedAt, m.removedAt = time.Time{}, time.Time{}, time.Time{}
@@ -182,9 +182,6 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 
 	previous := m.status
 	incoming := referenceMembershipStatus(event.New)
-	if event.Old.Status == models.ChatMemberTypeAdministrator {
-		m.hadAdmin = true
-	}
 	if previous == chats.NoRecord && incoming == chats.Removed {
 		return []string{"memory-watermark"}, false
 	}
@@ -197,8 +194,8 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 	if incoming != chats.Removed {
 		m.rights = event.New.Rights
 	}
-	if incoming == chats.Active {
-		m.hadAdmin = true
+	if incoming == chats.Active || referenceMembershipStatus(event.Old) == chats.Active {
+		m.everActive = true
 	}
 	if !hasReferenceMembership(incoming) {
 		if previous != chats.Removed {
@@ -327,7 +324,7 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 	}
 	if m.status != previous.status || m.owner != previous.owner || m.chatType != previous.chatType || m.title != previous.title ||
 		m.migratedTo != previous.migratedTo || m.removedReason != previousRemoval || m.rights != previous.rights ||
-		m.hadAdmin != previous.hadAdmin || m.guardAssigned != previous.guardBot {
+		m.everActive != previous.everActive || m.guardAssigned != previous.guardBot {
 		effects = append(effects, "persist")
 	}
 
@@ -342,7 +339,7 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 		if !current {
 			m.idleWaiting = true
 		} else if hasReferenceMembership(outcome) && (m.status == chats.Onboarding || m.status == chats.Degraded) &&
-			!m.hadAdmin && m.epoch == event.Request.MemberEpoch {
+			!m.everActive && m.epoch == event.Request.MemberEpoch {
 			m.idleLeaveEpoch, m.idleLeaveVersion = m.epoch, m.version
 			effects = append(effects, "leave")
 		}
@@ -383,7 +380,7 @@ const (
 )
 
 func (m *referenceChat) isIdle(now time.Time) bool {
-	return !m.hadAdmin && (m.status == chats.Onboarding || m.status == chats.Degraded) &&
+	return !m.everActive && (m.status == chats.Onboarding || m.status == chats.Degraded) &&
 		now.Sub(m.updatedAt) >= referenceIdleAfter && now.Sub(m.addedAt) >= referenceIdleAfter
 }
 
@@ -393,7 +390,7 @@ func (m *referenceChat) assignStatus(status chats.ChatState, now time.Time) {
 	}
 	m.status = status
 	if status == chats.Active {
-		m.hadAdmin = true
+		m.everActive = true
 	}
 }
 
@@ -429,12 +426,12 @@ func (m *referenceChat) finishIdleLeave(event chats.LeaveFinished, now time.Time
 	if m.status == chats.NoRecord || !event.Membership.Exists || event.Membership.Epoch != m.epoch {
 		return nil, true
 	}
-	confirmedIdleDeparture := m.status == chats.Removed && !m.hadAdmin
+	confirmedIdleDeparture := m.status == chats.Removed && !m.everActive
 	class := event.Result.Outcome.Class
 	left := event.Result.Dropped == 0 &&
 		(class == telegram.OK || class == telegram.Forbidden || class == telegram.Done || class == telegram.Migrated)
 	if !confirmedIdleDeparture {
-		if m.version != event.FactVersion || m.hadAdmin || (m.status != chats.Onboarding && m.status != chats.Degraded) {
+		if m.version != event.FactVersion || m.everActive || (m.status != chats.Onboarding && m.status != chats.Degraded) {
 			return nil, true
 		}
 		if !left {
@@ -702,8 +699,9 @@ func referenceScenarios() []referenceScenario {
 		}},
 		{"recordless departure", []referenceStep{
 			{0, unknown},
-			{0, referenceMemberUpdate(1, member, left)},
+			{0, referenceMemberUpdate(1, admin, left)},
 			{0, result},
+			{0, referenceMemberUpdate(2, left, member)},
 		}},
 		{"aged onboarding reentry", []referenceStep{
 			{0, referenceMemberUpdate(1, left, member)},
@@ -912,7 +910,7 @@ func runReferenceSequence(t *testing.T, chatType models.ChatType, seed uint64, p
 			watermark = current.MemoryWatermark
 		}
 		got := modelSnapshot{
-			status: current.Record.State, rights: current.Record.BotRights, hadAdmin: current.Record.EverActive || current.MemoryEverActive,
+			status: current.Record.State, rights: current.Record.BotRights, everActive: current.Record.EverActive,
 			watermark: watermark, owner: current.Record.OwnerID, epoch: current.MemberEpoch,
 			version: current.Version, claimCount: current.OwnerRevision, chatType: current.Record.Type, title: current.Record.Title,
 			guardBot: current.Record.GuardAssigned, guardKnown: current.GuardKnown, joinByRequest: current.JoinByRequest,

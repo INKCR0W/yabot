@@ -141,7 +141,7 @@ func TestMemberUpdateStateMatrix(t *testing.T) {
 					got.Type != update.MyChatMember.Chat.Type || got.Title != update.MyChatMember.Chat.Title {
 					t.Fatalf("incorrect state, Telegram metadata, rights, or watermark: %+v", got)
 				}
-				wantEverActive := from == chats.Active || from == chats.Degraded || tc.state == chats.Active
+				wantEverActive := from == chats.Active || tc.state == chats.Active
 				if got.EverActive != wantEverActive {
 					t.Fatalf("ever_active = %v, want %v", got.EverActive, wantEverActive)
 				}

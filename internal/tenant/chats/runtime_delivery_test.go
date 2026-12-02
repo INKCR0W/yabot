@@ -459,53 +459,123 @@ func TestRuntimeIdleLeaveAfterProbeChangesIdleState(t *testing.T) {
 	}
 }
 
-func TestRuntimeIdleLeaveRetryExpeditesConfirmedRemoval(t *testing.T) {
+func TestRuntimeDegradedPermissionChangeKeepsChatEligibleForIdleCleanup(t *testing.T) {
 	t.Parallel()
-	const chatID int64 = -100795
+	const chatID int64 = -100796
+	const idleAfter = 7 * 24 * time.Hour
 	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
-		seedIdleChat(h, chatID, h.now().Add(-8*24*time.Hour).Unix(), false)
+		at := h.now().Add(-idleAfter + time.Second).Unix()
+		h.exec(`INSERT INTO chats (chat_id, type, title, state, bot_rights, added_at, updated_at)
+			VALUES (?, 'supergroup', 'Initial title', 'degraded', ?, ?, ?)`, chatID, ManageChat, at, at)
 	}})
-	if n, err := h.janitor["chats_idle"].run(t.Context()); n != 1 || err != nil {
-		t.Fatalf("idle maintenance accepted %d chats with error %v", n, err)
-	}
-	finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeMember, false)
-	leave := h.nextRequest("leaveChat")
-	deliver := leave.Done
-	var result sender.Result
-	leave.Done = func(r sender.Result) { result = r }
-	h.finishRequestStatus(leave, http.StatusInternalServerError, runtimeRetryLeaveEnvelope)
-	if result.Outcome.Class != telegram.Retry {
-		t.Fatalf("HTTP 500 leaveChat returned %v, want Retry", result.Outcome)
-	}
+	before := h.snapshot(chatID)
+	update := runtimeUpdate(chatID, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false)
+	update.MyChatMember.OldChatMember.Administrator.CanInviteUsers = false
+	update.MyChatMember.OldChatMember.Administrator.CanManageChat = true
+	update.MyChatMember.NewChatMember.Administrator.CanManageChat = true
+	update.MyChatMember.NewChatMember.Administrator.CanDeleteMessages = true
+	h.apply(update)
 
-	h.apply(runtimeUpdate(chatID, 2, h.now().Unix(), models.ChatMemberTypeMember, models.ChatMemberTypeLeft, false))
-	removed, version := h.snapshot(chatID), h.chats.Version()
-	if removed.State != Removed || removed.RemovedReason != RemovedLeft ||
-		removed.PurgeAfter != h.now().Add(30*24*time.Hour).Unix() {
-		t.Fatalf("left update did not commit the normal retention deadline: %+v", removed)
+	got := h.snapshot(chatID)
+	if got.State != Degraded || got.BotRights != ManageChat|DeleteMessages || got.EverActive ||
+		got.UpdatedAt != before.UpdatedAt || got.MemberEpoch != before.MemberEpoch {
+		t.Fatalf("degraded permission change altered active history or idle timing: %+v", got)
 	}
-	h.advance(time.Minute)
-	deliver(result)
+	job := h.janitor["chats_idle"]
+	if n, err := job.run(t.Context()); n != 0 || err != nil {
+		t.Fatalf("idle maintenance accepted %d chats before the deadline, error = %v", n, err)
+	}
+	h.advance(time.Second)
+	if n, err := job.run(t.Context()); n != 1 || err != nil {
+		t.Fatalf("idle maintenance accepted %d chats at the deadline, error = %v", n, err)
+	}
+	finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
+	h.finishRequest(h.nextRequest("leaveChat"), "true")
 	h.settleEffects(chatID)
+	if got := h.snapshot(chatID); got.State != Removed || got.RemovedReason != RemovedByIdle || got.PurgeAfter != h.now().Unix() || got.EverActive {
+		t.Fatalf("idle leave did not schedule immediate cleanup: %+v", got)
+	}
 
-	want := removed
-	want.PurgeAfter = h.now().Unix()
-	if after := h.snapshot(chatID); after != want || h.chats.Version() != version {
-		t.Fatalf("late idle result changed more than the cleanup deadline or failed to expedite it: got %+v, want %+v", after, want)
-	}
-	var removedAt, purgeAfter int64
-	var reason RemovedReason
-	err := h.store.Read().QueryRowContext(t.Context(), `SELECT removed_at, removed_reason, purge_after
-		FROM chats WHERE chat_id = ?`, chatID).Scan(&removedAt, &reason, &purgeAfter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if removedAt != want.RemovedAt || reason != want.RemovedReason || purgeAfter != want.PurgeAfter {
-		t.Fatalf("stored removal = %d, %q, %d, want %d, %q, %d",
-			removedAt, reason, purgeAfter, want.RemovedAt, want.RemovedReason, want.PurgeAfter)
+	want := h.snapshot(chatID)
+	h.advance(time.Second)
+	left := runtimeUpdate(chatID, 3, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false)
+	left.MyChatMember.OldChatMember.Administrator.CanInviteUsers = false
+	h.apply(left)
+	want.Watermark.Date, want.Watermark.ID = h.now().Unix(), 3
+	if got := h.snapshot(chatID); got != want {
+		t.Fatalf("late left update changed the idle removal: got %+v, want %+v", got, want)
 	}
 	h.assertProbeTicket(0)
 	h.assertNoRequest()
+}
+
+func TestRuntimeIdleLeaveExpeditesRemovalObservedBeforeReceipt(t *testing.T) {
+	t.Parallel()
+	const chatID int64 = -100795
+	for _, tc := range []struct {
+		name     string
+		state    ChatState
+		member   models.ChatMemberType
+		status   int
+		envelope string
+		outcome  telegram.Class
+	}{
+		{"onboarding with uncertain leave", Onboarding, models.ChatMemberTypeMember, http.StatusInternalServerError, runtimeRetryLeaveEnvelope, telegram.Retry},
+		{"degraded with successful leave", Degraded, models.ChatMemberTypeAdministrator, http.StatusOK, `{"ok":true,"result":true}`, telegram.OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+				at := h.now().Add(-8 * 24 * time.Hour).Unix()
+				h.exec(`INSERT INTO chats (chat_id, type, title, state, added_at, updated_at)
+					VALUES (?, 'supergroup', 'Idle chat', ?, ?, ?)`, chatID, tc.state, at, at)
+			}})
+			if n, err := h.janitor["chats_idle"].run(t.Context()); n != 1 || err != nil {
+				t.Fatalf("idle maintenance accepted %d chats with error %v", n, err)
+			}
+			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, tc.member, false)
+			leave := h.nextRequest("leaveChat")
+			deliver := leave.Done
+			var result sender.Result
+			leave.Done = func(r sender.Result) { result = r }
+			h.finishRequestStatus(leave, tc.status, tc.envelope)
+			if result.Outcome.Class != tc.outcome {
+				t.Fatalf("leaveChat returned %v, want %v", result.Outcome, tc.outcome)
+			}
+
+			left := runtimeUpdate(chatID, 2, h.now().Unix(), tc.member, models.ChatMemberTypeLeft, false)
+			left.MyChatMember.OldChatMember = runtimeMember(tc.member, false)
+			h.apply(left)
+			removed, version := h.snapshot(chatID), h.chats.Version()
+			if removed.State != Removed || removed.RemovedReason != RemovedLeft ||
+				removed.PurgeAfter != h.now().Add(30*24*time.Hour).Unix() {
+				t.Fatalf("left update did not commit the normal retention deadline: %+v", removed)
+			}
+			h.advance(time.Minute)
+			deliver(result)
+			h.settleEffects(chatID)
+
+			want := removed
+			want.EverActive = false
+			want.PurgeAfter = h.now().Unix()
+			if after := h.snapshot(chatID); after != want || h.chats.Version() != version {
+				t.Fatalf("late idle result did not preserve removal facts and expedite cleanup: got %+v, want %+v", after, want)
+			}
+			var removedAt, purgeAfter int64
+			var reason RemovedReason
+			err := h.store.Read().QueryRowContext(t.Context(), `SELECT removed_at, removed_reason, purge_after
+				FROM chats WHERE chat_id = ?`, chatID).Scan(&removedAt, &reason, &purgeAfter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if removedAt != want.RemovedAt || reason != want.RemovedReason || purgeAfter != want.PurgeAfter {
+				t.Fatalf("stored removal = %d, %q, %d, want %d, %q, %d",
+					removedAt, reason, purgeAfter, want.RemovedAt, want.RemovedReason, want.PurgeAfter)
+			}
+			h.assertProbeTicket(0)
+			h.assertNoRequest()
+		})
+	}
 }
 
 func TestRuntimeIdleLeaveCompletionKeepsNewMembership(t *testing.T) {
@@ -748,7 +818,7 @@ func TestRuntimeQueuedIdleLeaveCancelsAfterMembershipUpdate(t *testing.T) {
 		{
 			name: "degraded to onboarding", initialState: Degraded,
 			old: models.ChatMemberTypeAdministrator, next: models.ChatMemberTypeMember,
-			wantState: Onboarding, wantEverActive: true, queuedMethods: []string{"getChat"},
+			wantState: Onboarding, queuedMethods: []string{"getChat"},
 		},
 		{
 			name: "watermark advanced without changing membership", old: models.ChatMemberTypeMember, next: models.ChatMemberTypeMember,

@@ -742,23 +742,34 @@ func TestRuntimeCommitCallbackPanicSettlesAckAndReleasesHold(t *testing.T) {
 	}
 }
 
-func TestRuntimeOldAdministratorEvidenceSurvivesRecordlessWatermark(t *testing.T) {
+func TestRuntimeRecordlessWatermarkDoesNotCarryActiveEvidenceIntoCreation(t *testing.T) {
 	t.Parallel()
 	const id = -10069
-	h := newRuntimeHarness(t, runtimeOptions{})
-	h.apply(runtimeUpdate(id, 4, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-	h.apply(runtimeUpdate(id, 3, h.now().Unix(), models.ChatMemberTypeLeft, models.ChatMemberTypeMember, false))
-	if _, ok := h.chats.State(id); ok {
-		t.Fatal("recordless stale update created a chat")
+	for _, tc := range []struct {
+		name           string
+		old            models.ChatMemberType
+		wantEverActive bool
+	}{
+		{"no active evidence on creation", models.ChatMemberTypeLeft, false},
+		{"active evidence on creation", models.ChatMemberTypeAdministrator, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRuntimeHarness(t, runtimeOptions{})
+			h.apply(runtimeUpdate(id, 4, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+			h.apply(runtimeUpdate(id, 3, h.now().Unix(), models.ChatMemberTypeLeft, models.ChatMemberTypeMember, false))
+			if _, ok := h.chats.State(id); ok {
+				t.Fatal("recordless stale update created a chat")
+			}
+			h.apply(runtimeUpdate(id, 5, h.now().Unix(), tc.old, models.ChatMemberTypeMember, false))
+			if got := h.snapshot(id); got.State != Onboarding || got.EverActive != tc.wantEverActive || h.water(id).ID != 5 {
+				t.Fatalf("created record = %+v, want onboarding with ever_active=%v and watermark 5", got, tc.wantEverActive)
+			}
+			h.advance(10 * time.Minute)
+			h.tick()
+			h.barrier(id)
+			h.assertCounter(`yabot_chats_memory_evictions_total{reason="ttl"}`, 0)
+		})
 	}
-	h.apply(runtimeUpdate(id, 5, h.now().Unix(), models.ChatMemberTypeLeft, models.ChatMemberTypeMember, false))
-	if got := h.snapshot(id); got.State != Onboarding || !got.EverActive || h.water(id).ID != 5 {
-		t.Fatalf("created record lost old administrator evidence: %+v", got)
-	}
-	h.advance(10 * time.Minute)
-	h.tick()
-	h.barrier(id)
-	h.assertCounter(`yabot_chats_memory_evictions_total{reason="ttl"}`, 0)
 }
 
 func TestRuntimeRecordlessWatermarksEvictOldestAndExpire(t *testing.T) {
