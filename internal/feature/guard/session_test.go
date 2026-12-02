@@ -31,6 +31,43 @@ func TestResultAPIResult(t *testing.T) {
 	}
 }
 
+func TestCreatesCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		result Result
+		reason Reason
+		want   bool
+	}{
+		{ResultDeclined, ReasonVerifyFailed, true},
+		{ResultDeclined, ReasonAttemptsExhausted, true},
+		{ResultDeclined, ReasonTimeout, true},
+		{ResultDeclined, ReasonVerified, false},
+		{ResultDeclined, ReasonBlacklisted, false},
+		{ResultDeclined, ReasonDegraded, false},
+		{ResultDeclined, ReasonDisabled, false},
+		{ResultDeclined, ReasonRaid, false},
+		{ResultDeclined, ReasonChatLimit, false},
+		{ResultDeclined, ReasonVerifierError, false},
+		{ResultDeclined, ReasonClientFailed, false},
+		{ResultDeclined, ReasonCooldown, false},
+		{ResultDeclined, "future_reason", false},
+		{ResultDeclined, "", false},
+		{ResultApproved, ReasonTimeout, false},
+		{ResultQueued, ReasonTimeout, false},
+		{ResultExpired, ReasonTimeout, false},
+		{ResultMissed, ReasonTimeout, false},
+		{ResultWithdrawn, ReasonTimeout, false},
+		{ResultSuperseded, ReasonTimeout, false},
+		{ResultChatClosed, ReasonTimeout, false},
+		{ResultBotLostRights, ReasonTimeout, false},
+		{ResultError, ReasonTimeout, false},
+		{"", ReasonTimeout, false},
+	} {
+		if got := createsCooldown(tc.result, tc.reason); got != tc.want {
+			t.Errorf("createsCooldown(%q, %q) = %t, want %t", tc.result, tc.reason, got, tc.want)
+		}
+	}
+}
+
 func TestSessionOrder(t *testing.T) {
 	s := Session{ReqDate: 1712345678, UpdateID: 739}
 	if got, want := s.Order(), (dispatch.Order{Date: 1712345678, ID: 739}); got != want {

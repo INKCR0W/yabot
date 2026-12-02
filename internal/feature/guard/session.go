@@ -54,14 +54,16 @@ const (
 	ReasonVerifierError     Reason = "verifier_error"
 	ReasonClientFailed      Reason = "client_failed"
 	ReasonTimeout           Reason = "timeout"
+	ReasonCooldown          Reason = "cooldown"
 )
 
 type Session struct {
 	Chat, User    int64
 	QueryID       string
 	State         State
-	Attempts      uint8 // Used attempts. The current API attempt is Attempts + 1.
-	Inflight      bool  // Only held in memory.
+	Result        Result // Set only after closure.
+	Attempts      uint8  // Used attempts. The current API attempt is Attempts + 1.
+	Inflight      bool   // Only held in memory.
 	Opened        bool
 	ReqDate       int64 // Telegram Unix seconds.
 	UpdateID      int64
@@ -88,6 +90,10 @@ func (r Result) APIResult() string {
 	default:
 		return "error"
 	}
+}
+
+func createsCooldown(result Result, reason Reason) bool {
+	return result == ResultDeclined && (reason == ReasonVerifyFailed || reason == ReasonAttemptsExhausted || reason == ReasonTimeout)
 }
 
 func hashQuery(queryID string) [16]byte {

@@ -310,6 +310,23 @@ func TestReadRecentHistoryVisitsOnlyRowsAfterCutoff(t *testing.T) {
 	}
 }
 
+func TestReadRecentHistoryPreservesReasons(t *testing.T) {
+	db := newGuardTestStore(t)
+	at := time.UnixMilli(1712345678123).UTC()
+	want := []Reason{ReasonTimeout, "unknown_reason", ""}
+	for i, reason := range want {
+		s := Session{Chat: -8, User: int64(i) + 1, RecvAt: at, Reason: reason}
+		writeGuardOp(t, db, closeOp(s, ResultDeclined, at.Add(time.Duration(i)*time.Millisecond)))
+	}
+	var got []Reason
+	for _, row := range readGuardRecentHistory(t, db, at.Add(-time.Millisecond)) {
+		got = append(got, row.Reason)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("reasons = %q, want %q", got, want)
+	}
+}
+
 func TestReadRecentHistoryAcceptsEveryResult(t *testing.T) {
 	db := newGuardTestStore(t)
 	at := time.UnixMilli(1712345678123).UTC()

@@ -1,7 +1,7 @@
 [settings]
 title = "入群验证"
 enabled = "要求验证"
-enabled_help = "关闭后，入群申请交由管理员审核。"
+enabled_help = "关闭后，入群申请交由管理员审核。只要 bot 有处理申请的权限，黑名单中的申请人仍会被拒绝。"
 verifier = "验证服务"
 verifier_help = "选择申请人完成入群验证时使用的服务。"
 timeout = "验证时限"
@@ -14,8 +14,12 @@ on_timeout = "验证超时时"
 on_timeout_help = "验证到期时，按此方式处理申请。"
 on_client_fail = "无法验证时"
 on_client_fail_help = "验证页面无法使用，或在时限内的最后一次尝试因核验服务出错而失败时，按此方式处理申请。"
+retry_cooldown = "重新申请冷却时间"
+retry_cooldown_help = "因验证失败、用完次数或超时而被拒绝后，这段时间内再次申请会被直接拒绝。设为 0 可关闭冷却。"
+raid_rate = "入群申请激增阈值"
+raid_rate_help = "最近 10 秒内平均每秒入群申请数超过此阈值时，视为申请激增。"
 raid_policy = "入群申请激增时"
-raid_policy_help = "设置短时间内收到大量入群申请时，如何处理新申请。"
+raid_policy_help = "设置入群申请激增时如何处理新申请。本群达到验证人数上限时也按此设置处理，选择“照常验证”则交由管理员审核。"
 
 [settings.groups]
 verification = "验证流程"

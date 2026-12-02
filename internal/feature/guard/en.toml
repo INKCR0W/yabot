@@ -1,7 +1,7 @@
 [settings]
 title = "Join request verification"
 enabled = "Require verification"
-enabled_help = "When verification is off, join requests go to administrators for review."
+enabled_help = "When verification is off, join requests go to administrators for review. Applicants on the blocklist are still declined while the bot has permission to handle requests."
 verifier = "Verification provider"
 verifier_help = "Choose the service applicants use to verify their join requests."
 timeout = "Time limit"
@@ -14,8 +14,12 @@ on_timeout = "When time runs out"
 on_timeout_help = "Choose how to handle requests when the verification time limit expires."
 on_client_fail = "When verification is unavailable"
 on_client_fail_help = "Choose how to handle requests when the verification page does not work or a service error fails the last attempt within the time limit."
+retry_cooldown = "Retry cooldown"
+retry_cooldown_help = "Automatically decline new requests during this period after a decline for failed verification, exhausted attempts, or a timeout. Set to 0 to turn off the cooldown."
+raid_rate = "Join request flood threshold"
+raid_rate_help = "A flood starts when the average number of join requests per second over the last 10 seconds exceeds this threshold."
 raid_policy = "During a flood of join requests"
-raid_policy_help = "Choose how to handle new requests when many applicants arrive at once."
+raid_policy_help = "Choose how to handle new requests during a flood. This setting also applies when the group reaches its verification limit, where \"Verify as usual\" sends requests for manual review."
 
 [settings.groups]
 verification = "Verification"

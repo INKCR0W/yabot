@@ -12,14 +12,16 @@ import (
 var guardTranslations embed.FS
 
 type Settings struct {
-	Enabled      bool             `json:"enabled"`
-	Verifier     string           `json:"verifier"`
-	Timeout      settings.Seconds `json:"timeout"`
-	MaxAttempts  int              `json:"max_attempts"`
-	OnFail       string           `json:"on_fail"`
-	OnTimeout    string           `json:"on_timeout"`
-	OnClientFail string           `json:"on_client_fail"`
-	RaidPolicy   string           `json:"raid_policy"`
+	Enabled       bool             `json:"enabled"`
+	Verifier      string           `json:"verifier"`
+	Timeout       settings.Seconds `json:"timeout"`
+	MaxAttempts   int              `json:"max_attempts"`
+	OnFail        string           `json:"on_fail"`
+	OnTimeout     string           `json:"on_timeout"`
+	OnClientFail  string           `json:"on_client_fail"`
+	RetryCooldown settings.Seconds `json:"retry_cooldown"`
+	RaidRate      int              `json:"raid_rate"`
+	RaidPolicy    string           `json:"raid_policy"`
 }
 
 // registerSettings must run before the registry is frozen and returns an error for an empty kind list.
@@ -87,11 +89,20 @@ func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Se
 				Default: json.RawMessage(`"decline"`), Options: []settings.Option{decline, queue},
 			},
 			{
+				Key: "retry_cooldown", Type: settings.FieldDuration, Group: handling, Label: prefix + "retry_cooldown", Help: prefix + "retry_cooldown_help",
+				Default: json.RawMessage(`600`), Min: new(int64(0)), Max: new(int64(3600)), Step: 300,
+			},
+			{
+				Key: "raid_rate", Type: settings.FieldInt, Group: handling, Label: prefix + "raid_rate", Help: prefix + "raid_rate_help",
+				Default: json.RawMessage(`5`), Min: new(int64(1)), Max: new(int64(50)),
+			},
+			{
 				Key: "raid_policy", Type: settings.FieldEnum, Group: handling, Label: prefix + "raid_policy", Help: prefix + "raid_policy_help",
 				Default: json.RawMessage(`"challenge"`),
 				Options: []settings.Option{
 					{Value: "challenge", Label: prefix + "options.challenge"},
 					queue,
+					decline,
 					{Value: "ignore", Label: prefix + "options.ignore"},
 				},
 			},

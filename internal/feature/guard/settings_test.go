@@ -25,7 +25,8 @@ func TestGuardSettingsRender(t *testing.T) {
 
 	want := Settings{
 		Enabled: true, Verifier: "turnstile", Timeout: 300, MaxAttempts: 3,
-		OnFail: "decline", OnTimeout: "decline", OnClientFail: "decline", RaidPolicy: "challenge",
+		OnFail: "decline", OnTimeout: "decline", OnClientFail: "decline",
+		RetryCooldown: 600, RaidRate: 5, RaidPolicy: "challenge",
 	}
 	if got := handle.Get(-42); got != want {
 		t.Errorf("settings defaults = %+v, want %+v", got, want)
@@ -46,7 +47,9 @@ func TestGuardSettingsRender(t *testing.T) {
 		{key: "on_fail", typ: settings.FieldEnum, value: `"decline"`, options: []string{"decline", "queue"}},
 		{key: "on_timeout", typ: settings.FieldEnum, value: `"decline"`, options: []string{"decline", "queue"}},
 		{key: "on_client_fail", typ: settings.FieldEnum, value: `"decline"`, options: []string{"decline", "queue"}},
-		{key: "raid_policy", typ: settings.FieldEnum, value: `"challenge"`, options: []string{"challenge", "queue", "ignore"}},
+		{key: "retry_cooldown", typ: settings.FieldDuration, value: `600`, min: 0, max: 3600, step: 300},
+		{key: "raid_rate", typ: settings.FieldInt, value: `5`, min: 1, max: 50},
+		{key: "raid_policy", typ: settings.FieldEnum, value: `"challenge"`, options: []string{"challenge", "queue", "decline", "ignore"}},
 	}
 	for _, locale := range []struct{ lang, title, customVerifier string }{
 		{i18n.En, "Join request verification", "Custom verifier"},
@@ -69,13 +72,12 @@ func TestGuardSettingsRender(t *testing.T) {
 			if len(spec.Fields) != len(fields) || len(spec.Values) != len(fields) {
 				t.Fatalf("rendered %d fields and %d values, want %d each", len(spec.Fields), len(spec.Values), len(fields))
 			}
-			for _, field := range fields {
-				index := slices.IndexFunc(spec.Fields, func(f settings.RenderedField) bool { return f.Key == field.key })
-				if index < 0 {
-					t.Errorf("field %q is missing", field.key)
+			for index, field := range fields {
+				got := spec.Fields[index]
+				if got.Key != field.key {
+					t.Errorf("field at index %d is %q, want %q", index, got.Key, field.key)
 					continue
 				}
-				got := spec.Fields[index]
 				if got.Type != field.typ || string(got.Default) != field.value || string(spec.Values[field.key]) != field.value {
 					t.Errorf("field %q has wrong type or default: %+v, value %s", field.key, got, spec.Values[field.key])
 				}
@@ -147,8 +149,18 @@ func TestGuardSettingsPatchValidation(t *testing.T) {
 		{key: "on_fail", value: `"approve"`},
 		{key: "on_timeout", value: `"approve"`},
 		{key: "on_client_fail", value: `"approve"`},
+		{key: "retry_cooldown", value: "-1"},
+		{key: "retry_cooldown", value: "0", valid: true},
+		{key: "retry_cooldown", value: "1"},
+		{key: "retry_cooldown", value: "3600", valid: true},
+		{key: "retry_cooldown", value: "3601"},
+		{key: "raid_rate", value: "0"},
+		{key: "raid_rate", value: "1", valid: true},
+		{key: "raid_rate", value: "50", valid: true},
+		{key: "raid_rate", value: "51"},
 		{key: "raid_policy", value: `"queue"`, valid: true},
-		{key: "raid_policy", value: `"decline"`},
+		{key: "raid_policy", value: `"decline"`, valid: true},
+		{key: "raid_policy", value: `"approve"`},
 	} {
 		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
 			const chatID = -42
@@ -169,6 +181,44 @@ func TestGuardSettingsPatchValidation(t *testing.T) {
 			}
 			if got := handle.Get(chatID); got != before {
 				t.Errorf("settings after invalid patch = %+v, want %+v", got, before)
+			}
+		})
+	}
+}
+
+func TestGuardSettingsKeepsFailurePoliciesIndependent(t *testing.T) {
+	registry := newGuardSettingsRegistry(t)
+	handle, err := registerSettings(registry, []string{"turnstile"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Freeze()
+
+	type failurePolicies struct{ fail, timeout, clientFail string }
+	const chatID = -42
+	for _, tc := range []struct {
+		name string
+		want failurePolicies
+	}{
+		{"queue_failure_and_client_failure", failurePolicies{"queue", "decline", "queue"}},
+		{"queue_timeout_and_client_failure", failurePolicies{"decline", "queue", "queue"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			patch := map[string]json.RawMessage{
+				"on_fail":        json.RawMessage(`"` + tc.want.fail + `"`),
+				"on_timeout":     json.RawMessage(`"` + tc.want.timeout + `"`),
+				"on_client_fail": json.RawMessage(`"` + tc.want.clientFail + `"`),
+			}
+			etag := registry.Render(chatID, i18n.En).Specs[0].ETag
+			ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
+			defer cancel()
+			if _, err := registry.Patch(ctx, "guard", chatID, settings.Actor{}, patch, etag, func() bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			saved := handle.Get(chatID)
+			got := failurePolicies{saved.OnFail, saved.OnTimeout, saved.OnClientFail}
+			if got != tc.want {
+				t.Errorf("saved failure policies = %+v, want %+v", got, tc.want)
 			}
 		})
 	}

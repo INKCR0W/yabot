@@ -104,12 +104,13 @@ type historyRow struct {
 	RecvAt     time.Time
 	QueryHash  [16]byte
 	Result     Result
+	Reason     Reason
 	ClosedAt   time.Time
 }
 
 // readRecentHistory visits rows closed strictly after since in closure-time order, stopping at the first error.
 func readRecentHistory(ctx context.Context, db *sql.DB, since time.Time, visit func(historyRow) error) error {
-	return readRows(ctx, db, "guard history", `SELECT chat_id, user_id, req_date, update_id, recv_at, query_hash, result, closed_at
+	return readRows(ctx, db, "guard history", `SELECT chat_id, user_id, req_date, update_id, recv_at, query_hash, result, reason, closed_at
 FROM guard_history WHERE closed_at > ? ORDER BY closed_at`, scanRecentHistory, visit, since.UnixMilli())
 }
 
@@ -161,7 +162,8 @@ func scanRecentHistory(rows *sql.Rows) (historyRow, error) {
 	var row historyRow
 	var recvAt, closedAt sql.NullInt64
 	var hash []byte
-	if err := rows.Scan(&row.Chat, &row.User, &row.Order.Date, &row.Order.ID, &recvAt, &hash, &row.Result, &closedAt); err != nil {
+	if err := rows.Scan(&row.Chat, &row.User, &row.Order.Date, &row.Order.ID, &recvAt, &hash,
+		&row.Result, &row.Reason, &closedAt); err != nil {
 		return historyRow{}, fmt.Errorf("decode guard history for chat %d user %d update %d", row.Chat, row.User, row.Order.ID)
 	}
 	if len(hash) != len(row.QueryHash) {
