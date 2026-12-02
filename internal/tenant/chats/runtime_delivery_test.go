@@ -61,18 +61,18 @@ func TestRuntimeGroupOnboardingDelivery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const chatID int64 = -100781
 			h := newRuntimeHarness(t, runtimeOptions{tickets: 1})
+			joinDeliveryChat(h, chatID, 1, models.ChatTypeSupergroup, false)
+			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
+			request := h.nextRequest("sendMessage")
+			if !request.NoRetry {
+				t.Fatal("onboarding message can retry")
+			}
 			if tc.english {
 				_, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{UserID: 70, Public: true, Erasure: h.erasure.Mark()},
 					map[string]json.RawMessage{"language": json.RawMessage(`"en"`)}, `"0"`, func() bool { return true })
 				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			joinDeliveryChat(h, chatID, 1, models.ChatTypeSupergroup, false)
-			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-			request := h.nextRequest("sendMessage")
-			if !request.NoRetry {
-				t.Fatal("onboarding message can retry")
 			}
 			message := captureDelivery(h, request, tc.result)
 			assertDelivery(t, message, chatID, tc.english)
@@ -127,7 +127,7 @@ func TestRuntimeOnboardingRecordsClosedSender(t *testing.T) {
 	h.assertLog(slog.LevelInfo, "chat message was not sent", "chat_id", chatID, "operation", "onboarding", "outcome", "shutdown")
 }
 
-func TestRuntimePendingOnboardingPreventsAnotherAttempt(t *testing.T) {
+func TestRuntimeDropsOnboardingWhileAnAttemptIsInFlight(t *testing.T) {
 	t.Parallel()
 	const chatID int64 = -100787
 	h := newRuntimeHarness(t, runtimeOptions{})
@@ -144,143 +144,11 @@ func TestRuntimePendingOnboardingPreventsAnotherAttempt(t *testing.T) {
 	h.settleEffects(chatID)
 	h.assertNoRequest()
 	h.assertProbeTicket(1)
-	pending.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Retry}})
+	pending.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Permission}})
 	h.settleEffects(chatID)
 	h.assertNoRequest()
-	h.assertCounter(`yabot_chats_effects_total{effect="onboarding",outcome="retry"}`, 1)
+	h.assertCounter(`yabot_chats_effects_total{effect="onboarding",outcome="permission"}`, 1)
 	h.assertProbeTicket(0)
-}
-
-func TestRuntimeOnboardingSettlesLatestBlockedMembership(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name         string
-		outcome      telegram.Class
-		laterState   ChatState
-		laterChannel bool
-		finishLatest bool
-		wantGuide    bool
-	}{
-		{name: "permission failure sends blocked guide", outcome: telegram.Permission, wantGuide: true},
-		{name: "success keeps cooldown", outcome: telegram.OK},
-		{name: "departure cancels blocked guide", outcome: telegram.Permission, laterState: Removed},
-		{name: "new epoch without a completed probe cancels blocked guide", outcome: telegram.Permission, laterState: Degraded},
-		{name: "channel never receives blocked guide", outcome: telegram.Permission, laterChannel: true},
-		{name: "newest blocked guide replaces previous one", outcome: telegram.Permission, laterState: Degraded, finishLatest: true, wantGuide: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			const chatID int64 = -100791
-			h := newRuntimeHarness(t, runtimeOptions{})
-			joinDeliveryChat(h, chatID, 1, models.ChatTypeSupergroup, false)
-			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-			firstGuide := h.nextRequest("sendMessage")
-			firstEpoch := h.snapshot(chatID).MemberEpoch
-
-			h.apply(runtimeUpdate(chatID, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-			joinDeliveryChat(h, chatID, 3, models.ChatTypeSupergroup, false)
-			blockedEpoch := h.snapshot(chatID).MemberEpoch
-			if blockedEpoch == firstEpoch {
-				t.Fatal("re-entry did not create a new membership epoch")
-			}
-			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-			h.settleEffects(chatID)
-			h.assertNoRequest()
-
-			var latestProbe sender.Request
-			switch tc.laterState {
-			case Removed:
-				h.apply(runtimeUpdate(chatID, 4, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
-			case Degraded:
-				update := runtimeUpdate(chatID, 4, h.now().Unix(), models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, false)
-				update.MyChatMember.From.LanguageCode = "en-US"
-				h.apply(update)
-				if h.snapshot(chatID).MemberEpoch == blockedEpoch {
-					t.Fatal("inferred re-entry did not supersede the blocked membership")
-				}
-				if tc.finishLatest {
-					finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-				} else {
-					latestProbe = h.nextRequest("getChat")
-				}
-			}
-			if tc.laterChannel {
-				update := runtimeUpdate(chatID, 4, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false)
-				update.MyChatMember.OldChatMember = runtimeMember(models.ChatMemberTypeAdministrator, false)
-				update.MyChatMember.Chat.Type = models.ChatTypeChannel
-				h.apply(update)
-				if got := h.snapshot(chatID); got.Type != models.ChatTypeChannel || got.MemberEpoch != blockedEpoch {
-					t.Fatalf("channel update did not preserve the blocked membership: %+v", got)
-				}
-			}
-			h.settleEffects(chatID)
-			h.assertNoRequest()
-			firstGuide.Done(sender.Result{Outcome: telegram.Outcome{Class: tc.outcome}})
-			h.settleEffects(chatID)
-			if tc.wantGuide {
-				guide := h.nextRequest("sendMessage")
-				message := captureDelivery(h, guide, sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
-				assertDelivery(t, message, chatID, tc.finishLatest)
-				h.settleEffects(chatID)
-			}
-			h.assertNoRequest()
-			if latestProbe.Done != nil {
-				latestProbe.Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
-				h.nextRequest("sendMessage").Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
-				h.settleEffects(chatID)
-			}
-			h.assertProbeTicket(0)
-		})
-	}
-}
-
-func TestRuntimeDeferredOnboardingResolvesLanguageWhenSent(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, before, after string
-		changeAfterEnqueue  bool
-		wantEnglish         bool
-	}{
-		{name: "group setting overrides actor", before: "zh-Hans", after: "en", wantEnglish: true},
-		{name: "auto falls back to original actor", before: "en", after: "auto"},
-		{name: "setting changes in sender queue", before: "zh-Hans", after: "en", changeAfterEnqueue: true, wantEnglish: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			const id = -100797
-			h := newRuntimeHarness(t, runtimeOptions{})
-			patch := func(ifMatch, language string) string {
-				t.Helper()
-				result, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true, Erasure: h.erasure.Mark()},
-					map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", language))}, ifMatch, func() bool { return true })
-				if err != nil {
-					t.Fatal(err)
-				}
-				return result.ETag
-			}
-			etag := patch(`"0"`, tc.before)
-			joinDeliveryChat(h, id, 1, models.ChatTypeSupergroup, false)
-			finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-			first := h.nextRequest("sendMessage")
-
-			joinDeliveryChat(h, id, 2, models.ChatTypeSupergroup, false)
-			finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-			h.settleEffects(id)
-			h.assertNoRequest()
-			if !tc.changeAfterEnqueue {
-				patch(etag, tc.after)
-			}
-			h.finishRequestEnvelope(first, `{"ok":false,"error_code":400,"description":"CHAT_ADMIN_REQUIRED"}`)
-			deferred := h.nextRequest("sendMessage")
-			if tc.changeAfterEnqueue {
-				patch(etag, tc.after)
-			}
-			message := captureDelivery(h, deferred, sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
-			assertDelivery(t, message, id, tc.wantEnglish)
-			h.settleEffects(id)
-			h.assertNoRequest()
-			h.assertProbeTicket(0)
-		})
-	}
 }
 
 func TestRuntimeQueuedDowngradeUsesCurrentLanguage(t *testing.T) {

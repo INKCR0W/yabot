@@ -441,8 +441,7 @@ func (c *Chats) runEffects(ctx context.Context, sh *dispatch.Shard, k dispatch.K
 }
 
 func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntity, effect Effect, cause Event) bool {
-	if message, onboarding := effect.(OnboardingMessage); onboarding &&
-		c.onboardingBlocked(sh, k.A, entity.state.MemberEpoch, message.Language.Actor) {
+	if _, onboarding := effect.(OnboardingMessage); onboarding && c.onboardingBlocked(sh, k.A) {
 		return true
 	}
 	record := entity.state.Record

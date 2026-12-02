@@ -312,17 +312,13 @@ func (s *step) guideAfterProbe(request ProbeRequest, actions FollowUp) {
 	if s.newEpoch {
 		languageCode = ""
 	}
-	s.effects = append(s.effects, s.next.onboardingMessage(LanguageCandidates{Actor: languageCode}))
-}
-
-func (s State) onboardingMessage(language LanguageCandidates) OnboardingMessage {
-	return OnboardingMessage{
-		Language:         language,
-		GuardAssigned:    s.Record.GuardAssigned,
-		GuardKnown:       s.GuardKnown,
-		JoinByRequest:    s.JoinByRequest,
-		NeedsInviteUsers: s.Record.State != Active,
-	}
+	s.effects = append(s.effects, OnboardingMessage{
+		Language:         LanguageCandidates{Actor: languageCode},
+		GuardAssigned:    record.GuardAssigned,
+		GuardKnown:       s.next.GuardKnown,
+		JoinByRequest:    s.next.JoinByRequest,
+		NeedsInviteUsers: record.State != Active,
+	})
 }
 
 func (s *step) notifyDowngrade(before ChatState, languageCode string) {

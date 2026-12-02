@@ -266,8 +266,7 @@ func (c *Chats) sendOnboarding(sh *dispatch.Shard, k dispatch.Key, ticket dispat
 		completedAt := c.now()
 		ticket.Complete(func(_ context.Context, sh *dispatch.Shard) {
 			c.enqueueMigrationResult(sh, k, result)
-			next := c.local(sh).onboarding.finish(k.A, result.Outcome.Class == telegram.Permission, completedAt)
-			c.queueOnboarding(sh, k, next)
+			c.local(sh).onboarding.finish(k.A, result.Outcome.Class == telegram.Permission, completedAt)
 			c.observeDelivery(k.A, "onboarding", result)
 		})
 	})
