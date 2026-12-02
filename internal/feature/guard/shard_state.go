@@ -14,10 +14,11 @@ type activeSession struct {
 }
 
 type shardState struct {
-	sessions map[dispatch.Key]activeSession
-	pending  map[dispatch.Key]*pendingWrite
-	byChat   map[int64]map[int64]struct{}
-	recent   *recentTable
+	sessions    map[dispatch.Key]activeSession
+	pending     map[dispatch.Key]*pendingWrite
+	byChat      map[int64]map[int64]struct{}
+	recent      *recentTable
+	chatVersion uint64
 }
 
 func newShardState() *shardState {

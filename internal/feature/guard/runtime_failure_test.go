@@ -16,10 +16,6 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 )
 
-type runtimeNoRecord struct{}
-
-func (runtimeNoRecord) State(int64) (chats.ChatSnapshot, bool) { return chats.ChatSnapshot{}, false }
-
 func TestRuntimeFailedApplicationCanBeRetried(t *testing.T) {
 	const chat, user = -109, 70
 	const privateQuery = "private-query-in-writer-error"
@@ -38,7 +34,7 @@ func TestRuntimeFailedApplicationCanBeRetried(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
 				d.MaxActiveTotal, d.MaxActivePerChat = 2, 2
-				d.Chats = runtimeNoRecord{}
+				d.Chats = flowChatView(chats.NoRecord)
 			})
 			k := keyOf(chat, user)
 			old := r.accept(chat, user, 10, "original")

@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -24,7 +25,8 @@ const SpaceGuard dispatch.Space = 2
 
 const joinRoute = "chat_join_request"
 
-type writeStore interface {
+type guardStore interface {
+	Read() *sql.DB
 	Write(store.Op, func(error)) error
 }
 
@@ -37,9 +39,6 @@ type requestSender interface {
 type taskScheduler interface {
 	At(time.Time, dispatch.Key, dispatch.Task)
 }
-type chatView interface {
-	State(int64) (chats.ChatSnapshot, bool)
-}
 type chatReporter interface {
 	ReportUnknown(int64)
 	ReportPermissionLost(int64)
@@ -50,10 +49,10 @@ type Deps struct {
 	API        *api.API
 	Dispatcher *dispatch.Dispatcher
 	Router     interface{ Register(dispatch.Route) }
-	Store      writeStore
+	Store      guardStore
 	Sender     requestSender
 	Scheduler  taskScheduler
-	Chats      chatView
+	Chats      chats.View
 	Reporter   chatReporter
 	Settings   *settings.Registry
 	Verifiers  *verifier.Registry
@@ -83,7 +82,7 @@ type Guard struct {
 	metrics  guardMetrics
 }
 
-// New must run before the dispatcher, settings registry, and Mini App server start.
+// New must run before settings are frozen and before the dispatcher and Mini App server start.
 func New(d Deps) (*Guard, error) {
 	if d.API == nil || d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
 		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
@@ -116,6 +115,7 @@ func New(d Deps) (*Guard, error) {
 		return float64(g.raid.active(func(chat int64) int { return g.chatSettings(chat, g.chatState(chat)).RaidRate }))
 	})
 	d.Dispatcher.RegisterSpace("guard", SpaceGuard)
+	d.Dispatcher.OnTick(g.reconcileChats)
 	d.Dispatcher.OnTick(func(_ context.Context, sh *dispatch.Shard) {
 		if sh.Index() == 0 {
 			g.raid.sweep()

@@ -66,7 +66,17 @@ func (g *Guard) item(w *eventWork) dispatch.Item {
 				g.runApplication(sh, k, local, w, now)
 				return
 			}
-			s := local.sessions[k].Session
+			state := g.chatState(k.A)
+			s, ev := local.sessions[k].Session, w.event
+			switch ev.Kind {
+			case eventChatRemoved:
+				if state != chats.Removed || s.State == "" {
+					return
+				}
+				w.source = s
+			case eventRecover:
+				ev.ChatRemoved = state == chats.Removed
+			}
 			if w.api != nil {
 				var proceed bool
 				s, proceed = g.prepareAPI(sh, k, local, w, s, now)
@@ -74,11 +84,14 @@ func (g *Guard) item(w *eventWork) dispatch.Item {
 					return
 				}
 			}
-			cfg := g.chatSettings(k.A, g.chatState(k.A))
+			cfg := g.chatSettings(k.A, state)
 			w.settings = cfg
 			p := policy{Timeout: cfg.Timeout.Duration(), MaxAttempts: cfg.MaxAttempts,
 				OnFail: Decision(cfg.OnFail), OnTimeout: Decision(cfg.OnTimeout), OnClientFail: Decision(cfg.OnClientFail)}
-			next, effects := step(s, w.event, now, p)
+			next, effects := step(s, ev, now, p)
+			if ev.Kind == eventRecover {
+				spreadRecoveredExpiry(k, effects, now)
+			}
 			g.apply(sh, k, local, w, next, effects, now)
 		},
 		Abort: func(err error) { g.abort(w, err) },

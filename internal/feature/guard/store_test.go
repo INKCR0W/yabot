@@ -23,6 +23,11 @@ const guardTestWait = 10 * time.Second
 
 func newGuardTestStore(t *testing.T, extra ...[]store.Migration) *store.Store {
 	t.Helper()
+	return openGuardTestStore(t, guardTestStoreDir(t), extra...)
+}
+
+func guardTestStoreDir(t *testing.T) string {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "store")
 	if runtime.GOOS == "windows" {
 		t.Cleanup(func() {
@@ -41,6 +46,11 @@ func newGuardTestStore(t *testing.T, extra ...[]store.Migration) *store.Store {
 			}
 		})
 	}
+	return dir
+}
+
+func openGuardTestStore(t *testing.T, dir string, extra ...[]store.Migration) *store.Store {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
 	defer cancel()
 	db, err := store.Open(ctx, store.Deps{

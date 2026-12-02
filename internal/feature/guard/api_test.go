@@ -72,17 +72,20 @@ func guardVerifierRegistry(t *testing.T, verifiers ...verifier.Verifier) *verifi
 	return registry
 }
 
-type guardAPITestChats string
+type guardAPITestChats struct {
+	flowChatView
+	title string
+}
 
 func (c guardAPITestChats) State(chat int64) (chats.ChatSnapshot, bool) {
-	return chats.ChatSnapshot{ChatID: chat, Title: string(c), State: chats.Active}, true
+	return chats.ChatSnapshot{ChatID: chat, Title: c.title, State: chats.Active}, true
 }
 
 func newGuardAPITest(t *testing.T) *runtimeHarness {
 	t.Helper()
 	return newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
 		d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
-		d.Chats = guardAPITestChats("Snapshot title")
+		d.Chats = guardAPITestChats{title: "Snapshot title"}
 	})
 }
 
@@ -389,7 +392,7 @@ func TestGuardOpenCommitsBeforeReplyAndInvalidatesOnlyLatePresentation(t *testin
 
 func TestGuardOpenUsesCurrentVerifierAndEmptyTitleWithoutSnapshot(t *testing.T) {
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
-		d.Chats = runtimeNoRecord{}
+		d.Chats = flowChatView(chats.NoRecord)
 		d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
 	})
 	s := guardAPISession(r, StatePresented)

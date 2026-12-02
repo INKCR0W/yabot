@@ -75,10 +75,11 @@ type sendEffect struct {
 }
 
 type scheduleAtEffect struct {
-	Kind    eventKind
-	At      time.Time
-	QueryID string
-	Seq     uint32
+	Kind      eventKind
+	At        time.Time
+	QueryID   string
+	Seq       uint32
+	triggerAt time.Time
 }
 
 type replyKind uint8
@@ -94,14 +95,14 @@ const (
 
 // Seq identifies the reservation for replyCheck and replyAwaitApproval.
 type replyEffect struct {
-	Kind                 replyKind
-	Status               int
-	State                State
-	Result               string
-	Attempt, MaxAttempts int
-	Deadline             time.Time
-	Seq                  uint32
-	Check                verifier.CheckInput // The executor supplies the submission payload.
+	Kind     replyKind
+	Status   int
+	State    State
+	Result   string
+	Attempt  int
+	Deadline time.Time
+	Seq      uint32
+	Check    verifier.CheckInput // The executor supplies the submission payload.
 }
 
 type reportKind uint8
@@ -197,7 +198,7 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 	if s.State == StateDeciding {
 		reply := replyEffect{Kind: kind, Status: http.StatusOK, Result: pendingResult(s.Decision)}
 		if kind == replyOpen {
-			reply = openReply(s, p)
+			reply = openReply(s)
 			reply.Result = decisionResult(s.Decision).APIResult()
 		}
 		return s, []effect{{Reply: &reply}}
@@ -242,14 +243,14 @@ func openSession(s Session, now time.Time, p policy) (Session, []effect) {
 		}
 		effects = append(effects, persist(stored))
 	}
-	reply := openReply(s, p)
+	reply := openReply(s)
 	return s, append(effects, effect{Reply: &reply})
 }
 
-func openReply(s Session, p policy) replyEffect {
+func openReply(s Session) replyEffect {
 	return replyEffect{
 		Kind: replyOpen, Status: http.StatusOK, State: s.State, Deadline: s.Deadline,
-		Attempt: int(s.Attempts) + 1, MaxAttempts: p.MaxAttempts,
+		Attempt: int(s.Attempts) + 1,
 	}
 }
 

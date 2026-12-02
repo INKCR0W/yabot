@@ -14,6 +14,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/verifier"
 )
 
@@ -450,9 +451,6 @@ func TestSubmitPassWaitsForCommitAndAnswer(t *testing.T) {
 				r.flush(keyOf(apiChat, apiUser))
 				assertGuardJSON(t, r.guardRequest(t.Context(), "submit", submitQuery, r.clock.Now(), submitFirst),
 					http.StatusOK, `{"result":"approved"}`)
-				if !early {
-					assertSubmitPending(t, first)
-				}
 				assertSubmitTicketsReturned(t, r, 8)
 			})
 		})
@@ -593,6 +591,7 @@ func TestSubmitClosingOrSupersedingSettlesWhileCheckIsStillRunning(t *testing.T)
 					prepareSubmit(t, r, "replacement", 2, false).Done(runtimeShutdownResult())
 				} else {
 					r.onShard(key, func(sh *dispatch.Shard) {
+						r.g.deps.Chats = flowChatView(chats.Removed)
 						s := r.g.shards.Get(sh).sessions[key].Session
 						w := &eventWork{source: s, event: event{Kind: eventChatRemoved}}
 						sh.DeferInternal(key, r.g.item(w))

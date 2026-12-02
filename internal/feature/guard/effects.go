@@ -24,7 +24,11 @@ func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWo
 			timer := *e.ScheduleAt
 			ev := event{Kind: timer.Kind, QueryID: timer.QueryID, Seq: timer.Seq, For: timer.At}
 			w := &eventWork{source: source, event: ev}
-			g.deps.Scheduler.At(timer.At, k, func(_ context.Context, sh *dispatch.Shard) { sh.DeferInternal(k, g.item(w)) })
+			at := timer.triggerAt
+			if at.IsZero() {
+				at = timer.At
+			}
+			g.deps.Scheduler.At(at, k, func(_ context.Context, sh *dispatch.Shard) { sh.DeferInternal(k, g.item(w)) })
 		case e.Report != nil:
 			r := e.Report
 			switch r.Kind {

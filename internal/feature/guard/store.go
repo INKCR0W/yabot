@@ -127,6 +127,9 @@ func readRows[T any](ctx context.Context, db *sql.DB, name, query string, scan f
 	for rows.Next() {
 		row, err := scan(rows)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			return err
 		}
 		if err := visit(row); err != nil {

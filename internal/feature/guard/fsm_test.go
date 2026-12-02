@@ -355,15 +355,17 @@ func TestStepAnswerAndFallbackResults(t *testing.T) {
 	}
 }
 
-func TestStepDecidingRetryUsesDecidingSinceAtOneHourBoundary(t *testing.T) {
+func TestStepDecidingResendWindow(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		offset time.Duration
+		drop   sender.DropReason
 		closes bool
 	}{
-		{"just_before_last_retry", -time.Nanosecond, false},
-		{"next_retry_exactly_at_one_hour", 0, true},
-		{"next_retry_after_one_hour", time.Nanosecond, true},
+		{name: "just_before_last_retry", offset: -time.Nanosecond},
+		{name: "next_retry_exactly_at_one_hour", closes: true},
+		{name: "next_retry_after_one_hour", offset: time.Nanosecond, closes: true},
+		{name: "busy_after_one_hour", offset: time.Minute, drop: sender.Busy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, now, p := stepTestSession(StateDeciding)
@@ -371,11 +373,12 @@ func TestStepDecidingRetryUsesDecidingSinceAtOneHourBoundary(t *testing.T) {
 			s.RecvAt, s.Deadline = now.Add(-3*time.Hour), now.Add(-2*time.Hour)
 			ev := stepTestEvent(eventAnswerResult, s)
 			ev.SendResult.Outcome.Class = telegram.Retry
+			ev.SendResult.Dropped = tc.drop
 			got, effects := step(s, ev, now, p)
 			observed := inspectStepEffects(t, effects)
 			if !tc.closes {
 				if got != s || observed.schedule == nil || !observed.schedule.At.Equal(now.Add(30*time.Second)) {
-					t.Fatalf("expected resend inside window: %+v, %+v", got, observed)
+					t.Fatalf("expected resend in 30 seconds: %+v, %+v", got, observed)
 				}
 				return
 			}
@@ -640,7 +643,7 @@ func TestStepPresentingAPIRequestsProvePresentationOnlyAfterIdentityAndAttemptCh
 			case eventOpen:
 				requireStepExpiry(t, observed.schedule, got)
 				if observed.persist.Session != got || observed.reply.Kind != replyOpen || observed.reply.State != StatePresented ||
-					observed.reply.Attempt != 1 || observed.reply.MaxAttempts != p.MaxAttempts || observed.reply.Deadline != got.Deadline {
+					observed.reply.Attempt != 1 || observed.reply.Deadline != got.Deadline {
 					t.Fatalf("open persist or reply = %+v, %+v", observed.persist, observed.reply)
 				}
 			case eventSubmit:

@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -82,6 +83,8 @@ type runtimeStore struct {
 	writes chan runtimeWrite
 }
 
+func (*runtimeStore) Read() *sql.DB { panic("runtime store has no database") }
+
 func (s *runtimeStore) Write(op store.Op, done func(error)) error {
 	if err := s.take(); err != nil {
 		return err
@@ -135,6 +138,11 @@ type runtimeChats struct{ reports chan runtimeReport }
 
 func (c runtimeChats) State(chat int64) (chats.ChatSnapshot, bool) {
 	return chats.ChatSnapshot{ChatID: chat, State: chats.Active}, true
+}
+
+func (runtimeChats) Version() uint64 { return 0 }
+func (runtimeChats) ChangesSince(uint64) ([]chats.Change, uint64, bool) {
+	return nil, 0, false
 }
 
 func (c runtimeChats) ReportUnknown(chat int64) {

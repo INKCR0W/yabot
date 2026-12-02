@@ -415,7 +415,7 @@ func (r *modelRecord) answerResult(view Session, outcome modelBotOutcome) {
 		case outcome == modelDeadlineExceeded:
 			r.close(ResultError)
 			r.metric = modelMetric("yabot_guard_answer_result_total", reason, slog.LevelError)
-		case r.input.at.Add(30 * time.Second).Before(view.DecidingSince.Add(time.Hour)):
+		case outcome == modelSenderBusy || r.input.at.Add(30*time.Second).Before(view.DecidingSince.Add(time.Hour)):
 			r.timer = eventResend
 			r.metric = modelMetric("yabot_guard_answer_result_total", reason, slog.LevelInfo)
 		default:
@@ -526,7 +526,6 @@ func modelReply(before, after Session, rec modelRecord) *replyEffect {
 		if after.State != StateClosed {
 			reply.Deadline = after.Deadline
 			reply.Attempt = int(after.Attempts) + 1
-			reply.MaxAttempts = rec.input.policy.MaxAttempts
 		}
 	case replyGrant:
 		reply.Check = verifier.CheckInput{

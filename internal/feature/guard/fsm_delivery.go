@@ -131,7 +131,7 @@ func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
 		return closeSession(s, ResultExpired, now)
 	case !s.Deadline.IsZero() && (d.kind == deliveryRetry || d.kind == deliveryBusy):
 		retryAt := now.Add(decisionRetryDelay)
-		if !retryAt.Round(0).Before(s.DecidingSince.Add(decisionRetryWindow)) {
+		if d.kind == deliveryRetry && !retryAt.Round(0).Before(s.DecidingSince.Add(decisionRetryWindow)) {
 			s, effects := closeSession(s, ResultError, now)
 			return s, append(effects, observe("answer_result", "retry_window", slog.LevelError))
 		}
