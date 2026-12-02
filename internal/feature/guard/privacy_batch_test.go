@@ -270,6 +270,56 @@ func TestPrivacyDeleteUserWaitsForQueuedBatchOnCancellation(t *testing.T) {
 	})
 }
 
+func TestPrivacyDeleteUserExecutesBatchQueuedBehindPriorTransactionAfterCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := newGuardTestStore(t)
+		var submissions int
+		db := &privacyBatchStore{Store: base, beforeWrite: func() { submissions++ }}
+		r := newPrivacyBatchRuntime(t, db)
+		seedPrivacyHistory(t, base, apiChat, apiUser, r.clock.Now(), 501)
+		db.observe.Store(true)
+
+		paused, resume := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(resume) })
+		defer release()
+		prior := make(chan error, 1)
+		if err := base.Write(func(*sql.Tx) error {
+			close(paused)
+			<-resume
+			return nil
+		}, func(err error) { prior <- err }); err != nil {
+			t.Fatal(err)
+		}
+		takeRuntime(t, paused)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- r.g.DeleteUser(ctx, apiUser) }()
+		synctest.Wait()
+		if submissions != 1 {
+			t.Fatalf("deletion submitted %d batches while the writer was blocked, want one", submissions)
+		}
+		assertFlowEmpty(t, done)
+		cancel()
+		synctest.Wait()
+		assertFlowEmpty(t, done)
+		assertPrivacyRowCounts(t, base, apiChat, 0, 501)
+
+		release()
+		if err := takeRuntime(t, prior); err != nil {
+			t.Fatal(err)
+		}
+		if err := takeRuntime(t, done); !errors.Is(err, context.Canceled) {
+			t.Errorf("DeleteUser = %v, want context cancellation", err)
+		}
+		if submissions != 1 {
+			t.Errorf("deletion submitted %d batches, want one", submissions)
+		}
+		assertPrivacyRowCounts(t, base, apiChat, 0, 1)
+	})
+}
+
 func TestPrivacyDeleteUserWaitsForStartedShardOnCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		base := newGuardTestStore(t)

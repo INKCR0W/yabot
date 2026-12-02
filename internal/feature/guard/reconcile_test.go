@@ -13,6 +13,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 )
 
@@ -151,6 +152,58 @@ func TestReconcilePendingCreation(t *testing.T) {
 				t.Fatalf("sessions after pending creation commits = %+v", got)
 			}
 			assertReconcileClosures(t, r, db, key)
+		})
+	}
+}
+
+func TestReconcileReadsCurrentChatStateAfterTransientCloseFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state chats.ChatState
+	}{
+		{name: "still removed", state: chats.Removed},
+		{name: "restored before replay", state: chats.Active},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const chat, user, query = -10055, 1, "reconcile-replay"
+			key := keyOf(chat, user)
+			db := newGuardTestStore(t)
+			view := &reconcileView{states: make(map[int64]chats.ChatState)}
+			view.set(chat, chats.Active)
+			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Chats = view })
+			receipt := r.accept(chat, user, 1, query)
+			commitFlowWrite(t, db, r.write())
+			assertApplicationsAck(t, receipt)
+			r.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
+			commitFlowWrite(t, db, r.write())
+			r.flush(key)
+
+			view.set(chat, chats.Removed)
+			r.advance(0)
+			r.write().done(store.ErrAborted)
+			r.flush(key)
+			assertReconcileClosures(t, r, db)
+
+			if tc.state != chats.Removed {
+				view.set(chat, tc.state)
+			}
+			r.advance(100 * time.Millisecond)
+			if tc.state == chats.Removed {
+				commitFlowWrite(t, db, r.write())
+				r.flush(key)
+				if got := readGuardSessions(t, db); len(got) != 0 {
+					t.Fatalf("sessions after replayed removal = %+v", got)
+				}
+				assertReconcileClosures(t, r, db, key)
+			} else {
+				r.flush(key)
+				assertFlowEmpty(t, r.writes)
+				if got := readGuardSessions(t, db); len(got) != 1 || got[0].QueryID != query || got[0].State != StatePresented {
+					t.Fatalf("sessions after restoration = %+v, want the original presented session", got)
+				}
+				assertReconcileClosures(t, r, db)
+			}
+			assertFlowEmpty(t, r.sends)
 		})
 	}
 }
