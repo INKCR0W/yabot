@@ -7,8 +7,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -19,53 +17,15 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
 
-type periodicProbeGate struct {
-	interval time.Duration
-	mu       sync.Mutex
-	next     time.Time
-	queued   *periodicProbePermit
-}
-
-type periodicProbePermit struct{ gate *periodicProbeGate }
-
-func (g *periodicProbeGate) reserve(now time.Time) *periodicProbePermit {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.queued != nil || now.Before(g.next) {
-		return nil
-	}
-	// A queued request owns the permit until the sender first runs or drops it.
-	g.queued = &periodicProbePermit{gate: g}
-	return g.queued
-}
-
-func (p *periodicProbePermit) started(now time.Time) {
-	p.finish(now.Add(p.gate.interval))
-}
-
-func (p *periodicProbePermit) finish(next time.Time) {
-	if p == nil {
-		return
-	}
-	g := p.gate
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.queued == p {
-		g.queued = nil
-		g.next = next
-	}
-}
-
 type probeDelivery struct {
 	chats  *Chats
 	key    dispatch.Key
 	ticket dispatch.Ticket
 	result ProbeFinished
-	permit *periodicProbePermit
 }
 
-func (c *Chats) sendProbe(k dispatch.Key, ticket dispatch.Ticket, request ProbeRequest, permit *periodicProbePermit) {
-	p := probeDelivery{chats: c, key: k, ticket: ticket, result: ProbeFinished{Request: request}, permit: permit}
+func (c *Chats) sendProbe(k dispatch.Key, ticket dispatch.Ticket, request ProbeRequest) {
+	p := probeDelivery{chats: c, key: k, ticket: ticket, result: ProbeFinished{Request: request}}
 	p.getChat()
 }
 
@@ -78,9 +38,6 @@ func (p *probeDelivery) getChat() {
 	p.chats.enqueueTelegram(sender.Request{
 		Class: sender.Background, ChatID: p.key.A, Method: "getChat",
 		Do: func(ctx context.Context, b *bot.Bot) error {
-			if p.permit != nil {
-				p.permit.started(p.chats.now())
-			}
 			chat, err := b.GetChat(ctx, &bot.GetChatParams{ChatID: p.key.A})
 			if err != nil {
 				return safeTelegramError(err, b.Token())
@@ -96,7 +53,6 @@ func (p *probeDelivery) getChat() {
 			return nil
 		},
 	}, func(result sender.Result) {
-		p.permit.finish(time.Time{})
 		detail.Result = result
 		p.result.Chat = detail
 		if !probeOK(result) {

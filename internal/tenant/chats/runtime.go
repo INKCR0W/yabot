@@ -455,31 +455,11 @@ func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntit
 			return true
 		}
 	}
-	var permit *periodicProbePermit
-	if probe, ok := effect.(StartProbe); ok {
-		switch probe.Trigger {
-		case ProbePurge:
-			if !c.local(sh).canProbePurge(entity.state) {
-				return true
-			}
-		case ProbePeriodic:
-			now := c.now()
-			if !record.State.canProbePeriodically(record.PurgeAfter, now.Unix()) {
-				return true
-			}
-			permit = c.periodicStart.reserve(now)
-			if permit == nil {
-				c.observeMetric(k.A, Metric{Kind: ProbeLimited, Trigger: ProbePeriodic})
-				return true
-			}
-		}
+	probe, startsProbe := effect.(StartProbe)
+	if startsProbe && probe.Trigger == ProbePurge && !c.local(sh).canProbePurge(entity.state) {
+		return true
 	}
 	handedOff := false
-	defer func() {
-		if !handedOff {
-			permit.finish(time.Time{})
-		}
-	}()
 	ticket, ok := sh.Admit()
 	defer func() {
 		if ok && !handedOff {
@@ -487,10 +467,9 @@ func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntit
 		}
 	}()
 	var probeAt time.Time
-	if permit != nil {
+	if startsProbe {
 		probeAt = c.now()
-		// Admission can cross the retention deadline, including when no ticket is available.
-		if !record.State.canProbePeriodically(record.PurgeAfter, probeAt.Unix()) {
+		if probe.Trigger == ProbePeriodic && !record.State.canProbePeriodically(record.PurgeAfter, probeAt.Unix()) {
 			return true
 		}
 	}
@@ -500,12 +479,9 @@ func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntit
 	}
 	switch effect := effect.(type) {
 	case StartProbe:
-		if permit == nil {
-			probeAt = c.now()
-		}
 		state, request := BeginProbe(entity.state, effect, probeAt, c.erasure.Mark())
 		c.install(sh, c.local(sh), entity, state, probeAt)
-		c.sendProbe(k, ticket, request, permit)
+		c.sendProbe(k, ticket, request)
 	case LeaveChat:
 		if !c.sendLeave(sh, k, ticket, effect) {
 			return false

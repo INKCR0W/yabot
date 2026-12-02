@@ -111,17 +111,16 @@ func TestRuntimeExpiredQueuedPeriodicProbeDoesNotBlockMemberUpdate(t *testing.T)
 	h.settleEffects(id)
 }
 
-func TestRuntimePeriodicProbeExpiringDuringAdmissionReturnsPermit(t *testing.T) {
+func TestRuntimePeriodicProbeExpiringDuringAdmissionReturnsTicket(t *testing.T) {
 	t.Parallel()
-	const expiredID, nextID = -100510, -100509
+	const id = -100510
 	const remaining = time.Second
 	var advanceOnAdmission atomic.Bool
 	var h *runtimeHarness
 	h = newRuntimeHarness(t, runtimeOptions{
 		tickets: 1,
 		beforeStart: func(h *runtimeHarness) {
-			seedRemovedForSweep(h, expiredID, h.now().Add(remaining).Unix())
-			h.seedActive(nextID, 1)
+			seedRemovedForSweep(h, id, h.now().Add(remaining).Unix())
 		},
 		configure: func(d *Deps) {
 			now := d.Now
@@ -133,7 +132,7 @@ func TestRuntimePeriodicProbeExpiringDuringAdmissionReturnsPermit(t *testing.T) 
 			}
 		},
 	})
-	key := keyOf(expiredID)
+	key := keyOf(id)
 	if err := h.dispatcher.Submit(key, func(_ context.Context, sh *dispatch.Shard) { sh.Hold(key) }); err != nil {
 		t.Fatal(err)
 	}
@@ -141,31 +140,15 @@ func TestRuntimePeriodicProbeExpiringDuringAdmissionReturnsPermit(t *testing.T) 
 	if n, err := job.run(t.Context()); n != 1 || err != nil {
 		t.Fatalf("first periodic run selected %d chats, want 1, error = %v", n, err)
 	}
-	h.barrier(expiredID)
+	h.barrier(id)
 	h.assertNoRequest()
 	advanceOnAdmission.Store(true)
 	if err := h.dispatcher.Submit(key, func(_ context.Context, sh *dispatch.Shard) { sh.Release(key) }); err != nil {
 		t.Fatal(err)
 	}
-	h.barrier(expiredID)
+	h.barrier(id)
 	h.assertNoRequest()
 	h.assertProbeTicket(0)
-
-	h.advance(job.every)
-	if n, err := job.run(t.Context()); n != 1 || err != nil {
-		t.Fatalf("next periodic run selected %d chats, want 1, error = %v", n, err)
-	}
-	h.barrier(nextID)
-	select {
-	case req := <-h.sender.requests:
-		if req.Method != "getChat" || req.ChatID != nextID {
-			t.Fatalf("next periodic request = %s for %d, want getChat for %d", req.Method, req.ChatID, nextID)
-		}
-		req.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))
-	default:
-		t.Fatalf("next periodic run did not enqueue getChat for %d", nextID)
-	}
-	h.settleEffects(nextID)
 }
 
 func TestRuntimePeriodicProbeExpiringWithoutTicketDoesNotBlockMemberUpdate(t *testing.T) {
@@ -208,8 +191,8 @@ func TestRuntimePeriodicProbeExpiringWithoutTicketDoesNotBlockMemberUpdate(t *te
 	}
 	defer release()
 
-	// Selection and event setup sample the clock before the first admission deadline check.
-	readsUntilExpiry.Store(3)
+	// Expire the record after the event has taken its initial time sample.
+	readsUntilExpiry.Store(2)
 	if n, err := h.janitor["chats_probe"].run(t.Context()); n != 1 || err != nil {
 		t.Fatalf("periodic run selected %d chats, want 1, error = %v", n, err)
 	}

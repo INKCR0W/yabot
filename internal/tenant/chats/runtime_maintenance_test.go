@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
@@ -90,179 +89,19 @@ func TestRuntimePeriodicJanitorRotatesPastADeferredProbe(t *testing.T) {
 	if err := h.dispatcher.Submit(key, func(_ context.Context, sh *dispatch.Shard) { sh.Release(key) }); err != nil {
 		t.Fatal(err)
 	}
-	h.barrier(first)
+	released := h.nextRequest("getChat")
+	if released.ChatID != first {
+		t.Fatalf("periodic probe for chat %d, want released chat %d", released.ChatID, first)
+	}
 	h.assertNoRequest()
+	released.Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
 	req.Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
+	h.settleEffects(first)
 	h.settleEffects(second)
-	if n, err := job.run(t.Context()); n != 1 || err != nil {
+	if n, err := job.run(t.Context()); n != 0 || err != nil {
 		t.Fatalf("periodic run after the sender dropped a queued request: n = %d, error = %v", n, err)
 	}
-	if req := h.nextRequest("getChat"); req.ChatID != first {
-		t.Fatalf("periodic probe for chat %d, want released chat %d", req.ChatID, first)
-	}
 	h.assertNoRequest()
-}
-
-func TestRuntimePeriodicProbeStartsAreSpacedAcrossShards(t *testing.T) {
-	t.Parallel()
-	h := newRuntimeHarness(t, runtimeOptions{shards: 2, deferChatsStart: true})
-	var chats [2]int64
-	shard := make(chan int, 1)
-	for id := int64(-100500); id < -100436 && (chats[0] == 0 || chats[1] == 0); id++ {
-		if err := h.dispatcher.Submit(keyOf(id), func(_ context.Context, sh *dispatch.Shard) { shard <- sh.Index() }); err != nil {
-			t.Fatal(err)
-		}
-		chats[runtimeReceive(t, shard)] = id
-	}
-	for _, id := range chats {
-		if id == 0 {
-			t.Fatal("could not find a chat on each shard")
-		}
-		h.seedActive(id, 1)
-	}
-	if err := h.chats.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { runtimeStop(t, h.chats.Stop) })
-	for _, id := range chats {
-		key := keyOf(id)
-		if err := h.dispatcher.Submit(key, func(_ context.Context, sh *dispatch.Shard) { sh.Hold(key) }); err != nil {
-			t.Fatal(err)
-		}
-	}
-	job := h.janitor["chats_probe"]
-	run := func() {
-		t.Helper()
-		if n, err := job.run(t.Context()); n != 1 || err != nil {
-			t.Fatalf("periodic run: n = %d, error = %v", n, err)
-		}
-	}
-	run()
-	run()
-	h.barrier(chats[0])
-	h.barrier(chats[1])
-	h.assertNoRequest()
-
-	ready := make(chan struct{}, len(chats))
-	release := make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(unblock)
-	for _, id := range chats {
-		key := keyOf(id)
-		if err := h.dispatcher.Submit(key, func(_ context.Context, sh *dispatch.Shard) {
-			ready <- struct{}{}
-			<-release
-			sh.Release(key)
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range chats {
-		runtimeReceive(t, ready)
-	}
-	unblock()
-	h.barrier(chats[0])
-	h.barrier(chats[1])
-	first := h.nextRequest("getChat")
-	var waiting int64
-	switch first.ChatID {
-	case chats[0]:
-		waiting = chats[1]
-	case chats[1]:
-		waiting = chats[0]
-	default:
-		t.Fatalf("unexpected periodic target %d", first.ChatID)
-	}
-	h.assertNoRequest()
-	const limited = `yabot_chats_probe_total{trigger="periodic",outcome="rate_limited"}`
-	h.assertCounter(limited, 1)
-	queued := h.metrics.GetOrCreateGauge(`yabot_dispatch_tickets_inuse{shard="0"}`, nil).Get() +
-		h.metrics.GetOrCreateGauge(`yabot_dispatch_tickets_inuse{shard="1"}`, nil).Get()
-	if queued != 1 {
-		t.Fatalf("periodic Probe holds %.0f tickets, want one", queued)
-	}
-
-	h.advance(2 * job.every)
-	run()
-	h.barrier(waiting)
-	h.assertNoRequest()
-	h.assertCounter(limited, 2)
-
-	issued, finish, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	finishFirst := sync.OnceFunc(func() { close(finish) })
-	t.Cleanup(finishFirst)
-	do := first.Do
-	first.Do = func(ctx context.Context, b *bot.Bot) error {
-		err := do(ctx, b)
-		close(issued)
-		<-finish
-		return err
-	}
-	go func() {
-		h.finishRequest(first, `{"type":"supergroup","title":"Probe title"}`)
-		close(finished)
-	}()
-	runtimeReceive(t, issued)
-	h.advance(job.every - time.Nanosecond)
-	run()
-	h.barrier(waiting)
-	h.assertNoRequest()
-	h.assertCounter(limited, 3)
-	h.advance(time.Nanosecond)
-	h.tick()
-	h.barrier(waiting)
-	h.assertNoRequest()
-	run()
-	second := h.nextRequest("getChat")
-	if second.ChatID != waiting {
-		t.Fatalf("periodic Probe after the interval targeted %d, want %d", second.ChatID, waiting)
-	}
-	finishFirst()
-	runtimeReceive(t, finished)
-	h.nextRequest("getChatMember").Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
-	h.settleEffects(first.ChatID)
-	h.advance(24*time.Hour - job.every)
-	run()
-	h.barrier(first.ChatID)
-	h.assertNoRequest()
-	h.assertCounter(limited, 4)
-	second.Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
-}
-
-func TestRuntimePeriodicProbeWithNoTicketLeavesTheGlobalPermitAvailable(t *testing.T) {
-	t.Parallel()
-	const first, second = -100407, -100406
-	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) {
-		h.seedActive(first, 1)
-		h.seedActive(second, 1)
-	}})
-	tickets := make(chan dispatch.Ticket, 1)
-	if err := h.dispatcher.Submit(keyOf(first), func(_ context.Context, sh *dispatch.Shard) {
-		ticket, ok := sh.Admit()
-		if !ok {
-			t.Error("could not reserve the available dispatcher ticket")
-		}
-		tickets <- ticket
-	}); err != nil {
-		t.Fatal(err)
-	}
-	ticket := runtimeReceive(t, tickets)
-	release := sync.OnceFunc(ticket.Cancel)
-	t.Cleanup(release)
-	job := h.janitor["chats_probe"]
-	if n, err := job.run(t.Context()); n != 1 || err != nil {
-		t.Fatalf("first periodic run: n = %d, error = %v", n, err)
-	}
-	h.barrier(first)
-	h.assertNoRequest()
-	h.assertCounter(`yabot_chats_overload_total{source="sender_ticket"}`, 1)
-	release()
-	if n, err := job.run(t.Context()); n != 1 || err != nil {
-		t.Fatalf("second periodic run: n = %d, error = %v", n, err)
-	}
-	if req := h.nextRequest("getChat"); req.ChatID != second {
-		t.Fatalf("periodic Probe after partial overload targeted %d, want %d", req.ChatID, second)
-	}
 }
 
 func TestRuntimeIdleJanitorProbesBeforeLeave(t *testing.T) {

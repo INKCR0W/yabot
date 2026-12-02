@@ -115,7 +115,6 @@ type Chats struct {
 	botUsername   string
 	policy        Policy
 	probePeriodic time.Duration
-	periodicStart periodicProbeGate
 	shards        sync.Map
 	ready         atomic.Bool
 	reports       reportQueue
@@ -181,7 +180,6 @@ func New(d Deps) (*Chats, error) {
 		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername,
 		policy:        Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},
 		probePeriodic: periodic,
-		periodicStart: periodicProbeGate{interval: time.Duration(interval)},
 		reports:       reportQueue{entries: make(map[reportKey]reportEntry)},
 	}
 	c.view.init(d.Metrics)
@@ -200,7 +198,7 @@ func New(d Deps) (*Chats, error) {
 		Key:    func(u *models.Update) dispatch.Key { return keyOf(u.MyChatMember.Chat.ID) },
 		Handle: c.handleMemberUpdate,
 	})
-	d.Janitor.Register("chats_probe", c.periodicStart.interval, c.periodicProbe)
+	d.Janitor.Register("chats_probe", time.Duration(interval), c.periodicProbe)
 	d.Janitor.Register("chats_idle", time.Hour, c.idleSweep)
 	d.Janitor.Register("chats_purge", time.Minute, c.purgeSweep)
 	d.Janitor.Register("chats_purge_leave", purgeLeaveEvery, c.purgeLeaveSweep)
