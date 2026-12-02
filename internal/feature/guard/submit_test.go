@@ -583,6 +583,53 @@ func TestSubmitCheckWriteReplayKeepsInflightUntilCommit(t *testing.T) {
 	})
 }
 
+func TestSubmitPassSurvivesTransientWriteFailure(t *testing.T) {
+	for _, queueFull := range []bool{true, false} {
+		name := "commit_aborted"
+		if queueFull {
+			name = "queue_full"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				db := newGuardTestStore(t)
+				r := newSubmitRuntime(t, func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+					return verifier.Pass, nil
+				})
+				prepareSubmit(t, r, submitQuery, 1, true)
+				if queueFull {
+					r.store.failNext(store.ErrBusy)
+				}
+				submit := requestSubmit(r, t.Context(), submitQuery, submitFirst)
+				if !queueFull {
+					r.write().done(store.ErrAborted)
+				}
+				assertSubmitPending(t, submit)
+				assertNoRuntimeEffects(t, r)
+
+				r.advance(100 * time.Millisecond)
+				replayed := r.write()
+				// The wait for the answer starts at the commit, so an uncommitted approval never reports "processing".
+				r.advance(approvalWait)
+				assertSubmitPending(t, submit)
+				assertFlowEmpty(t, r.sends)
+				commitFlowWrite(t, db, replayed)
+				answer := r.send()
+				if got := readGuardSessions(t, db); len(got) != 1 || got[0].QueryID != submitQuery ||
+					got[0].State != StateDeciding || got[0].Decision != DecisionApprove || got[0].Reason != ReasonVerified {
+					t.Fatalf("sessions before delivery = %+v, want the saved approval", got)
+				}
+				assertFlowRequest(t, answer, answerMethod, sender.Decision, apiChat, time.Time{},
+					map[string][]string{"chat_join_request_query_id": {submitQuery}, "result": {"approve"}})
+				assertSubmitPending(t, submit)
+				answer.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+				r.write().done(nil)
+				assertGuardJSON(t, takeRuntime(t, submit), http.StatusOK, `{"result":"approved"}`)
+				assertSubmitTicketsReturned(t, r, 8)
+			})
+		})
+	}
+}
+
 func TestSubmitAbandonedCheckWriteSettlesError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newSubmitRuntime(t, func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
