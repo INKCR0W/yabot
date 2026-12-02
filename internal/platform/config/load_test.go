@@ -50,7 +50,7 @@ hmac_key = %q
 	partial := fromEnv
 	partial.Telegram.PollTimeout = Duration(30 * time.Second)
 	partial.Sender.Reserved.Decision = 3
-	partial.Guard.Blacklist = []int64{12345678901}
+	partial.Guard.MaxActivePerChat = 500
 
 	tests := []struct {
 		name      string
@@ -75,7 +75,7 @@ poll_timeout = "30s"
 [sender]
 reserved = { decision = 3 }
 [guard]
-blacklist = [12345678901]
+max_active_per_chat = 500
 `,
 			lookupEnv: lookup,
 			want:      partial,

@@ -54,9 +54,6 @@ present_budget = "8s"
 backlog_cutoff = "9s"
 max_active_per_chat = 2000
 max_active_total = 100000
-raid_chat_rps = 5
-recent_closed_ttl = "10m"
-blacklist = []                # User IDs blocked across all chats.
 
 [turnstile]
 site_key = ""                 # Required and public. Set it here. No environment override.

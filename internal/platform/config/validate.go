@@ -28,9 +28,8 @@ func (c *Config) Validate() error {
 	errs.positiveDuration("tenant.idle_leave_after", c.Tenant.IdleLeaveAfter)
 	errs.positiveDuration("tenant.probe_periodic", c.Tenant.ProbePeriodic)
 	errs.positiveRate("tenant.probe_periodic_rps", c.Tenant.ProbePeriodicRPS)
-	errs.positiveDuration("retention.guard_history", c.Retention.GuardHistory)
-	errs.require(c.Retention.GuardHistory >= c.Guard.RecentClosedTTL,
-		"retention.guard_history", "must be >= guard.recent_closed_ttl")
+	// Recovery rebuilds one hour of recent applications from history.
+	errs.require(c.Retention.GuardHistory.Std() >= time.Hour, "retention.guard_history", "must be >= 1h")
 	errs.positiveDuration("retention.settings_audit", c.Retention.SettingsAudit)
 	errs.positiveDuration("retention.dead_letter", c.Retention.DeadLetter)
 	errs.positiveDuration("retention.removed_chat", c.Retention.RemovedChat)
@@ -283,16 +282,8 @@ func (e *validationErrors) validateGuard(c GuardConfig) {
 	e.positiveDuration("guard.backlog_cutoff", c.BacklogCutoff)
 	e.positiveInt("guard.max_active_per_chat", c.MaxActivePerChat)
 	e.positiveInt("guard.max_active_total", c.MaxActiveTotal)
-	e.positiveRate("guard.raid_chat_rps", c.RaidChatRPS)
-	e.positiveDuration("guard.recent_closed_ttl", c.RecentClosedTTL)
 	e.require(c.PresentBudget < c.BacklogCutoff, "guard.present_budget", "must be < guard.backlog_cutoff")
 	e.require(c.BacklogCutoff.Std() < maxBacklogCutoff, "guard.backlog_cutoff", "must be < 10s")
-	e.require(c.RecentClosedTTL > c.BacklogCutoff, "guard.recent_closed_ttl", "must be > guard.backlog_cutoff")
-	for i, userID := range c.Blacklist {
-		if userID <= 0 {
-			e.add(fmt.Sprintf("guard.blacklist[%d]", i), "must be a positive user ID")
-		}
-	}
 }
 
 func (e *validationErrors) validateTurnstile(c TurnstileConfig, publicHost string) {

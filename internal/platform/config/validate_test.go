@@ -70,8 +70,6 @@ func TestValidateRejectsInvalidFields(t *testing.T) {
 		{"guard.backlog_cutoff", func(c *Config) { c.Guard.BacklogCutoff = 0 }},
 		{"guard.max_active_per_chat", func(c *Config) { c.Guard.MaxActivePerChat = -1 }},
 		{"guard.max_active_total", func(c *Config) { c.Guard.MaxActiveTotal = 0 }},
-		{"guard.raid_chat_rps", func(c *Config) { c.Guard.RaidChatRPS = -1 }},
-		{"guard.recent_closed_ttl", func(c *Config) { c.Guard.RecentClosedTTL = -1 }},
 		{"turnstile.site_key", func(c *Config) { c.Turnstile.SiteKey = "" }},
 		{"turnstile.secret", func(c *Config) { c.Turnstile.Secret = Secret{} }},
 		{"turnstile.hostname", func(c *Config) { c.Turnstile.Hostname = "" }},
@@ -375,19 +373,10 @@ func TestValidateCrossChecks(t *testing.T) {
 		}, ""},
 		{"guard equal budget and cutoff", func(c *Config) { c.Guard.PresentBudget = c.Guard.BacklogCutoff }, "guard.present_budget: must be < guard.backlog_cutoff"},
 		{"guard cutoff exactly 10 seconds", func(c *Config) { c.Guard.BacklogCutoff = Duration(10 * time.Second) }, "guard.backlog_cutoff: must be < 10s"},
-		{"recent TTL just above cutoff and history retention equal to TTL", func(c *Config) {
-			c.Guard.RecentClosedTTL = c.Guard.BacklogCutoff + Duration(time.Nanosecond)
-			c.Retention.GuardHistory = c.Guard.RecentClosedTTL
-		}, ""},
-		{"recent TTL equal to cutoff", func(c *Config) {
-			c.Guard.RecentClosedTTL = c.Guard.BacklogCutoff
-		}, "guard.recent_closed_ttl: must be > guard.backlog_cutoff"},
-		{"recent TTL below cutoff", func(c *Config) {
-			c.Guard.RecentClosedTTL = c.Guard.BacklogCutoff - Duration(time.Nanosecond)
-		}, "guard.recent_closed_ttl: must be > guard.backlog_cutoff"},
-		{"history retention below recent TTL", func(c *Config) {
-			c.Retention.GuardHistory = c.Guard.RecentClosedTTL - Duration(time.Nanosecond)
-		}, "retention.guard_history: must be >= guard.recent_closed_ttl"},
+		{"history retention exactly one hour", func(c *Config) { c.Retention.GuardHistory = Duration(time.Hour) }, ""},
+		{"history retention below one hour", func(c *Config) {
+			c.Retention.GuardHistory = Duration(time.Hour - time.Nanosecond)
+		}, "retention.guard_history: must be >= 1h"},
 		{"workers exactly at throughput minimum", func(c *Config) {
 			c.Sender.GlobalRPS = 40
 			c.Sender.Workers = 18
@@ -446,18 +435,6 @@ func TestValidateReportsIndependentConflicts(t *testing.T) {
 		change func(*Config)
 		want   []string
 	}{
-		{"blacklist reports each non-positive user ID", func(c *Config) {
-			c.Guard.Blacklist = []int64{123, 0, -456}
-		}, []string{"guard.blacklist[1]: must be a positive user ID", "guard.blacklist[2]: must be a positive user ID"}},
-		{"negative guard durations report positivity and cross-checks", func(c *Config) {
-			c.Guard.RecentClosedTTL = -Duration(time.Second)
-			c.Retention.GuardHistory = -Duration(2 * time.Second)
-		}, []string{
-			"guard.recent_closed_ttl: must be > 0",
-			"guard.recent_closed_ttl: must be > guard.backlog_cutoff",
-			"retention.guard_history: must be > 0",
-			"retention.guard_history: must be >= guard.recent_closed_ttl",
-		}},
 		{"combined reservations and caps exceed available workers", func(c *Config) {
 			c.Sender.Workers = 12
 			c.Sender.Reserved.Deadline = 9
@@ -539,15 +516,14 @@ func TestValidateJoinsErrors(t *testing.T) {
 	c.Sender.Cap.Interactive = 10
 	c.Sender.Cap.Background = 10
 	c.Dispatch.TicketsPerShard++
-	c.Guard.RecentClosedTTL = c.Guard.BacklogCutoff
-	c.Retention.GuardHistory = c.Guard.RecentClosedTTL - Duration(time.Nanosecond)
+	c.Retention.GuardHistory = Duration(time.Minute)
 	err := c.Validate()
 	if err == nil {
 		t.Fatal("Validate accepted a configuration with multiple errors")
 	}
 	for _, field := range []string{
 		"telegram.token", "http.listen", "turnstile.site_key", "turnstile.secret", "security.hmac_key",
-		"sender.cap.interactive", "sender.cap.background", "store.write_queue", "guard.recent_closed_ttl", "retention.guard_history",
+		"sender.cap.interactive", "sender.cap.background", "store.write_queue", "retention.guard_history",
 	} {
 		if !strings.Contains(err.Error(), field+": ") {
 			t.Errorf("missing %s error in %v", field, err)
