@@ -62,7 +62,7 @@ func (sh *Shard) run(ctx context.Context) {
 			closing = nil
 		default:
 		}
-		if closing == nil && !inboxReady && len(sh.inbox) == 0 && sh.inUse.Load() == 0 {
+		if closing == nil && !inboxReady && len(sh.inbox) == 0 && sh.inUse.Load() == 0 && len(sh.retries) == 0 {
 			return
 		}
 		select {

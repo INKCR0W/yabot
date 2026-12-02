@@ -736,6 +736,9 @@ func TestRuntimeClearWriteFailurePreservesRecordAndMemoryCapacity(t *testing.T) 
 			}
 			req.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))
 			h.settleEffects(otherID)
+			h.advance(time.Second)
+			h.tick()
+			h.settleEffects(chatID)
 		})
 	}
 }

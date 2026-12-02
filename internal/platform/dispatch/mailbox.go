@@ -197,12 +197,6 @@ func (sh *Shard) releaseDueReplays() {
 	if len(sh.retries) == 0 {
 		return
 	}
-	// Stop does not wait out backoffs; replays still held at exit are aborted with ErrClosed.
-	select {
-	case <-sh.dispatcher.closing:
-		return
-	default:
-	}
 	now := sh.dispatcher.deps.Now()
 	for k, deadline := range sh.retries {
 		if !now.Before(deadline) {

@@ -374,6 +374,14 @@ func TestRuntimeRecordlessReplayCapacityRejectsNewChats(t *testing.T) {
 	resumed.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
 	h.settleEffects(first)
 	h.assertProbeTicket(0)
+
+	for range capacity - 1 {
+		h.advance(5 * time.Second)
+		h.tick()
+		req := h.nextRequest("leaveChat")
+		req.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+		h.settleEffects(req.ChatID)
+	}
 }
 
 func TestRuntimeRecordlessWriteHoldPinsMemoryUntilFailure(t *testing.T) {

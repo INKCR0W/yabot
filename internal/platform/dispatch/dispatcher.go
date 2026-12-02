@@ -201,8 +201,9 @@ func (d *Dispatcher) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop drains accepted tasks even if its context expires. The first Stop after Start
-// supplies the deadline for all concurrent and subsequent Stop calls.
+// Stop drains accepted inbox tasks even if ctx ends, which cuts short the wait for
+// in-flight tickets and replays. It aborts any items still in mailboxes with ErrClosed.
+// The first Stop after Start supplies the context for all calls.
 func (d *Dispatcher) Stop(ctx context.Context) error {
 	d.mu.Lock()
 	switch d.state {

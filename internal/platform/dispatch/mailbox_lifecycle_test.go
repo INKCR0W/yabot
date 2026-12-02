@@ -193,6 +193,7 @@ func TestMailboxCommitCallback(t *testing.T) {
 		{name: "release"},
 		{name: "requeue", requeue: true},
 		{name: "release during stop", stop: true},
+		{name: "requeue during stop", requeue: true, stop: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -218,12 +219,7 @@ func TestMailboxCommitCallback(t *testing.T) {
 					defer cancel()
 					go func() { stopped <- d.Stop(ctx) }()
 					await(t, d.closing)
-					synctest.Wait()
-					select {
-					case err := <-stopped:
-						t.Fatalf("Stop returned before commit: %v", err)
-					default:
-					}
+					requireMailboxStopPending(t, stopped)
 				}
 				if len(order) != 0 {
 					t.Fatalf("before commit ran %v, want no events", order)
@@ -241,18 +237,21 @@ func TestMailboxCommitCallback(t *testing.T) {
 					}
 				})
 				synctest.Wait()
-				if tc.stop {
-					if err := await(t, stopped); err != nil {
-						t.Fatalf("Stop after commit: %v", err)
-					}
-				}
 				want := []string{"commit"}
 				if tc.requeue {
+					if tc.stop {
+						requireMailboxStopPending(t, stopped)
+					}
 					if !slices.Equal(order, want) {
 						t.Fatalf("before replay deadline ran %v, want %v", order, want)
 					}
 					clock.tick(100 * time.Millisecond)
 					want = append(want, "replay")
+				}
+				if tc.stop {
+					if err := await(t, stopped); err != nil {
+						t.Fatalf("Stop after commit: %v", err)
+					}
 				}
 				want = append(want, "first pending", "second pending")
 				if !slices.Equal(order, want) {
@@ -260,6 +259,151 @@ func TestMailboxCommitCallback(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestMailboxStopWaitsForReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		backoffs        []time.Duration
+		needsCompletion bool
+	}{
+		{name: "already in backoff", backoffs: []time.Duration{100 * time.Millisecond}},
+		{name: "fails twice before success", backoffs: []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}},
+		{name: "admits a ticket during replay", backoffs: []time.Duration{100 * time.Millisecond}, needsCompletion: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				deps := testDeps()
+				clock := newMailboxLifecycleClock(&deps)
+				d := startTestDispatcher(t, deps)
+				key := Key{A: 31}
+				var trace mailboxTestTrace
+				admitted := make(chan Ticket, 1)
+				attempt := 0
+				var replay Task
+				replay = func(_ context.Context, sh *Shard) {
+					attempt++
+					if attempt < len(tc.backoffs) {
+						sh.Requeue(key, trace.item("replay", replay), attempt)
+						return
+					}
+					if tc.needsCompletion {
+						ticket, ok := sh.Admit()
+						if !ok {
+							t.Error("Admit failed during replay")
+							return
+						}
+						sh.Hold(key)
+						admitted <- ticket
+					}
+				}
+				submitTicketTestTask(t, d, func(_ context.Context, sh *Shard) {
+					sh.Requeue(key, trace.item("replay", replay), 0)
+					if !sh.Defer(key, trace.item("external", nil)) {
+						t.Error("Defer rejected an external item in an empty mailbox")
+					}
+					sh.DeferInternal(key, trace.item("internal", nil))
+				})
+				synctest.Wait()
+
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				stopped := make(chan error, 1)
+				go func() { stopped <- d.Stop(ctx) }()
+				await(t, d.closing)
+				requireMailboxStopPending(t, stopped)
+
+				var want []string
+				for _, backoff := range tc.backoffs {
+					clock.tick(backoff - time.Nanosecond)
+					trace.check(t, want...)
+					requireMailboxStopPending(t, stopped)
+					clock.tick(time.Nanosecond)
+					want = append(want, "replay")
+				}
+				if tc.needsCompletion {
+					trace.check(t, want...)
+					requireMailboxStopPending(t, stopped)
+					await(t, admitted).Complete(func(_ context.Context, sh *Shard) {
+						trace = append(trace, "completion")
+						sh.Release(key)
+					})
+					want = append(want, "completion")
+				}
+				if err := await(t, stopped); err != nil {
+					t.Fatalf("Stop = %v, want nil", err)
+				}
+				trace.check(t, append(want, "external", "internal")...)
+			})
+		})
+	}
+}
+
+func TestMailboxStopDeadlineAbortsFailingReplay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deps := testDeps()
+		clock := newMailboxLifecycleClock(&deps)
+		d, err := New(deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var trace mailboxTestTrace
+		key := Key{A: 33}
+		attempt := 0
+		if err := d.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		item := func(name string, action Task) Item {
+			it := trace.item(name, action)
+			abort := it.Abort
+			it.Abort = func(err error) {
+				if err != ErrClosed {
+					t.Errorf("Abort(%s) = %v, want ErrClosed", name, err)
+				}
+				abort(err)
+			}
+			return it
+		}
+		var replay Task
+		replay = func(_ context.Context, sh *Shard) {
+			attempt++
+			sh.Requeue(key, item("replay", replay), attempt)
+		}
+		submitTicketTestTask(t, d, func(_ context.Context, sh *Shard) {
+			sh.Requeue(key, item("replay", replay), 0)
+			if !sh.Defer(key, item("external", nil)) {
+				t.Error("Defer rejected an external item in an empty mailbox")
+			}
+			sh.DeferInternal(key, item("internal", nil))
+		})
+		synctest.Wait()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		stopped := make(chan error, 1)
+		go func() { stopped <- d.Stop(ctx) }()
+		await(t, d.closing)
+		clock.tick(100 * time.Millisecond)
+		trace.check(t, "replay")
+		clock.tick(200 * time.Millisecond)
+		trace.check(t, "replay", "replay")
+		clock.tick(400*time.Millisecond - time.Nanosecond)
+		requireMailboxStopPending(t, stopped)
+		if err := await(t, stopped); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Stop = %v, want DeadlineExceeded", err)
+		}
+		trace.check(t, "replay", "replay", "abort replay", "abort external", "abort internal")
+	})
+}
+
+func requireMailboxStopPending(t *testing.T, stopped <-chan error) {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case err := <-stopped:
+		t.Fatalf("Stop returned before mailbox work settled: %v", err)
+	default:
 	}
 }
 
@@ -287,21 +431,18 @@ func TestMailboxStopAbortsPendingItems(t *testing.T) {
 		name     string
 		deadline bool
 	}{
-		{name: "after last completion"},
+		{name: "hold without a ticket or replay"},
 		{name: "deadline with ticket outstanding", deadline: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				deps := testDeps()
-				clock := newMailboxLifecycleClock(&deps)
 				logs := &mailboxPanicLog{Handler: slog.DiscardHandler}
 				deps.Log = slog.New(logs)
 				d, err := New(deps)
 				if err != nil {
 					t.Fatal(err)
 				}
-				ticked := make(chan struct{}, 1)
-				d.OnTick(func(context.Context, *Shard) { ticked <- struct{}{} })
 				if err := d.Start(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -317,11 +458,8 @@ func TestMailboxStopAbortsPendingItems(t *testing.T) {
 					name   string
 					reason error
 				}
-				var orderMu sync.Mutex
 				var order []outcome
 				record := func(result outcome) {
-					orderMu.Lock()
-					defer orderMu.Unlock()
 					order = append(order, result)
 				}
 				item := func(name string) Item {
@@ -331,19 +469,18 @@ func TestMailboxStopAbortsPendingItems(t *testing.T) {
 					}
 				}
 				key := Key{A: 31}
-				ticket := requireTicket(t, d)
+				if tc.deadline {
+					requireTicket(t, d)
+				}
 				submitTicketTestTask(t, d, func(_ context.Context, sh *Shard) {
 					sh.DeferInternal(key, item("finished item"))
 				})
 				synctest.Wait()
 				submitTicketTestTask(t, d, func(_ context.Context, sh *Shard) {
 					sh.Hold(key)
-					if !sh.Defer(key, item("external")) {
-						t.Error("Defer rejected an external item in an empty mailbox")
-					}
-					replay := item("replay")
-					abort := replay.Abort
-					replay.Abort = func(err error) {
+					external := item("external")
+					abort := external.Abort
+					external.Abort = func(err error) {
 						abort(err)
 						if admission, ok := sh.Admit(); ok {
 							admission.Cancel()
@@ -354,10 +491,12 @@ func TestMailboxStopAbortsPendingItems(t *testing.T) {
 						}
 						sh.DeferInternal(key, item("internal from Abort"))
 						if tc.deadline {
-							panic("replay abort failed")
+							panic("external item abort failed")
 						}
 					}
-					sh.Requeue(key, replay, 0)
+					if !sh.Defer(key, external) {
+						t.Error("Defer rejected an external item in an empty mailbox")
+					}
 					sh.DeferInternal(key, item("internal"))
 				})
 				synctest.Wait()
@@ -367,28 +506,16 @@ func TestMailboxStopAbortsPendingItems(t *testing.T) {
 				stopped := make(chan error, 1)
 				go func() { stopped <- d.Stop(ctx) }()
 				await(t, d.closing)
-				clock.tick(100 * time.Millisecond)
-				await(t, ticked)
-				want := []outcome{{"finished item", nil}}
-				orderMu.Lock()
-				beforeExit := slices.Clone(order)
-				orderMu.Unlock()
-				if !slices.Equal(beforeExit, want) {
-					t.Errorf("outcomes while waiting on ticket = %v, want %v", beforeExit, want)
-				}
-				if !tc.deadline {
-					ticket.Complete(func(context.Context, *Shard) { record(outcome{"completion", nil}) })
-					want = append(want, outcome{"completion", nil})
-				}
 				var wantErr error
 				if tc.deadline {
+					requireMailboxStopPending(t, stopped)
 					wantErr = context.DeadlineExceeded
 				}
 				if err := await(t, stopped); !errors.Is(err, wantErr) {
 					t.Errorf("Stop = %v, want %v", err, wantErr)
 				}
-				want = append(want, outcome{"replay", ErrClosed}, outcome{"external", ErrClosed}, outcome{"internal", ErrClosed},
-					outcome{"external from Abort", ErrClosed}, outcome{"internal from Abort", ErrClosed})
+				want := []outcome{{"finished item", nil}, {"external", ErrClosed}, {"internal", ErrClosed},
+					{"external from Abort", ErrClosed}, {"internal from Abort", ErrClosed}}
 				if !slices.Equal(order, want) {
 					t.Errorf("outcomes at Stop = %v, want %v", order, want)
 				}
