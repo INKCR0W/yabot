@@ -631,16 +631,19 @@ func TestRuntimeClearAndRecreateNeverReusesMemberEpoch(t *testing.T) {
 	}
 }
 
-func TestRuntimeClearPublishesDeletionWithPinnedRecordlessMemory(t *testing.T) {
+func TestRuntimeClearPublishesDeletionAndSettlesInFlightProbe(t *testing.T) {
 	t.Parallel()
 	const chatID, pinnedID = -12005, -12006
-	const evictions = `yabot_chats_memory_evictions_total{reason="capacity"}`
 	for _, tc := range []struct {
-		name     string
-		inFlight bool
+		name          string
+		memoryFull    bool
+		inFlight      bool
+		wantEvictions uint64
+		wantExpired   uint64
 	}{
-		{name: "drops unpinned facts"},
-		{name: "keeps in-flight Probe until completion", inFlight: true},
+		{name: "full memory drops unpinned facts", memoryFull: true, wantEvictions: 1},
+		{name: "full memory drops in-flight Probe facts", memoryFull: true, inFlight: true, wantEvictions: 1},
+		{name: "available memory retains in-flight Probe facts", inFlight: true, wantExpired: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -650,19 +653,22 @@ func TestRuntimeClearPublishesDeletionWithPinnedRecordlessMemory(t *testing.T) {
 			h.apply(runtimeUpdate(chatID, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
 			removed, version := h.snapshot(chatID), h.chats.Version()
 			h.advance(720 * time.Hour)
-			pinned := h.startReportedProbe(pinnedID)
-			var probe sender.Request
+			var pinned, probe sender.Request
+			if tc.memoryFull {
+				pinned = h.startReportedProbe(pinnedID)
+			}
 			if tc.inFlight {
 				probe = h.startReportedProbe(chatID)
 			}
 			if n, err := h.janitor["chats_purge"].run(t.Context()); err != nil || n != 1 {
 				t.Fatalf("sweep for chat %d with deadline %d deleted %d with %v", chatID, removed.PurgeAfter, n, err)
 			}
+			h.assertCounter(`yabot_chats_memory_evictions_total{reason="capacity"}`, tc.wantEvictions)
 			if tc.inFlight {
-				h.assertCounter(evictions, 0)
 				probe.Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
 				h.settleEffects(chatID)
-				h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="expired"}`, 1)
+				h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="stale"}`, 1)
+				h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="expired"}`, tc.wantExpired)
 			}
 			if got, ok := h.chats.State(chatID); ok {
 				t.Fatalf("clear left a snapshot: %+v", got)
@@ -676,10 +682,12 @@ func TestRuntimeClearPublishesDeletionWithPinnedRecordlessMemory(t *testing.T) {
 			if full || !slices.Equal(changes, []Change{{Version: version + 1, ChatID: chatID, State: NoRecord}}) || now != version+1 {
 				t.Fatalf("clear changes = %v, %d, %v", changes, now, full)
 			}
-			h.assertCounter(evictions, 1)
-			pinned.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))
-			h.settleEffects(pinnedID)
-			h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="busy"}`, 1)
+			if tc.memoryFull {
+				pinned.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))
+				h.settleEffects(pinnedID)
+				h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="busy"}`, 1)
+			}
+			h.assertCounter(`yabot_dispatch_panics_total{route="none"}`, 0)
 			h.assertProbeTicket(0)
 		})
 	}

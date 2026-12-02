@@ -26,7 +26,6 @@ type shardState struct {
 	records        map[int64]*chatEntity
 	pending        map[int64]*pendingWrite
 	memory         map[int64]*list.Element
-	clearedProbes  map[int64]*chatEntity
 	memoryCapacity int
 	lru            list.List
 	idleDue        map[int64]time.Time
@@ -40,7 +39,6 @@ func newShardState(memoryCapacity int) *shardState {
 		records:        make(map[int64]*chatEntity),
 		pending:        make(map[int64]*pendingWrite),
 		memory:         make(map[int64]*list.Element),
-		clearedProbes:  make(map[int64]*chatEntity),
 		memoryCapacity: memoryCapacity,
 		idleDue:        make(map[int64]time.Time),
 		leaves:         make(map[leaveFlight]int),
@@ -58,9 +56,6 @@ func (c *Chats) local(sh *dispatch.Shard) *shardState {
 
 func (c *Chats) entity(sh *dispatch.Shard, shard *shardState, chatID int64, now time.Time) *chatEntity {
 	if entity := shard.records[chatID]; entity != nil {
-		return entity
-	}
-	if entity := shard.clearedProbes[chatID]; entity != nil {
 		return entity
 	}
 	if entry := shard.memory[chatID]; entry != nil {
@@ -89,7 +84,6 @@ func (c *Chats) install(sh *dispatch.Shard, shard *shardState, entity *chatEntit
 			return false
 		}
 	} else {
-		delete(shard.clearedProbes, id)
 		if entry := shard.memory[id]; entry != nil {
 			shard.removeMemory(entry)
 		}
@@ -106,21 +100,10 @@ func (c *Chats) install(sh *dispatch.Shard, shard *shardState, entity *chatEntit
 
 func (c *Chats) installRecordless(sh *dispatch.Shard, shard *shardState, entity *chatEntity, now time.Time, deleted bool) bool {
 	id := entity.state.Record.ChatID
-	_, clearedProbe := shard.clearedProbes[id]
-	inFlight := entity.state.Probe.InFlight.Trigger != ""
-	if clearedProbe && inFlight {
-		return true
-	}
-	delete(shard.clearedProbes, id)
 	if entity.state == (State{Record: Record{ChatID: id}}) || c.retainMemory(sh, shard, entity, now) {
 		return true
 	}
-	if deleted && inFlight {
-		// A committed delete cannot discard the request awaiting its completion.
-		shard.clearedProbes[id] = entity
-		return true
-	}
-	if deleted || clearedProbe {
+	if deleted {
 		c.count(`yabot_chats_memory_evictions_total{reason="capacity"}`)
 		return true
 	}
@@ -133,7 +116,7 @@ func (c *Chats) ensureRecordlessMemory(sh *dispatch.Shard, entity *chatEntity) b
 	}
 	shard := c.local(sh)
 	id := entity.state.Record.ChatID
-	return shard.memory[id] != nil || shard.clearedProbes[id] != nil || c.retainMemory(sh, shard, entity, c.now())
+	return shard.memory[id] != nil || c.retainMemory(sh, shard, entity, c.now())
 }
 
 func (c *Chats) retainMemory(sh *dispatch.Shard, shard *shardState, entity *chatEntity, now time.Time) bool {
