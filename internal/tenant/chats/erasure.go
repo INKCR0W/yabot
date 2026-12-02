@@ -81,7 +81,8 @@ func (c *Chats) DeleteUser(ctx context.Context, userID int64) error {
 
 func (c *Chats) reportEraseFailure(err error) {
 	var opErr *store.OpError
-	if !errors.As(err, &opErr) && (errors.Is(err, store.ErrBusy) || errors.Is(err, dispatch.ErrBusy) || errors.Is(err, ErrBusy)) {
+	if !errors.As(err, &opErr) && (errors.Is(err, store.ErrBusy) || errors.Is(err, store.ErrAborted) ||
+		errors.Is(err, dispatch.ErrBusy) || errors.Is(err, ErrBusy)) {
 		c.log.Info("chat user erasure is busy")
 		c.count(`yabot_chats_erase_failures_total{reason="busy"}`)
 		return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -19,16 +20,18 @@ func TestRuntimeEraseReturnsWriteFailuresAndAllowsRetry(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name              string
+		wantErr           error
 		reason            string
 		level             slog.Level
 		message           string
 		afterUpdate       bool
 		cancelAfterUpdate bool
 	}{
-		{"queue full", "busy", slog.LevelInfo, "chat user erasure is busy", false, false},
-		{"operation rollback", "error", slog.LevelError, "chat user erasure failed", false, false},
-		{"rollback after affected rows were counted", "error", slog.LevelError, "chat user erasure failed", true, false},
-		{"rollback after request cancellation", "error", slog.LevelError, "chat user erasure failed", true, true},
+		{"queue full", store.ErrBusy, "busy", slog.LevelInfo, "chat user erasure is busy", false, false},
+		{"batch aborted", store.ErrAborted, "busy", slog.LevelInfo, "chat user erasure is busy", false, false},
+		{"operation rollback", nil, "error", slog.LevelError, "chat user erasure failed", false, false},
+		{"rollback after affected rows were counted", nil, "error", slog.LevelError, "chat user erasure failed", true, false},
+		{"rollback after request cancellation", nil, "error", slog.LevelError, "chat user erasure failed", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const chatID, userID = -100433, 81
@@ -41,6 +44,10 @@ func TestRuntimeEraseReturnsWriteFailuresAndAllowsRetry(t *testing.T) {
 					actual := d.Store
 					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 						if reject.Swap(false) {
+							if tc.wantErr == store.ErrAborted {
+								done(fmt.Errorf("commit failed: %w", store.ErrAborted))
+								return nil
+							}
 							if tc.afterUpdate {
 								return actual.Write(func(tx *sql.Tx) error {
 									if err := op(tx); err != nil {
@@ -68,8 +75,8 @@ func TestRuntimeEraseReturnsWriteFailuresAndAllowsRetry(t *testing.T) {
 			defer cancel()
 			err := h.eraseUser(ctx, userID)
 			var opErr *store.OpError
-			if tc.reason == "busy" && !errors.Is(err, store.ErrBusy) ||
-				tc.reason == "error" && !errors.As(err, &opErr) {
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) ||
+				tc.wantErr == nil && !errors.As(err, &opErr) {
 				t.Fatalf("failed erasure returned %v", err)
 			}
 			if tc.cancelAfterUpdate && !errors.Is(err, context.Canceled) {
