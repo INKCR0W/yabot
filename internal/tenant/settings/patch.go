@@ -196,9 +196,6 @@ func (r *Registry) nextEntry(current entry, value any) (entry, error) {
 		return entry{}, fmt.Errorf("generate settings etag: %w", err)
 	}
 	etag := `"` + hex.EncodeToString(random[:]) + `"`
-	if etag == current.etag {
-		return entry{}, errors.New("generated settings etag matches the current etag")
-	}
 	return entry{value: value, rev: current.rev + 1, etag: etag}, nil
 }
 
