@@ -1,0 +1,102 @@
+package guard
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/go-telegram/bot/models"
+)
+
+func (g *Guard) handleApplication(_ context.Context, sh *dispatch.Shard, u *models.Update, recvAt time.Time, ack dispatch.Ack) {
+	req := u.ChatJoinRequest
+	s := Session{Chat: req.Chat.ID, User: req.From.ID, QueryID: req.QueryID, UpdateID: u.ID, ReqDate: int64(req.Date), RecvAt: recvAt}
+	if _, ok := dispatch.OrderOf(u); !ok || s.Chat == 0 || s.User <= 0 || s.UpdateID <= 0 || s.ReqDate <= 0 {
+		g.observe(s, "invalid_update", slog.LevelError)
+		ack.Done(dispatch.Permanent(errors.New("guard: invalid join request update")))
+		return
+	}
+	w := &eventWork{source: s, ack: ack}
+	if !sh.Defer(keyOf(s.Chat, s.User), g.item(w)) {
+		g.observe(s, "mailbox_full", slog.LevelInfo)
+		w.answer(dispatch.ErrBusy)
+	}
+}
+
+func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *eventWork, now time.Time) {
+	s := w.source
+	in := application{chat: s.Chat, user: s.User, queryID: s.QueryID, order: s.Order(), recvAt: s.RecvAt, now: now,
+		presentBudget: g.deps.PresentBudget, backlogCutoff: g.deps.BacklogCutoff}
+	if s.QueryID != "" {
+		if current, ok := local.sessions[k]; ok {
+			in.active = &current
+		}
+		if recent, ok := local.recent.get(k, now); ok {
+			in.recentOrder, in.declinedAt = &recent.Order, recent.DeclinedAt
+		}
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			g.releaseClaim(w)
+		}
+	}()
+	result := decideApplication(in, applicationQueries{
+		chatState: func() chats.ChatState {
+			w.chatState = g.chatState(s.Chat)
+			return w.chatState
+		},
+		age:      func() time.Duration { return g.deps.Skew.Age(s.RecvAt, s.ReqDate) },
+		settings: func() Settings { return g.chatSettings(s.Chat, w.chatState) },
+		recordRaid: func(rate int) bool {
+			raiding := g.raid.record(s.Chat, rate)
+			if raiding {
+				g.deps.Sender.SetChatWeight(s.Chat, g.deps.RaidWeight, now.Add(raidWindow))
+			}
+			return raiding
+		},
+		isBlacklisted: func() bool { return g.deps.Blacklisted != nil && g.deps.Blacklisted(s.Chat, s.User) },
+		reserveChat: func() bool {
+			w.claim.chat = g.quota.takeChat(s.Chat)
+			return w.claim.chat
+		},
+		reserveGlobal: func() bool {
+			w.claim.total = g.quota.takeTotal()
+			return w.claim.total
+		},
+		wouldMiss: func(by time.Time) bool { return g.deps.Sender.WouldMiss(sender.Deadline, s.Chat, by) },
+	})
+	if result.outcome == applicationCreate {
+		handedOff = g.apply(sh, k, local, w, result.effects[0].Persist.Session, result.effects, now)
+		return
+	}
+	g.releaseClaim(w)
+	g.finishApplication(sh, k, local, w, result, now)
+}
+
+func (g *Guard) chatState(chat int64) chats.ChatState {
+	if snapshot, ok := g.deps.Chats.State(chat); ok {
+		return snapshot.State
+	}
+	return chats.NoRecord
+}
+
+func (g *Guard) chatSettings(chat int64, state chats.ChatState) Settings {
+	if state == chats.NoRecord || state == chats.Onboarding {
+		// Zero is not a Telegram chat ID, so this reads the registered defaults.
+		chat = 0
+	}
+	return g.settings.Get(chat)
+}
+
+func (g *Guard) finishApplication(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *eventWork, r applicationResult, now time.Time) {
+	if r.outcome == applicationMissed || r.outcome == applicationDirectQueue {
+		local.recent.advance(k, r.order, r.recvAt, now)
+	}
+	g.executeEffects(sh, k, w.source, r.effects, r.outcome == applicationDirectQueue)
+	w.answer(nil)
+}

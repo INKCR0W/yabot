@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -264,7 +265,7 @@ func TestStepP0ResultsWithAndWithoutAmbiguity(t *testing.T) {
 				got, effects := step(s, ev, now, p)
 				observed := inspectStepEffects(t, effects)
 				requireStepReport(t, observed.report, s, ev.SendResult, tc.report)
-				wantAmbiguous := ambiguity.stored || ambiguity.result
+				wantAmbiguous := ambiguity.stored || tc.drop != sender.Shutdown && ambiguity.result
 				if got.P0Ambiguous != wantAmbiguous {
 					t.Fatalf("P0 ambiguity = %t, want %t", got.P0Ambiguous, wantAmbiguous)
 				}
@@ -348,6 +349,12 @@ func TestStepAnswerAndFallbackResults(t *testing.T) {
 							}
 						default:
 							requireStepClosed(t, s, got, now, observed, tc.decision)
+							if tc.reason == telegram.QueryExpired && origin.kind == eventAnswerResult && decision.value == DecisionQueue {
+								want := metricEffect{Name: "yabot_guard_answer_result_total", Reason: "query_expired", Level: slog.LevelInfo}
+								if !slices.ContainsFunc(observed.metrics, func(got *metricEffect) bool { return *got == want }) {
+									t.Fatalf("missing answer result metric %+v", want)
+								}
+							}
 						}
 					})
 				}

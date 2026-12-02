@@ -25,14 +25,13 @@ type applicationQueries struct {
 	chatState func() chats.ChatState
 	age       func() time.Duration
 	// recordRaid applies the chat weight for 10 seconds when it detects a raid.
-	recordRaid    func() bool
+	recordRaid    func(int) bool
 	settings      func() Settings
 	isBlacklisted func() bool
 	// reserveChat atomically takes one verification slot for the chat, which the caller releases if no session is created.
 	reserveChat   func() bool
 	reserveGlobal func() bool
 	wouldMiss     func(time.Time) bool
-	admit         func() bool
 }
 
 type applicationOutcome uint8
@@ -47,14 +46,13 @@ const (
 
 // Apply order and recvAt at decision time for missed and direct queue, or after commit for creation.
 type applicationResult struct {
-	outcome      applicationOutcome
-	missedReason string
-	order        dispatch.Order
-	recvAt       time.Time
-	effects      []effect
+	outcome applicationOutcome
+	order   dispatch.Order
+	recvAt  time.Time
+	effects []effect
 }
 
-// The caller releases any reserved slot on a missed or failed creation and cancels the write ticket if submission fails.
+// The caller releases any reserved slot on a missed or failed creation.
 func decideApplication(in application, q applicationQueries) applicationResult {
 	if in.queryID == "" {
 		return applicationResult{outcome: applicationUnassigned, effects: []effect{observe("unassigned", "", slog.LevelInfo)}}
@@ -95,8 +93,8 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 		}}
 	}
 
-	raiding := q.recordRaid()
 	settings := q.settings()
+	raiding := q.recordRaid(settings.RaidRate)
 	var decision Decision
 	var reason Reason
 	switch {
@@ -130,8 +128,6 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 		return missedApplication(in, chat, "global_limit")
 	case q.wouldMiss(presentBy):
 		return missedApplication(in, chat, "would_miss")
-	case !q.admit():
-		return missedApplication(in, chat, "admission")
 	}
 
 	s := Session{
@@ -168,7 +164,7 @@ func missedApplication(in application, chat chats.ChatState, reason string) appl
 		observe("missed", reason, slog.LevelInfo),
 	}
 	return applicationResult{
-		outcome: applicationMissed, missedReason: reason, order: in.order, recvAt: in.recvAt,
+		outcome: applicationMissed, order: in.order, recvAt: in.recvAt,
 		effects: appendUnknownChatReport(effects, chat, in.chat),
 	}
 }

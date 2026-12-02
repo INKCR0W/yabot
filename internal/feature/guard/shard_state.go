@@ -1,0 +1,109 @@
+package guard
+
+import (
+	"sync"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+)
+
+type shardState struct {
+	sessions map[dispatch.Key]Session
+	pending  map[dispatch.Key]*pendingWrite
+	byChat   map[int64]map[int64]struct{}
+	recent   *recentTable
+}
+
+func newShardState() *shardState {
+	return &shardState{
+		sessions: make(map[dispatch.Key]Session), pending: make(map[dispatch.Key]*pendingWrite),
+		byChat: make(map[int64]map[int64]struct{}), recent: newRecentTable(),
+	}
+}
+
+func (s *shardState) index(k dispatch.Key) {
+	if s.byChat[k.A] == nil {
+		s.byChat[k.A] = make(map[int64]struct{})
+	}
+	s.byChat[k.A][k.B] = struct{}{}
+}
+
+func (s *shardState) unindexIfEmpty(k dispatch.Key) {
+	if _, active := s.sessions[k]; active || s.pending[k] != nil {
+		return
+	}
+	delete(s.byChat[k.A], k.B)
+	if len(s.byChat[k.A]) == 0 {
+		delete(s.byChat, k.A)
+	}
+}
+
+func (g *Guard) install(s *shardState, k dispatch.Key, next Session, write persistEffect, now time.Time) {
+	old, active := s.sessions[k]
+	switch {
+	case next.State == StateClosed:
+		delete(s.sessions, k)
+		s.unindexIfEmpty(k)
+		g.quota.release(k.A, quotaClaim{total: true, chat: usesChatSlot(old)})
+		g.metrics.addActive(-1)
+		s.recent.record(k, next, now, write.At)
+	case next.State != "":
+		s.sessions[k] = next
+		if !active || old.QueryID != next.QueryID {
+			if active {
+				g.quota.release(k.A, quotaClaim{total: true, chat: usesChatSlot(old)})
+			} else {
+				g.metrics.addActive(1)
+			}
+			s.recent.record(k, next, now, time.Time{})
+		}
+	}
+}
+
+type quotaClaim struct{ total, chat bool }
+
+type sessionQuota struct {
+	mu                sync.Mutex
+	maxChat, maxTotal int
+	chats             map[int64]int
+	total             int
+}
+
+func (q *sessionQuota) takeChat(chat int64) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.chats[chat] >= q.maxChat {
+		return false
+	}
+	q.chats[chat]++
+	return true
+}
+
+func (q *sessionQuota) takeTotal() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.total >= q.maxTotal {
+		return false
+	}
+	q.total++
+	return true
+}
+
+func (q *sessionQuota) release(chat int64, claim quotaClaim) {
+	if claim == (quotaClaim{}) {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if claim.total {
+		q.total--
+	}
+	if claim.chat {
+		q.chats[chat]--
+		if q.chats[chat] == 0 {
+			delete(q.chats, chat)
+		}
+	}
+}
+
+func usesChatSlot(s Session) bool { return s.State != StateDeciding || !s.Deadline.IsZero() }

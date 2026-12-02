@@ -123,7 +123,7 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 	case e.Kind == eventRecover:
 		rec.recover(view)
 	case view.State == StatePresenting && e.Kind == eventP0Result:
-		rec.ambiguous = e.SendResult.Ambiguous
+		rec.ambiguous = e.SendResult.Dropped != sender.Shutdown && e.SendResult.Ambiguous
 		rec.botResult(view)
 	case view.State == StateDeciding && (e.Kind == eventAnswerResult || e.Kind == eventFallbackResult):
 		rec.botResult(view)
@@ -405,6 +405,9 @@ func (r *modelRecord) answerResult(view Session, outcome modelBotOutcome) {
 			r.method = "declineChatJoinRequest"
 		default:
 			r.close(ResultExpired)
+			if r.input.event.Kind == eventAnswerResult && view.Decision == DecisionQueue {
+				r.metric = modelMetric("yabot_guard_answer_result_total", reason, slog.LevelInfo)
+			}
 		}
 		if r.method != "" {
 			r.metric = modelMetric("yabot_guard_fallback_total", string(view.Decision), slog.LevelInfo)

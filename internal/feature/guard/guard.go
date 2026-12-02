@@ -1,0 +1,132 @@
+package guard
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/VictoriaMetrics/metrics"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/INKCR0W/yabot/internal/verifier"
+)
+
+const SpaceGuard dispatch.Space = 2
+
+const joinRoute = "chat_join_request"
+
+type writeStore interface {
+	Write(store.Op, func(error)) error
+}
+
+type requestSender interface {
+	Enqueue(sender.Request) error
+	WouldMiss(sender.Class, int64, time.Time) bool
+	SetChatWeight(int64, float64, time.Time)
+}
+
+type taskScheduler interface {
+	At(time.Time, dispatch.Key, dispatch.Task)
+}
+type chatView interface {
+	State(int64) (chats.ChatSnapshot, bool)
+}
+type chatReporter interface {
+	ReportUnknown(int64)
+	ReportPermissionLost(int64)
+	ReportMigrated(int64, int64)
+}
+
+type Deps struct {
+	Dispatcher *dispatch.Dispatcher
+	Router     interface{ Register(dispatch.Route) }
+	Store      writeStore
+	Sender     requestSender
+	Scheduler  taskScheduler
+	Chats      chatView
+	Reporter   chatReporter
+	Settings   *settings.Registry
+	Verifiers  *verifier.Registry
+	Catalog    interface{ Register(string, fs.FS) error }
+	Skew       interface {
+		Age(time.Time, int64) time.Duration
+	}
+	Now              func() time.Time
+	Log              *slog.Logger
+	Metrics          *metrics.Set
+	Blacklisted      func(chatID, userID int64) bool
+	PublicBaseURL    string
+	PresentBudget    time.Duration
+	BacklogCutoff    time.Duration
+	MaxActivePerChat int
+	MaxActiveTotal   int
+	RaidWeight       float64
+}
+
+type Guard struct {
+	deps     Deps
+	webApp   string
+	settings *settings.Handle[Settings]
+	shards   *dispatch.Local[*shardState]
+	quota    sessionQuota
+	raid     *raidMeter
+	metrics  guardMetrics
+}
+
+// New registers guard before dispatcher startup and before settings and routes are frozen.
+func New(d Deps) (*Guard, error) {
+	if d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
+		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
+		d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
+		return nil, errors.New("guard: missing required dependency")
+	}
+	if d.PresentBudget <= 0 || d.PresentBudget >= d.BacklogCutoff || d.BacklogCutoff >= 10*time.Second ||
+		d.MaxActivePerChat <= 0 || d.MaxActiveTotal <= 0 || !(d.RaidWeight > 0 && d.RaidWeight <= 1) {
+		return nil, errors.New("guard: invalid time budget, session quota or raid weight")
+	}
+	if d.Log == nil {
+		d.Log = slog.New(slog.DiscardHandler)
+	}
+	kinds := d.Verifiers.Kinds()
+	if len(kinds) == 0 {
+		return nil, errors.New("guard: at least one verifier is required")
+	}
+	if err := d.Catalog.Register("guard", guardTranslations); err != nil {
+		return nil, err
+	}
+	handle, err := registerSettings(d.Settings, kinds)
+	if err != nil {
+		return nil, err
+	}
+	g := &Guard{deps: d, settings: handle, webApp: strings.TrimSuffix(d.PublicBaseURL, "/") + "/v/",
+		shards: dispatch.NewLocal(d.Dispatcher, newShardState), raid: newRaidMeter(d.Now),
+		quota: sessionQuota{maxChat: d.MaxActivePerChat, maxTotal: d.MaxActiveTotal, chats: make(map[int64]int)},
+	}
+	g.metrics = newGuardMetrics(d.Metrics, func() float64 {
+		return float64(g.raid.active(func(chat int64) int { return g.chatSettings(chat, g.chatState(chat)).RaidRate }))
+	})
+	d.Dispatcher.RegisterSpace("guard", SpaceGuard)
+	d.Dispatcher.OnTick(func(_ context.Context, sh *dispatch.Shard) {
+		if sh.Index() == 0 {
+			g.raid.sweep()
+		}
+	})
+	d.Router.Register(dispatch.Route{
+		Name: joinRoute, Kinds: dispatch.KindChatJoinRequest.Mask(), Critical: true,
+		Key: func(u *models.Update) dispatch.Key {
+			return keyOf(u.ChatJoinRequest.Chat.ID, u.ChatJoinRequest.From.ID)
+		},
+		Handle: g.handleApplication,
+	})
+	return g, nil
+}
+
+func keyOf(chat, user int64) dispatch.Key { return dispatch.Key{Space: SpaceGuard, A: chat, B: user} }

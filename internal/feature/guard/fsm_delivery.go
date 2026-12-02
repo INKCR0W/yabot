@@ -72,15 +72,16 @@ func classifyDelivery(r sender.Result) delivery {
 }
 
 func handleP0(s Session, r sender.Result, now time.Time, p policy) (Session, []effect) {
-	s.P0Ambiguous = s.P0Ambiguous || r.Ambiguous
 	d := classifyDelivery(r)
+	if d.kind == deliveryShutdown {
+		return s, []effect{observe("p0_result", d.reason, slog.LevelInfo)}
+	}
+	s.P0Ambiguous = s.P0Ambiguous || r.Ambiguous
 	switch d.kind {
 	case deliveryOK:
 		s = present(s, now, p)
 		s.Seq++
 		return s, []effect{persist(s), scheduleExpiry(s), presentLatency(s, now)}
-	case deliveryShutdown:
-		return s, []effect{observe("p0_result", d.reason, slog.LevelInfo)}
 	case deliveryClosed:
 		return closeDelivery(s, d, r, now)
 	case deliveryForbidden:
@@ -125,6 +126,9 @@ func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
 				return fallback(s, approveMethod)
 			case DecisionDecline:
 				return fallback(s, declineMethod)
+			case DecisionQueue:
+				s, effects := closeSession(s, ResultExpired, now)
+				return s, append(effects, observe("answer_result", d.reason, slog.LevelInfo))
 			}
 		}
 		return closeSession(s, ResultExpired, now)

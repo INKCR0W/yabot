@@ -15,11 +15,11 @@ import (
 )
 
 type applicationTestFacts struct {
-	chat                                                                     chats.ChatState
-	age                                                                      time.Duration
-	raiding, enabled, blacklisted, chatFull, globalFull, wouldMiss, admitted bool
-	raidPolicy                                                               string
-	retryCooldown                                                            settings.Seconds
+	chat                                                           chats.ChatState
+	age                                                            time.Duration
+	raiding, enabled, blacklisted, chatFull, globalFull, wouldMiss bool
+	raidPolicy                                                     string
+	retryCooldown                                                  settings.Seconds
 }
 
 func applicationFixture() (application, applicationTestFacts) {
@@ -32,7 +32,7 @@ func applicationFixture() (application, applicationTestFacts) {
 		recvAt: recv, now: recv.Add(time.Second),
 		presentBudget: 8 * time.Second, backlogCutoff: 9 * time.Second, active: &active,
 	}, applicationTestFacts{
-		chat: chats.Active, age: time.Second, enabled: true, raidPolicy: "challenge", admitted: true, retryCooldown: 600,
+		chat: chats.Active, age: time.Second, enabled: true, raidPolicy: "challenge", retryCooldown: 600,
 	}
 }
 
@@ -52,7 +52,7 @@ func (f applicationTestFacts) decide(in application) (applicationResult, []strin
 			calls = append(calls, "age")
 			return f.age
 		},
-		recordRaid: func() bool { return record("raid", f.raiding) },
+		recordRaid: func(int) bool { return record("raid", f.raiding) },
 		settings: func() Settings {
 			calls = append(calls, "settings")
 			return Settings{Enabled: f.enabled, RaidPolicy: f.raidPolicy, RetryCooldown: f.retryCooldown}
@@ -64,13 +64,12 @@ func (f applicationTestFacts) decide(in application) (applicationResult, []strin
 			deadline = presentBy
 			return record("would_miss", f.wouldMiss)
 		},
-		admit: func() bool { return record("admission", f.admitted) },
 	})
 	return got, calls, deadline
 }
 
 func TestApplicationDecisionPriority(t *testing.T) {
-	checks := strings.Fields("chat age raid settings blacklist reserve_chat global_limit would_miss admission")
+	checks := strings.Fields("chat age settings raid blacklist reserve_chat global_limit would_miss")
 	through := func(last string) []string { return checks[:slices.Index(checks, last)+1] }
 	capacityChecks := checks[len(through("reserve_chat")):]
 	for _, tc := range []struct {
@@ -107,11 +106,11 @@ func TestApplicationDecisionPriority(t *testing.T) {
 			r.now = r.recvAt.Add(r.presentBudget + time.Nanosecond)
 		}, through("age"), applicationMissed, "present_by", "", "", true},
 		{"removed_chat_in_window_skips_raid_limits_and_admission", func(_ *application, f *applicationTestFacts) {
-			f.chat, f.raiding, f.globalFull, f.wouldMiss, f.admitted = chats.Removed, true, true, true, false
+			f.chat, f.raiding, f.globalFull, f.wouldMiss = chats.Removed, true, true, true
 		}, through("age"), applicationDirectQueue, "", "", "", true},
 		{"degraded_precedes_blacklisted", func(_ *application, f *applicationTestFacts) {
 			f.chat, f.blacklisted = chats.Degraded, true
-		}, slices.Concat(through("settings"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonDegraded, false},
+		}, slices.Concat(through("raid"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonDegraded, false},
 		{"blacklisted_precedes_disabled", func(_ *application, f *applicationTestFacts) {
 			f.blacklisted, f.enabled = true, false
 		}, slices.Concat(through("blacklist"), capacityChecks), applicationCreate, "", DecisionDecline, ReasonBlacklisted, false},
@@ -151,15 +150,12 @@ func TestApplicationDecisionPriority(t *testing.T) {
 		{"global_limit_includes_pre_decision", func(_ *application, f *applicationTestFacts) {
 			f.enabled, f.globalFull = false, true
 		}, slices.Concat(through("blacklist"), capacityChecks[:1]), applicationMissed, "global_limit", "", "", false},
-		{"would_miss_precedes_admission", func(_ *application, f *applicationTestFacts) {
-			f.wouldMiss, f.admitted = true, false
+		{"would_miss_rejects_verification", func(_ *application, f *applicationTestFacts) {
+			f.wouldMiss = true
 		}, through("would_miss"), applicationMissed, "would_miss", "", "", false},
 		{"would_miss_includes_pre_decision", func(_ *application, f *applicationTestFacts) {
 			f.blacklisted, f.wouldMiss = true, true
 		}, slices.Concat(through("blacklist"), capacityChecks[:2]), applicationMissed, "would_miss", "", "", false},
-		{"admission_denied", func(_ *application, f *applicationTestFacts) {
-			f.admitted = false
-		}, checks, applicationMissed, "admission", "", "", false},
 		{"unknown_chat_uses_supplied_default_settings", func(r *application, f *applicationTestFacts) {
 			f.chat, r.active = chats.NoRecord, nil
 		}, checks, applicationCreate, "", "", "", true},
@@ -177,10 +173,10 @@ func TestApplicationDecisionPriority(t *testing.T) {
 				activeBefore = *req.active
 			}
 			got, scanned, deadline := facts.decide(req)
-			if got.outcome != tc.outcome || got.missedReason != tc.missed || !slices.Equal(scanned, tc.checks) {
-				t.Fatalf("outcome %v missed %q checks %v, want %v %q %v",
-					got.outcome, got.missedReason, scanned, tc.outcome, tc.missed, tc.checks)
+			if got.outcome != tc.outcome || !slices.Equal(scanned, tc.checks) {
+				t.Fatalf("outcome %v checks %v, want %v %v", got.outcome, scanned, tc.outcome, tc.checks)
 			}
+			requireApplicationMissedMetric(t, got.effects, tc.missed)
 			if req.active != nil && *req.active != activeBefore {
 				t.Fatalf("decision mutated the active session: %+v, was %+v", req.active, activeBefore)
 			}
@@ -296,9 +292,10 @@ func TestApplicationPresentByBoundaries(t *testing.T) {
 			req, facts := applicationFixture()
 			req.now, facts.age = req.recvAt.Add(tc.elapsed), tc.age
 			got, _, deadline := facts.decide(req)
-			if got.outcome != tc.outcome || got.missedReason != tc.reason {
-				t.Fatalf("outcome %v reason %q, want %v reason %q", got.outcome, got.missedReason, tc.outcome, tc.reason)
+			if got.outcome != tc.outcome {
+				t.Fatalf("outcome %v, want %v", got.outcome, tc.outcome)
 			}
+			requireApplicationMissedMetric(t, got.effects, tc.reason)
 			if tc.outcome == applicationCreate {
 				want := req.recvAt.Add(tc.presentBy)
 				stored := applicationPersistedSession(t, got)
@@ -345,9 +342,25 @@ func applicationPersistedSession(t *testing.T, result applicationResult) Session
 	return result.effects[0].Persist.Session
 }
 
+func requireApplicationMissedMetric(t *testing.T, effects []effect, reason string) {
+	t.Helper()
+	var got, want []string
+	for _, e := range effects {
+		if e.Metric != nil && e.Metric.Name == "yabot_guard_missed_total" {
+			got = append(got, e.Metric.Reason)
+		}
+	}
+	if reason != "" {
+		want = []string{reason}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("missed metric reasons = %q, want %q", got, want)
+	}
+}
+
 func TestApplicationWatermarkKeepsMissedApplicationAheadOfActive(t *testing.T) {
 	req, facts := applicationFixture()
-	facts.admitted = false
+	facts.wouldMiss = true
 	missed, _, _ := facts.decide(req)
 	req.recentOrder = &missed.order
 	for _, tc := range []struct {
@@ -421,7 +434,7 @@ func TestApplicationWriteBusyPreservesOldSessionAndAdvancesWatermark(t *testing.
 			}
 
 			got := missedApplication(req, tc.chat, "write_busy")
-			if got.outcome != applicationMissed || got.missedReason != "write_busy" ||
+			if got.outcome != applicationMissed ||
 				got.order != req.order || !got.recvAt.Equal(req.recvAt) || *req.active != active {
 				t.Fatalf("unexpected busy outcome: %+v", got)
 			}

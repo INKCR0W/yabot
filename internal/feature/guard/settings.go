@@ -94,7 +94,7 @@ func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Se
 			},
 			{
 				Key: "raid_rate", Type: settings.FieldInt, Group: handling, Label: prefix + "raid_rate", Help: prefix + "raid_rate_help",
-				Default: json.RawMessage(`5`), Min: new(int64(1)), Max: new(int64(50)),
+				Default: json.RawMessage(`5`), Min: new(int64(1)), Max: new(int64(maxRaidRate)),
 			},
 			{
 				Key: "raid_policy", Type: settings.FieldEnum, Group: handling, Label: prefix + "raid_policy", Help: prefix + "raid_policy_help",
