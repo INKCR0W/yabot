@@ -61,7 +61,7 @@ func (r *Registry) countPatch(err error) (expected bool) {
 		counter, expected = r.metrics.patchConflict, true
 	// A canceled request reaches the writer wrapped in *store.OpError and is still expected.
 	case errors.Is(err, ErrUnknownFeature), errors.Is(err, ErrChatUnavailable), errors.Is(err, store.ErrBusy),
-		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		errors.Is(err, store.ErrAborted), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		counter, expected = r.metrics.patchRejected, true
 	}
 	if counter != nil {

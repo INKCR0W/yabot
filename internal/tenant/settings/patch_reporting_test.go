@@ -21,6 +21,7 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 		name, setup, outcome string
 		log                  string
 		wantAudits           int
+		wantRejection        error
 		deny                 bool
 	}{
 		{name: "committed", outcome: "ok", wantAudits: 1},
@@ -29,7 +30,15 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 			setup: `INSERT INTO chat_settings (chat_id, feature, version, rev, data, etag, updated_at)
 				VALUES (1, 'sample', 1, 1, '{}', '"already-written"', 0)`,
 		},
-		{name: "unavailable chat", outcome: "rejected", log: `level=INFO msg="settings patch rejected"`, deny: true},
+		{
+			name: "unavailable chat", outcome: "rejected", log: `level=INFO msg="settings patch rejected"`,
+			wantRejection: ErrChatUnavailable, deny: true,
+		},
+		{
+			name: "batch aborted", outcome: "rejected", log: `level=INFO msg="settings patch rejected"`,
+			wantRejection: store.ErrAborted,
+			setup:         `CREATE TRIGGER fail_audit BEFORE INSERT ON settings_audit BEGIN SELECT RAISE(ROLLBACK, 'audit failed'); END`,
+		},
 		{
 			name: "operation error", outcome: "error", log: `level=ERROR msg="settings patch failed"`,
 			setup: `CREATE TRIGGER fail_audit BEFORE INSERT ON settings_audit BEGIN SELECT RAISE(ABORT, 'audit failed'); END`,
@@ -91,8 +100,8 @@ func TestCanceledPatchReportsWriterResultOnce(t *testing.T) {
 						t.Fatalf("writer result = %v, want ErrConflict", err)
 					}
 				case "rejected":
-					if !errors.Is(err, ErrChatUnavailable) {
-						t.Fatalf("writer result = %v, want ErrChatUnavailable", err)
+					if !errors.Is(err, tc.wantRejection) {
+						t.Fatalf("writer result = %v, want %v", err, tc.wantRejection)
 					}
 				case "error":
 					if !errors.As(err, &opErr) || !strings.Contains(err.Error(), "audit failed") {
