@@ -12,6 +12,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -46,6 +47,7 @@ type chatReporter interface {
 }
 
 type Deps struct {
+	API        *api.API
 	Dispatcher *dispatch.Dispatcher
 	Router     interface{ Register(dispatch.Route) }
 	Store      writeStore
@@ -81,9 +83,9 @@ type Guard struct {
 	metrics  guardMetrics
 }
 
-// New registers guard before dispatcher startup and before settings and routes are frozen.
+// New must run before the dispatcher, settings registry, and Mini App server start.
 func New(d Deps) (*Guard, error) {
-	if d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
+	if d.API == nil || d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
 		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
 		d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
 		return nil, errors.New("guard: missing required dependency")
@@ -126,6 +128,7 @@ func New(d Deps) (*Guard, error) {
 		},
 		Handle: g.handleApplication,
 	})
+	g.mountAPI()
 	return g, nil
 }
 

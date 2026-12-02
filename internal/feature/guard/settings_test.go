@@ -109,9 +109,6 @@ func TestGuardSettingsRender(t *testing.T) {
 
 func TestGuardSettingsWithoutTurnstile(t *testing.T) {
 	registry := newGuardSettingsRegistry(t)
-	if handle, err := registerSettings(registry, nil); err == nil || handle != nil {
-		t.Fatalf("empty verifier list returned %v, %v", handle, err)
-	}
 	handle, err := registerSettings(registry, []string{"first", "second"})
 	if err != nil {
 		t.Fatal(err)

@@ -165,41 +165,48 @@ func TestRuntimeApplicationOverloadAdvancesWatermark(t *testing.T) {
 
 func TestRuntimeStaleCommitKeepsReplacementHeld(t *testing.T) {
 	const chat, user = -109, 70
-	r := newRuntime(t, nil)
-	k := keyOf(chat, user)
-	removed := r.accept(chat, user, 10, "removed")
-	late := r.write()
-	// Simulate entity removal before the writer has returned its completion.
-	r.onShard(k, func(sh *dispatch.Shard) {
-		local := r.g.shards.Get(sh)
-		pending := local.pending[k]
-		delete(local.pending, k)
-		local.unindexIfEmpty(k)
-		r.g.releaseClaim(pending.work)
-		pending.work.answer(nil)
-		sh.Drop(k, errors.New("entity removed"))
-	})
-	assertApplicationsAck(t, removed)
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"committed", nil}, {"aborted", store.ErrAborted}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRuntime(t, nil)
+			k := keyOf(chat, user)
+			removed := r.accept(chat, user, 10, "removed")
+			late := r.write()
+			// Simulate entity removal before the writer has returned its completion.
+			r.onShard(k, func(sh *dispatch.Shard) {
+				local := r.g.shards.Get(sh)
+				pending := local.pending[k]
+				delete(local.pending, k)
+				local.unindexIfEmpty(k)
+				r.g.releaseClaim(pending.work)
+				pending.work.answer(nil)
+				sh.Drop(k, errors.New("entity removed"))
+			})
+			assertApplicationsAck(t, removed)
 
-	replacement := r.accept(chat, user, 11, "replacement")
-	current := r.write()
-	queued := r.accept(chat, user, 12, "queued")
-	r.flush(k)
-	late.done(nil)
-	r.flush(k)
-	assertNoRuntimeEffects(t, r)
+			replacement := r.accept(chat, user, 11, "replacement")
+			current := r.write()
+			queued := r.accept(chat, user, 12, "queued")
+			r.flush(k)
+			late.done(tc.err)
+			r.flush(k)
+			assertNoRuntimeEffects(t, r)
 
-	current.done(nil)
-	assertApplicationsAck(t, replacement)
-	first := r.send()
-	r.write().done(nil)
-	assertApplicationsAck(t, queued)
-	second := r.send()
-	first.Done(runtimeShutdownResult())
-	second.Done(runtimeShutdownResult())
-	r.flush(k)
-	if count := r.metrics.GetOrCreateCounter(`yabot_guard_closed_total{result="superseded"}`).Get(); count != 1 {
-		t.Fatalf("superseded sessions = %d, want only the committed replacement", count)
+			current.done(nil)
+			assertApplicationsAck(t, replacement)
+			first := r.send()
+			r.write().done(nil)
+			assertApplicationsAck(t, queued)
+			second := r.send()
+			first.Done(runtimeShutdownResult())
+			second.Done(runtimeShutdownResult())
+			r.flush(k)
+			if count := r.metrics.GetOrCreateCounter(`yabot_guard_closed_total{result="superseded"}`).Get(); count != 1 {
+				t.Fatalf("superseded sessions = %d, want only the committed replacement", count)
+			}
+		})
 	}
 }
 
@@ -353,7 +360,7 @@ func TestRuntimePanicSettlesApplicationAndReleasesHold(t *testing.T) {
 				assertApplicationsAck(t, first)
 				r.flush(k)
 				r.onShard(k, func(sh *dispatch.Shard) {
-					s := r.g.shards.Get(sh).sessions[k]
+					s := r.g.shards.Get(sh).sessions[k].Session
 					w := &eventWork{source: s, event: event{Kind: eventP0Result, QueryID: s.QueryID, Seq: s.Seq,
 						SendResult: sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.RequestMissing}}}}
 					sh.DeferInternal(k, r.g.item(w))

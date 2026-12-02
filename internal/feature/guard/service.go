@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 )
@@ -18,6 +20,16 @@ type eventWork struct {
 	chatState           chats.ChatState
 	claim               quotaClaim
 	retries, opFailures int
+	api                 *apiCall
+	ticket              *dispatch.Ticket
+	settings            Settings
+}
+
+func (w *eventWork) cancelReservation() {
+	if w.ticket != nil {
+		w.ticket.Cancel()
+		w.ticket = nil
+	}
 }
 
 func (w *eventWork) answer(err error) {
@@ -54,10 +66,19 @@ func (g *Guard) item(w *eventWork) dispatch.Item {
 				g.runApplication(sh, k, local, w, now)
 				return
 			}
-			s := g.chatSettings(k.A, g.chatState(k.A))
-			p := policy{Timeout: s.Timeout.Duration(), MaxAttempts: s.MaxAttempts,
-				OnFail: Decision(s.OnFail), OnTimeout: Decision(s.OnTimeout), OnClientFail: Decision(s.OnClientFail)}
-			next, effects := step(local.sessions[k], w.event, now, p)
+			s := local.sessions[k].Session
+			if w.api != nil {
+				var proceed bool
+				s, proceed = g.prepareAPI(sh, k, local, w, s, now)
+				if !proceed {
+					return
+				}
+			}
+			cfg := g.chatSettings(k.A, g.chatState(k.A))
+			w.settings = cfg
+			p := policy{Timeout: cfg.Timeout.Duration(), MaxAttempts: cfg.MaxAttempts,
+				OnFail: Decision(cfg.OnFail), OnTimeout: Decision(cfg.OnTimeout), OnClientFail: Decision(cfg.OnClientFail)}
+			next, effects := step(s, w.event, now, p)
 			g.apply(sh, k, local, w, next, effects, now)
 		},
 		Abort: func(err error) { g.abort(w, err) },
@@ -71,23 +92,36 @@ func (e applicationError) Unwrap() error { return e.cause }
 
 func (g *Guard) abort(w *eventWork, err error) {
 	var panicErr *dispatch.PanicError
+	response := apiResponse{status: http.StatusNotFound, code: api.CodeNotFound}
 	switch {
 	case errors.As(err, &panicErr):
 		g.metrics.count("yabot_guard_panics_total")
 		w.answer(dispatch.Permanent(applicationError{err}))
+		response = apiResponse{status: http.StatusInternalServerError, code: api.CodeInternal}
 	case errors.Is(err, dispatch.ErrClosed):
 		g.observe(w.source, "shutdown", slog.LevelInfo)
 		w.answer(dispatch.ErrClosed)
+		response = busyResponse()
 	default:
 		w.answer(nil)
+		if w.api != nil || w.event.Kind == eventCheckResult {
+			g.observe(w.source, "api_removed", slog.LevelInfo)
+		}
+	}
+	if w.api != nil {
+		w.cancelReservation()
+		w.api.finish(response)
 	}
 }
 
-// apply returns true when the writer owns the proposal and its reservation.
+// apply returns true when the quota claim stays with the registered pendingWrite for settlement.
 func (g *Guard) apply(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *eventWork, next Session, effects []effect, now time.Time) bool {
 	if len(effects) == 0 || effects[0].Persist == nil {
-		g.install(local, k, next, persistEffect{}, now)
-		g.executeEffects(sh, k, w.source, effects, false)
+		if next.State != StateClosed {
+			g.install(local, k, next, persistEffect{}, now)
+		}
+		g.executeEffects(sh, k, w, effects, false)
+		w.cancelReservation()
 		return false
 	}
 	p := &pendingWrite{work: w, next: next, write: *effects[0].Persist, effects: effects[1:]}
@@ -164,7 +198,7 @@ func (g *Guard) finishWrite(sh *dispatch.Shard, k dispatch.Key, p *pendingWrite,
 	sh.Release(k)
 	released = true
 	p.work.answer(nil)
-	g.executeEffects(sh, k, p.work.source, p.effects, false)
+	g.executeEffects(sh, k, p.work, p.effects, false)
 }
 
 // writeFailed returns true if it took over the current hold or already released it.
@@ -184,7 +218,7 @@ func (g *Guard) writeFailed(sh *dispatch.Shard, k dispatch.Key, local *shardStat
 				reason = "write_busy"
 			}
 			s := w.source
-			r := missedApplication(application{chat: s.Chat, order: s.Order(), recvAt: s.RecvAt}, w.chatState, reason)
+			r := missedApplication(s.Chat, w.chatState, reason)
 			g.finishApplication(sh, k, local, w, r, now)
 			return false
 		}
@@ -197,15 +231,20 @@ func (g *Guard) writeFailed(sh *dispatch.Shard, k dispatch.Key, local *shardStat
 		return false
 	}
 	g.observe(w.source, "write_failed", level, "phase", phase, "error_kind", writeErrorKind(err, permanent))
+	if w.api != nil {
+		w.cancelReservation()
+		w.api.finish(busyResponse())
+		return false
+	}
 	if p.write.BestEffort {
-		g.executeEffects(sh, k, w.source, p.effects, false)
+		g.executeEffects(sh, k, w, p.effects, false)
 		return false
 	}
 	if permanent {
 		w.opFailures++
 		if w.opFailures == 3 {
 			sh.Release(k)
-			next, effects := step(local.sessions[k], event{Kind: eventAbandon}, now, policy{})
+			next, effects := step(local.sessions[k].Session, event{Kind: eventAbandon}, now, policy{})
 			g.apply(sh, k, local, w, next, effects, now)
 			return true
 		}

@@ -33,7 +33,7 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 		presentBudget: g.deps.PresentBudget, backlogCutoff: g.deps.BacklogCutoff}
 	if s.QueryID != "" {
 		if current, ok := local.sessions[k]; ok {
-			in.active = &current
+			in.active = &current.Session
 		}
 		if recent, ok := local.recent.get(k, now); ok {
 			in.recentOrder, in.declinedAt = &recent.Order, recent.DeclinedAt
@@ -95,8 +95,8 @@ func (g *Guard) chatSettings(chat int64, state chats.ChatState) Settings {
 
 func (g *Guard) finishApplication(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *eventWork, r applicationResult, now time.Time) {
 	if r.outcome == applicationMissed || r.outcome == applicationDirectQueue {
-		local.recent.advance(k, r.order, r.recvAt, now)
+		local.recent.advance(k, w.source.Order(), w.source.RecvAt, now)
 	}
-	g.executeEffects(sh, k, w.source, r.effects, r.outcome == applicationDirectQueue)
+	g.executeEffects(sh, k, w, r.effects, r.outcome == applicationDirectQueue)
 	w.answer(nil)
 }

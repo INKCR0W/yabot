@@ -2,12 +2,16 @@ package guard
 
 import (
 	"context"
+	"log/slog"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/scheduler"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
@@ -19,6 +23,7 @@ import (
 )
 
 const runtimeWait = 3 * time.Second
+const runtimeBotToken = "guard-test-token"
 
 type runtimeHarness struct {
 	t          *testing.T
@@ -27,6 +32,7 @@ type runtimeHarness struct {
 	router     *dispatch.Router
 	clock      *scheduler.FakeClock
 	scheduler  *scheduler.Scheduler
+	http       http.Handler
 	metrics    *metrics.Set
 	store      *runtimeStore
 	sender     *runtimeSender
@@ -160,6 +166,16 @@ func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHar
 		Metrics: r.metrics, PublicBaseURL: "https://guard.example/", PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
 		MaxActivePerChat: 100, MaxActiveTotal: 100, RaidWeight: .25}
 	dispatchDeps := dispatch.Deps{Shards: 1, Inbox: 64, TicketsPerShard: 16, MailboxPerEntity: 4, Now: r.clock.Now, Metrics: r.metrics}
+	catalog := d.Catalog.(*i18n.Catalog)
+	server := httpx.New(httpx.Deps{Metrics: r.metrics, Now: r.clock.Now, IPBurst: 1000})
+	var err error
+	d.API, err = api.New(api.Deps{Server: server, BotToken: runtimeBotToken, Catalog: catalog,
+		Now: r.clock.Now, MaxAge: 24 * time.Hour, UserRPS: 5, UserBurst: 1000,
+		Log: slog.New(slog.DiscardHandler), Metrics: r.metrics})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.http = server.Handler()
 	if configure != nil {
 		configure(&d, &dispatchDeps)
 	}
@@ -170,7 +186,6 @@ func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHar
 		}
 		dispatchDeps.NewTicker = func(i int, _ time.Duration) (<-chan time.Time, func()) { return r.ticks[i], nil }
 	}
-	var err error
 	r.dispatcher, err = dispatch.New(dispatchDeps)
 	if err != nil {
 		t.Fatal(err)

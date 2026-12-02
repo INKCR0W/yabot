@@ -200,7 +200,7 @@ func TestRuntimeMailboxReevaluatesOrderAndIgnoresOldDeliveryAndTimer(t *testing.
 		t.Fatal(err)
 	}
 	r.onShard(k, func(sh *dispatch.Shard) {
-		s := r.g.shards.Get(sh).sessions[k]
+		s := r.g.shards.Get(sh).sessions[k].Session
 		sh.DeferInternal(k, r.g.item(&eventWork{source: s, event: event{Kind: eventReport, QueryID: s.QueryID, Attempt: 1}}))
 	})
 	r.write().done(nil)

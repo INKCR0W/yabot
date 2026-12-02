@@ -195,8 +195,6 @@ func (r *modelRecord) close(result Result) {
 	r.state = StateClosed
 	r.result = result
 	r.save = true
-	r.reply = replyClosed
-	r.status = http.StatusOK
 }
 
 func (r *modelRecord) decide(decision Decision, reason Reason) {
@@ -405,9 +403,6 @@ func (r *modelRecord) answerResult(view Session, outcome modelBotOutcome) {
 			r.method = "declineChatJoinRequest"
 		default:
 			r.close(ResultExpired)
-			if r.input.event.Kind == eventAnswerResult && view.Decision == DecisionQueue {
-				r.metric = modelMetric("yabot_guard_answer_result_total", reason, slog.LevelInfo)
-			}
 		}
 		if r.method != "" {
 			r.metric = modelMetric("yabot_guard_fallback_total", string(view.Decision), slog.LevelInfo)

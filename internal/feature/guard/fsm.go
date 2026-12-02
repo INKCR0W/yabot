@@ -90,11 +90,9 @@ const (
 	replyGrant
 	replyCheck
 	replyAwaitApproval
-	replyClosed
 )
 
-// replyAwaitApproval starts the wait for an approval result. Seq identifies the reservation
-// for replyCheck and replyAwaitApproval. replyClosed settles the waiter for the session closed by Persist.
+// Seq identifies the reservation for replyCheck and replyAwaitApproval.
 type replyEffect struct {
 	Kind                 replyKind
 	Status               int
@@ -358,7 +356,6 @@ func closeSession(s Session, result Result, now time.Time) (Session, []effect) {
 	s.Seq++
 	return s, []effect{
 		{Persist: &persistEffect{Session: s, At: now}},
-		{Reply: &replyEffect{Kind: replyClosed, Status: http.StatusOK, Result: result.APIResult()}},
 		{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: result, Level: slog.LevelInfo}},
 	}
 }

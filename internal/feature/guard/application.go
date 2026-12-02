@@ -2,7 +2,6 @@ package guard
 
 import (
 	"log/slog"
-	"net/http"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
@@ -44,11 +43,8 @@ const (
 	applicationCreate
 )
 
-// Apply order and recvAt at decision time for missed and direct queue, or after commit for creation.
 type applicationResult struct {
 	outcome applicationOutcome
-	order   dispatch.Order
-	recvAt  time.Time
 	effects []effect
 }
 
@@ -79,12 +75,12 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	presentBy := in.recvAt.Add(min(in.presentBudget, telegramPresentWindow-age))
 	switch {
 	case age >= in.backlogCutoff:
-		return missedApplication(in, chat, "backlog")
+		return missedApplication(in.chat, chat, "backlog")
 	case in.now.After(presentBy):
-		return missedApplication(in, chat, "present_by")
+		return missedApplication(in.chat, chat, "present_by")
 	case chat == chats.Removed:
 		// The executor admits the direct send, which has no session write.
-		return applicationResult{outcome: applicationDirectQueue, order: in.order, recvAt: in.recvAt, effects: []effect{
+		return applicationResult{outcome: applicationDirectQueue, effects: []effect{
 			{Report: &reportEffect{Kind: reportUnknown, Chat: in.chat}},
 			{Send: &sendEffect{
 				Method: answerMethod, Class: sender.Deadline, Deadline: presentBy,
@@ -112,11 +108,11 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	case raiding && settings.RaidPolicy == "decline":
 		decision, reason = DecisionDecline, ReasonRaid
 	case raiding && settings.RaidPolicy == "ignore":
-		return missedApplication(in, chat, "raid")
+		return missedApplication(in.chat, chat, "raid")
 	case !q.reserveChat():
 		switch settings.RaidPolicy {
 		case "ignore":
-			return missedApplication(in, chat, "chat_limit")
+			return missedApplication(in.chat, chat, "chat_limit")
 		case "decline":
 			decision, reason = DecisionDecline, ReasonChatLimit
 		default:
@@ -125,9 +121,9 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	}
 	switch {
 	case !q.reserveGlobal():
-		return missedApplication(in, chat, "global_limit")
+		return missedApplication(in.chat, chat, "global_limit")
 	case q.wouldMiss(presentBy):
-		return missedApplication(in, chat, "would_miss")
+		return missedApplication(in.chat, chat, "would_miss")
 	}
 
 	s := Session{
@@ -146,26 +142,23 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 		active.State, active.Result, active.Inflight = StateClosed, ResultSuperseded, false
 		active.Seq++
 		write.Superseded, write.At = active, in.now
-		effects = append(effects,
-			effect{Reply: &replyEffect{Kind: replyClosed, Status: http.StatusOK, Result: ResultSuperseded.APIResult()}},
-			effect{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: ResultSuperseded}},
-		)
+		effects = append(effects, effect{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: active.Result}})
 	}
 	return applicationResult{
-		outcome: applicationCreate, order: in.order, recvAt: in.recvAt,
+		outcome: applicationCreate,
 		effects: append(effects, send(s, method)),
 	}
 }
 
 // For a busy write, use the chat state observed during the original decision.
-func missedApplication(in application, chat chats.ChatState, reason string) applicationResult {
+func missedApplication(chatID int64, chat chats.ChatState, reason string) applicationResult {
 	effects := []effect{
 		{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: ResultMissed}},
 		observe("missed", reason, slog.LevelInfo),
 	}
 	return applicationResult{
-		outcome: applicationMissed, order: in.order, recvAt: in.recvAt,
-		effects: appendUnknownChatReport(effects, chat, in.chat),
+		outcome: applicationMissed,
+		effects: appendUnknownChatReport(effects, chat, chatID),
 	}
 }
 

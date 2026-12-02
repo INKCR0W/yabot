@@ -1,14 +1,20 @@
 package guard
 
 import (
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 )
 
+type activeSession struct {
+	Session
+	waiter *submitWaiter
+}
+
 type shardState struct {
-	sessions map[dispatch.Key]Session
+	sessions map[dispatch.Key]activeSession
 	pending  map[dispatch.Key]*pendingWrite
 	byChat   map[int64]map[int64]struct{}
 	recent   *recentTable
@@ -16,7 +22,7 @@ type shardState struct {
 
 func newShardState() *shardState {
 	return &shardState{
-		sessions: make(map[dispatch.Key]Session), pending: make(map[dispatch.Key]*pendingWrite),
+		sessions: make(map[dispatch.Key]activeSession), pending: make(map[dispatch.Key]*pendingWrite),
 		byChat: make(map[int64]map[int64]struct{}), recent: newRecentTable(),
 	}
 }
@@ -42,22 +48,29 @@ func (g *Guard) install(s *shardState, k dispatch.Key, next Session, write persi
 	old, active := s.sessions[k]
 	switch {
 	case next.State == StateClosed:
+		g.closed(&old, next)
 		delete(s.sessions, k)
 		s.unindexIfEmpty(k)
-		g.quota.release(k.A, quotaClaim{total: true, chat: usesChatSlot(old)})
+		g.quota.release(k.A, quotaClaim{total: true, chat: usesChatSlot(old.Session)})
 		g.metrics.addActive(-1)
 		s.recent.record(k, next, now, write.At)
 	case next.State != "":
-		s.sessions[k] = next
 		if !active || old.QueryID != next.QueryID {
 			if active {
-				g.quota.release(k.A, quotaClaim{total: true, chat: usesChatSlot(old)})
+				g.closed(&old, write.Superseded)
+				g.quota.release(k.A, quotaClaim{total: true, chat: usesChatSlot(old.Session)})
 			} else {
 				g.metrics.addActive(1)
 			}
 			s.recent.record(k, next, now, time.Time{})
 		}
+		s.sessions[k] = activeSession{Session: next, waiter: old.waiter}
 	}
+}
+
+func (g *Guard) closed(old *activeSession, s Session) {
+	settleWaiter(old, resultResponse(s.Result.APIResult(), 0))
+	g.log(s, "guard session closed", slog.LevelInfo, "result", s.Result, "reason", s.Reason)
 }
 
 type quotaClaim struct{ total, chat bool }

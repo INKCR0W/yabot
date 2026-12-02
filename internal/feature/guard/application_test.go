@@ -184,7 +184,7 @@ func TestApplicationDecisionPriority(t *testing.T) {
 			if slices.Contains(scanned, "would_miss") && !deadline.Equal(wantDeadline) {
 				t.Fatalf("WouldMiss deadline = %s, want %s", deadline, wantDeadline)
 			}
-			var writes, sends, reports, closes, replies int
+			var writes, sends, reports, closes int
 			var stored Session
 			for i, e := range got.effects {
 				switch {
@@ -224,10 +224,7 @@ func TestApplicationDecisionPriority(t *testing.T) {
 						t.Fatalf("send %+v, want %+v", e.Send, want)
 					}
 				case e.Reply != nil:
-					replies++
-					if e.Reply.Kind != replyClosed || e.Reply.Result != "expired" {
-						t.Fatalf("unexpected reply: %+v", e.Reply)
-					}
+					t.Fatalf("unexpected reply: %+v", e.Reply)
 				case e.Metric != nil && e.Metric.Name == "yabot_guard_closed_total":
 					closes++
 				}
@@ -245,7 +242,7 @@ func TestApplicationDecisionPriority(t *testing.T) {
 				if req.active != nil {
 					wantCloses = 1
 				}
-				if writes != 1 || sends != 1 || closes != wantCloses || replies != wantCloses || stored.Seq != 1 ||
+				if writes != 1 || sends != 1 || closes != wantCloses || stored.Seq != 1 ||
 					stored.State != wantState || !stored.Deadline.IsZero() || stored.Order() != req.order ||
 					stored.Decision != tc.decision || stored.Reason != tc.reason {
 					t.Fatalf("stored %+v (writes=%d sends=%d closes=%d), want state %q decision %q reason %q",
@@ -256,20 +253,13 @@ func TestApplicationDecisionPriority(t *testing.T) {
 						stored.RecvAt, stored.PresentBy, stored.DecidingSince, req.recvAt, wantDeadline, wantDecidingSince)
 				}
 			} else {
-				if writes != 0 || replies != 0 {
+				if writes != 0 {
 					t.Fatalf("outcome %v unexpectedly wrote or superseded a session", got.outcome)
 				}
 				if (sends == 1) != (tc.outcome == applicationDirectQueue) || sends > 1 ||
 					(closes == 1) != (tc.outcome == applicationMissed) || closes > 1 {
 					t.Fatalf("outcome %v: sends=%d closes=%d", got.outcome, sends, closes)
 				}
-			}
-			if tc.outcome >= applicationMissed {
-				if got.order != req.order || !got.recvAt.Equal(req.recvAt) {
-					t.Fatalf("watermark update = %v / %s, want %v / %s", got.order, got.recvAt, req.order, req.recvAt)
-				}
-			} else if got.order != (dispatch.Order{}) || !got.recvAt.IsZero() {
-				t.Fatalf("unexpected watermark update: %v / %s", got.order, got.recvAt)
 			}
 		})
 	}
@@ -361,8 +351,7 @@ func requireApplicationMissedMetric(t *testing.T, effects []effect, reason strin
 func TestApplicationWatermarkKeepsMissedApplicationAheadOfActive(t *testing.T) {
 	req, facts := applicationFixture()
 	facts.wouldMiss = true
-	missed, _, _ := facts.decide(req)
-	req.recentOrder = &missed.order
+	req.recentOrder = new(req.order)
 	for _, tc := range []struct {
 		name  string
 		order dispatch.Order
@@ -433,9 +422,8 @@ func TestApplicationWriteBusyPreservesOldSessionAndAdvancesWatermark(t *testing.
 				t.Fatalf("expected creation with supersession: %+v", proposal)
 			}
 
-			got := missedApplication(req, tc.chat, "write_busy")
-			if got.outcome != applicationMissed ||
-				got.order != req.order || !got.recvAt.Equal(req.recvAt) || *req.active != active {
+			got := missedApplication(req.chat, tc.chat, "write_busy")
+			if got.outcome != applicationMissed || *req.active != active {
 				t.Fatalf("unexpected busy outcome: %+v", got)
 			}
 			want := []effect{

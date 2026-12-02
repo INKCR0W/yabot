@@ -1,13 +1,16 @@
 package guard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"path"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
@@ -24,6 +28,74 @@ import (
 	"github.com/INKCR0W/yabot/internal/verifier"
 	"github.com/go-telegram/bot"
 )
+
+func TestRuntimeLogsClosureOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outcome sender.Result
+		result  Result
+	}{
+		{"success", flowResult(telegram.OK, telegram.ReasonNone), ResultQueued},
+		{"queue_expired", flowResult(telegram.Done, telegram.QueryExpired), ResultExpired},
+		{"error", flowResult(telegram.Forbidden, telegram.ReasonNone), ResultError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+				d.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+			})
+			k := keyOf(apiChat, apiUser)
+			patchRuntimeSettings(t, r, apiChat, "on_client_fail", `"queue"`)
+			receipt := r.accept(apiChat, apiUser, 1, apiQuery)
+			r.write().done(nil)
+			assertApplicationsAck(t, receipt)
+			r.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
+			r.write().done(nil)
+			report := r.startGuardRequest("report", apiQuery, apiReportBody)
+			r.write().done(nil)
+			assertGuardJSON(t, takeRuntime(t, report), http.StatusOK, `{"result":"queued"}`)
+			answer := r.send()
+			r.flush(k)
+			logs.Reset()
+
+			answer.Done(tc.outcome)
+			closure := r.write()
+			r.flush(k)
+			if logs.Len() != 0 {
+				t.Fatalf("logged before closure commit: %s", &logs)
+			}
+			closure.done(nil)
+			r.flush(k)
+			type closureLog struct {
+				Level    string `json:"level"`
+				Message  string `json:"msg"`
+				Result   Result `json:"result"`
+				Reason   Reason `json:"reason"`
+				Query    string `json:"query"`
+				UpdateID int64  `json:"update_id"`
+				ChatID   int64  `json:"chat_id"`
+				UserID   int64  `json:"user_id"`
+			}
+			var got []closureLog
+			for line := range bytes.Lines(logs.Bytes()) {
+				var entry closureLog
+				if err := json.Unmarshal(line, &entry); err != nil {
+					t.Fatal(err)
+				}
+				if entry.Message == "guard session closed" {
+					got = append(got, entry)
+				}
+			}
+			want := []closureLog{{"INFO", "guard session closed", tc.result, ReasonClientFailed, obs.QueryTag(apiQuery), 1, apiChat, apiUser}}
+			if !slices.Equal(got, want) {
+				t.Fatalf("closure logs = %+v, want %+v", got, want)
+			}
+			if got := r.metrics.GetOrCreateCounter(metricLabel("yabot_guard_closed_total", "result", string(tc.result))).Get(); got != 1 {
+				t.Errorf("closure count = %d, want one", got)
+			}
+		})
+	}
+}
 
 func TestRuntimeTimeoutPersistsBeforeDeliveryAndEnforcesCooldown(t *testing.T) {
 	db := newGuardTestStore(t)
@@ -201,11 +273,11 @@ func startFlowApproval(t *testing.T, r *runtimeHarness, db *store.Store, k dispa
 	r.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
 	commitFlowWrite(t, db, r.write())
 	r.onShard(k, func(sh *dispatch.Shard) {
-		s := r.g.shards.Get(sh).sessions[k]
+		s := r.g.shards.Get(sh).sessions[k].Session
 		sh.DeferInternal(k, r.g.item(&eventWork{source: s, event: event{Kind: eventSubmit, QueryID: s.QueryID, Attempt: 1}}))
 	})
 	r.onShard(k, func(sh *dispatch.Shard) {
-		s := r.g.shards.Get(sh).sessions[k]
+		s := r.g.shards.Get(sh).sessions[k].Session
 		sh.DeferInternal(k, r.g.item(&eventWork{source: s, event: event{
 			Kind: eventCheckResult, QueryID: s.QueryID, Seq: s.Seq, CheckOutcome: verifier.Pass,
 		}}))

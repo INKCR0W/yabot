@@ -11,10 +11,13 @@ import (
 	"github.com/go-telegram/bot/models"
 )
 
-func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, source Session, effects []effect, direct bool) {
+func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWork, effects []effect, direct bool) {
+	source := work.source
 	var log *metricEffect
 	for _, e := range effects {
 		switch {
+		case e.Reply != nil:
+			g.reply(sh, k, work, *e.Reply)
 		case e.Send != nil:
 			g.send(sh, k, source, *e.Send, direct)
 		case e.ScheduleAt != nil:

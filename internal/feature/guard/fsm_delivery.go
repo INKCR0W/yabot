@@ -126,9 +126,6 @@ func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
 				return fallback(s, approveMethod)
 			case DecisionDecline:
 				return fallback(s, declineMethod)
-			case DecisionQueue:
-				s, effects := closeSession(s, ResultExpired, now)
-				return s, append(effects, observe("answer_result", d.reason, slog.LevelInfo))
 			}
 		}
 		return closeSession(s, ResultExpired, now)

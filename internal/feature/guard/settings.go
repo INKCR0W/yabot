@@ -3,7 +3,6 @@ package guard
 import (
 	"embed"
 	"encoding/json"
-	"errors"
 
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
@@ -24,12 +23,8 @@ type Settings struct {
 	RaidPolicy    string           `json:"raid_policy"`
 }
 
-// registerSettings must run before the registry is frozen and returns an error for an empty kind list.
+// registerSettings requires at least one verifier kind and runs before the registry is frozen.
 func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Settings], error) {
-	if len(kinds) == 0 {
-		return nil, errors.New("guard: at least one verifier is required")
-	}
-
 	const (
 		prefix       = "guard.settings."
 		verification = "verification"

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"testing"
 	"time"
 
@@ -117,9 +116,8 @@ func requireStepClosed(t *testing.T, before, after Session, now time.Time, effec
 	if effects.persist == nil || effects.persist.Session != after || !effects.persist.At.Equal(now) {
 		t.Fatalf("close persistence = %+v, want closed session at %v", effects.persist, now)
 	}
-	if effects.reply == nil || effects.reply.Kind != replyClosed || effects.reply.Result != result.APIResult() ||
-		effects.send != nil || effects.schedule != nil {
-		t.Fatalf("close effects = %+v, want mapped closure and no future requests", effects)
+	if effects.reply != nil || effects.send != nil || effects.schedule != nil {
+		t.Fatalf("close effects = %+v, want no reply or future requests", effects)
 	}
 	for _, metric := range effects.metrics {
 		if metric.Result == result {
@@ -349,12 +347,6 @@ func TestStepAnswerAndFallbackResults(t *testing.T) {
 							}
 						default:
 							requireStepClosed(t, s, got, now, observed, tc.decision)
-							if tc.reason == telegram.QueryExpired && origin.kind == eventAnswerResult && decision.value == DecisionQueue {
-								want := metricEffect{Name: "yabot_guard_answer_result_total", Reason: "query_expired", Level: slog.LevelInfo}
-								if !slices.ContainsFunc(observed.metrics, func(got *metricEffect) bool { return *got == want }) {
-									t.Fatalf("missing answer result metric %+v", want)
-								}
-							}
 						}
 					})
 				}
