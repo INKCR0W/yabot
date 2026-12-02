@@ -53,6 +53,8 @@ func TestCreatesCooldown(t *testing.T) {
 		{ResultDeclined, "", false},
 		{ResultApproved, ReasonTimeout, false},
 		{ResultQueued, ReasonTimeout, false},
+		{ResultQueued, ReasonVerifyFailed, false},
+		{ResultQueued, ReasonAttemptsExhausted, false},
 		{ResultExpired, ReasonTimeout, false},
 		{ResultMissed, ReasonTimeout, false},
 		{ResultWithdrawn, ReasonTimeout, false},

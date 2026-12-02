@@ -65,7 +65,7 @@ func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Se
 			},
 			{
 				Key: "timeout", Type: settings.FieldDuration, Group: verification, Label: prefix + "timeout", Help: prefix + "timeout_help",
-				Default: json.RawMessage(`300`), Min: new(int64(60)), Max: new(int64(1800)), Step: 30,
+				Default: json.RawMessage(`300`), Min: new(int64(60)), Max: new(int64(1800)),
 			},
 			{
 				Key: "max_attempts", Type: settings.FieldInt, Group: verification, Label: prefix + "max_attempts", Help: prefix + "max_attempts_help",

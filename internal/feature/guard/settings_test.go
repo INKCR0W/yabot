@@ -42,7 +42,7 @@ func TestGuardSettingsRender(t *testing.T) {
 	}{
 		{key: "enabled", typ: settings.FieldBool, value: `true`},
 		{key: "verifier", typ: settings.FieldEnum, value: `"turnstile"`, options: []string{"test", "turnstile"}},
-		{key: "timeout", typ: settings.FieldDuration, value: `300`, min: 60, max: 1800, step: 30},
+		{key: "timeout", typ: settings.FieldDuration, value: `300`, min: 60, max: 1800},
 		{key: "max_attempts", typ: settings.FieldInt, value: `3`, min: 1, max: 5},
 		{key: "on_fail", typ: settings.FieldEnum, value: `"decline"`, options: []string{"decline", "queue"}},
 		{key: "on_timeout", typ: settings.FieldEnum, value: `"decline"`, options: []string{"decline", "queue"}},
@@ -134,7 +134,7 @@ func TestGuardSettingsPatchValidation(t *testing.T) {
 	}{
 		{key: "timeout", value: "59"},
 		{key: "timeout", value: "60", valid: true},
-		{key: "timeout", value: "61"},
+		{key: "timeout", value: "61", valid: true},
 		{key: "timeout", value: "1800", valid: true},
 		{key: "timeout", value: "1801"},
 		{key: "max_attempts", value: "0"},

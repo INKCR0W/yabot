@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"path"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,15 +33,17 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 		name    string
 		outcome sender.Result
 		result  Result
+		opened  bool
 	}{
-		{"success", flowResult(telegram.OK, telegram.ReasonNone), ResultQueued},
-		{"queue_expired", flowResult(telegram.Done, telegram.QueryExpired), ResultExpired},
-		{"error", flowResult(telegram.Forbidden, telegram.ReasonNone), ResultError},
+		{"success", flowResult(telegram.OK, telegram.ReasonNone), ResultQueued, true},
+		{"queue_expired", flowResult(telegram.Done, telegram.QueryExpired), ResultExpired, false},
+		{"error", flowResult(telegram.Forbidden, telegram.ReasonNone), ResultError, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
 			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
 				d.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+				d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
 			})
 			k := keyOf(apiChat, apiUser)
 			patchRuntimeSettings(t, r, apiChat, "on_client_fail", `"queue"`)
@@ -51,6 +52,12 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 			assertApplicationsAck(t, receipt)
 			r.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
 			r.write().done(nil)
+			if tc.opened {
+				opened := r.startGuardRequest("open", apiQuery, `{}`)
+				r.write().done(nil)
+				assertGuardJSON(t, takeRuntime(t, opened), http.StatusOK,
+					openJSON(StatePresented, "null", "", 300, 1, 3, guardTestChallengeJSON))
+			}
 			report := r.startGuardRequest("report", apiQuery, apiReportBody)
 			r.write().done(nil)
 			assertGuardJSON(t, takeRuntime(t, report), http.StatusOK, `{"result":"queued"}`)
@@ -75,6 +82,7 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 				UpdateID int64  `json:"update_id"`
 				ChatID   int64  `json:"chat_id"`
 				UserID   int64  `json:"user_id"`
+				Opened   *bool  `json:"opened"`
 			}
 			var got []closureLog
 			for line := range bytes.Lines(logs.Bytes()) {
@@ -86,8 +94,8 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 					got = append(got, entry)
 				}
 			}
-			want := []closureLog{{"INFO", "guard session closed", tc.result, ReasonClientFailed, obs.QueryTag(apiQuery), 1, apiChat, apiUser}}
-			if !slices.Equal(got, want) {
+			want := []closureLog{{"INFO", "guard session closed", tc.result, ReasonClientFailed, obs.QueryTag(apiQuery), 1, apiChat, apiUser, &tc.opened}}
+			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("closure logs = %+v, want %+v", got, want)
 			}
 			if got := r.metrics.GetOrCreateCounter(metricLabel("yabot_guard_closed_total", "result", string(tc.result))).Get(); got != 1 {
