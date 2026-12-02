@@ -202,6 +202,48 @@ func TestSubmitClientDisconnectKeepsCheckAlive(t *testing.T) {
 	assertSubmitTicketsReturned(t, r, 8)
 }
 
+func TestSubmitClientDisconnectBeforeReserveStillChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var checks atomic.Int32
+		r := newSubmitRuntime(t, func(ctx context.Context, _ verifier.CheckInput) (verifier.Outcome, error) {
+			checks.Add(1)
+			if err := ctx.Err(); err != nil {
+				return verifier.Retry, err
+			}
+			return verifier.Pass, nil
+		})
+		prepareSubmit(t, r, submitQuery, 1, true)
+		open := r.startGuardRequest("open", submitQuery, "{}")
+		opened := r.write()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		submit := requestSubmit(r, ctx, submitQuery, submitFirst)
+		assertSubmitPending(t, submit)
+		cancel()
+		takeRuntime(t, submit)
+		if got := checks.Load(); got != 0 {
+			t.Fatalf("checks before the pending open settled = %d, want none", got)
+		}
+
+		opened.done(nil)
+		takeRuntime(t, open)
+		r.write().done(nil)
+		answer := r.send()
+		if answer.Method != answerMethod {
+			t.Fatalf("completed check sent %q, want answer", answer.Method)
+		}
+		answer.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+		r.write().done(nil)
+		r.flush(keyOf(apiChat, apiUser))
+		assertGuardJSON(t, r.guardRequest(t.Context(), "submit", submitQuery, r.clock.Now(), submitFirst),
+			http.StatusOK, `{"result":"approved"}`)
+		if got := checks.Load(); got != 1 {
+			t.Errorf("checks = %d, want one", got)
+		}
+		assertSubmitTicketsReturned(t, r, 8)
+	})
+}
+
 func TestSubmitCheckFailuresReturnRetryAndReleaseTicket(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
