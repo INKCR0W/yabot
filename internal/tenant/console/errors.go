@@ -108,7 +108,6 @@ func appendUnexpectedErrorDetails(attrs []any, err error) []any {
 		operation *store.OpError
 		driver    *sqlite.Error
 		failure   *telegram.Error
-		callback  summaryPanic
 	)
 	switch {
 	case errors.As(err, &operation) && operation != nil:
@@ -123,8 +122,6 @@ func appendUnexpectedErrorDetails(attrs []any, err error) []any {
 		return append(attrs, "store_category", "sqlite", "cause_type", fmt.Sprintf("%T", driver), "sqlite_code", driver.Code())
 	case errors.As(err, &failure) && failure != nil:
 		return append(attrs, "cause_type", fmt.Sprintf("%T", failure), "telegram_class", failure.Outcome.Class.String())
-	case errors.As(err, &callback):
-		return append(attrs, "cause_type", fmt.Sprintf("%T", callback), "summarizer_index", callback.index, "summarizer_type", callback.summarizerType)
 	default:
 		return attrs
 	}

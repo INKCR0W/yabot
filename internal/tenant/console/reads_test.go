@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -352,64 +351,27 @@ func TestReadAuthorizationRejectionObservability(t *testing.T) {
 
 func TestBusyResponseAndObservability(t *testing.T) {
 	const privateText = "private dependency payload"
-	panicSummary := summarizeFunc(func(context.Context, int64, string) (contract.Summary, bool) {
-		panic(privateText)
+	f := newReadFixture(t, func(d *Deps) {
+		d.Authz = rejectedViews{Authz: d.Authz.(*authz.Authz), err: &store.OpError{Err: errors.New(privateText)}}
 	})
-	for _, test := range []struct {
-		name, level string
-		configure   func(*Deps)
-		logFields   map[string]string
-	}{
-		{
-			name: "store operation failed", level: "ERROR",
-			configure: func(d *Deps) {
-				d.Authz = rejectedViews{Authz: d.Authz.(*authz.Authz), err: &store.OpError{Err: errors.New(privateText)}}
-			},
-		},
-		{
-			name: "summary function panic", level: "ERROR",
-			configure: func(d *Deps) { d.Summarizers = []contract.Summarizer{panicSummary} },
-			logFields: map[string]string{"cause_type": `"console.summaryPanic"`, "summarizer_index": "0", "summarizer_type": `"console.summarizeFunc"`, "feature": ""},
-		},
-		{
-			name: "summary panic on implementation with extra method", level: "ERROR",
-			configure: func(d *Deps) {
-				d.Summarizers = []contract.Summarizer{
-					summarizeFunc(func(context.Context, int64, string) (contract.Summary, bool) {
-						return contract.Summary{}, false
-					}),
-					namedSummarizer{summarizeFunc: panicSummary, feature: func() string {
-						t.Error("unexpected Feature call")
-						return "guard"
-					}},
-				}
-			},
-			logFields: map[string]string{"cause_type": `"console.summaryPanic"`, "summarizer_index": "1", "summarizer_type": `"console.namedSummarizer"`, "feature": ""},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			f := newReadFixture(t, test.configure)
-			response := f.get(t, detailPath, signedAuthorization(ownerID, "zh-Hans", f.now), "en")
-			assertResponse(t, response, 503, errorJSON("busy", "服务器繁忙。"))
-			name := fmt.Sprintf(`yabot_console_errors_total{code="busy",level=%q}`, strings.ToLower(test.level))
-			if got := f.metrics.GetOrCreateCounter(name).Get(); got != 1 {
-				t.Errorf("%s = %d, want 1", name, got)
-			}
-			logs := f.logs.String()
-			failureLog := f.assertBusinessLogs(t, "console request failed")[0]
-			wantFields := map[string]string{"code": `"busy"`, "level": strconv.Quote(test.level), "chat_id": "-1001234567890", "user_id": "42"}
-			maps.Copy(wantFields, test.logFields)
-			for field, want := range wantFields {
-				if got := string(failureLog[field]); got != want {
-					t.Errorf("busy log %s = %q, want %q", field, got, want)
-				}
-			}
-			for _, unexpected := range []string{privateText, testToken, "Main room", "auth_date"} {
-				if strings.Contains(logs, unexpected) {
-					t.Errorf("logs include %q: %s", unexpected, logs)
-				}
-			}
-		})
+	response := f.get(t, detailPath, signedAuthorization(ownerID, "zh-Hans", f.now), "en")
+	assertResponse(t, response, 503, errorJSON("busy", "服务器繁忙。"))
+	const name = `yabot_console_errors_total{code="busy",level="error"}`
+	if got := f.metrics.GetOrCreateCounter(name).Get(); got != 1 {
+		t.Errorf("%s = %d, want 1", name, got)
+	}
+	logs := f.logs.String()
+	failureLog := f.assertBusinessLogs(t, "console request failed")[0]
+	wantFields := map[string]string{"code": `"busy"`, "level": `"ERROR"`, "chat_id": "-1001234567890", "user_id": "42"}
+	for field, want := range wantFields {
+		if got := string(failureLog[field]); got != want {
+			t.Errorf("busy log %s = %q, want %q", field, got, want)
+		}
+	}
+	for _, unexpected := range []string{privateText, testToken, "Main room", "auth_date"} {
+		if strings.Contains(logs, unexpected) {
+			t.Errorf("logs include %q: %s", unexpected, logs)
+		}
 	}
 }
 
@@ -735,13 +697,6 @@ type summarizeFunc func(context.Context, int64, string) (contract.Summary, bool)
 func (fn summarizeFunc) Summary(ctx context.Context, id int64, lang string) (contract.Summary, bool) {
 	return fn(ctx, id, lang)
 }
-
-type namedSummarizer struct {
-	summarizeFunc
-	feature func() string
-}
-
-func (s namedSummarizer) Feature() string { return s.feature() }
 
 type rejectedViews struct {
 	*authz.Authz

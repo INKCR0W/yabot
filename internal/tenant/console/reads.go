@@ -2,7 +2,6 @@ package console
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/initdata"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
 type chatListEntry struct {
@@ -39,13 +37,6 @@ type summary struct {
 	Lines   []string `json:"lines"`
 }
 
-type summaryPanic struct {
-	index          int
-	summarizerType string
-}
-
-func (summaryPanic) Error() string { return "console: summary callback panicked" }
-
 func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 	identity, _ := api.IdentityFrom(r.Context())
 	refs := c.deps.Authz.ChatsOf(identity.UserID)
@@ -60,7 +51,7 @@ func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 
 type viewResponse func(chats.ChatSnapshot) any
 
-type viewReader func(context.Context, int64, initdata.Identity) (viewResponse, error)
+type viewReader func(context.Context, int64, initdata.Identity) viewResponse
 
 func (c *Console) withView(read viewReader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -84,10 +75,7 @@ func (c *Console) loadView(ctx context.Context, identity initdata.Identity, chat
 	if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View); err != nil {
 		return nil, err
 	}
-	buildResponse, err := read(ctx, chatID, identity)
-	if err != nil {
-		return nil, err
-	}
+	buildResponse := read(ctx, chatID, identity)
 	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View)
 	if err != nil {
 		return nil, err
@@ -95,14 +83,11 @@ func (c *Console) loadView(ctx context.Context, identity initdata.Identity, chat
 	return buildResponse(grant.Chat), nil
 }
 
-func (c *Console) chatDetail(ctx context.Context, chatID int64, identity initdata.Identity) (viewResponse, error) {
+func (c *Console) chatDetail(ctx context.Context, chatID int64, identity initdata.Identity) viewResponse {
 	lang := i18n.Resolve(identity.Lang)
 	summaries := make([]summary, 0, len(c.deps.Summarizers))
-	for index, summarizer := range c.deps.Summarizers {
-		value, present, err := readSummary(ctx, summarizer, chatID, lang, index)
-		if err != nil {
-			return nil, err
-		}
+	for _, summarizer := range c.deps.Summarizers {
+		value, present := summarizer.Summary(ctx, chatID, lang)
 		if present {
 			lines := append(make([]string, 0, len(value.Lines)), value.Lines...)
 			summaries = append(summaries, summary{Feature: value.Feature, Title: value.Title, Lines: lines})
@@ -113,20 +98,7 @@ func (c *Console) chatDetail(ctx context.Context, chatID int64, identity initdat
 			ID: chat.ChatID, Title: chat.Title, State: chat.State, BotRights: botRights(chat.BotRights),
 			GuardAssigned: chat.GuardAssigned, Summaries: summaries,
 		}
-	}, nil
-}
-
-func readSummary(ctx context.Context, summarizer contract.Summarizer, chatID int64, lang string, index int) (_ contract.Summary, _ bool, err error) {
-	completed := false
-	defer func() {
-		if !completed {
-			recover()
-			err = summaryPanic{index: index, summarizerType: fmt.Sprintf("%T", summarizer)}
-		}
-	}()
-	value, present := summarizer.Summary(ctx, chatID, lang)
-	completed = true
-	return value, present, nil
+	}
 }
 
 func botRights(rights chats.BotRights) map[string]bool {
@@ -141,9 +113,9 @@ func botRights(rights chats.BotRights) map[string]bool {
 	}
 }
 
-func (c *Console) chatSettings(_ context.Context, chatID int64, identity initdata.Identity) (viewResponse, error) {
+func (c *Console) chatSettings(_ context.Context, chatID int64, identity initdata.Identity) viewResponse {
 	schema := c.deps.Settings.Render(chatID, i18n.Resolve(identity.Lang))
-	return func(chats.ChatSnapshot) any { return schema }, nil
+	return func(chats.ChatSnapshot) any { return schema }
 }
 
 func (c *Console) privacy(w http.ResponseWriter, _ *http.Request) {
