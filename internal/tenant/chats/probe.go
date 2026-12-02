@@ -199,7 +199,7 @@ func (s *step) finishProbe(event ProbeFinished) {
 				s.next.GuardKnown = true
 			}
 		}
-		s.notifyDowngrade(before == Active, "")
+		s.notifyDowngrade(before, "")
 	}
 	s.applyProbeOwner(event, resolution.state, accepted)
 	s.completeProbeActions(event, resolution.state, accepted, idle)
@@ -325,9 +325,9 @@ func (s State) onboardingMessage(language LanguageCandidates) OnboardingMessage 
 	}
 }
 
-func (s *step) notifyDowngrade(wasActive bool, languageCode string) {
+func (s *step) notifyDowngrade(before ChatState, languageCode string) {
 	record := s.next.Record
-	if !wasActive || (record.State != Degraded && record.State != Onboarding) ||
+	if before != Active || (record.State != Degraded && record.State != Onboarding) ||
 		record.Type == models.ChatTypeChannel || within(s.now, s.next.LastDowngrade, MessageCooldown) {
 		return
 	}

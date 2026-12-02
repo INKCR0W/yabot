@@ -704,7 +704,7 @@ func TestDowngradeNotificationCooldownAndChannels(t *testing.T) {
 	}
 }
 
-func TestDowngradeUpdateOvertakesPromotion(t *testing.T) {
+func TestNewerDemotionRecordsAdministratorEvidenceWithoutDowngradeNotice(t *testing.T) {
 	admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	for _, target := range []models.ChatMemberType{member, admin, models.ChatMemberTypeRestricted} {
@@ -716,14 +716,14 @@ func TestDowngradeUpdateOvertakesPromotion(t *testing.T) {
 			downgraded.New.IsMember = target == models.ChatMemberTypeRestricted
 
 			d := chats.Step(state, downgraded, now, policy)
-			message := lifecycleRequire[chats.DowngradeMessage](t, d)
+			lifecycleForbid[chats.DowngradeMessage](t, d)
 			row := lifecycleRequire[chats.Persist](t, d).Record
 			wantState := chats.Onboarding
 			if target == admin {
 				wantState = chats.Degraded
 			}
 			if row.State != wantState || !row.EverActive || row.Watermark != downgraded.Order ||
-				message.Language.Actor != downgraded.LanguageCode || d.Next.LastDowngrade != now || d.NewMemberEpoch {
+				d.Next.LastDowngrade != state.LastDowngrade || d.NewMemberEpoch {
 				t.Fatalf("downgrade did not apply the latest Telegram facts: %+v", d)
 			}
 			stale := chats.Step(d.Next, promoted, now, policy)
@@ -734,7 +734,7 @@ func TestDowngradeUpdateOvertakesPromotion(t *testing.T) {
 	}
 }
 
-func TestPromotionTriggersProbeAcrossMemberUpdateOrders(t *testing.T) {
+func TestPromotionTriggersProbeOnlyAfterCommittedDemotion(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
 	demotion := lifecycleUpdate(1, admin, member, 0)
@@ -762,7 +762,10 @@ func TestPromotionTriggersProbeAcrossMemberUpdateOrders(t *testing.T) {
 			decision := chats.Step(state, promotion, now, policy)
 			probes := matrixEffects[chats.StartProbe](decision)
 			want := chats.StartProbe{Trigger: chats.ProbeTransition}
-			if len(probes) != 1 || probes[0] != want {
+			if tc.latestFirst && len(probes) != 0 {
+				t.Fatalf("promotion without a state change requested probes %+v", probes)
+			}
+			if !tc.latestFirst && (len(probes) != 1 || probes[0] != want) {
 				t.Fatalf("promotion requested probes %+v, want one %+v", probes, want)
 			}
 			if decision.NewMemberEpoch || decision.Next.Record.AddedAt != state.Record.AddedAt {
@@ -779,7 +782,7 @@ func TestPromotionTriggersProbeAcrossMemberUpdateOrders(t *testing.T) {
 	}
 }
 
-func TestNewerMemberUpdatePreservesOvertakenDowngradeNotification(t *testing.T) {
+func TestNewerMemberUpdateNotifiesDowngradeFromCommittedActiveState(t *testing.T) {
 	admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
 	now, policy := lifecycleNow(), lifecyclePolicy()
 	for _, tc := range []struct {

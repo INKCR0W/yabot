@@ -398,8 +398,6 @@ func TestRuntimeProbeDowngradeSuppressesDuplicateMemberNotice(t *testing.T) {
 			if got := h.snapshot(chatID); got != wantSnapshot {
 				t.Fatalf("snapshot after member update = %+v, want %+v", got, wantSnapshot)
 			}
-			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, tc.role, false)
-			h.settleEffects(chatID)
 			h.assertNoRequest()
 		})
 	}
@@ -571,6 +569,7 @@ func TestRuntimeIdleLeaveAfterProbeChangesIdleState(t *testing.T) {
 			if n, err := h.janitor["chats_idle"].run(t.Context()); n != 1 || err != nil {
 				t.Fatalf("idle maintenance accepted %d chats with error %v", n, err)
 			}
+			h.barrier(chatID)
 			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, tc.observed, false)
 			leave := h.nextRequest("leaveChat")
 			if after := h.snapshot(chatID); after.State != tc.to || after.UpdatedAt != h.now().Unix() ||
@@ -889,7 +888,7 @@ func TestRuntimeQueuedIdleLeaveCancelsAfterMembershipUpdate(t *testing.T) {
 		},
 		{
 			name: "learned of previous invite permission", old: models.ChatMemberTypeAdministrator, next: models.ChatMemberTypeMember,
-			oldInvite: true, wantState: Onboarding, wantEverActive: true, queuedMethods: []string{"getChat", "sendMessage"},
+			oldInvite: true, wantState: Onboarding, wantEverActive: true,
 		},
 		{
 			name: "already left", old: models.ChatMemberTypeMember, next: models.ChatMemberTypeLeft,

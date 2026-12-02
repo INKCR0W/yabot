@@ -7,7 +7,7 @@ import (
 	"github.com/go-telegram/bot/models"
 )
 
-func TestRuntimePurgeIntentClearsAcrossMemberUpdateOrders(t *testing.T) {
+func TestRuntimePurgeIntentFollowsCommittedMemberState(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name        string
@@ -43,24 +43,66 @@ func TestRuntimePurgeIntentClearsAcrossMemberUpdateOrders(t *testing.T) {
 				t.Fatalf("chat after latest update = %+v, want state %s, epoch %d and watermark %d",
 					afterLatest, tc.state, epoch, latest.ID)
 			}
-			assertStoredPurgeIntent(h, id, false)
+			wantIntent := tc.latestFirst && tc.state == Active
+			assertStoredPurgeIntent(h, id, wantIntent)
 			if tc.state == Removed {
-				assertStoredPurgeRemoval(h, id, RemovedKicked, 30*24*time.Hour)
+				retention := 30 * 24 * time.Hour
+				if tc.latestFirst {
+					retention = 0
+				}
+				assertStoredPurgeRemoval(h, id, RemovedKicked, retention)
 			}
 			if tc.latestFirst {
 				h.apply(demotion)
 				assertRuntimePurgeState(h, id, afterLatest, true)
 			}
 
-			runPurgeLeaveRequest(t, leave, 0)
-			if tc.state == Active {
+			wantCalls, finalState := 0, tc.state
+			if wantIntent {
+				wantCalls, finalState = 1, Removed
+			}
+			runPurgeLeaveRequest(t, leave, wantCalls)
+			if tc.state == Active && !tc.latestFirst {
 				finishPurgeProbe(h, h.nextRequest("getChat"), runtimeProbeAdmin, purgeOriginalOwner)
 			}
 			h.settleEffects(id)
 			h.assertNoRequest()
-			if got := h.snapshot(id); got.State != tc.state || got.PurgeRequested {
-				t.Fatalf("chat after queued leave = %+v, want state %s without purge intent", got, tc.state)
+			if got := h.snapshot(id); got.State != finalState || got.PurgeRequested {
+				t.Fatalf("chat after queued leave = %+v, want state %s without purge intent", got, finalState)
+			}
+			if wantIntent {
+				assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
 			}
 		})
 	}
+}
+
+func TestRuntimePromotionObservedByProbePreservesPurgeIntent(t *testing.T) {
+	t.Parallel()
+	const id = -100865
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+		seedIdleChat(h, id, h.now().Unix(), false)
+	}})
+	date := h.now().Unix()
+	promotion := runtimeUpdate(id, 1, date, models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator, true)
+	h.advance(time.Minute)
+	h.inspectProbeRequest(h.startReportedProbe(id), id, deliveryProbeChat(id, models.ChatTypeSupergroup))
+	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
+	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, runtimeProbeOwner)
+	h.settleEffects(id)
+	if got := h.snapshot(id); got.State != Active || !got.EverActive || got.OwnerID != 555 {
+		t.Fatalf("Probe did not activate the chat and record its owner: %+v", got)
+	}
+	leave := acceptRuntimePurge(h, id)
+	want := h.snapshot(id)
+	h.advance(time.Minute)
+	h.apply(promotion)
+	h.settleEffects(id)
+	want.Watermark.Date, want.Watermark.ID = date, promotion.ID
+	assertRuntimePurgeState(h, id, want, true)
+	h.assertNoRequest()
+
+	runPurgeLeaveRequest(t, leave, 1)
+	h.settleEffects(id)
+	assertStoredPurgeRemoval(h, id, RemovedByPurge, 0)
 }

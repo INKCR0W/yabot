@@ -415,12 +415,13 @@ func TestIdleLeaveRequiresFreshSuccessfulProbeEachTime(t *testing.T) {
 
 func TestPendingIdleProbeRechecksEligibility(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		old, new models.ChatMemberType
+		name      string
+		old, new  models.ChatMemberType
+		wantProbe bool
 	}{
-		{"reentry", models.ChatMemberTypeLeft, models.ChatMemberTypeMember},
-		{"state changed", models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator},
-		{"previously active", models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember},
+		{"reentry", models.ChatMemberTypeLeft, models.ChatMemberTypeMember, true},
+		{"state changed", models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator, true},
+		{"previously active", models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
@@ -436,9 +437,13 @@ func TestPendingIdleProbeRechecksEligibility(t *testing.T) {
 			update := lifecycleUpdate(1, tc.old, tc.new, 0)
 			changeAt := now.Add(2 * time.Second)
 			changed := chats.Step(limited.Next, update, changeAt, policy)
-			intent := lifecycleRequire[chats.StartProbe](t, changed)
-			if intent.Trigger != chats.ProbeTransition || intent.Actions.Idle {
-				t.Fatalf("unexpected Probe after idle eligibility changed: %+v", changed)
+			if tc.wantProbe {
+				intent := lifecycleRequire[chats.StartProbe](t, changed)
+				if intent.Trigger != chats.ProbeTransition || intent.Actions.Idle {
+					t.Fatalf("unexpected Probe after idle eligibility changed: %+v", changed)
+				}
+			} else {
+				lifecycleForbid[chats.StartProbe](t, changed)
 			}
 			seq := state.MemberEpoch
 			state = lifecycleCommit(changed, changeAt, &seq)

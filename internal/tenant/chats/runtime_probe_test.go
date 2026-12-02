@@ -459,7 +459,7 @@ func TestRuntimeProbeReportsCoalescingAndRateLimit(t *testing.T) {
 	}
 }
 
-func TestRuntimeOutOfOrderPromotionRefreshesOwner(t *testing.T) {
+func TestRuntimeOutOfOrderPromotionDoesNotRequestAnotherProbe(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name     string
@@ -495,17 +495,46 @@ func TestRuntimeOutOfOrderPromotionRefreshesOwner(t *testing.T) {
 				h.settleEffects(id)
 			}
 
-			h.inspectProbeRequest(h.nextRequest("getChat"), id, `{"type":"supergroup","title":"Initial title"}`)
-			h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
-			h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, runtimeProbeOwner)
-			h.settleEffects(id)
-			if got := h.snapshot(id); got.OwnerID != 555 || got.State != Active || got.MemberEpoch != before.MemberEpoch {
-				t.Fatalf("promotion Probe did not refresh the existing membership owner: %+v", got)
-			}
-			h.assertCounter(`yabot_chats_probe_total{trigger="transition",outcome="ok"}`, 1)
+			before.Watermark.ID = promotion.ID
+			assertRuntimePurgeState(h, id, before, true)
 			h.assertNoRequest()
 		})
 	}
+}
+
+func TestRuntimeDegradedMembershipObservedByProbeKeepsStateAge(t *testing.T) {
+	t.Parallel()
+	const id = -100726
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) {
+		seedIdleChat(h, id, h.now().Unix(), false)
+	}})
+	date := h.now().Unix()
+	admin, member := models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember
+	h.advance(time.Minute)
+	probeTime := h.now().Unix()
+	h.inspectProbeRequest(h.startReportedProbe(id), id, deliveryProbeChat(id, models.ChatTypeSupergroup))
+	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, `{"status":"administrator","user":{"id":44,"is_bot":true}}`)
+	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, runtimeProbeOwner)
+	h.settleEffects(id)
+	want := h.snapshot(id)
+	if want.State != Degraded || want.EverActive || want.UpdatedAt != probeTime {
+		t.Fatalf("Probe did not record a never-active degraded chat: %+v", want)
+	}
+	h.assertNoRequest()
+
+	h.advance(time.Minute)
+	h.apply(runtimeUpdate(id, 1, date, member, admin, false))
+	h.settleEffects(id)
+	want.Watermark.Date, want.Watermark.ID = date, 1
+	assertRuntimePurgeState(h, id, want, true)
+	h.assertNoRequest()
+
+	h.apply(runtimeUpdate(id, 3, date, admin, admin, false))
+	h.settleEffects(id)
+	want.Watermark.ID = 3
+	want.EverActive = true
+	assertRuntimePurgeState(h, id, want, true)
+	h.assertNoRequest()
 }
 
 type runtimeCountedStore struct {

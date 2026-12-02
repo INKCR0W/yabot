@@ -222,8 +222,7 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 		m.purgeAfter = 0
 		m.advanceEpoch()
 	}
-	payloadPrevious := referenceMembershipStatus(event.Old)
-	if startsMembership || previous != incoming || hasReferenceMembership(payloadPrevious) && payloadPrevious != incoming {
+	if startsMembership || previous != incoming {
 		if m.request.Trigger != "" {
 			m.repeatProbe = true
 			m.guideAfterRepeat = m.guideAfterRepeat || startsMembership
@@ -234,9 +233,6 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 	}
 	if startsMembership {
 		return effects, false
-	}
-	if payloadPrevious == chats.Active {
-		previous = chats.Active
 	}
 	return m.downgrade(previous, now, effects), false
 }
