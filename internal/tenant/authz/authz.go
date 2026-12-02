@@ -120,13 +120,7 @@ func (z *Authz) authorizeEdit(ctx context.Context, userID, chatID int64) (bool, 
 	}
 	key := strconv.FormatInt(chatID, 10) + ":" + strconv.FormatInt(userID, 10)
 	result := z.edits.DoChan(key, func() (any, error) {
-		logCtx := context.Background()
-		done, err := z.submitOwnerCheck(logCtx, userID, chatID)
-		if err != nil {
-			z.observeOwnerCheck(logCtx, userID, chatID, rejectedOwnerCheck(err))
-			return nil, ErrUnavailable
-		}
-		owner, err := (<-done).result()
+		owner, err := z.checkChatMember(context.Background(), userID, chatID, ownerCheck)
 		if err != nil {
 			return nil, err
 		}
