@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -61,14 +60,13 @@ type Verifier struct {
 }
 
 func New(deps Deps) (*Verifier, error) {
-	const hostnameLabel = `[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?`
 	switch {
 	case !validCredential(deps.SiteKey):
 		return nil, errors.New("turnstile site key must be nonempty and contain no whitespace or control characters")
 	case !validCredential(deps.Secret):
 		return nil, errors.New("turnstile secret must be nonempty and contain no whitespace or control characters")
-	case len(deps.Hostname) > 253 || !regexp.MustCompile(`^`+hostnameLabel+`(\.`+hostnameLabel+`)*$`).MatchString(deps.Hostname):
-		return nil, errors.New("turnstile hostname must be a bare hostname")
+	case deps.Hostname == "":
+		return nil, errors.New("turnstile hostname is required")
 	case len(deps.HMACKey) != 32:
 		return nil, errors.New("turnstile HMAC key must be 32 bytes")
 	case deps.Timeout <= 0:
@@ -146,23 +144,24 @@ func (v *Verifier) Check(ctx context.Context, in verifier.CheckInput) (outcome v
 	if !*reply.Success {
 		return verifier.Retry, rejectionError(reply.ErrorCodes)
 	}
-	return v.checkBinding(in, reply), nil
+	return v.checkBinding(in, reply)
 }
 
-func (v *Verifier) checkBinding(in verifier.CheckInput, reply siteverifyResponse) verifier.Outcome {
+func (v *Verifier) checkBinding(in verifier.CheckInput, reply siteverifyResponse) (verifier.Outcome, error) {
 	if !strings.EqualFold(reply.Hostname, v.hostname) || reply.Action != action ||
 		!hmac.Equal([]byte(reply.CData), []byte(v.cdata(in.ChatID, in.UserID, in.QueryID))) {
-		return verifier.Fail
+		return verifier.Fail, nil
 	}
 	var timestamp string
-	if json.Unmarshal(reply.ChallengeTS, &timestamp) != nil {
-		return verifier.Retry
+	err := json.Unmarshal(reply.ChallengeTS, &timestamp)
+	solvedAt, parseErr := time.Parse(time.RFC3339Nano, timestamp)
+	if err != nil || parseErr != nil {
+		return verifier.Retry, errors.New("turnstile siteverify returned no valid challenge timestamp")
 	}
-	solvedAt, err := time.Parse(time.RFC3339Nano, timestamp)
-	if err != nil || solvedAt.Before(in.ReceivedAt.Add(-challengeSlack)) {
-		return verifier.Retry
+	if solvedAt.Before(in.ReceivedAt.Add(-challengeSlack)) {
+		return verifier.Retry, nil
 	}
-	return verifier.Pass
+	return verifier.Pass, nil
 }
 
 func (v *Verifier) cdata(chatID, userID int64, queryID string) string {

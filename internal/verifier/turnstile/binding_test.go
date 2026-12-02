@@ -115,18 +115,19 @@ func TestCheckValidatesBindingBeforeTimestamp(t *testing.T) {
 		name      string
 		overrides map[string]any
 		want      verifier.Outcome
+		wantErr   bool
 	}{
-		{"exactly at timestamp boundary", map[string]any{"challenge_ts": oldest.Format(time.RFC3339Nano)}, verifier.Pass},
-		{"one millisecond too old", map[string]any{"challenge_ts": oldest.Add(-time.Millisecond).Format(time.RFC3339Nano)}, verifier.Retry},
-		{"missing timestamp", map[string]any{"challenge_ts": nil}, verifier.Retry},
-		{"invalid timestamp", map[string]any{"challenge_ts": "not-a-timestamp"}, verifier.Retry},
-		{"numeric timestamp", map[string]any{"challenge_ts": 123}, verifier.Retry},
-		{"hostname mismatch", map[string]any{"hostname": "wrong.example.test"}, verifier.Fail},
-		{"uppercase hostname", map[string]any{"hostname": strings.ToUpper(testHostname)}, verifier.Pass},
-		{"action mismatch", map[string]any{"action": "GUARD"}, verifier.Fail},
-		{"cdata mismatch", map[string]any{"cdata": strings.Repeat("A", len(cdata))}, verifier.Fail},
-		{"cdata missing", map[string]any{"cdata": nil}, verifier.Fail},
-		{"binding precedes invalid timestamp", map[string]any{"hostname": "wrong.example.test", "challenge_ts": "not-a-timestamp"}, verifier.Fail},
+		{"exactly at timestamp boundary", map[string]any{"challenge_ts": oldest.Format(time.RFC3339Nano)}, verifier.Pass, false},
+		{"one millisecond too old", map[string]any{"challenge_ts": oldest.Add(-time.Millisecond).Format(time.RFC3339Nano)}, verifier.Retry, false},
+		{"missing timestamp", map[string]any{"challenge_ts": nil}, verifier.Retry, true},
+		{"invalid timestamp", map[string]any{"challenge_ts": "not-a-timestamp"}, verifier.Retry, true},
+		{"numeric timestamp", map[string]any{"challenge_ts": 123}, verifier.Retry, true},
+		{"hostname mismatch", map[string]any{"hostname": "wrong.example.test"}, verifier.Fail, false},
+		{"uppercase hostname", map[string]any{"hostname": strings.ToUpper(testHostname)}, verifier.Pass, false},
+		{"action mismatch", map[string]any{"action": "GUARD"}, verifier.Fail, false},
+		{"cdata mismatch", map[string]any{"cdata": strings.Repeat("A", len(cdata))}, verifier.Fail, false},
+		{"cdata missing", map[string]any{"cdata": nil}, verifier.Fail, false},
+		{"binding precedes invalid timestamp", map[string]any{"hostname": "wrong.example.test", "challenge_ts": "not-a-timestamp"}, verifier.Fail, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -152,8 +153,8 @@ func TestCheckValidatesBindingBeforeTimestamp(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			outcome, err := newVerifier(t, testDeps(server.URL)).Check(t.Context(), in)
-			if outcome != tc.want || err != nil {
-				t.Errorf("Check() = (%v, %v), want (%v, nil)", outcome, err, tc.want)
+			if outcome != tc.want || (err != nil) != tc.wantErr {
+				t.Errorf("Check() = (%v, %v), want (%v, error: %t)", outcome, err, tc.want, tc.wantErr)
 			}
 		})
 	}

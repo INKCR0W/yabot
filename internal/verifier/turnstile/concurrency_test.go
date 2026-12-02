@@ -58,43 +58,95 @@ func TestCheckLimitsConcurrentRequests(t *testing.T) {
 
 func TestCheckRetryKeepsItsSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		keys := make(chan string, 3)
-		replies := make(chan string, 3)
+		const (
+			attemptTimeout = 3 * time.Second
+			replyDelay     = 2 * time.Second
+			retryingToken  = "retrying"
+			waitingToken   = "waiting"
+		)
+		type request struct {
+			token string
+			key   string
+			reply chan string
+		}
+		requests := make(chan request, 3)
 		deps := testDeps("")
 		deps.Concurrency = 1
+		deps.Timeout = attemptTimeout
 		deps.HTTPClient = &http.Client{Transport: timingTransport(func(req *http.Request) (*http.Response, error) {
 			form, err := io.ReadAll(req.Body)
-			if err != nil {
+			if err := errors.Join(err, req.Body.Close()); err != nil {
 				return nil, err
 			}
 			values, err := url.ParseQuery(string(form))
 			if err != nil {
 				return nil, err
 			}
-			keys <- values.Get("idempotency_key")
-			return timingReply(<-replies), nil
+			call := request{token: values.Get("response"), key: values.Get("idempotency_key"), reply: make(chan string, 1)}
+			select {
+			case requests <- call:
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+			select {
+			case body := <-call.reply:
+				return timingReply(body), nil
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
 		})}
 		v := newVerifier(t, deps)
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
 		done := make(chan timingCheckResult, 2)
-		for _, query := range []string{"retrying", "waiting"} {
-			in := testInput(t, query)
+		start := func(token string) {
+			in := testInput(t, token)
 			go func() {
-				outcome, err := v.Check(t.Context(), in)
+				outcome, err := v.Check(ctx, in)
 				done <- timingCheckResult{outcome, err}
 			}()
+		}
+		nextRequest := func() request {
 			synctest.Wait()
+			if got := len(requests); got != 1 {
+				t.Fatalf("new siteverify requests = %d, want 1", got)
+			}
+			return <-requests
 		}
 
-		// The second check is already queued when the first one learns that it must retry.
-		replies <- `{"success":false,"error-codes":["internal-error"]}`
+		start(retryingToken)
+		first := nextRequest()
+		start(waitingToken)
 		synctest.Wait()
-		if first, next := <-keys, <-keys; next != first {
-			t.Error("a waiting check was sent before the retry")
+		if len(requests) != 0 {
+			t.Fatal("waiting check reached siteverify during the first attempt")
+		}
+		time.Sleep(replyDelay)
+		first.reply <- `{"success":false,"error-codes":["internal-error"]}`
+		retry := nextRequest()
+		if retry.token != retryingToken || retry.key == "" || retry.key != first.key {
+			t.Fatal("retry did not reuse the original request's token and idempotency key")
+		}
+		// Virtual time crosses the per-attempt timeout while the second check waits for its slot.
+		time.Sleep(replyDelay)
+		synctest.Wait()
+		if len(requests) != 0 {
+			t.Fatal("waiting check reached siteverify during the retry")
+		}
+		retry.reply <- successResponse(t, v, testInput(t, retryingToken), testHostname)
+		waiting := nextRequest()
+		if waiting.token != waitingToken {
+			t.Fatal("the waiting check did not reach siteverify after the retry")
+		}
+		waiting.reply <- successResponse(t, v, testInput(t, waitingToken), testHostname)
+
+		synctest.Wait()
+		if got := len(done); got != 2 {
+			t.Fatalf("completed checks = %d, want 2", got)
 		}
 		for range 2 {
-			replies <- `{"success":false,"error-codes":["invalid-input-response"]}`
-			if result := <-done; result.outcome != verifier.Retry || result.err != nil {
-				t.Errorf("Check = (%v, %v), want Retry without error", result.outcome, result.err)
+			if result := <-done; result.outcome != verifier.Pass || result.err != nil {
+				t.Errorf("Check = (%v, %v), want Pass without error", result.outcome, result.err)
 			}
 		}
 	})
