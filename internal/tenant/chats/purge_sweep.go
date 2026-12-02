@@ -110,6 +110,7 @@ func (c *Chats) purgeRemovedChat(ctx context.Context, chatID, cutoff int64) (boo
 					level = slog.LevelInfo
 				case errors.Is(err, store.ErrAborted):
 					reason = "store_aborted"
+					level = slog.LevelInfo
 				}
 				c.count(fmt.Sprintf(`yabot_chats_purge_total{outcome=%q}`, reason))
 				c.log.Log(ctx, level, "chat data purge failed", "chat_id", chatID, "reason", reason,

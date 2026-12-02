@@ -218,7 +218,7 @@ func TestRuntimePurgeSweepRetriesPurgersAfterFailure(t *testing.T) {
 	}{
 		{name: "operation error", cause: &store.OpError{Err: errors.New(raw)}, reason: "error", level: slog.LevelError},
 		{name: "store busy", cause: fmt.Errorf("%s: %w", raw, store.ErrBusy), reason: "store_busy", level: slog.LevelInfo},
-		{name: "store batch aborted", cause: fmt.Errorf("%s: %w", raw, store.ErrAborted), reason: "store_aborted", level: slog.LevelError},
+		{name: "store batch aborted", cause: fmt.Errorf("%s: %w", raw, store.ErrAborted), reason: "store_aborted", level: slog.LevelInfo},
 		{name: "shutdown during purge", shutdown: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
