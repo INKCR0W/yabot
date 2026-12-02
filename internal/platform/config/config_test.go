@@ -58,7 +58,6 @@ func TestDefault(t *testing.T) {
 		{"guard.max_active_per_chat", cfg.Guard.MaxActivePerChat, 2000},
 		{"guard.max_active_total", cfg.Guard.MaxActiveTotal, 100000},
 		{"guard.raid_chat_rps", cfg.Guard.RaidChatRPS, 5.0},
-		{"guard.raid_global_wait", cfg.Guard.RaidGlobalWait.Std(), 4 * time.Second},
 		{"guard.recent_closed_ttl", cfg.Guard.RecentClosedTTL.Std(), 10 * time.Minute},
 		{"guard.blacklist", cfg.Guard.Blacklist, []int64{}},
 		{"turnstile.site_key", cfg.Turnstile.SiteKey, ""},

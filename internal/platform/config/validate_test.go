@@ -71,7 +71,6 @@ func TestValidateRejectsInvalidFields(t *testing.T) {
 		{"guard.max_active_per_chat", func(c *Config) { c.Guard.MaxActivePerChat = -1 }},
 		{"guard.max_active_total", func(c *Config) { c.Guard.MaxActiveTotal = 0 }},
 		{"guard.raid_chat_rps", func(c *Config) { c.Guard.RaidChatRPS = -1 }},
-		{"guard.raid_global_wait", func(c *Config) { c.Guard.RaidGlobalWait = 0 }},
 		{"guard.recent_closed_ttl", func(c *Config) { c.Guard.RecentClosedTTL = -1 }},
 		{"turnstile.site_key", func(c *Config) { c.Turnstile.SiteKey = "" }},
 		{"turnstile.secret", func(c *Config) { c.Turnstile.Secret = Secret{} }},

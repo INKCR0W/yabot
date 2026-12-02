@@ -284,7 +284,6 @@ func (e *validationErrors) validateGuard(c GuardConfig) {
 	e.positiveInt("guard.max_active_per_chat", c.MaxActivePerChat)
 	e.positiveInt("guard.max_active_total", c.MaxActiveTotal)
 	e.positiveRate("guard.raid_chat_rps", c.RaidChatRPS)
-	e.positiveDuration("guard.raid_global_wait", c.RaidGlobalWait)
 	e.positiveDuration("guard.recent_closed_ttl", c.RecentClosedTTL)
 	e.require(c.PresentBudget < c.BacklogCutoff, "guard.present_budget", "must be < guard.backlog_cutoff")
 	e.require(c.BacklogCutoff.Std() < maxBacklogCutoff, "guard.backlog_cutoff", "must be < 10s")

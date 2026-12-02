@@ -104,7 +104,6 @@ type GuardConfig struct {
 	MaxActivePerChat int      `toml:"max_active_per_chat"`
 	MaxActiveTotal   int      `toml:"max_active_total"`
 	RaidChatRPS      float64  `toml:"raid_chat_rps"`
-	RaidGlobalWait   Duration `toml:"raid_global_wait"`
 	RecentClosedTTL  Duration `toml:"recent_closed_ttl"`
 	Blacklist        []int64  `toml:"blacklist"`
 }
@@ -212,7 +211,6 @@ func Default() Config {
 			MaxActivePerChat: 2000,
 			MaxActiveTotal:   100000,
 			RaidChatRPS:      5,
-			RaidGlobalWait:   Duration(4 * time.Second),
 			RecentClosedTTL:  Duration(10 * time.Minute),
 			Blacklist:        []int64{},
 		},

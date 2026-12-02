@@ -55,7 +55,6 @@ backlog_cutoff = "9s"
 max_active_per_chat = 2000
 max_active_total = 100000
 raid_chat_rps = 5
-raid_global_wait = "4s"
 recent_closed_ttl = "10m"
 blacklist = []                # User IDs blocked across all chats.
 
