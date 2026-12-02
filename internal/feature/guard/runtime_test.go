@@ -12,6 +12,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/janitor"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/scheduler"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
@@ -97,6 +98,19 @@ func (s *runtimeStore) Write(op store.Op, done func(error)) error {
 	}
 }
 
+func (s *runtimeStore) WriteWait(ctx context.Context, op store.Op) error {
+	settled := make(chan error, 1)
+	if err := s.Write(op, func(err error) { settled <- err }); err != nil {
+		return err
+	}
+	select {
+	case err := <-settled:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 type runtimeSender struct {
 	runtimeFault
 	sends chan sender.Request
@@ -171,6 +185,7 @@ func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHar
 	chatView := runtimeChats{reports: r.reports}
 	d := Deps{Store: r.store, Sender: r.sender, Chats: chatView, Reporter: chatView, Settings: newGuardSettingsRegistry(t),
 		Catalog: i18n.New(i18n.Deps{}), Verifiers: &verifiers, Now: r.clock.Now, Skew: telegram.NewTimeSkew(nil, nil),
+		Janitor: janitor.New(janitor.Deps{}), HistoryRetention: 30 * 24 * time.Hour,
 		Metrics: r.metrics, PublicBaseURL: "https://guard.example/", PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
 		MaxActivePerChat: 100, MaxActiveTotal: 100, RaidWeight: .25}
 	dispatchDeps := dispatch.Deps{Shards: 1, Inbox: 64, TicketsPerShard: 16, MailboxPerEntity: 4, Now: r.clock.Now, Metrics: r.metrics}

@@ -13,6 +13,8 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/janitor"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
@@ -28,6 +30,7 @@ const joinRoute = "chat_join_request"
 type guardStore interface {
 	Read() *sql.DB
 	Write(store.Op, func(error)) error
+	WriteWait(context.Context, store.Op) error
 }
 
 type requestSender interface {
@@ -56,8 +59,14 @@ type Deps struct {
 	Reporter   chatReporter
 	Settings   *settings.Registry
 	Verifiers  *verifier.Registry
-	Catalog    interface{ Register(string, fs.FS) error }
-	Skew       interface {
+	Catalog    interface {
+		Register(string, fs.FS) error
+		T(string, string, i18n.Args) string
+	}
+	Janitor interface {
+		Register(string, time.Duration, func(context.Context) (int, error))
+	}
+	Skew interface {
 		Age(time.Time, int64) time.Duration
 	}
 	Now              func() time.Time
@@ -70,6 +79,7 @@ type Deps struct {
 	MaxActivePerChat int
 	MaxActiveTotal   int
 	RaidWeight       float64
+	HistoryRetention time.Duration
 }
 
 type Guard struct {
@@ -82,12 +92,15 @@ type Guard struct {
 	metrics  guardMetrics
 }
 
-// New must run before settings are frozen and before the dispatcher and Mini App server start.
+// New must run before settings are frozen and before the dispatcher, Mini App server, and janitor start.
 func New(d Deps) (*Guard, error) {
 	if d.API == nil || d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
 		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
-		d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
+		d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
 		return nil, errors.New("guard: missing required dependency")
+	}
+	if d.HistoryRetention <= 0 {
+		return nil, errors.New("guard: history retention must be positive")
 	}
 	if d.PresentBudget <= 0 || d.PresentBudget >= d.BacklogCutoff || d.BacklogCutoff >= 10*time.Second ||
 		d.MaxActivePerChat <= 0 || d.MaxActiveTotal <= 0 || !(d.RaidWeight > 0 && d.RaidWeight <= 1) {
@@ -129,6 +142,9 @@ func New(d Deps) (*Guard, error) {
 		Handle: g.handleApplication,
 	})
 	g.mountAPI()
+	d.Janitor.Register("guard_history", time.Hour, func(ctx context.Context) (int, error) {
+		return janitor.Sweep(ctx, d.Store, deleteExpiredHistory(d.Now().Add(-d.HistoryRetention)))
+	})
 	return g, nil
 }
 

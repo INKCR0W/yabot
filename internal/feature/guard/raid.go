@@ -61,6 +61,13 @@ func (m *raidMeter) active(rate func(int64) int) int {
 	return count
 }
 
+func (m *raidMeter) isActive(chatID int64, rate int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	chat := m.chats[chatID]
+	return chat != nil && chat.active(m.now(), rate*raidWindowSeconds)
+}
+
 func (m *raidMeter) sweep() {
 	m.mu.Lock()
 	defer m.mu.Unlock()

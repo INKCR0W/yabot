@@ -32,3 +32,9 @@ decline = "Decline the request"
 queue = "Send for manual review"
 challenge = "Verify as usual"
 ignore = "Ignore the request"
+
+[summary]
+enabled = "Verification is enabled"
+disabled = "Verification is disabled"
+verifying = "Applicants in verification ({count})"
+raid = "Join requests are surging"
