@@ -27,8 +27,13 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
+
+type discardChatNotices struct{}
+
+func (discardChatNotices) Send(notify.Notice) {}
 
 func TestClaimRejectsConfirmationStartedBeforeErasure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -350,7 +355,7 @@ func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries fu
 		t.Fatal(err)
 	}
 	chatService, err := chats.New(chats.Deps{
-		Store: db, Dispatcher: shards, Router: dispatch.NewRouter(shards, dispatch.RouterDeps{}), Sender: outbound,
+		Store: db, Dispatcher: shards, Router: dispatch.NewRouter(shards, dispatch.RouterDeps{}), Sender: outbound, Notifier: discardChatNotices{},
 		Janitor: sweeper, Settings: registry, Catalog: catalog, Erasure: gate, Now: clock, BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
 	})
 	if err != nil {

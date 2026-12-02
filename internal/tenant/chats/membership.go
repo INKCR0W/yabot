@@ -158,9 +158,9 @@ func (s *step) applyMembership(event MemberUpdate, after ChatState, reason Remov
 	}
 	if before != after {
 		s.setState(after)
+		s.notifyDowngrade(before, event.LanguageCode)
 		s.triggerProbe(ProbeTransition, FollowUp{})
 	}
-	s.notifyDowngrade(before, event.LanguageCode)
 }
 
 func (s *step) setState(to ChatState) {

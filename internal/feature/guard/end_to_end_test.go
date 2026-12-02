@@ -31,6 +31,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 	"github.com/INKCR0W/yabot/internal/verifier/turnstile"
 	"github.com/VictoriaMetrics/metrics"
@@ -43,6 +44,10 @@ const (
 	e2eOtherData = "1NYa9r3DTTqWkxLPTQBkYN"
 	e2eSecret    = "fixture-secret"
 )
+
+type discardChatNotices struct{}
+
+func (discardChatNotices) Send(notify.Notice) {}
 
 func TestGuardEndToEnd(t *testing.T) {
 	for _, tc := range []struct {
@@ -187,7 +192,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	registry, err := settings.New(settings.Deps{Store: db, Catalog: catalog, Janitor: jobs, Erasure: gate,
 		AuditRetention: 90 * 24 * time.Hour, Now: clock.Now})
 	requireE2E(t, err)
-	view, err := chats.New(chats.Deps{Store: db, Dispatcher: r.dispatcher, Router: r.router, Sender: outbound,
+	view, err := chats.New(chats.Deps{Store: db, Dispatcher: r.dispatcher, Router: r.router, Sender: outbound, Notifier: discardChatNotices{},
 		Janitor: jobs, Catalog: catalog, Settings: registry, Erasure: gate, Now: clock.Now, BotID: 123456, BotUsername: "guard_bot"})
 	requireE2E(t, err)
 	server := httpx.New(httpx.Deps{Now: clock.Now, Metrics: metricSet})

@@ -23,6 +23,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -60,6 +61,10 @@ type Sender interface {
 	Enqueue(sender.Request) error
 }
 
+type Notifier interface {
+	Send(notify.Notice)
+}
+
 type Janitor interface {
 	Register(string, time.Duration, func(context.Context) (int, error))
 }
@@ -75,6 +80,7 @@ type Deps struct {
 	Dispatcher       Dispatcher
 	Router           Router
 	Sender           Sender
+	Notifier         Notifier
 	Janitor          Janitor
 	Purgers          []contract.ChatPurger
 	Catalog          Catalog
@@ -104,6 +110,7 @@ type Chats struct {
 	store         Store
 	dispatch      Dispatcher
 	sender        Sender
+	notifier      Notifier
 	purgers       []contract.ChatPurger
 	catalog       Catalog
 	general       *settings.Handle[General]
@@ -130,9 +137,9 @@ var (
 var chatTranslations embed.FS
 
 func New(d Deps) (*Chats, error) {
-	if d.Store == nil || d.Dispatcher == nil || d.Router == nil || d.Sender == nil ||
+	if d.Store == nil || d.Dispatcher == nil || d.Router == nil || d.Sender == nil || d.Notifier == nil ||
 		d.Janitor == nil || d.Catalog == nil || d.Settings == nil || d.Erasure == nil {
-		return nil, errors.New("chats: store, dispatcher, router, sender, janitor, catalog, settings and erasure gate are required")
+		return nil, errors.New("chats: store, dispatcher, router, sender, notifier, janitor, catalog, settings and erasure gate are required")
 	}
 	if d.BotID <= 0 || !validUsername(d.BotUsername) {
 		return nil, errors.New("chats: a bot ID and username are required")
@@ -175,7 +182,7 @@ func New(d Deps) (*Chats, error) {
 		return nil, fmt.Errorf("register chats translations: %w", err)
 	}
 	c := &Chats{
-		store: d.Store, dispatch: d.Dispatcher, sender: d.Sender, catalog: d.Catalog, erasure: d.Erasure,
+		store: d.Store, dispatch: d.Dispatcher, sender: d.Sender, notifier: d.Notifier, catalog: d.Catalog, erasure: d.Erasure,
 		purgers: append([]contract.ChatPurger(nil), d.Purgers...),
 		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername,
 		policy:        Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},

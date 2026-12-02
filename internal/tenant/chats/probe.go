@@ -322,13 +322,9 @@ func (s *step) guideAfterProbe(request ProbeRequest, actions FollowUp) {
 }
 
 func (s *step) notifyDowngrade(before ChatState, languageCode string) {
-	record := s.next.Record
-	if before != Active || (record.State != Degraded && record.State != Onboarding) ||
-		record.Type == models.ChatTypeChannel || within(s.now, s.next.LastDowngrade, MessageCooldown) {
-		return
+	if before == Active && (s.next.Record.State == Degraded || s.next.Record.State == Onboarding) {
+		s.effects = append(s.effects, DowngradeMessage{Language: LanguageCandidates{Actor: languageCode}})
 	}
-	s.next.LastDowngrade = s.now
-	s.effects = append(s.effects, DowngradeMessage{Language: LanguageCandidates{Actor: languageCode}})
 }
 
 func within(now, last time.Time, interval time.Duration) bool {

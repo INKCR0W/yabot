@@ -22,6 +22,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -151,106 +152,118 @@ func TestRuntimeDropsOnboardingWhileAnAttemptIsInFlight(t *testing.T) {
 	h.assertProbeTicket(0)
 }
 
-func TestRuntimeQueuedDowngradeUsesCurrentLanguage(t *testing.T) {
+func TestRuntimeDowngradeNoticeUsesCommittedChatAndLocalizesAuthorization(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, before, after, actor string
-		text, button               string
+		name, setting, actor string
+		channel              bool
+		fragments            []string
+		button               string
 	}{
-		{"group setting overrides actor", "zh-Hans", "en", "zh-CN", "YaBot lost the Invite Users permission.", "Grant Invite Users"},
-		{"auto falls back to actor", "en", "auto", "zh-CN", "YaBot 已失去邀请用户权限。", "授予邀请用户权限"},
-		{"auto uses English when actor language is empty", "zh-Hans", "auto", "", "YaBot lost the Invite Users permission.", "Grant Invite Users"},
-		{"auto uses English when actor language is unsupported", "zh-Hans", "auto", "es", "YaBot lost the Invite Users permission.", "Grant Invite Users"},
+		{"group setting overrides actor", "en", "zh-CN", false,
+			[]string{"lost the Invite Users permission", "handle join requests", "Restrict Members is optional", "/ban", "Select this chat"}, "Grant Invite Users"},
+		{"auto falls back to actor", "auto", "zh-CN", false,
+			[]string{"邀请用户权限", "处理入群申请", "封禁权限用于 /ban 踢人，可以不给", "选择当前群"}, "授予邀请用户权限"},
+		{"channel falls back to actor", "auto", "zh-CN", true,
+			[]string{"邀请用户权限", "处理加入申请", "选择这个频道"}, "授予邀请用户权限"},
+		{"channel uses English when actor language is unsupported", "auto", "es", true,
+			[]string{"lost the Invite Users permission", "handle join requests", "Select this channel"}, "Grant Invite Users"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const id int64 = -100799
-			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
-			patch := func(etag, language string) string {
-				t.Helper()
-				result, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true, Erasure: h.erasure.Mark()},
-					map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", language))}, etag, func() bool { return true })
-				if err != nil {
-					t.Fatal(err)
-				}
-				return result.ETag
+			const title = "A <B> & C"
+			notices := make(chan notify.Notice, 1)
+			h := newRuntimeHarness(t, runtimeOptions{
+				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+				configure: func(d *Deps) {
+					d.Notifier = runtimeNotifier(func(n notify.Notice) { notices <- n })
+				},
+			})
+			_, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 81, Public: true, Erasure: h.erasure.Mark()},
+				map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", tc.setting))}, `"0"`, func() bool { return true })
+			if err != nil {
+				t.Fatal(err)
 			}
-			etag := patch(`"0"`, tc.before)
 			update := runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false)
 			update.MyChatMember.From.LanguageCode = tc.actor
-			h.apply(update)
-			probe := h.nextRequest("getChat")
-			downgrade := h.nextRequest("sendMessage")
-
-			patch(etag, tc.after)
-			message := captureDelivery(h, downgrade, sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
-			assertDeliveryLinks(t, message, "https://t.me/ExampleGuardBot?startgroup&admin=invite_users")
-			if !strings.Contains(message.Text, tc.text) || message.Markup.InlineKeyboard[0][0].Text != tc.button {
-				t.Fatalf("downgrade was not rendered in the current language: %+v", message)
+			update.MyChatMember.Chat.Title = title
+			url := "https://t.me/ExampleGuardBot?startgroup&admin=invite_users+restrict_members"
+			if tc.channel {
+				update.MyChatMember.Chat.Type = models.ChatTypeChannel
+				url = "https://t.me/ExampleGuardBot?startchannel&admin=invite_users"
 			}
+			h.apply(update)
+			notice := runtimeReceive(t, notices)
+			if notice.ChatID != id || notice.OwnerID != 81 || notice.Channel != tc.channel ||
+				notice.Kind != "permission_lost" || notice.Cooldown != 24*time.Hour {
+				t.Fatalf("downgrade notice = %+v", notice)
+			}
+			for _, fragment := range append([]string{"<b>A &lt;B&gt; &amp; C</b>"}, tc.fragments...) {
+				if !strings.Contains(notice.Text, fragment) {
+					t.Errorf("notice text %q does not contain %q", notice.Text, fragment)
+				}
+			}
+			if tc.channel && strings.Contains(notice.Text, "/ban") {
+				t.Errorf("channel notice includes group permissions: %q", notice.Text)
+			}
+			if len(notice.Buttons) != 1 || len(notice.Buttons[0]) != 1 ||
+				notice.Buttons[0][0].URL != url || notice.Buttons[0][0].Text != tc.button {
+				t.Fatalf("notice buttons = %+v, want %q with URL %q", notice.Buttons, tc.button, url)
+			}
+			probe := h.nextRequest("getChat")
 			probe.Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
 			h.settleEffects(id)
 			h.assertNoRequest()
-			h.assertProbeTicket(0)
 		})
 	}
 }
 
-func TestRuntimeProbeDowngradeUsesEnglishWithAutoLanguage(t *testing.T) {
-	t.Parallel()
-	const id int64 = -100800
-	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
-	_, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 70, Public: true, Erasure: h.erasure.Mark()},
-		map[string]json.RawMessage{"language": json.RawMessage(`"auto"`)}, `"0"`, func() bool { return true })
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	h.chats.ReportPermissionLost(id)
-	h.tick()
-	finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-	downgrade := h.nextRequest("sendMessage")
-	message := captureDelivery(h, downgrade, sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
-	assertDeliveryLinks(t, message, "https://t.me/ExampleGuardBot?startgroup&admin=invite_users")
-	if !strings.Contains(message.Text, "YaBot lost the Invite Users permission.") || message.Markup.InlineKeyboard[0][0].Text != "Grant Invite Users" {
-		t.Fatalf("Probe downgrade was not rendered in English: %+v", message)
-	}
-	h.settleEffects(id)
-	h.assertNoRequest()
-	h.assertProbeTicket(0)
-}
-
-func TestRuntimeProbeDowngradeSuppressesDuplicateMemberNotice(t *testing.T) {
+func TestRuntimeProbeDowngradeNotifiesNewOwnerOnceAfterCommit(t *testing.T) {
 	t.Parallel()
 	const chatID int64 = -100801
 	const priorUpdateID int64 = 1
 	for _, tc := range []struct {
-		state ChatState
-		role  models.ChatMemberType
+		state    ChatState
+		role     models.ChatMemberType
+		language string
+		text     string
 	}{
-		{Degraded, models.ChatMemberTypeAdministrator},
-		{Onboarding, models.ChatMemberTypeMember},
+		{Degraded, models.ChatMemberTypeAdministrator, "zh-Hans", "YaBot 已失去 <b>Initial title</b> 的邀请用户权限"},
+		{Onboarding, models.ChatMemberTypeMember, "auto", "YaBot lost the Invite Users permission in <b>Initial title</b>"},
 	} {
 		t.Run(string(tc.state), func(t *testing.T) {
-			h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, priorUpdateID) }})
+			type observedNotice struct {
+				notice   notify.Notice
+				snapshot ChatSnapshot
+			}
+			notices := make(chan observedNotice, 2)
+			var h *runtimeHarness
+			h = newRuntimeHarness(t, runtimeOptions{
+				beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, priorUpdateID) },
+				configure: func(d *Deps) {
+					d.Notifier = runtimeNotifier(func(n notify.Notice) {
+						snap, _ := h.chats.State(chatID)
+						notices <- observedNotice{n, snap}
+					})
+				},
+			})
+			_, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{UserID: 81, Public: true, Erasure: h.erasure.Mark()},
+				map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", tc.language))}, `"0"`, func() bool { return true })
+			if err != nil {
+				t.Fatal(err)
+			}
 			seededWatermark := dispatch.Order{Date: h.now().Unix(), ID: priorUpdateID}
 
 			h.chats.ReportPermissionLost(chatID)
 			h.tick()
 			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, tc.role, false)
-			request := h.nextRequest("sendMessage")
-			var committedState ChatState
-			if err := h.store.Read().QueryRowContext(t.Context(), `SELECT state FROM chats WHERE chat_id=?`, chatID).Scan(&committedState); err != nil {
-				t.Fatal(err)
+			got := runtimeReceive(t, notices)
+			if got.snapshot.State != tc.state || got.snapshot.OwnerID != 71 || got.snapshot.Watermark != seededWatermark {
+				t.Fatalf("published snapshot at Probe notice = %+v, want %s with owner 71 and watermark %+v", got.snapshot, tc.state, seededWatermark)
 			}
-			if committedState != tc.state {
-				t.Fatalf("state at Probe notice = %s, want %s", committedState, tc.state)
-			}
-			if got := h.water(chatID); got != seededWatermark {
-				t.Fatalf("watermark after Probe = %+v, want %+v", got, seededWatermark)
-			}
-			message := captureDelivery(h, request, sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
-			if message.ChatID != chatID || !message.Silent || !strings.Contains(message.Text, "YaBot lost the Invite Users permission.") {
-				t.Fatalf("unexpected Probe downgrade notice: %+v", message)
+			if got.notice.ChatID != chatID || got.notice.OwnerID != got.snapshot.OwnerID ||
+				!strings.Contains(got.notice.Text, tc.text) {
+				t.Fatalf("unexpected Probe downgrade notice: %+v", got.notice)
 			}
 			h.settleEffects(chatID)
 			wantSnapshot := h.snapshot(chatID)
@@ -266,6 +279,11 @@ func TestRuntimeProbeDowngradeSuppressesDuplicateMemberNotice(t *testing.T) {
 			if got := h.snapshot(chatID); got != wantSnapshot {
 				t.Fatalf("snapshot after member update = %+v, want %+v", got, wantSnapshot)
 			}
+			select {
+			case unexpected := <-notices:
+				t.Fatalf("member update generated a second notice: %+v", unexpected.notice)
+			default:
+			}
 			h.assertNoRequest()
 		})
 	}
@@ -274,7 +292,7 @@ func TestRuntimeProbeDowngradeSuppressesDuplicateMemberNotice(t *testing.T) {
 func TestRuntimeDeliveryAndRejectedLeaveUseSDKMigration(t *testing.T) {
 	t.Parallel()
 	const id = -100798
-	for _, effect := range []string{"onboarding", "downgrade", "leave_outcome"} {
+	for _, effect := range []string{"onboarding", "leave_outcome"} {
 		for _, tc := range []struct{ outcome, envelope string }{
 			{"ok", ""},
 			{"migrated", runtimeMigrationEnvelope},
@@ -285,11 +303,6 @@ func TestRuntimeDeliveryAndRejectedLeaveUseSDKMigration(t *testing.T) {
 			t.Run(effect+"/"+tc.outcome, func(t *testing.T) {
 				t.Parallel()
 				h := newRuntimeHarness(t, runtimeOptions{
-					beforeStart: func(h *runtimeHarness) {
-						if effect == "downgrade" {
-							h.seedActive(id, 1)
-						}
-					},
 					configure: func(d *Deps) { d.AcceptNewChats = effect != "leave_outcome" },
 				})
 				var request sender.Request
@@ -298,12 +311,6 @@ func TestRuntimeDeliveryAndRejectedLeaveUseSDKMigration(t *testing.T) {
 					joinDeliveryChat(h, id, 2, models.ChatTypeGroup, false)
 					finishDeliveryProbe(h, id, models.ChatTypeGroup, models.ChatMemberTypeAdministrator, false)
 					request = h.nextRequest("sendMessage")
-				case "downgrade":
-					h.apply(runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false))
-					probe := h.nextRequest("getChat")
-					request = h.nextRequest("sendMessage")
-					h.finishRequest(probe, deliveryProbeChat(id, models.ChatTypeGroup))
-					finishDeliveryMembership(h, models.ChatMemberTypeAdministrator, false)
 				case "leave_outcome":
 					joinDeliveryChat(h, id, 2, models.ChatTypeGroup, false)
 					request = h.nextRequest("leaveChat")
@@ -748,7 +755,6 @@ func TestRuntimeIdleLeaveRechecksFactsObservedByLaterProbes(t *testing.T) {
 				if tc.want == Degraded {
 					report()
 					finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
-					h.nextRequest("sendMessage").Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
 				}
 			}
 			h.settleEffects(chatID)
@@ -1223,7 +1229,7 @@ func TestRuntimeOnboardingUsesKnownGuardAndCurrentInviteRights(t *testing.T) {
 				}
 				assertDeliveryLinks(t, guide, settingsURL)
 			} else {
-				assertDeliveryLinks(t, guide, settingsURL, "https://t.me/ExampleGuardBot?startgroup&admin=invite_users")
+				assertDeliveryLinks(t, guide, settingsURL, "https://t.me/ExampleGuardBot?startgroup&admin=invite_users+restrict_members")
 			}
 			h.settleEffects(chatID)
 			h.assertNoRequest()
@@ -1444,7 +1450,7 @@ func TestRuntimeOnboardingCooldownCapacityPreservesExistingEntries(t *testing.T)
 	h.assertNoRequest()
 }
 
-func TestRuntimeChannelRecordsLifecycleWithoutSendingMessages(t *testing.T) {
+func TestRuntimeChannelRecordsOnboardingWithoutSendingMessages(t *testing.T) {
 	t.Parallel()
 	const chatID int64 = -100783
 	h := newRuntimeHarness(t, runtimeOptions{})
@@ -1455,54 +1461,6 @@ func TestRuntimeChannelRecordsLifecycleWithoutSendingMessages(t *testing.T) {
 		t.Fatalf("channel after onboarding = %+v", got)
 	}
 	h.assertNoRequest()
-	downgrade := runtimeUpdate(chatID, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false)
-	downgrade.MyChatMember.Chat.Type = models.ChatTypeChannel
-	h.apply(downgrade)
-	finishDeliveryProbe(h, chatID, models.ChatTypeChannel, models.ChatMemberTypeMember, false)
-	h.settleEffects(chatID)
-	if got := h.snapshot(chatID); got.State != Onboarding || got.Type != models.ChatTypeChannel {
-		t.Fatalf("channel after downgrade = %+v", got)
-	}
-	h.assertNoRequest()
-}
-
-func TestRuntimeGroupDowngradeSendsInvitePermissionLink(t *testing.T) {
-	t.Parallel()
-	const chatID int64 = -100784
-	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) }})
-	for i, tc := range []struct {
-		status models.ChatMemberType
-		want   ChatState
-	}{
-		{models.ChatMemberTypeMember, Onboarding},
-		{models.ChatMemberTypeAdministrator, Degraded},
-	} {
-		if i != 0 {
-			h.advance(24 * time.Hour)
-			h.apply(runtimeUpdate(chatID, 3, h.now().Unix(), models.ChatMemberTypeMember, models.ChatMemberTypeAdministrator, true))
-			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, true)
-			h.settleEffects(chatID)
-		}
-		h.apply(runtimeUpdate(chatID, int64(2+2*i), h.now().Unix(), models.ChatMemberTypeAdministrator, tc.status, false))
-		probe := h.nextRequest("getChat")
-		request := h.nextRequest("sendMessage")
-		if !request.NoRetry {
-			t.Fatal("downgrade notice can be retried by the sender")
-		}
-		guide := captureDelivery(h, request, sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
-		if guide.Ephemeral != nil || guide.Mode != models.ParseModeHTML || !guide.Silent ||
-			!strings.Contains(guide.Text, "已失去邀请用户权限") || !strings.Contains(guide.Text, "选择当前群") {
-			t.Fatalf("downgrade guide = %+v", guide)
-		}
-		assertDeliveryLinks(t, guide, "https://t.me/ExampleGuardBot?startgroup&admin=invite_users")
-		h.finishRequest(probe, deliveryProbeChat(chatID, models.ChatTypeSupergroup))
-		finishDeliveryMembership(h, tc.status, false)
-		h.settleEffects(chatID)
-		if got := h.snapshot(chatID).State; got != tc.want {
-			t.Fatalf("chat state = %s, want %s", got, tc.want)
-		}
-		h.assertNoRequest()
-	}
 }
 
 func joinDeliveryChat(h *runtimeHarness, id, updateID int64, kind models.ChatType, invite bool) {
@@ -1556,9 +1514,9 @@ func assertDelivery(t *testing.T, message deliveredMessage, chatID int64, englis
 	if !message.Silent || message.Ephemeral != nil {
 		t.Fatalf("delivery was not a silent group message: %+v", message)
 	}
-	phrases := []string{"<b>YaBot 已加入群聊。", "已被设为本群", "直接加入本群", "请授予 YaBot", "选择当前群"}
+	phrases := []string{"<b>YaBot 已加入群聊。", "已被设为本群", "直接加入本群", "请授予 YaBot", "封禁权限用于 /ban 踢人，可以不给", "选择当前群"}
 	if english {
-		phrases = []string{"<b>YaBot has joined this chat.", "is assigned as", "requires approval to join directly", "Grant YaBot", "Select this chat"}
+		phrases = []string{"<b>YaBot has joined this chat.", "is assigned as", "requires approval to join directly", "Grant YaBot", "Restrict Members is optional", "/ban", "Select this chat"}
 	}
 	for _, phrase := range phrases {
 		if !strings.Contains(message.Text, phrase) {
@@ -1566,7 +1524,7 @@ func assertDelivery(t *testing.T, message deliveredMessage, chatID int64, englis
 		}
 	}
 	assertDeliveryLinks(t, message, fmt.Sprintf("https://t.me/ExampleGuardBot?startapp=c%d", chatID),
-		"https://t.me/ExampleGuardBot?startgroup&admin=invite_users")
+		"https://t.me/ExampleGuardBot?startgroup&admin=invite_users+restrict_members")
 }
 
 func assertDeliveryLinks(t *testing.T, message deliveredMessage, urls ...string) {

@@ -81,7 +81,6 @@ type State struct {
 	Probe         ProbeState
 	JoinByRequest bool
 	GuardKnown    bool
-	LastDowngrade time.Time
 }
 
 func (s State) MembershipSnapshot() MembershipSnapshot {
@@ -241,7 +240,7 @@ type StartProbe struct {
 	Actions FollowUp
 }
 
-// At send time, language resolution uses the current explicit group setting, then Actor, then English.
+// When rendered, text uses the explicit group language, then Actor, then English.
 type LanguageCandidates struct {
 	Actor string
 }

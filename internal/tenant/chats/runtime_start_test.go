@@ -49,7 +49,8 @@ func TestNewValidatesPurgeLeaveInterval(t *testing.T) {
 			service, err := New(Deps{
 				Store: db, Dispatcher: dispatcher, Router: dispatch.NewRouter(dispatcher, dispatch.RouterDeps{}),
 				Sender: &runtimeSender{}, Janitor: janitor, Catalog: catalog, Settings: registry, Erasure: gate,
-				BotID: runtimeBotID, BotUsername: "ExampleGuardBot", PurgeLeaveEvery: tc.every,
+				Notifier: runtimeDiscardNotifier{},
+				BotID:    runtimeBotID, BotUsername: "ExampleGuardBot", PurgeLeaveEvery: tc.every,
 			})
 			if tc.wantErr {
 				if service != nil || err == nil || !strings.Contains(err.Error(), "purge leave interval") {

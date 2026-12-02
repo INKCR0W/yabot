@@ -30,6 +30,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -158,6 +159,14 @@ type runtimeSender struct {
 	panicOn  string
 }
 
+type runtimeNotifier func(notify.Notice)
+
+func (f runtimeNotifier) Send(notice notify.Notice) { f(notice) }
+
+type runtimeDiscardNotifier struct{}
+
+func (runtimeDiscardNotifier) Send(notify.Notice) {}
+
 func (s *runtimeSender) Enqueue(req sender.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -276,6 +285,7 @@ func newRuntimeHarness(t *testing.T, opts runtimeOptions) *runtimeHarness {
 	}
 	deps := Deps{
 		Store: h.store, Dispatcher: h.dispatcher, Router: h.router, Sender: h.sender, Janitor: h.janitor,
+		Notifier: runtimeDiscardNotifier{},
 		Settings: h.settings, Erasure: h.erasure, Catalog: h.catalog, Metrics: h.metrics, Log: logger, Now: h.now,
 		BotID: runtimeBotID, BotUsername: "ExampleGuardBot",
 		AcceptNewChats: true, RemovedRetention: 720 * time.Hour, IdleLeaveAfter: 168 * time.Hour,

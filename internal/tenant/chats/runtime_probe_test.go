@@ -565,7 +565,6 @@ func TestRuntimeProbeAbandonmentFreesSlotAndStartsPendingTransition(t *testing.T
 		BEGIN SELECT raise(ABORT, 'forced Probe failure'); END`)
 	first := h.startReportedProbe(id)
 	h.apply(runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false))
-	h.nextRequest("sendMessage").Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
 	h.assertNoRequest()
 	h.finishRequest(first, `{"type":"supergroup","title":"Old Probe title"}`)
 	h.finishRequest(h.nextRequest("getChatMember"), runtimeProbeAdmin)

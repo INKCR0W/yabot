@@ -49,7 +49,6 @@ type referenceChat struct {
 	idleLeaveEpoch   uint64
 	idleLeaveVersion uint64
 	lastProbe        time.Time
-	lastDowngrade    time.Time
 }
 
 type modelSnapshot struct {
@@ -159,7 +158,6 @@ func (m *referenceChat) applyEvent(event chats.Event, now time.Time) ([]string, 
 		m.guardKnown, m.guardAssigned, m.joinByRequest = false, false, false
 		m.addedAt, m.updatedAt, m.removedAt = time.Time{}, time.Time{}, time.Time{}
 		m.purgeAfter = 0
-		m.lastDowngrade = time.Time{}
 		m.repeatProbe, m.guideAfterRepeat = false, false
 		m.guideAfterProbe = false
 		m.idleAfterProbe, m.idleWaiting = false, false
@@ -231,7 +229,7 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 	if startsMembership {
 		return effects, false
 	}
-	return m.downgrade(previous, now, effects), false
+	return m.downgrade(previous, effects), false
 }
 
 func (m *referenceChat) requestProbe(trigger chats.ProbeTrigger, now time.Time) []string {
@@ -329,7 +327,7 @@ func (m *referenceChat) completeProbe(event chats.ProbeFinished, now time.Time) 
 	}
 
 	if current {
-		effects = m.downgrade(previous.status, now, effects)
+		effects = m.downgrade(previous.status, effects)
 	}
 	inMembershipThatRequestedGuide := m.guideAfterProbe && m.epoch == event.Request.MemberEpoch
 	if (discoversMembership || inMembershipThatRequestedGuide) && hasReferenceMembership(m.status) && m.chatType != models.ChatTypeChannel {
@@ -454,12 +452,9 @@ func (m *referenceChat) finishIdleLeave(event chats.LeaveFinished, now time.Time
 	return []string{"persist"}, false
 }
 
-func (m *referenceChat) downgrade(previous chats.ChatState, now time.Time, effects []string) []string {
-	if previous == chats.Active && (m.status == chats.Onboarding || m.status == chats.Degraded) && m.chatType != models.ChatTypeChannel {
-		if m.lastDowngrade.IsZero() || !now.Before(m.lastDowngrade.Add(24*time.Hour)) {
-			m.lastDowngrade = now
-			return append(effects, "downgrade")
-		}
+func (m *referenceChat) downgrade(previous chats.ChatState, effects []string) []string {
+	if previous == chats.Active && (m.status == chats.Onboarding || m.status == chats.Degraded) {
+		return append(effects, "downgrade")
 	}
 	return effects
 }

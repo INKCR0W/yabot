@@ -12,11 +12,12 @@ guard_unknown = "Check which bot handles join requests in the chat settings."
 guard_unassigned = "YaBot is not assigned as this chat's guard bot. Review the chat settings to assign it."
 guard_assigned = "YaBot is assigned as this chat's guard bot."
 join_by_request = "This chat requires approval to join directly."
-missing_invite = "Grant YaBot the Invite Users permission so it can handle join requests. Select this chat when Telegram asks you to choose a chat."
+missing_invite = "Grant YaBot Invite Users to handle join requests. Restrict Members is optional and lets /ban kick users. Select this chat when Telegram asks you to choose a chat."
 has_invite = "YaBot has the Invite Users permission."
 
 [downgrade]
-notice = "YaBot lost the Invite Users permission. Restore it so YaBot can handle join requests. Select this chat when Telegram asks you to choose a chat."
+group = "YaBot lost the Invite Users permission in <b>{title}</b>. Restore it to handle join requests. Restrict Members is optional and lets /ban kick users. Select this chat when Telegram asks you to choose a chat."
+channel = "YaBot lost the Invite Users permission in <b>{title}</b>. Restore it to handle join requests. Select this channel when Telegram asks you to choose a channel."
 
 [buttons]
 settings = "Open settings"

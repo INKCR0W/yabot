@@ -15,8 +15,7 @@ import (
 )
 
 const (
-	lifecycleProbeInterval   = 10 * time.Minute
-	lifecycleMessageCooldown = 24 * time.Hour
+	lifecycleProbeInterval = 10 * time.Minute
 )
 
 func lifecycleNow() time.Time { return time.Unix(1_800_000_000, 0) }
@@ -656,18 +655,8 @@ func TestOnboardingStillRunsWhenProbeFails(t *testing.T) {
 	}
 }
 
-func TestDowngradeNotificationCooldownAndChannels(t *testing.T) {
+func TestDowngradeNotifiesForGroupsAndChannels(t *testing.T) {
 	now, policy := lifecycleNow(), lifecyclePolicy()
-	cases := []struct {
-		name   string
-		age    time.Duration
-		typeOf models.ChatType
-		want   bool
-	}{
-		{"exact boundary", lifecycleMessageCooldown, models.ChatTypeSupergroup, true},
-		{"before boundary", lifecycleMessageCooldown - time.Second, models.ChatTypeSupergroup, false},
-		{"channel", lifecycleMessageCooldown, models.ChatTypeChannel, false},
-	}
 	for _, target := range []struct {
 		role  models.ChatMemberType
 		state chats.ChatState
@@ -675,33 +664,29 @@ func TestDowngradeNotificationCooldownAndChannels(t *testing.T) {
 		{models.ChatMemberTypeAdministrator, chats.Degraded},
 		{models.ChatMemberTypeMember, chats.Onboarding},
 	} {
-		for _, tc := range cases {
+		for _, chatType := range []models.ChatType{models.ChatTypeSupergroup, models.ChatTypeChannel} {
 			for _, source := range []string{"member update", "probe"} {
-				t.Run(string(target.state)+"/"+tc.name+"/"+source, func(t *testing.T) {
+				t.Run(string(target.state)+"/"+string(chatType)+"/"+source, func(t *testing.T) {
 					s := lifecycleState(chats.Active)
-					s.LastDowngrade = now.Add(-tc.age)
+					s.Record.Type = chatType
 					actor := ""
 					var event chats.Event
 					if source == "member update" {
 						update := lifecycleUpdate(1, models.ChatMemberTypeAdministrator, target.role, 0)
-						update.Type = tc.typeOf
+						update.Type = chatType
 						update.Old.Rights = chats.InviteUsers
 						actor, event = update.LanguageCode, update
 					} else {
 						var request chats.ProbeRequest
 						s, request = chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbePermissionLost}, now, erasure.Mark{})
 						result := lifecycleProbe(request, target.role, 0)
-						result.Chat.Type = tc.typeOf
+						result.Chat.Type = chatType
 						event = result
 					}
 					d := chats.Step(s, event, now, policy)
-					msg, ok := lifecycleEffect[chats.DowngradeMessage](d)
-					last := s.LastDowngrade
-					if tc.want {
-						last = now
-					}
-					if ok != tc.want || ok && msg.Language.Actor != actor || d.Next.LastDowngrade != last {
-						t.Fatalf("wrong downgrade effect or cooldown %+v", d)
+					notices := matrixEffects[chats.DowngradeMessage](d)
+					if len(notices) != 1 || notices[0].Language.Actor != actor {
+						t.Fatalf("downgrade notices = %+v, want one with language %q", notices, actor)
 					}
 					if d.Next.Record.State != target.state || d.NewMemberEpoch {
 						t.Fatalf("downgrade applied wrong membership %+v", d)
@@ -731,8 +716,7 @@ func TestNewerDemotionRecordsActiveEvidenceWithoutDowngradeNoticeOrIdleLeave(t *
 			if target == admin {
 				wantState = chats.Degraded
 			}
-			if row.State != wantState || !row.EverActive || row.Watermark != downgraded.Order ||
-				d.Next.LastDowngrade != state.LastDowngrade || d.NewMemberEpoch {
+			if row.State != wantState || !row.EverActive || row.Watermark != downgraded.Order || d.NewMemberEpoch {
 				t.Fatalf("downgrade did not apply the latest Telegram facts: %+v", d)
 			}
 			stale := chats.Step(d.Next, promoted, now, policy)
@@ -844,7 +828,7 @@ func TestReentryAsMemberUsesOnboardingWithoutDowngrade(t *testing.T) {
 			d := chats.Step(state, join, now, policy)
 			lifecycleForbid[chats.DowngradeMessage](t, d)
 			if row := lifecycleRequire[chats.Persist](t, d).Record; row.State != chats.Onboarding || row.OwnerID != 0 ||
-				!d.NewMemberEpoch || d.Next.LastDowngrade != state.LastDowngrade {
+				!d.NewMemberEpoch {
 				t.Fatalf("reentry was not treated as new membership: %+v", d)
 			}
 			seq := state.MemberEpoch
@@ -899,17 +883,6 @@ func TestProbeResultsIgnoreOtherRequestsAndFlagUnknownMembership(t *testing.T) {
 		t.Fatalf("unknown membership was accepted or unreported %+v", d)
 	}
 	lifecycleForbid[chats.Persist](t, d)
-}
-
-func TestProbeCanNotifyOfDowngrade(t *testing.T) {
-	now, policy := lifecycleNow(), lifecyclePolicy()
-	s := lifecycleState(chats.Active)
-	s, request := chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbePermissionLost}, now, erasure.Mark{})
-	d := chats.Step(s, lifecycleProbe(request, models.ChatMemberTypeAdministrator, 0), now, policy)
-	lifecycleRequire[chats.DowngradeMessage](t, d)
-	if row := lifecycleRequire[chats.Persist](t, d).Record; row.State != chats.Degraded || d.NewMemberEpoch || d.Next.LastDowngrade != now {
-		t.Fatalf("Probe downgrade did not update record and notify %+v", d)
-	}
 }
 
 func TestStepPreservesInput(t *testing.T) {

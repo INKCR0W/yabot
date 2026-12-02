@@ -308,7 +308,7 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 	}
 	router := dispatch.NewRouter(shards, dispatch.RouterDeps{})
 	chatDeps := chats.Deps{
-		Store: db, Dispatcher: shards, Router: router, Sender: outbound,
+		Store: db, Dispatcher: shards, Router: router, Sender: outbound, Notifier: discardChatNotices{},
 		Janitor: tasks, Settings: registry, Catalog: catalog, Erasure: gate, Purgers: []contract.ChatPurger{registry},
 		BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
 	}

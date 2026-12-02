@@ -6,14 +6,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
 
 type runtimeMemberAck chan error
@@ -39,60 +36,6 @@ func assertRuntimeAckPending(t *testing.T, ack runtimeMemberAck) {
 		t.Fatalf("membership update acknowledged early: %v", err)
 	default:
 	}
-}
-
-func TestRuntimeEffectReplayKeepsMemberUpdatesBehindCommittedEffects(t *testing.T) {
-	t.Parallel()
-	const id = -2030
-	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
-	h.apply(runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, false))
-	probe := h.nextRequest("getChat")
-	h.barrier(id)
-	h.assertCounter(`yabot_chats_overload_total{source="sender_ticket"}`, 1)
-
-	update := runtimeUpdate(id, 3, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false)
-	later := submitRuntimeMemberWithAck(h, update)
-	h.apply(runtimeUpdate(id-1, 4, h.now().Unix(), models.ChatMemberTypeLeft, models.ChatMemberTypeLeft, false))
-	h.barrier(id)
-	assertRuntimeAckPending(t, later)
-	if got := h.snapshot(id); got.State != Degraded || got.Watermark.ID != 2 || h.water(id).ID != 2 {
-		t.Fatalf("chat while the downgrade waits for capacity = %+v", got)
-	}
-
-	h.advance(time.Second)
-	h.tick()
-	h.barrier(id)
-	h.assertCounter(`yabot_chats_overload_total{source="sender_ticket"}`, 2)
-	assertRuntimeAckPending(t, later)
-	h.assertNoRequest()
-
-	probe.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))
-	h.barrier(id)
-	assertRuntimeAckPending(t, later)
-	h.assertCounter(`yabot_chats_probe_total{trigger="transition",outcome="busy"}`, 0)
-
-	h.advance(time.Second)
-	h.tick()
-	downgrade := h.nextRequest("sendMessage")
-	if downgrade.ChatID != id {
-		t.Fatalf("replayed downgrade targeted chat %d, want %d", downgrade.ChatID, id)
-	}
-	if err := runtimeReceive(t, later); !errors.Is(err, ErrBusy) || dispatch.IsPermanent(err) {
-		t.Fatalf("member write competing with the downgrade ticket returned %v, want transient busy", err)
-	}
-	h.barrier(id)
-	if got := h.snapshot(id); got.State != Degraded || h.water(id).ID != 2 {
-		t.Fatalf("write without capacity changed the chat: %+v", got)
-	}
-	h.assertCounter(`yabot_chats_probe_total{trigger="transition",outcome="busy"}`, 1)
-	downgrade.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
-	h.barrier(id)
-	h.apply(update)
-	if got := h.snapshot(id); got.State != Removed || h.water(id).ID != 3 {
-		t.Fatalf("retired effects still blocked the later member update: %+v", got)
-	}
-	h.assertProbeTicket(0)
-	h.assertNoRequest()
 }
 
 type runtimeDelayedStoreDone struct {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -13,6 +14,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 )
 
 type probeDelivery struct {
@@ -214,16 +216,27 @@ func (c *Chats) canExecuteIdleLeave(chatID int64, effect LeaveChat) bool {
 
 func (c *Chats) sendOnboarding(sh *dispatch.Shard, k dispatch.Key, ticket dispatch.Ticket, effect OnboardingMessage) {
 	c.local(sh).onboarding.reserve(k.A)
-	c.sendChatMessage(k.A, func() bot.SendMessageParams {
-		return c.onboardingParams(k.A, effect)
-	}, func(result sender.Result) {
+	done := func(result sender.Result) {
 		completedAt := c.now()
 		ticket.Complete(func(_ context.Context, sh *dispatch.Shard) {
 			c.enqueueMigrationResult(sh, k, result)
 			c.local(sh).onboarding.finish(k.A, result.Outcome.Class == telegram.Permission, completedAt)
 			c.observeDelivery(k.A, "onboarding", result)
 		})
-	})
+	}
+	c.enqueueTelegram(sender.Request{
+		Class: sender.Background, ChatID: k.A, Method: "sendMessage", NoRetry: true,
+		Do: func(ctx context.Context, b *bot.Bot) error {
+			message := c.onboardingParams(k.A, effect)
+			_, err := b.SendMessage(ctx, &message)
+			return telegram.SafeError(err, b.Token())
+		},
+	}, func(result sender.Result) {
+		if result.Dropped == sender.Busy && errors.Is(result.Err, sender.ErrClosed) {
+			result.Dropped = sender.Shutdown
+		}
+		done(result)
+	}, done)
 }
 
 func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.SendMessageParams {
@@ -248,7 +261,7 @@ func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.Sen
 	}}}
 	if effect.NeedsInviteUsers {
 		parts = append(parts, c.catalog.HTML(lang, "chats.onboarding.missing_invite", nil))
-		buttons = append(buttons, []models.InlineKeyboardButton{c.inviteButton(lang)})
+		buttons = append(buttons, []models.InlineKeyboardButton{c.inviteButton(lang, false)})
 	} else {
 		parts = append(parts, c.catalog.HTML(lang, "chats.onboarding.has_invite", nil))
 	}
@@ -258,25 +271,29 @@ func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.Sen
 	}
 }
 
-func (c *Chats) sendDowngrade(k dispatch.Key, ticket dispatch.Ticket, effect DowngradeMessage) {
-	c.sendChatMessage(k.A, func() bot.SendMessageParams {
-		lang := i18n.Resolve(c.Language(k.A), effect.Language.Actor)
-		return bot.SendMessageParams{
-			ChatID: k.A, Text: c.catalog.HTML(lang, "chats.downgrade.notice", nil), ParseMode: models.ParseModeHTML,
-			ReplyMarkup: models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{c.inviteButton(lang)}}}, DisableNotification: true,
-		}
-	}, func(result sender.Result) {
-		ticket.Complete(func(_ context.Context, sh *dispatch.Shard) {
-			c.enqueueMigrationResult(sh, k, result)
-			c.observeDelivery(k.A, "downgrade", result)
-		})
+func (c *Chats) notifyPermissionLost(record Record, actorLanguage string) {
+	const cooldown = 24 * time.Hour
+	lang := i18n.Resolve(c.Language(record.ChatID), actorLanguage)
+	channel := record.Type == models.ChatTypeChannel
+	key := "chats.downgrade.group"
+	if channel {
+		key = "chats.downgrade.channel"
+	}
+	c.notifier.Send(notify.Notice{
+		ChatID: record.ChatID, OwnerID: record.OwnerID, Channel: channel, Kind: "permission_lost", Cooldown: cooldown,
+		Text:    c.catalog.HTML(lang, key, i18n.Args{"title": record.Title}),
+		Buttons: [][]models.InlineKeyboardButton{{c.inviteButton(lang, channel)}},
 	})
 }
 
-func (c *Chats) inviteButton(lang string) models.InlineKeyboardButton {
+func (c *Chats) inviteButton(lang string, channel bool) models.InlineKeyboardButton {
+	query := "?startgroup&admin=invite_users+restrict_members"
+	if channel {
+		query = "?startchannel&admin=invite_users"
+	}
 	return models.InlineKeyboardButton{
 		Text: c.catalog.T(lang, "chats.buttons.grant_invite", nil),
-		URL:  "https://t.me/" + c.botUsername + "?startgroup&admin=invite_users",
+		URL:  "https://t.me/" + c.botUsername + query,
 	}
 }
 
@@ -284,22 +301,6 @@ func (c *Chats) enqueueMigrationResult(sh *dispatch.Shard, k dispatch.Key, resul
 	if result.Dropped == 0 && result.Outcome.Class == telegram.Migrated {
 		c.enqueueInternal(sh, k, MigrationReported{To: result.Outcome.MigrateTo})
 	}
-}
-
-func (c *Chats) sendChatMessage(chatID int64, params func() bot.SendMessageParams, done func(sender.Result)) {
-	c.enqueueTelegram(sender.Request{
-		Class: sender.Background, ChatID: chatID, Method: "sendMessage", NoRetry: true,
-		Do: func(ctx context.Context, b *bot.Bot) error {
-			message := params()
-			_, err := b.SendMessage(ctx, &message)
-			return telegram.SafeError(err, b.Token())
-		},
-	}, func(result sender.Result) {
-		if result.Dropped == sender.Busy && errors.Is(result.Err, sender.ErrClosed) {
-			result.Dropped = sender.Shutdown
-		}
-		done(result)
-	}, done)
 }
 
 func (c *Chats) enqueueTelegram(request sender.Request, done, failure func(sender.Result)) {

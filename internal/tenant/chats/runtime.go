@@ -415,7 +415,9 @@ func (c *Chats) runEffects(ctx context.Context, sh *dispatch.Shard, k dispatch.K
 			c.observeMetric(k.A, effect)
 		case Reply:
 			work.answer(replyError(effect))
-		case StartProbe, OnboardingMessage, DowngradeMessage, LeaveChat:
+		case DowngradeMessage:
+			c.notifyPermissionLost(entity.state.Record, effect.Language.Actor)
+		case StartProbe, OnboardingMessage, LeaveChat:
 			if !c.ensureRecordlessMemory(sh, entity) {
 				continue
 			}
@@ -488,8 +490,6 @@ func (c *Chats) sendEffect(sh *dispatch.Shard, k dispatch.Key, entity *chatEntit
 		}
 	case OnboardingMessage:
 		c.sendOnboarding(sh, k, ticket, effect)
-	case DowngradeMessage:
-		c.sendDowngrade(k, ticket, effect)
 	}
 	handedOff = true
 	return true
