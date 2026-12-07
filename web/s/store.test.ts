@@ -1,7 +1,8 @@
 import { computed, signal } from "@preact/signals";
 import { afterEach, expect, it, vi } from "vitest";
 import { initialForm, saveRequest } from "./patch";
-import { call, dirty, draft, expired } from "./store";
+import type { APIResult } from "../shared/api";
+import { call, createLoad, dirty, draft, expired } from "./store";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,3 +42,53 @@ it("reads unsaved changes from the registered draft at once", () => {
   expect(dirty.value).toBe(false);
 });
 
+
+type Chats = { chats: number[] };
+
+function pending() {
+  const calls: ((result: APIResult<Chats> | undefined) => void)[] = [];
+  const fetch = () => new Promise<APIResult<Chats> | undefined>(resolve => calls.push(resolve));
+  return { calls, fetch };
+}
+
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+const busy = { ok: false, status: 503, code: "busy", message: "The server is busy." } as const;
+
+it("loads at once and shows the data", async () => {
+  const { calls, fetch } = pending();
+  const { load } = createLoad(fetch);
+  expect(load.value).toEqual({ status: "loading" });
+  expect(calls).toHaveLength(1);
+  calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
+});
+
+it("keeps the backend message of a failed load and loads again on retry", async () => {
+  const { calls, fetch } = pending();
+  const { load, reload } = createLoad(fetch);
+  calls[0]!(busy);
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "error", message: busy.message, httpStatus: 503 }));
+  void reload();
+  expect(load.value).toEqual({ status: "loading" });
+  calls[1]!({ ok: true, status: 200, data: { chats: [] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [] } }));
+});
+
+it("stays loading when the fetch handled the failure", async () => {
+  const { calls, fetch } = pending();
+  const { load } = createLoad(fetch);
+  calls[0]!(undefined);
+  await settled();
+  expect(load.value).toEqual({ status: "loading" });
+});
+
+it("ignores a late result from an earlier load", async () => {
+  const { calls, fetch } = pending();
+  const { load, reload } = createLoad(fetch);
+  void reload();
+  calls[1]!({ ok: true, status: 200, data: { chats: [2] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [2] } }));
+  calls[0]!(busy);
+  await settled();
+  expect(load.value).toEqual({ status: "ready", data: { chats: [2] } });
+});

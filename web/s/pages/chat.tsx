@@ -1,10 +1,9 @@
 import { useSignal } from "@preact/signals";
-import { useEffect } from "preact/hooks";
 import { tg } from "../../shared/tg";
 import { Cell, Section, Skeleton } from "../components";
 import { errorKind } from "../errors";
 import type { SettingsResponse } from "../schema/types";
-import { call, chatPath, useNavigate } from "../store";
+import { call, chatPath, useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError, PageTitle } from "./common";
 
@@ -12,12 +11,11 @@ type Summary = { feature: string; title: string; lines: string[] };
 type ChatDetail = {
   id: number;
   title: string;
-  state: "onboarding" | "active" | "degraded";
+  state: "active" | "degraded";
   guard_assigned: boolean;
   summaries: Summary[];
 };
 type Loaded = { detail: ChatDetail; settings: SettingsResponse };
-type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; data: Loaded };
 
 function Badge({ ok, children }: { ok: boolean; children: string }) {
   return <span class="settings-badge" data-tone={ok ? "ok" : "warn"}>{children}</span>;
@@ -25,32 +23,25 @@ function Badge({ ok, children }: { ok: boolean; children: string }) {
 
 export function ChatPage({ chatID }: { chatID: number }) {
   const text = settingsText();
-  const load = useSignal<Load>({ status: "loading" });
   const navigate = useNavigate();
   const purging = useSignal(false);
   const purgeError = useSignal("");
 
-  async function fetchChat() {
-    load.value = { status: "loading" };
+  const { load, reload } = useLoad<Loaded>(async () => {
     const [detail, settings] = await Promise.all([
       call<ChatDetail>("GET", chatPath(chatID)),
       call<SettingsResponse>("GET", chatPath(chatID, "/settings")),
     ]);
     if (detail.ok && settings.ok) {
-      load.value = { status: "ready", data: { detail: detail.data, settings: settings.data } };
-      return;
+      return { ok: true, status: 200, data: { detail: detail.data, settings: settings.data } };
     }
     const failure = !detail.ok ? detail : !settings.ok ? settings : undefined;
     if (failure && errorKind(failure) === "forbidden") {
       navigate({ type: "claim", chatID });
-      return;
+      return undefined;
     }
-    load.value = { status: "error", message: failure?.message ?? "" };
-  }
-
-  useEffect(() => {
-    void fetchChat();
-  }, [chatID]);
+    return failure;
+  }, chatID);
 
   async function purge(title: string) {
     const confirmed = await tg.showPopup({
@@ -80,17 +71,16 @@ export function ChatPage({ chatID }: { chatID: number }) {
     return <Skeleton rows={4} />;
   }
   if (state.status === "error") {
-    return <LoadError message={state.message} onRetry={fetchChat} />;
+    return <LoadError message={state.message} onRetry={reload} />;
   }
 
   const { detail, settings } = state.data;
   const rightsOK = detail.state === "active";
-  const rightsLabel = rightsOK ? text.rightsOK : detail.state === "onboarding" ? text.notAdmin : text.rightsMissing;
   return (
     <>
       <PageTitle>{detail.title}</PageTitle>
       <Section header={text.status}>
-        <Cell title={text.botRights} value={<Badge ok={rightsOK}>{rightsLabel}</Badge>} />
+        <Cell title={text.botRights} value={<Badge ok={rightsOK}>{rightsOK ? text.rightsOK : text.rightsMissing}</Badge>} />
         <Cell
           title={text.guardBot}
           value={<Badge ok={detail.guard_assigned}>{detail.guard_assigned ? text.assigned : text.unassigned}</Badge>}

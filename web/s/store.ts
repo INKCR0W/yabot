@@ -1,7 +1,7 @@
 import { computed, signal } from "@preact/signals";
 import type { ReadonlySignal } from "@preact/signals";
 import { createContext } from "preact";
-import { useContext, useLayoutEffect } from "preact/hooks";
+import { useContext, useLayoutEffect, useMemo } from "preact/hooks";
 import { request } from "../shared/api";
 import type { APIResult } from "../shared/api";
 import { navigate } from "./nav";
@@ -53,4 +53,35 @@ export async function call<T>(method: string, path: string, body?: unknown, head
 
 export function chatPath(chatID: number, suffix = "") {
   return `/api/v1/chats/${chatID}${suffix}`;
+}
+
+export type Load<T> =
+  | { status: "loading" }
+  | { status: "error"; message: string; httpStatus: number }
+  | { status: "ready"; data: T };
+
+// Starts loading at once. A fetch that resolves to undefined has handled the failure itself;
+// only the newest reload may set the state.
+export function createLoad<T>(fetch: () => Promise<APIResult<T> | undefined>) {
+  const load = signal<Load<T>>({ status: "loading" });
+  let latest = 0;
+
+  async function reload() {
+    const id = ++latest;
+    load.value = { status: "loading" };
+    const result = await fetch();
+    if (result && id === latest) {
+      load.value = result.ok
+        ? { status: "ready", data: result.data }
+        : { status: "error", message: result.message, httpStatus: result.status };
+    }
+  }
+
+  void reload();
+  return { load, reload };
+}
+
+// A new key starts a new load, so a late result for the old key cannot reach it.
+export function useLoad<T>(fetch: () => Promise<APIResult<T> | undefined>, key: unknown) {
+  return useMemo(() => createLoad(fetch), [key]);
 }

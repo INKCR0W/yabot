@@ -61,12 +61,7 @@ export function run(deps: Deps): (event: Event) => void {
   }
 
   apply(start(Date.now()));
-  // Only the challenge page shows the countdown.
-  setInterval(() => {
-    if (state.screen === "challenge") {
-      dispatch({ type: "tick", nowMs: Date.now() });
-    }
-  }, tickMs);
+  setInterval(() => dispatch({ type: "tick", nowMs: Date.now() }), tickMs);
   return dispatch;
 }
 

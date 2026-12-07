@@ -30,14 +30,12 @@ export async function request<T = unknown>(
 ): Promise<APIResult<T>> {
   const requestHeaders = new Headers(headers);
   requestHeaders.set("Accept", "application/json");
-  if (!requestHeaders.has("Accept-Language")) {
-    requestHeaders.set("Accept-Language", language());
-  }
   const initData = tg.initData();
   if (initData) {
     requestHeaders.set("Authorization", `tma ${initData}`);
-  } else {
-    requestHeaders.delete("Authorization");
+  }
+  if (!requestHeaders.has("Accept-Language")) {
+    requestHeaders.set("Accept-Language", language());
   }
   const json = JSON.stringify(body);
   if (json !== undefined) {

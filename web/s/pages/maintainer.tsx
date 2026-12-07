@@ -1,5 +1,5 @@
 import { useComputed, useSignal } from "@preact/signals";
-import { useEffect, useId } from "preact/hooks";
+import { useId } from "preact/hooks";
 import { Banner, Cell, FullPage, Section, Skeleton, Switch, TextInput } from "../components";
 import { ChatListCell } from "../components/chat-list-cell";
 import type { ChatEntry } from "../components/chat-list-cell";
@@ -7,30 +7,16 @@ import { GroupIcon } from "../icons";
 import { useMainButton } from "../main-button";
 import { SpecForm } from "../schema/renderer";
 import type { SettingsResponse } from "../schema/types";
-import { call, saving, useNavigate, useUnsavedChanges } from "../store";
+import { call, saving, useLoad, useNavigate, useUnsavedChanges } from "../store";
+import type { Load } from "../store";
 import { settingsText } from "../text";
 import { LoadError, MaintainerDenied, PageTitle } from "./common";
 
 type Alerts = { maintainers: boolean; status_channel: { id: number; title: string } | null };
-type LoadFailure = { status: "error"; message: string; httpStatus: number };
-type Load<T> = { status: "loading" } | LoadFailure | { status: "ready"; data: T };
+type LoadFailure = Extract<Load<unknown>, { status: "error" }>;
 
 function useMaintainerLoad<T>(path: string) {
-  const load = useSignal<Load<T>>({ status: "loading" });
-
-  async function reload() {
-    load.value = { status: "loading" };
-    const result = await call<T>("GET", path);
-    load.value = result.ok
-      ? { status: "ready", data: result.data }
-      : { status: "error", message: result.message, httpStatus: result.status };
-  }
-
-  useEffect(() => {
-    void reload();
-  }, [path]);
-
-  return { load, reload };
+  return useLoad(() => call<T>("GET", path), path);
 }
 
 function MaintainerLoadError({ failure, onRetry }: { failure: LoadFailure; onRetry?: () => void }) {
