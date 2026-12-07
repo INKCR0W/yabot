@@ -40,13 +40,6 @@ export const tg = {
   startParam() {
     return webApp()?.initDataUnsafe.start_param;
   },
-  onThemeChanged(listener: () => void) {
-    const app = webApp();
-    app?.onEvent("themeChanged", listener);
-    return () => {
-      app?.offEvent("themeChanged", listener);
-    };
-  },
   mainButton: {
     set(params: Pick<BottomButtonParams, "text" | "is_active">) {
       webApp()?.MainButton.setParams(params);

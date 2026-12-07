@@ -275,7 +275,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
         {message && <p class="settings-field-error" id={errorID} role="alert">{message}</p>}
       </Section>
       <Section header={text.lists}>
-        {current.entries.length === 0 && next === null && <Cell title={text.emptyList} />}
+        {current.entries.length === 0 && next === null && failure === undefined && <Cell title={text.emptyList} />}
         {current.entries.map(entry => {
           const row = formatPeerRow(entry, scope, text);
           const error = removeError.value?.id === entry.id ? removeError.value.message : "";

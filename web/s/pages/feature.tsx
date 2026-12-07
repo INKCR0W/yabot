@@ -66,6 +66,10 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
         disabled={saving.value}
         onChange={(key, value) => {
           form.value = { ...form.value, edited: { ...form.value.edited, [key]: value } };
+          if (key in errors.value) {
+            const { [key]: _, ...rest } = errors.value;
+            errors.value = rest;
+          }
         }}
       />
     </>
