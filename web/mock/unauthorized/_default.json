@@ -1,0 +1,4 @@
+{
+  "status": 401,
+  "body": { "error": { "code": "unauthorized", "message": "Your session has expired. Reopen the app from the bot." } }
+}

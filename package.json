@@ -1,0 +1,21 @@
+{
+  "name": "yabot-miniapp",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.23.0",
+  "scripts": {
+    "dev": "vite --config web/vite.config.ts",
+    "build": "tsc -p web/tsconfig.json && vite build --config web/vite.config.ts --mode v && vite build --config web/vite.config.ts --mode s && node web/scripts/precompress.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@preact/signals": "2.11.4",
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "@types/telegram-web-app": "10.1.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}
