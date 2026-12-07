@@ -41,8 +41,7 @@ export type Event =
   | { type: "tick"; nowMs: number }
   | { type: "token"; token: string }
   | { type: "widget-ready" }
-  | { type: "widget-error"; code: string }
-  | { type: "widget-fail"; code: "load_error" | "unsupported" }
+  | { type: "widget-failed"; code: string; phase: "load" | "challenge" }
   | { type: "load-timeout" }
   | { type: "retry" };
 
@@ -50,6 +49,7 @@ export type Effect =
   | { type: "call"; call: Call }
   | { type: "render-widget"; site: Site }
   | { type: "reset-widget" }
+  | { type: "retry-widget" }
   | { type: "load-timer" }
   | { type: "drop-widget" }
   | { type: "close-later" };
@@ -182,6 +182,18 @@ function onWidgetFailure(state: State, code: string, phase: "load" | "challenge"
   return report(state, state.session, { code, phase });
 }
 
+// Script load errors, widget errors and unsupported share one budget: the first retries, the second gives up.
+function onCountedFailure(state: State, code: string, phase: "load" | "challenge"): Step {
+  if (state.screen !== "challenge" || state.giveUp) {
+    return [state, []];
+  }
+  const failures = state.failures + 1;
+  if (failures < 2) {
+    return [{ ...state, failures }, [{ type: "retry-widget" }]];
+  }
+  return onWidgetFailure({ ...state, failures }, code, phase);
+}
+
 export function step(state: State, event: Event): Step {
   switch (event.type) {
     case "response":
@@ -201,18 +213,8 @@ export function step(state: State, event: Event): Step {
       return call({ ...state, isTokenUsed: true }, { route: "submit", attempt: state.session.attempt, token: event.token });
     case "widget-ready":
       return [{ ...state, widget: "ready" }, []];
-    case "widget-error": {
-      if (state.screen !== "challenge" || state.giveUp) {
-        return [state, []];
-      }
-      const failures = state.failures + 1;
-      if (failures < 2) {
-        return [{ ...state, failures }, [{ type: "reset-widget" }]];
-      }
-      return onWidgetFailure({ ...state, failures }, event.code, "challenge");
-    }
-    case "widget-fail":
-      return onWidgetFailure(state, event.code, "load");
+    case "widget-failed":
+      return onCountedFailure(state, event.code, event.phase);
     case "load-timeout":
       if (state.widget === "ready") {
         return [state, []];

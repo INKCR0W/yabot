@@ -43,7 +43,7 @@ function icon(name: Icon, tone: "ok" | "bad" | "mute"): HTMLElement {
 }
 
 function page(name: Icon, tone: "ok" | "bad" | "mute", title: string, hint: string): HTMLElement[] {
-  return [icon(name, tone), element("div", "big", title), element("div", "hint", hint)];
+  return [icon(name, tone), element("h1", "big", title), element("div", "hint", hint)];
 }
 
 const resultIcons = {
@@ -57,16 +57,18 @@ const resultIcons = {
 function challenge(state: State, copy: Copy): HTMLElement[] {
   const session = state.session!;
   const isRetry = session.attempt > 1;
-  const time = element("div", "hint");
-  time.append(
-    isRetry ? copy.attempt(session.attempt, session.maxAttempts) : "",
+  return [
+    element("h1", "big title", copy.join(session.title)),
+    element("div", isRetry ? "hint danger" : "hint", isRetry ? copy.retryHint : copy.hint),
+  ];
+}
+
+function status(state: State, copy: Copy): (string | HTMLElement)[] {
+  const session = state.session!;
+  return [
+    session.attempt > 1 ? copy.attempt(session.attempt, session.maxAttempts) : "",
     copy.remaining,
     element("span", "timer", formatRemaining(state)),
-  );
-  return [
-    element("div", "big title", copy.join(session.title)),
-    element("div", isRetry ? "hint danger" : "hint", isRetry ? copy.retryHint : copy.hint),
-    time,
   ];
 }
 
@@ -78,7 +80,7 @@ function body(state: State, copy: Copy): HTMLElement[] {
       return challenge(state, copy);
     case "checking":
       return [
-        element("div", "big title", copy.join(state.session?.title ?? "")),
+        element("h1", "big title", copy.join(state.session?.title ?? "")),
         element("div", "hint", copy.checking),
         element("span", "spin"),
       ];
@@ -105,13 +107,16 @@ function body(state: State, copy: Copy): HTMLElement[] {
 
 export function createView(root: HTMLElement, copy: Copy, actions: Actions) {
   const content = element("div", "center");
+  content.setAttribute("aria-live", "polite");
+  // The countdown sits outside the live region so it is not announced every second.
+  const countdown = element("div", "hint countdown");
   const widgetBox = element("div");
   const placeholder = element("div", "skel-box");
   const tray = element("div", "tray");
   const footnote = element("div", "footnote", copy.footnote);
   const card = element("div", "card");
   tray.append(placeholder, widgetBox);
-  card.append(content, tray, footnote);
+  card.append(content, countdown, tray, footnote);
   root.append(card);
 
   let current: State | undefined;
@@ -133,7 +138,7 @@ export function createView(root: HTMLElement, copy: Copy, actions: Actions) {
     const key = JSON.stringify([state.screen, session?.title, session?.attempt, state.result, state.isClientFail, state.error, action]);
     if (key === shownKey) {
       // Only the countdown changes between renders of the same page; rebuilding would replay its animations.
-      const timer = content.querySelector(".timer");
+      const timer = countdown.querySelector(".timer");
       if (timer) {
         timer.textContent = formatRemaining(state);
       }
@@ -150,6 +155,8 @@ export function createView(root: HTMLElement, copy: Copy, actions: Actions) {
     content.replaceChildren(...nodes);
     content.dataset.screen = state.screen;
     const isChallenge = state.screen === "challenge";
+    countdown.replaceChildren(...(isChallenge ? status(state, copy) : []));
+    countdown.hidden = !isChallenge;
     // Hide rather than detach: moving the Turnstile iframe in the DOM reloads it.
     tray.hidden = !(isChallenge || state.screen === "loading");
     footnote.hidden = !isChallenge;

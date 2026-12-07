@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { APIResult } from "../shared/api";
 import { requestBody, run, type Deps, type WidgetEvent } from "./app";
 import type { Call, State } from "./machine";
-import { createWidget, type Turnstile } from "./turnstile";
+import { createWidget, loadTurnstile, type Turnstile } from "./turnstile";
 
 const site = { site_key: "1x00000000000000000000AA", action: "guard", cdata: "abc" };
 const presented = {
@@ -35,6 +35,7 @@ function setup(responses: Partial<Record<Call["route"], APIResult<unknown>[]>>, 
         }
       }),
       reset: vi.fn(),
+      retry: vi.fn(),
       drop: vi.fn(),
     },
     show: (state) => states.push(state),
@@ -192,7 +193,7 @@ it("sends one submit when a second token arrives before the first response", asy
       calls.push(call);
       return call.route === "open" ? Promise.resolve(ok(presented)) : new Promise((resolve) => { settle = resolve; });
     },
-    widget: { render: (_site, onEvent) => { emit = onEvent; onEvent({ type: "widget-ready" }); }, reset: vi.fn(), drop: vi.fn() },
+    widget: { render: (_site, onEvent) => { emit = onEvent; onEvent({ type: "widget-ready" }); }, reset: vi.fn(), retry: vi.fn(), drop: vi.fn() },
     show: () => {},
     close: vi.fn(),
   });
@@ -227,6 +228,7 @@ it("sends one report when Turnstile fails while the timeout report is in flight"
   settle(ok({ result: "queued" }));
   await vi.advanceTimersByTimeAsync(0);
   expect(calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "load_timeout", phase: "load" }]);
+  expect(turnstile.reset).not.toHaveBeenCalled();
 });
 
 it("does not render a widget whose script arrives while the report is in flight", async () => {
@@ -273,4 +275,197 @@ it("ignores a widget failure while the expiry re-open is in flight", async () =>
   renders[0]![1]["unsupported-callback"]();
   await vi.advanceTimersByTimeAsync(0);
   expect(calls).toEqual([{ route: "open" }, { route: "open" }]);
+});
+
+it("loads the script a second time after one load error without reporting", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const load = vi.fn<() => Promise<Turnstile>>()
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce(turnstile);
+  const app = runWithTurnstile({ open: [ok({ ...presented, remaining_sec: 60 })] }, load);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(renders).toHaveLength(1);
+  expect(app.calls).toEqual([{ route: "open" }]);
+});
+
+it("reports once with phase load after a second load error", async () => {
+  const load = vi.fn<() => Promise<Turnstile>>().mockRejectedValue(new Error("network"));
+  const app = runWithTurnstile(
+    { open: [ok({ ...presented, remaining_sec: 60 })], report: [ok({ result: "queued" })] },
+    load,
+  );
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(app.calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "load_error", phase: "load" }]);
+});
+
+type FakeScript = { onload?: () => void; onerror?: () => void; remove: () => void; isRemoved?: boolean };
+
+function stubDocument() {
+  const scripts: FakeScript[] = [];
+  const window: { turnstile?: Turnstile } = {};
+  vi.stubGlobal("window", window);
+  vi.stubGlobal("document", {
+    createElement: () => {
+      const script: FakeScript = { remove: () => { script.isRemoved = true; } };
+      scripts.push(script);
+      return script;
+    },
+    head: { append: () => {} },
+  });
+  return { scripts, window };
+}
+
+it("inserts a fresh script element for each failed load, whether it errors or loads without Turnstile", async () => {
+  const { scripts, window } = stubDocument();
+  try {
+    const first = loadTurnstile();
+    scripts[0]!.onerror!();
+    await expect(first).rejects.toThrow();
+    expect(scripts[0]!.isRemoved).toBe(true);
+
+    const second = loadTurnstile();
+    scripts[1]!.onload!();
+    await expect(second).rejects.toThrow();
+    expect(scripts[1]!.isRemoved).toBe(true);
+
+    const third = loadTurnstile();
+    window.turnstile = stubTurnstile().turnstile;
+    scripts[2]!.onload!();
+    await expect(third).resolves.toBe(window.turnstile);
+    await expect(loadTurnstile()).resolves.toBe(window.turnstile);
+    expect(scripts).toHaveLength(3);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("loads a real second script when the first loads without Turnstile", async () => {
+  const { scripts } = stubDocument();
+  try {
+    const calls: Call[] = [];
+    run({
+      send: async (call) => {
+        calls.push(call);
+        return ok({ ...presented, remaining_sec: 60 });
+      },
+      widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light" }),
+      show: () => {},
+      close: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(scripts).toHaveLength(1);
+
+    scripts[0]!.onload!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(scripts).toHaveLength(2);
+    expect(calls).toEqual([{ route: "open" }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reports one load_timeout at 15 seconds when the first script fails at 14 seconds and the second hangs", async () => {
+  const load = vi.fn<() => Promise<Turnstile>>()
+    .mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error("network")), 14_000)))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  const app = runWithTurnstile(
+    { open: [ok({ ...presented, remaining_sec: 60 })], report: [ok({ result: "queued" })] },
+    load,
+  );
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(app.calls).toEqual([{ route: "open" }]);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "load_timeout", phase: "load" }]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(app.calls).toHaveLength(2);
+});
+
+it("does not reset the widget for a late error while the report is in flight", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  run({
+    send: (call) => call.route === "open"
+      ? Promise.resolve(ok({ ...presented, remaining_sec: 60 }))
+      : new Promise(() => {}),
+    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load: async () => turnstile }),
+    show: () => {},
+    close: vi.fn(),
+  });
+  await vi.advanceTimersByTimeAsync(15_000);
+  renders[0]![1]["error-callback"]("300010");
+  expect(turnstile.reset).not.toHaveBeenCalled();
+});
+
+it("keeps the 15 second deadline when the widget errors and the reset never calls back", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const app = runWithTurnstile(
+    { open: [ok({ ...presented, remaining_sec: 60 })], report: [ok({ result: "queued" })] },
+    async () => turnstile,
+  );
+  await vi.advanceTimersByTimeAsync(14_000);
+  renders[0]![1]["error-callback"]("200500");
+  expect(turnstile.reset).toHaveBeenCalledOnce();
+
+  await vi.advanceTimersByTimeAsync(999);
+  expect(app.calls).toEqual([{ route: "open" }]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "load_timeout", phase: "load" }]);
+});
+
+it("resets once after unsupported and reports once after the next error", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const app = runWithTurnstile(
+    { open: [ok({ ...presented, remaining_sec: 60 })], report: [ok({ result: "declined" })] },
+    async () => turnstile,
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  const options = renders[0]![1];
+  options["unsupported-callback"]();
+  expect(turnstile.reset).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.calls).toEqual([{ route: "open" }]);
+
+  options["error-callback"]("300010");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "300010", phase: "challenge" }]);
+  expect(turnstile.reset).toHaveBeenCalledOnce();
+});
+
+it("tells Turnstile not to retry on its own", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  runWithTurnstile({ open: [ok({ ...presented, remaining_sec: 60 })] }, async () => turnstile);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(renders[0]![1]).toMatchObject({ retry: "never", sitekey: site.site_key, action: "guard", cData: "abc" });
+});
+
+it("ignores a late error while the submit is in flight and still closes after processing", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const calls: Call[] = [];
+  const close = vi.fn();
+  let settle: (response: APIResult<unknown>) => void = () => {};
+  run({
+    send: (call) => {
+      calls.push(call);
+      return call.route === "open"
+        ? Promise.resolve(ok({ ...presented, remaining_sec: 60 }))
+        : new Promise((resolve) => { settle = resolve; });
+    },
+    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load: async () => turnstile }),
+    show: () => {},
+    close,
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  const options = renders[0]![1];
+  options.callback("t1");
+  options["error-callback"]("300010");
+  expect(turnstile.reset).not.toHaveBeenCalled();
+
+  settle(ok({ result: "processing" }));
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(calls).toEqual([{ route: "open" }, { route: "submit", attempt: 1, token: "t1" }]);
+  expect(turnstile.reset).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
 });

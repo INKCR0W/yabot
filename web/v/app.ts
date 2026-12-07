@@ -1,13 +1,14 @@
 import type { APIResult } from "../shared/api";
 import { start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
 
-export type WidgetEvent = Extract<Event, { type: "token" | "widget-ready" | "widget-error" | "widget-fail" }>;
+export type WidgetEvent = Extract<Event, { type: "token" | "widget-ready" | "widget-failed" }>;
 
 export type Deps = {
   send(call: Call): Promise<APIResult<unknown>>;
   widget: {
     render(site: Site, onEvent: (event: WidgetEvent) => void): void;
     reset(): void;
+    retry(): void;
     drop(): void;
   };
   show(state: State): void;
@@ -33,6 +34,9 @@ export function run(deps: Deps): (event: Event) => void {
         return;
       case "reset-widget":
         deps.widget.reset();
+        return;
+      case "retry-widget":
+        deps.widget.retry();
         return;
       case "drop-widget":
         deps.widget.drop();

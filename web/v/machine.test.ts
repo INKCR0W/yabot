@@ -184,12 +184,12 @@ describe("widget failures", () => {
   const report = (code: string, phase: "load" | "challenge", attempt = 1): Effect[] =>
     [{ type: "drop-widget" }, { type: "call", call: { route: "report", attempt, code, phase } }];
 
-  it("resets after the first error and reports the second", () => {
-    const [first, reset] = run([...ready, { type: "widget-error", code: "300010" }]);
+  it("retries after the first error and reports the second", () => {
+    const [first, retry] = run([...ready, { type: "widget-failed", code: "300010", phase: "challenge" }]);
     expect(first).toMatchObject({ screen: "challenge", failures: 1 });
-    expect(reset).toEqual([{ type: "reset-widget" }]);
+    expect(retry).toEqual([{ type: "retry-widget" }]);
 
-    const [second, effects] = step(first, { type: "widget-error", code: "600010" });
+    const [second, effects] = step(first, { type: "widget-failed", code: "600010", phase: "challenge" });
     expect(second.screen).toBe("checking");
     expect(effects).toEqual(report("600010", "challenge"));
   });
@@ -197,18 +197,36 @@ describe("widget failures", () => {
   it("counts failures across attempts", () => {
     const [state, effects] = run([
       ...ready,
-      { type: "widget-error", code: "300010" },
+      { type: "widget-failed", code: "300010", phase: "challenge" },
       { type: "token", token: "t1" },
       respond(submit, ok({ result: "retry", attempt: 2 })),
-      { type: "widget-error", code: "300010" },
+      { type: "widget-failed", code: "300010", phase: "challenge" },
     ]);
     expect(state.screen).toBe("checking");
     expect(effects).toEqual(report("300010", "challenge", 2));
   });
 
-  it.each(["load_error", "unsupported"] as const)("reports %s at once", (code) => {
-    const [, effects] = run([respond(open, ok(presented())), { type: "widget-fail", code }]);
-    expect(effects).toEqual(report(code, "load"));
+  it.each(["load_error", "unsupported"])("retries after the first %s and reports the second", (code) => {
+    const [first, retry] = run([respond(open, ok(presented())), { type: "widget-failed", code, phase: "load" }]);
+    expect(first).toMatchObject({ screen: "challenge", failures: 1 });
+    expect(retry).toEqual([{ type: "retry-widget" }]);
+
+    expect(step(first, { type: "widget-failed", code, phase: "load" })[1]).toEqual(report(code, "load"));
+  });
+
+  it("counts a load error and a challenge error against the same budget", () => {
+    const [, effects] = run([
+      respond(open, ok(presented())),
+      { type: "widget-failed", code: "load_error", phase: "load" },
+      { type: "widget-ready" },
+      { type: "widget-failed", code: "300010", phase: "challenge" },
+    ]);
+    expect(effects).toEqual(report("300010", "challenge"));
+  });
+
+  it.each(["load", "challenge"] as const)("ignores a %s failure while the report is in flight", (phase) => {
+    const [state] = run([respond(open, ok(presented())), { type: "load-timeout" }]);
+    expect(step(state, { type: "widget-failed", code: "300010", phase })).toEqual([state, []]);
   });
 
   it("reports a widget that did not render in time", () => {
@@ -221,11 +239,11 @@ describe("widget failures", () => {
   });
 
   it("ignores widget failures after giving up", () => {
-    const [state] = run([...ready, { type: "widget-fail", code: "unsupported" }, respond(
+    const [state] = run([...ready, { type: "widget-failed", code: "unsupported", phase: "load" }, respond(
       { route: "report", attempt: 1, code: "unsupported", phase: "load" },
       fail(503),
     )]);
-    expect(step(state, { type: "widget-error", code: "1" })[1]).toEqual([]);
+    expect(step(state, { type: "widget-failed", code: "1", phase: "challenge" })[1]).toEqual([]);
     expect(step(state, { type: "load-timeout" })[1]).toEqual([]);
   });
 });
@@ -316,7 +334,7 @@ describe("countdown", () => {
 describe("stray events", () => {
   it.each([
     { name: "token", event: { type: "token", token: "late" } as Event },
-    { name: "widget error", event: { type: "widget-error", code: "1" } as Event },
+    { name: "widget error", event: { type: "widget-failed", code: "1", phase: "challenge" } as Event },
   ])("ignores a $name after the result", ({ event }) => {
     const [state] = run([...submitted, respond(submit, ok({ result: "declined" }))]);
     expect(step(state, event)[1]).toEqual([]);

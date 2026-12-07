@@ -29,19 +29,23 @@ declare global {
 
 const scriptURL = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 
-let loading: Promise<Turnstile> | undefined;
-
-// Loading the script from the module, not from the HTML, so its load error can always be observed.
+// Every call is a fresh attempt with a new script element; only a successful load is kept, as window.turnstile.
 export function loadTurnstile(): Promise<Turnstile> {
-  loading ??= new Promise((resolve, reject) => {
+  if (window.turnstile) {
+    return Promise.resolve(window.turnstile);
+  }
+  return new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    const fail = () => {
+      script.remove();
+      reject(new Error("turnstile load failed"));
+    };
     script.src = scriptURL;
     script.async = true;
-    script.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error("turnstile missing")));
-    script.onerror = () => reject(new Error("turnstile load failed"));
+    script.onload = () => (window.turnstile ? resolve(window.turnstile) : fail());
+    script.onerror = fail;
     document.head.append(script);
   });
-  return loading;
 }
 
 type WidgetOptions = {
@@ -54,11 +58,12 @@ type WidgetOptions = {
 export function createWidget({ box, language, theme, load = loadTurnstile }: WidgetOptions) {
   let api: Turnstile | undefined;
   let id: string | undefined;
-  // Renders requested while the script loads collapse into the latest one.
-  let pending: { site: Site; onEvent: (event: WidgetEvent) => void } | undefined;
+  let isLoading = false;
+  // What should be on screen; cleared once the page is done with the widget, which stops loads, renders and resets.
+  let target: { site: Site; onEvent: (event: WidgetEvent) => void } | undefined;
 
   function draw(turnstile: Turnstile, site: Site, onEvent: (event: WidgetEvent) => void) {
-    // The widget counts as loaded only once Turnstile calls back; an id alone does not mean the iframe loaded.
+    // Only a token or an interactive challenge proves the widget loaded; errors just use up the failure budget.
     let isLoaded = false;
     const loaded = () => {
       if (!isLoaded) {
@@ -82,52 +87,60 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
           onEvent({ type: "token", token });
         },
         "error-callback": (code) => {
-          loaded();
-          onEvent({ type: "widget-error", code: String(code) });
+          onEvent({ type: "widget-failed", code: String(code), phase: "challenge" });
           return true;
         },
         "before-interactive-callback": loaded,
         "unsupported-callback": () => {
-          loaded();
-          onEvent({ type: "widget-fail", code: "unsupported" });
+          onEvent({ type: "widget-failed", code: "unsupported", phase: "load" });
         },
       });
     } catch {
-      onEvent({ type: "widget-fail", code: "load_error" });
+      onEvent({ type: "widget-failed", code: "load_error", phase: "load" });
     }
+  }
+
+  // Loads the script if it never loaded, then draws the widget if it is not drawn yet.
+  function show() {
+    if (!target || isLoading) {
+      return;
+    }
+    if (api) {
+      if (id === undefined) {
+        draw(api, target.site, target.onEvent);
+      }
+      return;
+    }
+    isLoading = true;
+    load().then((turnstile) => {
+      isLoading = false;
+      api = turnstile;
+      show();
+    }, () => {
+      isLoading = false;
+      target?.onEvent({ type: "widget-failed", code: "load_error", phase: "load" });
+    });
   }
 
   return {
     render(site: Site, onEvent: (event: WidgetEvent) => void) {
-      if (api) {
-        draw(api, site, onEvent);
-        return;
+      target = { site, onEvent };
+      show();
+    },
+    retry() {
+      if (target && api && id !== undefined) {
+        api.reset(id);
+      } else {
+        show();
       }
-      const isWaiting = pending !== undefined;
-      pending = { site, onEvent };
-      if (isWaiting) {
-        return;
-      }
-      load().then((turnstile) => {
-        api = turnstile;
-        const next = pending;
-        pending = undefined;
-        if (next) {
-          draw(turnstile, next.site, next.onEvent);
-        }
-      }, () => {
-        const next = pending;
-        pending = undefined;
-        next?.onEvent({ type: "widget-fail", code: "load_error" });
-      });
     },
     reset() {
-      if (api && id !== undefined) {
+      if (target && api && id !== undefined) {
         api.reset(id);
       }
     },
     drop() {
-      pending = undefined;
+      target = undefined;
     },
   };
 }

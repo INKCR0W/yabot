@@ -6,7 +6,7 @@ import { language } from "../shared/lang";
 import { tg } from "../shared/tg";
 import { requestBody, run } from "./app";
 import { copies } from "./copy";
-import { createWidget, loadTurnstile } from "./turnstile";
+import { createWidget } from "./turnstile";
 import { createView } from "./view";
 
 if (import.meta.env.DEV) {
@@ -14,8 +14,6 @@ if (import.meta.env.DEV) {
 }
 const lang = language();
 document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-// Start the download early; a failure is reported when the widget renders.
-void loadTurnstile().catch(() => undefined);
 
 const view = createView(document.querySelector("main")!, copies[lang], {
   close: () => tg.close(),
