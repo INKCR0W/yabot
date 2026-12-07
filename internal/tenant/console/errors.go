@@ -15,6 +15,8 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -35,12 +37,15 @@ type errorResponse struct {
 
 func classifyError(err error) errorResponse {
 	switch {
-	case errors.Is(err, authz.ErrForbidden), errors.Is(err, chats.ErrForbidden), errors.Is(err, settings.ErrChatUnavailable):
+	case errors.Is(err, authz.ErrForbidden), errors.Is(err, chats.ErrForbidden),
+		errors.Is(err, settings.ErrChatUnavailable), errors.Is(err, peerlist.ErrStale):
 		return errorResponse{http.StatusForbidden, api.CodeForbidden, slog.LevelInfo}
 	case errors.Is(err, authz.ErrBotNotAdmin):
 		return errorResponse{http.StatusForbidden, api.CodeBotNotAdmin, slog.LevelInfo}
 	case errors.Is(err, settings.ErrConflict), errors.Is(err, chats.ErrMembershipChanged):
 		return errorResponse{http.StatusConflict, api.CodeConflict, slog.LevelInfo}
+	case errors.Is(err, peerlist.ErrFull):
+		return errorResponse{http.StatusConflict, api.CodeLimitReached, slog.LevelInfo}
 	case errors.Is(err, settings.ErrUnknownFeature):
 		return errorResponse{http.StatusNotFound, api.CodeNotFound, slog.LevelInfo}
 	case errors.Is(err, settings.ErrInvalid):
@@ -80,16 +85,16 @@ func (c *Console) writeError(w http.ResponseWriter, r *http.Request, chatID int6
 	c.respondError(w, r, response, fields)
 }
 
-func (c *Console) writeEraseError(w http.ResponseWriter, r *http.Request, err error) {
+func (c *Console) writeEraseError(w http.ResponseWriter, r *http.Request, eraser contract.UserEraser, err error) {
 	response := classifyError(err)
 	if response.status != http.StatusServiceUnavailable {
 		response = errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelError}
 	}
-	c.logError(r, 0, err, response)
+	c.logError(r, 0, err, response, "module", fmt.Sprintf("%T", eraser))
 	c.respondError(w, r, response, nil)
 }
 
-func (c *Console) logError(r *http.Request, chatID int64, err error, response errorResponse) {
+func (c *Console) logError(r *http.Request, chatID int64, err error, response errorResponse, extra ...any) {
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
 	// Dependency error text can contain request data or Telegram credentials.
@@ -100,7 +105,7 @@ func (c *Console) logError(r *http.Request, chatID int64, err error, response er
 	if response.level == slog.LevelError {
 		attrs = appendUnexpectedErrorDetails(attrs, err)
 	}
-	c.deps.Log.Log(ctx, response.level, "console request failed", attrs...)
+	c.deps.Log.Log(ctx, response.level, "console request failed", append(attrs, extra...)...)
 }
 
 func appendUnexpectedErrorDetails(attrs []any, err error) []any {

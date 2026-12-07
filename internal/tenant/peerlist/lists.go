@@ -18,6 +18,7 @@ const (
 	Blacklist Kind  = "blacklist"
 	Operators Kind  = "operators"
 	Global    int64 = 0
+	MaxPeerID int64 = 1<<52 - 1
 )
 
 const (

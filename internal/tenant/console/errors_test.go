@@ -16,6 +16,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -51,6 +52,8 @@ func TestClassifyError(t *testing.T) {
 		{"canceled store operation", &store.OpError{Err: context.Canceled}, 503, "busy", slog.LevelInfo},
 		{"etag conflict", settings.ErrConflict, 409, "conflict", slog.LevelInfo},
 		{"membership changed", chats.ErrMembershipChanged, 409, "conflict", slog.LevelInfo},
+		{"stale list edit", &store.OpError{Err: peerlist.ErrStale}, 403, "forbidden", slog.LevelInfo},
+		{"list is full", &store.OpError{Err: peerlist.ErrFull}, 409, "limit_reached", slog.LevelInfo},
 		{"unknown feature", settings.ErrUnknownFeature, 404, "not_found", slog.LevelInfo},
 		{"invalid settings", settings.ErrInvalid, 422, "invalid", slog.LevelInfo},
 		{"invalid chat id", errBadRequest, 400, "bad_request", slog.LevelInfo},

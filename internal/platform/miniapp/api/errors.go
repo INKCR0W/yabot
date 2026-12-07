@@ -16,6 +16,7 @@ const (
 	CodeBotNotAdmin  = "bot_not_admin"
 	CodeNotFound     = "not_found"
 	CodeConflict     = "conflict"
+	CodeLimitReached = "limit_reached"
 	CodeRateLimited  = "rate_limited"
 	CodeBusy         = "busy"
 	CodeInvalid      = "invalid"

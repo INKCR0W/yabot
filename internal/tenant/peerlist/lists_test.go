@@ -146,6 +146,13 @@ func TestMembershipSurvivesRestart(t *testing.T) {
 			t.Fatalf("Remove = (%t, %v), want (%t, nil)", removed, err, wantRemoved)
 		}
 	}
+	addPeer(t, lists, peerlist.Operators, chat, 2)
+	assertPeer(t, lists, chat, 2, true, true)
+	if removed, err := lists.Remove(t.Context(), peerlist.Operators, chat, 2, nil); err != nil || !removed {
+		t.Fatalf("Remove operator = (%t, %v), want (true, nil)", removed, err)
+	}
+	assertPeer(t, lists, chat, 2, true, false)
+
 	check := func(lists *peerlist.Lists) {
 		t.Helper()
 		assertPeer(t, lists, chat, 1, false, true)
@@ -429,16 +436,24 @@ func TestWriterPublishesMembership(t *testing.T) {
 	lists = startLists(t, hookedStore{Store: s, settled: func() {
 		published = append(published, lists.Blacklisted(chat, 1))
 	}}, nil)
-	// The race detector checks every update against this reader.
 	ctx, cancel := context.WithCancel(t.Context())
+	readMembership := func() {
+		lists.Blacklisted(chat, 1)
+		lists.Operator(chat, 1)
+		lists.Banned(chat)
+	}
+	started := make(chan struct{})
 	var reader sync.WaitGroup
 	reader.Go(func() {
+		readMembership()
+		close(started)
 		for ctx.Err() == nil {
-			lists.Blacklisted(chat, 1)
+			readMembership()
 		}
 	})
 	defer reader.Wait()
 	defer cancel()
+	<-started
 	valid := func() bool { return true }
 	if err := lists.Add(t.Context(), peerlist.Blacklist, chat, 1, valid); err != nil {
 		t.Fatal(err)
@@ -493,8 +508,6 @@ func TestAcceptedAddWaitsForCallbackAfterCancellation(t *testing.T) {
 		default:
 		}
 		release()
-		// This lookup may overlap cache publication and can observe either state.
-		lists.Blacklisted(-100, 1)
 		if err := <-result; err != nil {
 			t.Fatalf("committed Add = %v, want nil", err)
 		}
@@ -518,7 +531,6 @@ func (g callbackGate) Write(op store.Op, done func(error)) error {
 	})
 }
 
-// With settled set, Write returns only after the completion callback and settled have run.
 type hookedStore struct {
 	*store.Store
 	beforeWrite, settled func()

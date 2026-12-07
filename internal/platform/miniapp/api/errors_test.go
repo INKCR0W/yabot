@@ -58,6 +58,7 @@ func TestEmbeddedTranslationsCoverExportedErrorCodes(t *testing.T) {
 		CodeBotNotAdmin,
 		CodeNotFound,
 		CodeConflict,
+		CodeLimitReached,
 		CodeRateLimited,
 		CodeBusy,
 		CodeInvalid,

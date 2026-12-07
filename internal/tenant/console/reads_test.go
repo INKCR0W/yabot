@@ -94,8 +94,8 @@ func TestReadResponses(t *testing.T) {
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
 			{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
-		]}`, ownerID},
-		{"no owned chats", listPath, `{"chats":[]}`, otherUserID},
+		],"maintainer":false}`, ownerID},
+		{"no owned chats", listPath, `{"chats":[],"maintainer":false}`, otherUserID},
 		{"chat information and summaries", detailPath, `{
 			"id":-1001234567890,"title":"Main room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
@@ -145,6 +145,25 @@ func TestReadErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			response := f.get(t, test.path, test.authorization, test.acceptLanguage)
 			assertResponse(t, response, test.status, errorJSON(test.code, test.message))
+		})
+	}
+}
+
+func TestListChatsReportsMaintainerWithoutOwnedChats(t *testing.T) {
+	f := newReadFixture(t, func(d *Deps) {
+		d.Maintainer = func(userID int64) bool { return userID == otherUserID }
+	})
+	for _, tc := range []struct {
+		name string
+		id   int64
+		want string
+	}{
+		{"maintainer", otherUserID, `{"chats":[],"maintainer":true}`},
+		{"ordinary user", otherUserID + 1, `{"chats":[],"maintainer":false}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			authorization := signedAuthorization(tc.id, "en", f.now)
+			assertResponse(t, f.get(t, listPath, authorization, "en"), http.StatusOK, tc.want)
 		})
 	}
 }
@@ -560,7 +579,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	gate := erasure.New()
 	registry := fixtureSettings(t, catalog, options.settingsStore, gate)
 	deps := Deps{
-		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate,
+		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate, Lists: struct{ peerLists }{},
 		UserErasers: []contract.UserEraser{registry},
 		Data:        []string{"guard_history", "settings_audit", "chats_owner"},
 		Log:         log, Metrics: f.metrics, Now: clock,

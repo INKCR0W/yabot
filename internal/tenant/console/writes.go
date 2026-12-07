@@ -48,8 +48,7 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
-	// The live check can overlap membership, ownership, or erasure changes.
-	chat, exists := c.deps.Chats.State(chatID)
+	valid := c.editValidity(chatID, identity.UserID)
 	mark := c.deps.Erasure.Mark()
 	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.Edit)
 	if err != nil {
@@ -57,11 +56,7 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public, Erasure: mark}
-	result, err := c.deps.Settings.Patch(ctx, feature, chatID, actor, patch, ifMatch, func() bool {
-		current, ok := c.deps.Chats.State(chatID)
-		return exists && ok && current.MemberEpoch == chat.MemberEpoch && current.OwnerID == identity.UserID &&
-			(current.State == chats.Active || current.State == chats.Degraded)
-	})
+	result, err := c.deps.Settings.Patch(ctx, feature, chatID, actor, patch, ifMatch, valid)
 	if err != nil {
 		var fields map[string]settings.LocalizedFieldResult
 		if errors.Is(err, settings.ErrInvalid) {
@@ -71,6 +66,16 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.deps.API.WriteJSON(w, http.StatusOK, result)
+}
+
+// Take the membership epoch before live authorization so a rejoin invalidates an in-flight edit.
+func (c *Console) editValidity(chatID, userID int64) func() bool {
+	before, exists := c.deps.Chats.State(chatID)
+	return func() bool {
+		current, ok := c.deps.Chats.State(chatID)
+		return exists && ok && current.MemberEpoch == before.MemberEpoch && current.OwnerID == userID &&
+			(current.State == chats.Active || current.State == chats.Degraded)
+	}
 }
 
 func (c *Console) purgeChat(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +142,7 @@ func (c *Console) deleteUser(w http.ResponseWriter, r *http.Request) {
 	defer end()
 	for _, eraser := range c.deps.UserErasers {
 		if err := eraser.DeleteUser(ctx, identity.UserID); err != nil {
-			c.writeEraseError(w, r, err)
+			c.writeEraseError(w, r, eraser, err)
 			return
 		}
 	}

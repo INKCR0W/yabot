@@ -414,7 +414,7 @@ func TestDeleteUserStopsAndRetriesErasersInOrder(t *testing.T) {
 				}}
 				d.UserErasers = nil
 				for i := range 3 {
-					d.UserErasers = append(d.UserErasers, eraseFunc(func(_ context.Context, uid int64) error {
+					erase := func(_ context.Context, uid int64) error {
 						if uid != otherUserID {
 							t.Errorf("DeleteUser(%d), want %d from initData", uid, otherUserID)
 						}
@@ -425,7 +425,12 @@ func TestDeleteUserStopsAndRetriesErasersInOrder(t *testing.T) {
 							return err
 						}
 						return nil
-					}))
+					}
+					if i == 1 {
+						d.UserErasers = append(d.UserErasers, failingEraseFunc(erase))
+					} else {
+						d.UserErasers = append(d.UserErasers, eraseFunc(erase))
+					}
 				}
 			})
 			authorization := signedAuthorization(otherUserID, "en", f.now)
@@ -449,6 +454,7 @@ func TestDeleteUserStopsAndRetriesErasersInOrder(t *testing.T) {
 				logs := f.logs.String()
 				if !strings.Contains(logs, `"user_id":84`) ||
 					!strings.Contains(logs, `"level":"`+strings.ToUpper(tc.level)+`"`) ||
+					!strings.Contains(logs, `"module":"console.failingEraseFunc"`) || strings.Contains(logs, "console.eraseFunc") ||
 					strings.Contains(logs, privateText) || strings.Contains(logs, testToken) || strings.Contains(logs, "auth_date") {
 					t.Errorf("erasure failure logs did not contain safe diagnostics: %s", logs)
 				}
@@ -550,3 +556,7 @@ func (c purgeRecorder) Purge(ctx context.Context, chatID, userID int64, epoch ui
 type eraseFunc func(context.Context, int64) error
 
 func (f eraseFunc) DeleteUser(ctx context.Context, userID int64) error { return f(ctx, userID) }
+
+type failingEraseFunc func(context.Context, int64) error
+
+func (f failingEraseFunc) DeleteUser(ctx context.Context, userID int64) error { return f(ctx, userID) }

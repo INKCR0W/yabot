@@ -17,8 +17,15 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
+
+type peerLists interface {
+	Page(ctx context.Context, kind peerlist.Kind, chatID, after int64) ([]peerlist.Entry, int64, bool, error)
+	Add(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) error
+	Remove(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error)
+}
 
 type Deps struct {
 	API interface {
@@ -43,6 +50,7 @@ type Deps struct {
 		Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (settings.PatchResult, error)
 		LocalizeFields(lang string, result settings.PatchResult) map[string]settings.LocalizedFieldResult
 	}
+	Lists peerLists
 	// Erasure must be shared with the modules that write user identities.
 	Erasure     *erasure.Gate
 	Summarizers []contract.Summarizer
@@ -50,7 +58,9 @@ type Deps struct {
 	Data        []string
 	// VerifierPrivacy is optional and may be called concurrently.
 	VerifierPrivacy func(lang string) []VerifierPrivacy
-	Log             interface {
+	// Maintainer is optional and may be called concurrently.
+	Maintainer func(userID int64) bool
+	Log        interface {
 		Log(context.Context, slog.Level, string, ...any)
 	}
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
@@ -67,9 +77,9 @@ type Console struct {
 
 // New requires at least one user eraser. The caller mounts the result on the shared Mini App API before the server starts.
 func New(deps Deps) (*Console, error) {
-	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil ||
+	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil || deps.Lists == nil ||
 		deps.Erasure == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("console: API, authz, chats, settings, erasure gate, logger and metrics are required")
+		return nil, errors.New("console: API, authz, chats, settings, lists, erasure gate, logger and metrics are required")
 	}
 	if len(deps.UserErasers) == 0 {
 		return nil, errors.New("console: at least one user eraser is required")
@@ -98,7 +108,7 @@ func New(deps Deps) (*Console, error) {
 }
 
 func (c *Console) Routes() []api.Route {
-	return []api.Route{
+	routes := []api.Route{
 		{Method: http.MethodGet, Path: "/me/chats", Handler: http.HandlerFunc(c.listChats)},
 		{Method: http.MethodPost, Path: "/chats/{id}/claim", Handler: http.HandlerFunc(c.claimChat)},
 		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.withView(c.chatDetail)},
@@ -108,4 +118,14 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/privacy", Handler: http.HandlerFunc(c.privacy), Public: true},
 		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
 	}
+	for _, kind := range [...]peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
+		path := "/chats/{id}/" + string(kind)
+		edit := c.editList(kind)
+		routes = append(routes,
+			api.Route{Method: http.MethodGet, Path: path, Handler: c.withView(c.readList(kind))},
+			api.Route{Method: http.MethodPut, Path: path + "/{user_id}", Handler: edit},
+			api.Route{Method: http.MethodDelete, Path: path + "/{user_id}", Handler: edit},
+		)
+	}
+	return routes
 }
