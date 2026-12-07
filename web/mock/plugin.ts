@@ -6,6 +6,9 @@ type Fixture = { status: number; body: unknown };
 const scenarioCookie = "yabot_mock";
 const scenarioName = /^[a-z0-9][a-z0-9_-]*$/i;
 
+// Position in each fixture sequence, kept for the life of the dev server.
+const served = new Map<string, number>();
+
 async function readFixture(directory: URL, name: string): Promise<Fixture | undefined> {
   const file = new URL(name, directory);
   let contents: string;
@@ -17,7 +20,22 @@ async function readFixture(directory: URL, name: string): Promise<Fixture | unde
     }
     throw error;
   }
-  return JSON.parse(contents) as Fixture;
+  const fixture = JSON.parse(contents) as Fixture | Fixture[];
+  if (!Array.isArray(fixture)) {
+    return fixture;
+  }
+  const key = file.href;
+  const index = served.get(key) ?? 0;
+  served.set(key, index + 1);
+  return fixture[Math.min(index, fixture.length - 1)];
+}
+
+function resetSequences(directory: URL) {
+  for (const key of served.keys()) {
+    if (key.startsWith(directory.href)) {
+      served.delete(key);
+    }
+  }
 }
 
 export function mockAPI(mockRoot: URL): Plugin {
@@ -33,6 +51,9 @@ export function mockAPI(mockRoot: URL): Plugin {
           const selected = url.searchParams.get("mock");
           if ((isAPI || /^\/(v|s)\//.test(url.pathname)) && selected !== null) {
             const value = scenarioName.test(selected) ? selected : "";
+            if (!isAPI && value) {
+              resetSequences(new URL(`${value}/`, mockRoot));
+            }
             res.setHeader("Set-Cookie", `${scenarioCookie}=${value}; Path=/; HttpOnly; SameSite=Lax`);
           }
           if (!isAPI) {

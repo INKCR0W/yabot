@@ -1,0 +1,276 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { APIResult } from "../shared/api";
+import { requestBody, run, type Deps, type WidgetEvent } from "./app";
+import type { Call, State } from "./machine";
+import { createWidget, type Turnstile } from "./turnstile";
+
+const site = { site_key: "1x00000000000000000000AA", action: "guard", cdata: "abc" };
+const presented = {
+  state: "presented",
+  result: null,
+  chat: { title: "Group" },
+  remaining_sec: 30,
+  attempt: 1,
+  max_attempts: 3,
+  challenge: { kind: "turnstile", public: site },
+};
+
+beforeEach(() => vi.useFakeTimers({ now: 0 }));
+afterEach(() => vi.useRealTimers());
+
+function setup(responses: Partial<Record<Call["route"], APIResult<unknown>[]>>, isWidgetReady = true) {
+  const calls: Call[] = [];
+  const states: State[] = [];
+  let emit: (event: WidgetEvent) => void = () => {};
+  const deps: Deps = {
+    send: async (call) => {
+      calls.push(call);
+      return responses[call.route]!.shift()!;
+    },
+    widget: {
+      render: vi.fn((_site, onEvent) => {
+        emit = onEvent;
+        if (isWidgetReady) {
+          onEvent({ type: "widget-ready" });
+        }
+      }),
+      reset: vi.fn(),
+      drop: vi.fn(),
+    },
+    show: (state) => states.push(state),
+    close: vi.fn(),
+  };
+  run(deps);
+  return { calls, deps, last: () => states.at(-1)!, emit: (event: WidgetEvent) => emit(event) };
+}
+
+const ok = (data: unknown): APIResult<unknown> => ({ ok: true, status: 200, data });
+
+it("reports load_timeout when the widget is not ready within 15 seconds", async () => {
+  const app = setup({ open: [ok({ ...presented, remaining_sec: 60 })], report: [ok({ result: "queued" })] }, false);
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(app.calls).toEqual([{ route: "open" }]);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.calls[1]).toEqual({ route: "report", attempt: 1, code: "load_timeout", phase: "load" });
+  expect(app.last()).toMatchObject({ screen: "result", result: "queued", isClientFail: true });
+});
+
+it("does not report when the widget is ready in time", async () => {
+  const app = setup({ open: [ok({ ...presented, remaining_sec: 60 })] });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(app.calls).toEqual([{ route: "open" }]);
+  expect(app.last().screen).toBe("challenge");
+});
+
+it("closes the app 1.5 seconds after passing", async () => {
+  const app = setup({ open: [ok(presented)], submit: [ok({ result: "processing" })] });
+  await vi.advanceTimersByTimeAsync(0);
+  app.emit({ type: "token", token: "t" });
+  await vi.advanceTimersByTimeAsync(1_499);
+  expect(app.last().screen).toBe("passed");
+  expect(app.deps.close).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.deps.close).toHaveBeenCalledOnce();
+});
+
+it("opens again when the countdown reaches zero and shows the returned result", async () => {
+  const app = setup({ open: [ok(presented), ok({ state: "closed", result: "expired" })] });
+  await vi.advanceTimersByTimeAsync(29_000);
+  expect(app.calls).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(app.calls).toEqual([{ route: "open" }, { route: "open" }]);
+  expect(app.last()).toMatchObject({ screen: "result", result: "expired" });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(app.calls).toHaveLength(2);
+});
+
+it("resets the widget for the next attempt", async () => {
+  const app = setup({ open: [ok(presented)], submit: [ok({ result: "retry", attempt: 2 })] });
+  await vi.advanceTimersByTimeAsync(0);
+  app.emit({ type: "token", token: "t" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.deps.widget.reset).toHaveBeenCalledOnce();
+  expect(app.last()).toMatchObject({ screen: "challenge", session: { attempt: 2 } });
+});
+
+it.each([
+  { call: { route: "open" } as Call, body: {} },
+  { call: { route: "submit", attempt: 2, token: "t" } as Call, body: { attempt: 2, payload: { token: "t" } } },
+  {
+    call: { route: "report", attempt: 1, code: "110100", phase: "challenge" } as Call,
+    body: { attempt: 1, code: "110100", phase: "challenge" },
+  },
+])("sends the $call.route body", ({ call, body }) => {
+  expect(requestBody(call)).toEqual(body);
+});
+
+function stubTurnstile() {
+  const calls: Parameters<Turnstile["render"]>[] = [];
+  const turnstile: Turnstile = {
+    render: (container, options) => {
+      calls.push([container, options]);
+      return `w${calls.length}`;
+    },
+    reset: vi.fn(),
+  };
+  return { turnstile, calls };
+}
+
+function runWithTurnstile(responses: Parameters<typeof setup>[0], load: () => Promise<Turnstile>) {
+  const calls: Call[] = [];
+  const states: State[] = [];
+  run({
+    send: async (call) => {
+      calls.push(call);
+      return responses[call.route]!.shift()!;
+    },
+    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load }),
+    show: (state) => states.push(state),
+    close: vi.fn(),
+  });
+  return { calls, last: () => states.at(-1)! };
+}
+
+it("reports load_timeout when no ready callback arrives within 15 seconds", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const app = runWithTurnstile(
+    { open: [ok({ ...presented, remaining_sec: 60 })], report: [ok({ result: "declined" })] },
+    async () => turnstile,
+  );
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(renders).toHaveLength(1);
+  expect(app.calls).toEqual([{ route: "open" }]);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.calls[1]).toEqual({ route: "report", attempt: 1, code: "load_timeout", phase: "load" });
+});
+
+it("treats the first Turnstile callback as loaded", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const app = runWithTurnstile({ open: [ok({ ...presented, remaining_sec: 60 })] }, async () => turnstile);
+  await vi.advanceTimersByTimeAsync(0);
+  renders[0]![1]["before-interactive-callback"]();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(app.calls).toEqual([{ route: "open" }]);
+});
+
+it("drops a render still waiting for the script once the result is shown", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  let loaded: (value: Turnstile) => void = () => {};
+  const app = runWithTurnstile(
+    { open: [ok({ ...presented, remaining_sec: 2 }), ok({ state: "closed", result: "expired" })] },
+    () => new Promise((resolve) => { loaded = resolve; }),
+  );
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(app.last()).toMatchObject({ screen: "result", result: "expired" });
+
+  loaded(turnstile);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(renders).toHaveLength(0);
+});
+
+it("renders once for requests queued while the script loads", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  let loaded: (value: Turnstile) => void = () => {};
+  const widget = createWidget({ box: {} as HTMLElement, language: "en", theme: () => "dark", load: () => new Promise((resolve) => { loaded = resolve; }) });
+  widget.render({ ...site, cdata: "first" }, () => {});
+  widget.render({ ...site, cdata: "second" }, () => {});
+  loaded(turnstile);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(renders.map(([, options]) => [options.cData, options.theme])).toEqual([["second", "dark"]]);
+});
+
+it("sends one submit when a second token arrives before the first response", async () => {
+  let settle: (response: APIResult<unknown>) => void = () => {};
+  const calls: Call[] = [];
+  let emit: (event: WidgetEvent) => void = () => {};
+  run({
+    send: (call) => {
+      calls.push(call);
+      return call.route === "open" ? Promise.resolve(ok(presented)) : new Promise((resolve) => { settle = resolve; });
+    },
+    widget: { render: (_site, onEvent) => { emit = onEvent; onEvent({ type: "widget-ready" }); }, reset: vi.fn(), drop: vi.fn() },
+    show: () => {},
+    close: vi.fn(),
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  emit({ type: "token", token: "t1" });
+  emit({ type: "token", token: "t2" });
+  settle(ok({ result: "declined" }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toEqual([{ route: "open" }, { route: "submit", attempt: 1, token: "t1" }]);
+});
+
+it("sends one report when Turnstile fails while the timeout report is in flight", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const calls: Call[] = [];
+  let settle: (response: APIResult<unknown>) => void = () => {};
+  run({
+    send: (call) => {
+      calls.push(call);
+      return call.route === "open"
+        ? Promise.resolve(ok({ ...presented, remaining_sec: 60 }))
+        : new Promise((resolve) => { settle = resolve; });
+    },
+    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load: async () => turnstile }),
+    show: () => {},
+    close: vi.fn(),
+  });
+  await vi.advanceTimersByTimeAsync(15_000);
+  const options = renders[0]![1];
+  options["unsupported-callback"]();
+  options["error-callback"]("300010");
+  options["error-callback"]("300010");
+  settle(ok({ result: "queued" }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "load_timeout", phase: "load" }]);
+});
+
+it("does not render a widget whose script arrives while the report is in flight", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  let loaded: (value: Turnstile) => void = () => {};
+  const calls: Call[] = [];
+  run({
+    send: (call) => {
+      calls.push(call);
+      return call.route === "open" ? Promise.resolve(ok({ ...presented, remaining_sec: 60 })) : new Promise(() => {});
+    },
+    widget: createWidget({
+      box: {} as HTMLElement,
+      language: "en",
+      theme: () => "light",
+      load: () => new Promise((resolve) => { loaded = resolve; }),
+    }),
+    show: () => {},
+    close: vi.fn(),
+  });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(calls.at(-1)).toMatchObject({ route: "report", code: "load_timeout" });
+
+  loaded(turnstile);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(renders).toHaveLength(0);
+});
+
+it("ignores a widget failure while the expiry re-open is in flight", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const calls: Call[] = [];
+  run({
+    send: (call) => {
+      calls.push(call);
+      return calls.length === 1 ? Promise.resolve(ok({ ...presented, remaining_sec: 2 })) : new Promise(() => {});
+    },
+    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load: async () => turnstile }),
+    show: () => {},
+    close: vi.fn(),
+  });
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(calls).toEqual([{ route: "open" }, { route: "open" }]);
+
+  renders[0]![1]["unsupported-callback"]();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toEqual([{ route: "open" }, { route: "open" }]);
+});

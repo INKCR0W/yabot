@@ -1,0 +1,30 @@
+[
+  {
+    "status": 200,
+    "body": {
+      "state": "presented",
+      "result": null,
+      "chat": {
+        "title": "Go 语言中文交流"
+      },
+      "remaining_sec": 8,
+      "attempt": 1,
+      "max_attempts": 3,
+      "challenge": {
+        "kind": "turnstile",
+        "public": {
+          "site_key": "3x00000000000000000000FF",
+          "action": "guard",
+          "cdata": "mockcdata"
+        }
+      }
+    }
+  },
+  {
+    "status": 200,
+    "body": {
+      "state": "closed",
+      "result": "expired"
+    }
+  }
+]

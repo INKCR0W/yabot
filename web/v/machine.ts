@@ -1,0 +1,240 @@
+import type { APIResult } from "../shared/api";
+
+export type Outcome = "approved" | "declined" | "queued" | "expired" | "error";
+
+export type Site = { site_key: string; action: string; cdata: string };
+
+export type Call =
+  | { route: "open" }
+  | { route: "submit"; attempt: number; token: string }
+  | { route: "report"; attempt: number; code: string; phase: "load" | "challenge" };
+
+type Session = {
+  title: string;
+  attempt: number;
+  maxAttempts: number;
+  deadlineMs: number;
+  site: Site;
+};
+
+export type Screen = "loading" | "challenge" | "checking" | "passed" | "deciding" | "result" | "error" | "reopen";
+
+export type State = {
+  screen: Screen;
+  nowMs: number;
+  session?: Session;
+  result?: Outcome;
+  isClientFail?: boolean;
+  error?: { status: number; message: string };
+  failed?: Call;
+  widget: "none" | "loading" | "ready";
+  // A token was handed out, so the widget must be reset before it can produce another one.
+  isTokenUsed: boolean;
+  failures: number;
+  // Set once the widget is given up; from then on the page only reports and never submits.
+  giveUp?: { code: string; phase: "load" | "challenge" };
+  isExpiryReopened: boolean;
+};
+
+export type Event =
+  | { type: "response"; call: Call; response: APIResult<unknown>; nowMs: number }
+  | { type: "tick"; nowMs: number }
+  | { type: "token"; token: string }
+  | { type: "widget-ready" }
+  | { type: "widget-error"; code: string }
+  | { type: "widget-fail"; code: "load_error" | "unsupported" }
+  | { type: "load-timeout" }
+  | { type: "retry" };
+
+export type Effect =
+  | { type: "call"; call: Call }
+  | { type: "render-widget"; site: Site }
+  | { type: "reset-widget" }
+  | { type: "load-timer" }
+  | { type: "drop-widget" }
+  | { type: "close-later" };
+
+export type Step = [State, Effect[]];
+
+type OpenData = {
+  state?: string;
+  result?: string | null;
+  chat?: { title?: string };
+  remaining_sec?: number;
+  attempt?: number;
+  max_attempts?: number;
+  challenge?: { public?: Site };
+};
+
+// attempt is the next attempt number and comes only with retry.
+type ResultData = { result?: string; attempt: number };
+
+const outcomes: readonly string[] = ["approved", "declined", "queued", "expired", "error"];
+
+export function toOutcome(value: unknown): Outcome {
+  return typeof value === "string" && outcomes.includes(value) ? value as Outcome : "error";
+}
+
+export function start(nowMs: number): Step {
+  const state: State = {
+    screen: "loading", nowMs, widget: "none", isTokenUsed: false, failures: 0, isExpiryReopened: false,
+  };
+  return [state, [{ type: "call", call: { route: "open" } }]];
+}
+
+function call(state: State, next: Call): Step {
+  const screen = next.route === "open" ? "loading" : "checking";
+  return [{ ...state, screen, failed: undefined, error: undefined }, [{ type: "call", call: next }]];
+}
+
+function report(state: State, session: Session, giveUp: NonNullable<State["giveUp"]>): Step {
+  const [next, effects] = call({ ...state, giveUp, session }, { route: "report", attempt: session.attempt, ...giveUp });
+  return [next, [{ type: "drop-widget" }, ...effects]];
+}
+
+function showChallenge(state: State, session: Session): Step {
+  if (state.giveUp) {
+    return report(state, session, state.giveUp);
+  }
+  const next: State = { ...state, screen: "challenge", session };
+  if (next.widget === "none") {
+    return [{ ...next, widget: "loading" }, [{ type: "render-widget", site: session.site }, { type: "load-timer" }]];
+  }
+  if (next.isTokenUsed && next.widget === "ready") {
+    return [{ ...next, isTokenUsed: false }, [{ type: "reset-widget" }]];
+  }
+  return [next, []];
+}
+
+// Pages the session never leaves; a render still waiting for the script is no longer needed.
+function finish(state: State): Step {
+  return [state, [{ type: "drop-widget" }]];
+}
+
+function showResult(state: State, value: unknown, isClientFail = false): Step {
+  const result = toOutcome(value);
+  const clientFail = isClientFail && (result === "declined" || result === "queued");
+  return finish({ ...state, screen: "result", result, isClientFail: clientFail });
+}
+
+function onOpen(state: State, data: OpenData, nowMs: number): Step {
+  // A deciding session is still executing its decision, which may yet end differently.
+  if (data.state === "deciding") {
+    return finish({ ...state, screen: "deciding" });
+  }
+  if (data.state !== "presented" && data.state !== "verifying") {
+    return showResult(state, data.result);
+  }
+  const remainingSec = data.remaining_sec ?? 0;
+  const session: Session = {
+    title: data.chat?.title ?? "",
+    attempt: data.attempt ?? 1,
+    maxAttempts: data.max_attempts ?? 1,
+    deadlineMs: nowMs + remainingSec * 1000,
+    site: data.challenge?.public ?? { site_key: "", action: "", cdata: "" },
+  };
+  const isExpiryReopened = remainingSec > 0 ? false : state.isExpiryReopened;
+  return showChallenge({ ...state, isExpiryReopened }, session);
+}
+
+function onFailure(state: State, failed: Call, response: Extract<APIResult<unknown>, { ok: false }>): Step {
+  if (response.status === 401) {
+    return finish({ ...state, screen: "reopen" });
+  }
+  if (response.status === 409 && failed.route !== "open") {
+    return call(state, { route: "open" });
+  }
+  const isRetryable = response.status === 429 || response.status === 503;
+  return [{
+    ...state,
+    screen: "error",
+    error: { status: response.status, message: response.message },
+    failed: isRetryable ? failed : undefined,
+  }, []];
+}
+
+function onResponse(state: State, sent: Call, response: APIResult<unknown>, nowMs: number): Step {
+  state = { ...state, nowMs };
+  if (!response.ok) {
+    return onFailure(state, sent, response);
+  }
+  if (sent.route === "open") {
+    return onOpen(state, response.data as OpenData, nowMs);
+  }
+  const data = response.data as ResultData;
+  if (sent.route === "submit" && data.result === "retry" && state.session) {
+    return showChallenge(state, { ...state.session, attempt: data.attempt });
+  }
+  if (sent.route === "submit" && (data.result === "processing" || data.result === "approved")) {
+    const [next, effects] = finish({ ...state, screen: "passed" });
+    return [next, [...effects, { type: "close-later" }]];
+  }
+  if (data.result === "processing") {
+    return finish({ ...state, screen: "deciding" });
+  }
+  return showResult(state, data.result, sent.route === "report");
+}
+
+function onWidgetFailure(state: State, code: string, phase: "load" | "challenge"): Step {
+  if (state.screen !== "challenge" || !state.session || state.giveUp) {
+    return [state, []];
+  }
+  return report(state, state.session, { code, phase });
+}
+
+export function step(state: State, event: Event): Step {
+  switch (event.type) {
+    case "response":
+      return onResponse(state, event.call, event.response, event.nowMs);
+    case "tick": {
+      const next = { ...state, nowMs: event.nowMs };
+      const isExpired = next.session !== undefined && event.nowMs >= next.session.deadlineMs;
+      if (next.screen !== "challenge" || !isExpired || next.isExpiryReopened) {
+        return [next, []];
+      }
+      return call({ ...next, isExpiryReopened: true }, { route: "open" });
+    }
+    case "token":
+      if (state.screen !== "challenge" || !state.session) {
+        return [state, []];
+      }
+      return call({ ...state, isTokenUsed: true }, { route: "submit", attempt: state.session.attempt, token: event.token });
+    case "widget-ready":
+      return [{ ...state, widget: "ready" }, []];
+    case "widget-error": {
+      if (state.screen !== "challenge" || state.giveUp) {
+        return [state, []];
+      }
+      const failures = state.failures + 1;
+      if (failures < 2) {
+        return [{ ...state, failures }, [{ type: "reset-widget" }]];
+      }
+      return onWidgetFailure({ ...state, failures }, event.code, "challenge");
+    }
+    case "widget-fail":
+      return onWidgetFailure(state, event.code, "load");
+    case "load-timeout":
+      if (state.widget === "ready") {
+        return [state, []];
+      }
+      return onWidgetFailure(state, "load_timeout", "load");
+    case "retry":
+      if (state.screen !== "error" || !state.failed) {
+        return [state, []];
+      }
+      return call(state, state.failed);
+  }
+}
+
+export function mainAction(state: State): "close" | "retry" | undefined {
+  switch (state.screen) {
+    case "deciding":
+    case "result":
+    case "reopen":
+      return "close";
+    case "error":
+      return state.failed ? "retry" : "close";
+    default:
+      return undefined;
+  }
+}
