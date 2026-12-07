@@ -9,13 +9,13 @@ it.each([
   ["inclusive minimum", 120, { min: 120, max: 300 }, [120, 180, 300]],
   ["step relative to minimum", 180, { min: 30, max: 310, step: 90 }, [120, 180, 300]],
   ["step relative to zero without a minimum", 90, { max: 180, step: 90 }, [90, 180]],
-  ["zero step and a non-preset current value", 90, { min: 60, max: 120, step: 0 }, [60, 90, 120]],
-  ["current value outside bounds", 45, { min: 60, max: 120 }, [45, 60, 120]],
-  ["current value with no matching presets", 95, { min: 91, max: 99 }, [95]],
+  ["zero step and a non-preset saved value", 90, { min: 60, max: 120, step: 0 }, [60, 90, 120]],
+  ["saved value outside bounds", 45, { min: 60, max: 120 }, [45, 60, 120]],
+  ["saved value with no matching presets", 95, { min: 91, max: 99 }, [95]],
 ] satisfies [string, number, NumericBounds, number[]][])(
   "filters duration options for %s",
-  (_name, current, bounds, expected) => {
-    expect(durationPresets(current, bounds)).toEqual(expected);
+  (_name, saved, bounds, expected) => {
+    expect(durationPresets(saved, bounds)).toEqual(expected);
   },
 );
 

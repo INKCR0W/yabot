@@ -6,8 +6,8 @@ import { tg } from "../../shared/tg";
 import type { ConfirmationPopup } from "../../shared/tg";
 import { Cell, Section, Skeleton } from "../components";
 import type { ListKind } from "../nav";
-import { addablePeerID, formatPeerRow, parsePeerRef, peerTitle } from "../peer-list";
-import type { PeerListEntry, PeerListPage, PeerPreview, PeerRef, PreviewPeer } from "../peer-list";
+import { addablePeerID, formatPeerRow, moreCursor, parsePeerRef, peerTitle } from "../peer-list";
+import type { LoadFailure, PeerListEntry, PeerListPage, PeerPreview, PeerRef, PreviewPeer } from "../peer-list";
 import { call, chatPath, EntryContext, expired, saving, stack, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError, MaintainerDenied, PageTitle } from "./common";
@@ -55,7 +55,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   const errorID = useId();
   const page = useSignal<PeerListPage | undefined>(undefined);
   const loading = useSignal(false);
-  const loadError = useSignal<string | undefined>(undefined);
+  const loadError = useSignal<LoadFailure | undefined>(undefined);
   const denied = useSignal<string | undefined>(undefined);
   const removeError = useSignal<{ id: number; message: string } | undefined>(undefined);
   const addError = useSignal("");
@@ -101,7 +101,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
         ? { entries: [...current.entries, ...result.data.entries], next: result.data.next }
         : result.data;
     } else if (!handleAccessError(result)) {
-      loadError.value = result.message;
+      loadError.value = { message: result.message, after };
     }
   }
 
@@ -226,7 +226,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   if (!current) {
     return failure === undefined
       ? <Skeleton />
-      : <LoadError message={failure} onRetry={() => void loadEntries(null)} />;
+      : <LoadError message={failure.message} onRetry={() => void loadEntries(failure.after)} />;
   }
 
   const { ref, preview } = draft;
@@ -240,6 +240,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   const addID = busy ? undefined : addablePeerID(ref, preview);
   const placeholder = scope === "group" ? text.peerID : text.globalPeerRef;
   const next = current.next;
+  const more = moreCursor(next, failure);
   return (
     <>
       <PageTitle>{title}</PageTitle>
@@ -290,9 +291,9 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
             </Fragment>
           );
         })}
-        {next !== null && <Cell class="settings-peer-more" title={failure === undefined ? text.loadMore : text.retry} tone="link" disabled={busy}
-          onClick={() => void loadEntries(next)} />}
-        {failure !== undefined && <p class="settings-field-error" role="alert">{failure}</p>}
+        {more !== undefined && <Cell class="settings-peer-more" title={failure === undefined ? text.loadMore : text.retry} tone="link" disabled={busy}
+          onClick={() => void loadEntries(more)} />}
+        {failure !== undefined && <p class="settings-field-error" role="alert">{failure.message}</p>}
       </Section>
     </>
   );

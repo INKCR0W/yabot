@@ -105,7 +105,7 @@ export function MaintainerChatSettingsPage({ group }: { group: { id: number; tit
       <PageTitle>{group.title}</PageTitle>
       <p class="settings-read-only">{text.readOnly}</p>
       {state.data.specs.map(spec => (
-        <SpecForm key={spec.feature} spec={spec} values={spec.values} disabled onChange={() => undefined} />
+        <SpecForm key={spec.feature} spec={spec} values={spec.values} saved={spec.values} disabled onChange={() => undefined} />
       ))}
     </>
   );

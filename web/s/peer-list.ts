@@ -6,6 +6,9 @@ export type PeerListEntry = Peer & { title?: string; added_at: number };
 
 export type PeerListPage = { entries: PeerListEntry[]; next: number | null };
 
+// The cursor a failed load used: null for the first page.
+export type LoadFailure = { message: string; after: number | null };
+
 export type PreviewPeer = Peer & { type?: "user" | "group" | "channel" };
 
 export type PeerPreview = { kind: "ready"; peer: PreviewPeer } | { kind: "missing" } | { kind: "error"; message: string };
@@ -67,4 +70,12 @@ export function addablePeerID(ref: PeerRef | undefined, preview: PeerPreview | u
     return ref.value;
   }
   return preview.kind === "ready" ? preview.peer.id : undefined;
+}
+
+// A failed load retries exactly its own request; otherwise the next page is offered. undefined hides the cell.
+export function moreCursor(next: number | null, failure: LoadFailure | undefined): number | null | undefined {
+  if (failure) {
+    return failure.after;
+  }
+  return next ?? undefined;
 }

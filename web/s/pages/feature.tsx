@@ -61,6 +61,7 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
       <SpecForm
         spec={spec}
         values={form.value.edited}
+        saved={form.value.saved}
         errors={errors.value}
         disabled={saving.value}
         onChange={(key, value) => {

@@ -5,7 +5,8 @@ const minutePresets = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60];
 const secondsPerMinute = 60;
 const secondsPerHour = 60 * secondsPerMinute;
 
-export function durationPresets(currentSeconds: number, { min, max, step = 0 }: NumericBounds): number[] {
+// The saved value stays selectable even when it is not a preset, so the user can pick it again before saving.
+export function durationPresets(savedSeconds: number, { min, max, step = 0 }: NumericBounds): number[] {
   const candidates = minutePresets.map(minutes => minutes * secondsPerMinute);
   if (min === 0) {
     candidates.unshift(0);
@@ -15,8 +16,8 @@ export function durationPresets(currentSeconds: number, { min, max, step = 0 }: 
     seconds <= (max ?? Infinity) &&
     (step === 0 || (seconds - (min ?? 0)) % step === 0)
   );
-  if (!presets.includes(currentSeconds)) {
-    presets.push(currentSeconds);
+  if (!presets.includes(savedSeconds)) {
+    presets.push(savedSeconds);
   }
   return presets.sort((a, b) => a - b);
 }

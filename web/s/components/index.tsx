@@ -134,12 +134,13 @@ export function Stepper({ id, describedBy, invalid, disabled, value, step, onCha
 
 type DurationSelectProps = ControlProps & NumericBounds & {
   value: number;
+  saved: number;
   onChange: (seconds: number) => void;
   lang?: Language;
 };
 
-export function DurationSelect({ value, min, max, step, lang = language(), onChange, ...control }: DurationSelectProps) {
-  const options = durationPresets(value, { min, max, step }).map((seconds) => ({
+export function DurationSelect({ value, saved, min, max, step, lang = language(), onChange, ...control }: DurationSelectProps) {
+  const options = durationPresets(saved, { min, max, step }).map((seconds) => ({
     value: String(seconds),
     label: formatDuration(seconds, lang),
   }));

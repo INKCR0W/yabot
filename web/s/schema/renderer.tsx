@@ -10,6 +10,7 @@ import type { Field, RenderedSpec, SettingsValues, SettingValue } from "./types"
 export type SpecFormProps = {
   spec: RenderedSpec;
   values: SettingsValues;
+  saved: SettingsValues;
   errors?: Readonly<Record<string, FieldError | undefined>>;
   disabled?: boolean;
   onChange: (key: string, value: SettingValue) => void;
@@ -18,13 +19,14 @@ export type SpecFormProps = {
 type FieldRowProps = {
   field: Field;
   current: unknown;
+  saved: unknown;
   error?: FieldError;
   disabled?: boolean;
   lang: Language;
   onChange: (value: SettingValue) => void;
 };
 
-function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowProps) {
+function FieldRow({ field, current, saved, error, disabled, lang, onChange }: FieldRowProps) {
   const id = useId();
   const helpID = `${id}-help`;
   const errorID = `${id}-error`;
@@ -64,6 +66,7 @@ function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowP
           labelledBy={labelID}
           lang={lang}
           value={typeof current === "number" ? current : field.default}
+          saved={typeof saved === "number" ? saved : field.default}
           min={field.min}
           max={field.max}
           step={field.step}
@@ -93,7 +96,7 @@ function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowP
   );
 }
 
-export function SpecForm({ spec, values, errors, disabled, onChange }: SpecFormProps) {
+export function SpecForm({ spec, values, saved, errors, disabled, onChange }: SpecFormProps) {
   const lang = language();
   return (
     <>
@@ -104,6 +107,7 @@ export function SpecForm({ spec, values, errors, disabled, onChange }: SpecFormP
               key={field.key}
               field={field}
               current={values[field.key]}
+              saved={saved[field.key]}
               error={errors?.[field.key]}
               disabled={disabled}
               lang={lang}

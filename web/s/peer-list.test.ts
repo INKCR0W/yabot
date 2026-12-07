@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addablePeerID, formatPeerRow, parsePeerRef } from "./peer-list";
-import type { PeerListEntry } from "./peer-list";
+import { addablePeerID, formatPeerRow, moreCursor, parsePeerRef } from "./peer-list";
+import type { LoadFailure, PeerListEntry } from "./peer-list";
 
 describe("parsePeerRef", () => {
   it.each([
@@ -63,4 +63,19 @@ describe("addablePeerID", () => {
   ] as const)("returns $expected for $raw with preview $preview.kind", ({ raw, preview, expected }) => {
     expect(addablePeerID(parsePeerRef(raw, "global"), preview)).toBe(expected);
   });
+});
+
+describe("moreCursor", () => {
+  it.each([
+    ["offers the next page", 7, undefined, 7],
+    ["hides the cell on the last page", null, undefined, undefined],
+    ["retries a failed first page even on the last page", null, { message: "busy", after: null }, null],
+    ["retries a failed first page instead of the stale next page", 7, { message: "busy", after: null }, null],
+    ["retries a failed later page with its own cursor", 9, { message: "busy", after: 7 }, 7],
+  ] satisfies [string, number | null, LoadFailure | undefined, number | null | undefined][])(
+    "%s",
+    (_name, next, failure, expected) => {
+      expect(moreCursor(next, failure)).toBe(expected);
+    },
+  );
 });
