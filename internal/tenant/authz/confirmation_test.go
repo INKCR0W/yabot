@@ -531,6 +531,7 @@ func TestNonOKChecksAreUnavailable(t *testing.T) {
 		{"permission", sender.Result{Outcome: telegram.Outcome{Class: telegram.Permission}}, "permission", "INFO"},
 		{"missing migration target", sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated}}, "fatal", "ERROR"},
 		{"fatal", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}}, "fatal", "ERROR"},
+		{"fatal attempt logged by sender", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}, Attempts: 1}, "fatal", "INFO"},
 		{"conflict", sender.Result{Outcome: telegram.Outcome{Class: telegram.Conflict}}, "conflict", "ERROR"},
 		{"unauthorized", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unauthorized}}, "unauthorized", "ERROR"},
 		{"unknown", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unknown}}, "unknown", "ERROR"},

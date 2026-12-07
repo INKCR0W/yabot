@@ -171,10 +171,18 @@ func TestRecoveryGoesOnlyToDeliveredTargets(t *testing.T) {
 		tg.expect(t, http.StatusOK, statusChannelID)
 		tg.idle(t)
 		assertAlertCount(t, f, "failing", "failed", 1)
+		const failureLog = "INFO maintainer alert not delivered [event failing outcome forbidden recipient maintainer]"
+		var failureLogs int
 		for _, record := range f.log.records {
 			if strings.Contains(record, privateReply) || strings.Contains(record, "failing repeatedly") {
 				t.Errorf("log contains private text: %s", record)
 			}
+			if record == failureLog {
+				failureLogs++
+			}
+		}
+		if failureLogs != 1 {
+			t.Errorf("logs = %v, want one %q", f.log.records, failureLog)
 		}
 
 		// A new incident follows the current settings: maintainers off and no channel.

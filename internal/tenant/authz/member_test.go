@@ -133,6 +133,7 @@ func TestMemberSenderFailures(t *testing.T) {
 		{"conflict", sender.Result{Outcome: telegram.Outcome{Class: telegram.Conflict}}, "conflict", "ERROR"},
 		{"unauthorized", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unauthorized}}, "unauthorized", "ERROR"},
 		{"fatal", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}}, "fatal", "ERROR"},
+		{"fatal attempt logged by sender", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}, Attempts: 1}, "fatal", "INFO"},
 		{"unknown", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unknown}}, "unknown", "ERROR"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -167,7 +168,8 @@ func TestMemberRejectsMalformedTelegramResults(t *testing.T) {
 				checkMember(t, done, authz.Member{}, authz.ErrUnavailable)
 				assertMemberCounter(t, f.metrics, "fatal", 1)
 				f.assertIdle(t)
-				assertMemberFailureLog(t, f.logs.String(), "ERROR", "fatal")
+				// The sender logs the failed attempt at Error.
+				assertMemberFailureLog(t, f.logs.String(), "INFO", "fatal")
 			})
 		})
 	}

@@ -45,7 +45,7 @@ func TestClassifyError(t *testing.T) {
 		{"store busy", store.ErrBusy, 503, "busy", slog.LevelInfo},
 		{"store batch aborted", store.ErrAborted, 503, "busy", slog.LevelInfo},
 		{"store closing", store.ErrClosed, 503, "busy", slog.LevelInfo},
-		{"store faulted", store.ErrFaulted, 503, "busy", slog.LevelError},
+		{"store faulted", store.ErrFaulted, 503, "busy", slog.LevelInfo},
 		{"store operation failure", &store.OpError{Err: errors.New("SQL error")}, 503, "busy", slog.LevelError},
 		{"deadline exceeded", context.DeadlineExceeded, 503, "busy", slog.LevelInfo},
 		{"request canceled", context.Canceled, 503, "busy", slog.LevelInfo},
@@ -100,9 +100,6 @@ func TestUnexpectedErrorsLogSafeDiagnostics(t *testing.T) {
 		}},
 		{"store operation with unknown cause", &store.OpError{Err: errors.New(privateText)}, map[string]string{
 			"store_category": `"operation_rolled_back"`, "cause_type": `"*store.OpError"`,
-		}},
-		{"store writer faulted", store.ErrFaulted, map[string]string{
-			"store_category": `"writer_faulted"`,
 		}},
 		{"direct SQLite failure", driverErr, map[string]string{
 			"store_category": `"sqlite"`, "cause_type": `"*sqlite.Error"`, "sqlite_code": "1",

@@ -55,8 +55,11 @@ func classifyError(err error) errorResponse {
 	case errors.Is(err, errRateLimited):
 		return errorResponse{http.StatusTooManyRequests, api.CodeRateLimited, slog.LevelInfo}
 	case errors.Is(err, authz.ErrUnavailable), errors.Is(err, chats.ErrBusy),
-		errors.Is(err, store.ErrBusy), errors.Is(err, store.ErrAborted), errors.Is(err, store.ErrClosed),
+		errors.Is(err, store.ErrBusy), errors.Is(err, store.ErrClosed),
 		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelInfo}
+	case errors.Is(err, store.ErrAborted), errors.Is(err, store.ErrFaulted):
+		// The writer already logs the failure that caused the abort or fault.
 		return errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelInfo}
 	}
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
@@ -121,8 +124,6 @@ func appendUnexpectedErrorDetails(attrs []any, err error) []any {
 			return append(attrs, "cause_type", fmt.Sprintf("%T", driver), "sqlite_code", driver.Code())
 		}
 		return append(attrs, "cause_type", fmt.Sprintf("%T", operation))
-	case errors.Is(err, store.ErrFaulted):
-		return append(attrs, "store_category", "writer_faulted")
 	case errors.As(err, &driver) && driver != nil:
 		return append(attrs, "store_category", "sqlite", "cause_type", fmt.Sprintf("%T", driver), "sqlite_code", driver.Code())
 	case errors.As(err, &failure) && failure != nil:

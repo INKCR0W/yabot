@@ -82,6 +82,8 @@ func New(deps Deps) (*Maintainer, error) {
 	}, nil
 }
 
+func (*Maintainer) Name() string { return "maintainer" }
+
 func (m *Maintainer) Routes() []api.Route {
 	return []api.Route{
 		{Method: http.MethodGet, Path: "/maintainer/chats", Handler: m.authorize(m.listChats)},

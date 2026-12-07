@@ -148,7 +148,7 @@ func TestReplyFailureOutcome(t *testing.T) {
 			if f.blacklisted || !slices.Equal(f.events, []string{"remove"}) {
 				t.Errorf("listed = %t, operations = %v", f.blacklisted, f.events)
 			}
-			f.checkAudit(t, "unban", moderationTargetID)
+			f.checkNoPeerLog(t, moderationTargetID)
 			m = messageCommand{chatID: moderationActorID, userID: moderationActorID, name: startCommand}
 			if got := c.process(t.Context(), m, 0); got != "unavailable" {
 				t.Errorf("start outcome = %q, want unavailable", got)

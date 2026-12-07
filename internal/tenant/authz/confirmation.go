@@ -159,7 +159,13 @@ func confirmationFailure(result sender.Result) (string, slog.Level) {
 		return result.Dropped.String(), slog.LevelInfo
 	}
 	switch result.Outcome.Class {
-	case telegram.Fatal, telegram.Unknown, telegram.Unauthorized, telegram.Conflict:
+	case telegram.Fatal:
+		if result.Attempts > 0 {
+			// The sender already logged the failed attempt at Error.
+			return result.Outcome.Class.String(), slog.LevelInfo
+		}
+		return result.Outcome.Class.String(), slog.LevelError
+	case telegram.Unknown, telegram.Unauthorized, telegram.Conflict:
 		return result.Outcome.Class.String(), slog.LevelError
 	case telegram.Done:
 		if result.Outcome.Reason != telegram.ChatGone && result.Outcome.Reason != telegram.UserMissing {

@@ -130,9 +130,11 @@ func (m *Maintainer) runAlerts() {
 				if m.stopping() {
 					return
 				}
-				// The sender logs failed requests.
-				if !delivered(m.sendText(target, job.text)) {
+				if result := m.sendText(target, job.text); !delivered(result) {
 					m.countAlert(job.event, "failed")
+					// The sender does not log every outcome, such as a maintainer who blocked the bot.
+					m.deps.Log.Log(context.Background(), slog.LevelInfo, "maintainer alert not delivered",
+						"event", job.event, "outcome", failureOutcome(result), "recipient", recipientKind(target))
 					continue
 				}
 				m.countAlert(job.event, "sent")
@@ -163,4 +165,18 @@ func (m *Maintainer) sendText(chatID int64, text string) sender.Result {
 // delivered relies on dropped results carrying a Retry outcome.
 func delivered(result sender.Result) bool {
 	return result.Outcome.Class == telegram.OK
+}
+
+func failureOutcome(result sender.Result) string {
+	if result.Dropped != 0 {
+		return result.Dropped.String()
+	}
+	return result.Outcome.Class.String()
+}
+
+func recipientKind(chatID int64) string {
+	if chatID < 0 {
+		return "status_channel"
+	}
+	return "maintainer"
 }

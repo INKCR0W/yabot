@@ -39,6 +39,7 @@ func (c *Commands) authorize(ctx context.Context, chatID, userID int64, epoch ui
 	basis.wasOwner = snapshot.OwnerID == userID
 	switch basis.access {
 	case accessOwner:
+		// Avoids a Telegram lookup and an authorization-denied log for every ordinary member.
 		if !basis.wasOwner {
 			return permission{}, false
 		}
@@ -100,7 +101,6 @@ func (c *Commands) execBan(ctx context.Context, basis permission, chatType model
 	if member.Present {
 		result = c.kick(ctx, basis.chatID, chatType, targetID)
 	}
-	c.recordListChange(ctx, basis, banCommand, targetID, result)
 	return result
 }
 
@@ -118,7 +118,6 @@ func (c *Commands) execUnban(ctx context.Context, basis permission, targetID int
 	if !removed {
 		return resultNotListed
 	}
-	c.recordListChange(ctx, basis, unbanCommand, targetID, resultUnbanRemoved)
 	return resultUnbanRemoved
 }
 
@@ -173,10 +172,4 @@ func (c *Commands) writeFailure(ctx context.Context, basis permission, name comm
 		c.log(ctx, slog.LevelError, "chat blacklist write failed", basis.chatID, name, "unavailable")
 		return resultUnavailable
 	}
-}
-
-func (c *Commands) recordListChange(ctx context.Context, basis permission, name commandName, targetID int64, result commandResult) {
-	c.deps.Log.Log(ctx, slog.LevelInfo, "chat blacklist updated",
-		"chat_id", basis.chatID, "command", string(name), "outcome", result.outcome(),
-		"user_id", basis.userID, "target_id", targetID)
 }

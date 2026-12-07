@@ -325,7 +325,7 @@ func TestBanExecution(t *testing.T) {
 				if f.listTarget != tc.target {
 					t.Errorf("changed target = %d, want %d", f.listTarget, tc.target)
 				}
-				f.checkAudit(t, "ban", tc.target)
+				f.checkNoPeerLog(t, tc.target)
 			}
 			if tc.name == "write queue full" && !strings.Contains(f.logs.String(), `"level":"INFO"`) {
 				t.Errorf("unexpected backpressure log = %q", f.logs.String())
@@ -369,7 +369,7 @@ func TestUnbanExecution(t *testing.T) {
 				t.Errorf("Telegram requests = %v, writes = %d, listed = %t", f.requests, f.writes, f.blacklisted)
 			}
 			if tc.want == resultUnbanRemoved {
-				f.checkAudit(t, "unban", tc.target)
+				f.checkNoPeerLog(t, tc.target)
 			}
 		})
 	}
@@ -492,20 +492,13 @@ func (f *moderationFixture) listWrite(kind peerlist.Kind, chatID, target int64, 
 	return f.writeError
 }
 
-func (f *moderationFixture) checkAudit(t *testing.T, command string, target int64) {
+// checkNoPeerLog asserts that a list change leaves the operator and target user IDs out of the logs.
+func (f *moderationFixture) checkNoPeerLog(t *testing.T, target int64) {
 	t.Helper()
 	log := f.logs.String()
-	fragments := []string{
-		`"level":"INFO"`, `"command":"` + command + `"`,
-		`"user_id":` + strconv.FormatInt(moderationActorID, 10),
-		`"target_id":` + strconv.FormatInt(target, 10),
-	}
-	if strings.Count(log, "\n") != 1 {
-		t.Errorf("want one audit log, got %q", log)
-	}
-	for _, fragment := range fragments {
-		if !strings.Contains(log, fragment) {
-			t.Errorf("audit log %q lacks %q", log, fragment)
+	for _, id := range []int64{moderationActorID, target} {
+		if strings.Contains(log, strconv.FormatInt(id, 10)) {
+			t.Errorf("log %q contains user ID %d", log, id)
 		}
 	}
 }
