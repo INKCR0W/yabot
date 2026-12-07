@@ -1,0 +1,100 @@
+import { useSignalEffect } from "@preact/signals";
+import { useEffect, useRef } from "preact/hooks";
+import { tg } from "../shared/tg";
+import { backDecision } from "./nav";
+import type { Page } from "./nav";
+import { ChatPage } from "./pages/chat";
+import { ClaimPage } from "./pages/claim";
+import { DonePage, ExpiredPage } from "./pages/common";
+import { FeaturePage } from "./pages/feature";
+import { HomePage } from "./pages/home";
+import { ListsPage } from "./pages/lists";
+import { MaintainerPage } from "./pages/maintainer";
+import { MyDataPage } from "./pages/my-data";
+import { PrivacyPage } from "./pages/privacy";
+import { dirty, EntryContext, expired, go, saving, stack } from "./store";
+import { settingsText } from "./text";
+
+function PageView({ page }: { page: Page }) {
+  const text = settingsText();
+  switch (page.kind) {
+    case "home":
+      return <HomePage />;
+    case "chat":
+      return <ChatPage chatID={page.chatID} />;
+    case "feature":
+      return <FeaturePage chatID={page.chatID} spec={page.spec} />;
+    case "lists":
+      return <ListsPage chatID={page.chatID} list={page.list} />;
+    case "claim":
+      return <ClaimPage chatID={page.chatID} />;
+    case "purged":
+      return <DonePage title={text.purgedTitle} message={text.purgedMessage} />;
+    case "myData":
+      return <MyDataPage />;
+    case "deleted":
+      return <DonePage title={text.deletedTitle} message={text.deletedMessage} />;
+    case "privacy":
+      return <PrivacyPage />;
+    case "maintainer":
+      return <MaintainerPage />;
+    default: {
+      const unhandled: never = page;
+      return unhandled;
+    }
+  }
+}
+
+async function back() {
+  const top = stack.value[stack.value.length - 1];
+  const decision = backDecision({ saving: saving.value, dirty: dirty.value });
+  if (!top || decision === "ignore") {
+    return;
+  }
+  if (decision === "confirm" && !(await tg.showConfirm(settingsText().discardChanges))) {
+    return;
+  }
+  go({ type: "pop" }, top.id);
+}
+
+export function App() {
+  useEffect(() => tg.backButton.onClick(() => void back()), []);
+
+  useSignalEffect(() => {
+    if (stack.value.length > 1 && !expired.value) {
+      tg.backButton.show();
+    } else {
+      tg.backButton.hide();
+    }
+  });
+
+  useSignalEffect(() => {
+    if (dirty.value && !expired.value) {
+      tg.enableClosingConfirmation();
+    } else {
+      tg.disableClosingConfirmation();
+    }
+  });
+
+  const pages = stack.value;
+  const previousDepth = useRef(pages.length);
+  const motion = pages.length < previousDepth.current ? "pop" : "push";
+  useEffect(() => {
+    previousDepth.current = pages.length;
+    window.scrollTo(0, 0);
+  }, [pages]);
+
+  if (expired.value) {
+    return <main class="app"><ExpiredPage /></main>;
+  }
+  const top = pages[pages.length - 1]!;
+  return (
+    <main class="app">
+      <div class="settings-page" data-motion={motion} key={top.id}>
+        <EntryContext.Provider value={top.id}>
+          <PageView page={top.page} />
+        </EntryContext.Provider>
+      </div>
+    </main>
+  );
+}

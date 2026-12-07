@@ -1,0 +1,19 @@
+{
+  "status": 422,
+  "body": {
+    "error": {
+      "code": "invalid",
+      "message": "部分字段无效。"
+    },
+    "fields": {
+      "max_attempts": {
+        "code": "invalid_value",
+        "message": "请输入有效值。"
+      },
+      "raid_rate": {
+        "code": "invalid_value",
+        "message": "请输入有效值。"
+      }
+    }
+  }
+}

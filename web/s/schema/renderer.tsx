@@ -2,7 +2,7 @@ import { useId } from "preact/hooks";
 import type { FieldError } from "../../shared/api";
 import { language } from "../../shared/lang";
 import type { Language } from "../../shared/lang";
-import { Cell, DurationSelect, Section, Select, Stepper, Switch } from "../components";
+import { DurationSelect, Section, Select, Stepper, Switch } from "../components";
 import { settingsText } from "../text";
 import { groupFields } from "./groups";
 import type { Field, RenderedSpec, SettingsValues, SettingValue } from "./types";
@@ -42,8 +42,6 @@ function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowP
           {...controlProps}
           lang={lang}
           value={typeof current === "number" || typeof current === "string" ? current : field.default}
-          min={field.min}
-          max={field.max}
           step={field.step}
         />
       );
@@ -80,7 +78,12 @@ function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowP
 
   return (
     <div class="settings-field">
-      <Cell title={field.type === "unknown" ? field.label : <label for={id}>{field.label}</label>} value={control} />
+      <div class="settings-field-row">
+        {field.type === "unknown"
+          ? <span class="settings-field-label">{field.label}</span>
+          : <label class="settings-field-label" for={id}>{field.label}</label>}
+        <div class="settings-field-control">{control}</div>
+      </div>
       {field.help && <div id={helpID} class="settings-field-help">{field.help}</div>}
       {error && <div id={errorID} class="settings-field-error">{error.message}</div>}
     </div>

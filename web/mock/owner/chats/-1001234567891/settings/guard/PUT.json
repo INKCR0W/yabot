@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "body": {
+    "etag": "\"9a7e30c4d1b25f68\"",
+    "values": {
+      "enabled": true,
+      "verifier": "turnstile",
+      "timeout": 300,
+      "max_attempts": 3,
+      "on_fail": "decline",
+      "on_timeout": "decline",
+      "on_client_fail": "queue",
+      "retry_cooldown": 600,
+      "raid_rate": 5,
+      "raid_policy": "challenge"
+    }
+  }
+}

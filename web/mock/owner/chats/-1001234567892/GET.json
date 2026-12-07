@@ -1,0 +1,28 @@
+{
+  "status": 200,
+  "body": {
+    "id": -1001234567892,
+    "title": "Rust 学习群",
+    "state": "active",
+    "bot_rights": {
+      "manage_chat": true,
+      "delete_messages": false,
+      "restrict_members": true,
+      "invite_users": true,
+      "pin_messages": false,
+      "promote_members": false,
+      "change_info": false
+    },
+    "guard_assigned": false,
+    "summaries": [
+      {
+        "feature": "guard",
+        "title": "入群验证",
+        "lines": [
+          "入群验证已开启",
+          "正在验证（0 人）"
+        ]
+      }
+    ]
+  }
+}

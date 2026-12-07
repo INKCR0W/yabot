@@ -1,0 +1,9 @@
+{
+  "status": 403,
+  "body": {
+    "error": {
+      "code": "bot_not_admin",
+      "message": "机器人必须是群管理员。"
+    }
+  }
+}

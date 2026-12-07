@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "body": {
+    "chats": [
+      {
+        "id": -1001234567890,
+        "title": "Go 语言中文交流",
+        "type": "supergroup",
+        "state": "active",
+        "guard_assigned": true
+      },
+      {
+        "id": -1001234567891,
+        "title": "周末摄影小组",
+        "type": "supergroup",
+        "state": "degraded",
+        "guard_assigned": true
+      },
+      {
+        "id": -1001234567892,
+        "title": "Rust 学习群",
+        "type": "supergroup",
+        "state": "active",
+        "guard_assigned": false
+      }
+    ],
+    "maintainer": true
+  }
+}

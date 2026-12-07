@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "请求与当前状态冲突。"
+    }
+  }
+}

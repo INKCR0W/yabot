@@ -1,0 +1,15 @@
+{
+  "status": 200,
+  "body": {
+    "chats": [
+      {
+        "id": -1001234567890,
+        "title": "Go 语言中文交流",
+        "type": "supergroup",
+        "state": "active",
+        "guard_assigned": true
+      }
+    ],
+    "maintainer": false
+  }
+}

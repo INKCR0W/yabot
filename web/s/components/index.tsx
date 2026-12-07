@@ -2,9 +2,11 @@ import type { ComponentChildren, TargetedEvent } from "preact";
 import { useId } from "preact/hooks";
 import { language } from "../../shared/lang";
 import type { Language } from "../../shared/lang";
+import { ChevronRight } from "../icons";
 import { durationPresets, formatDuration } from "../schema/duration";
 import type { NumericBounds } from "../schema/types";
 import { settingsText } from "../text";
+import { MenuSelect } from "./menu";
 
 type SectionProps = {
   header?: string;
@@ -23,18 +25,21 @@ export function Section({ header, footer, children }: SectionProps) {
 }
 
 type CellProps = {
+  leading?: ComponentChildren;
   title: ComponentChildren;
   subtitle?: ComponentChildren;
   value?: ComponentChildren;
   chevron?: boolean;
   ellipsis?: boolean;
   tone?: "link" | "danger";
+  disabled?: boolean;
   onClick?: () => void;
 };
 
-export function Cell({ title, subtitle, value, chevron, ellipsis, tone, onClick }: CellProps) {
+export function Cell({ leading, title, subtitle, value, chevron, ellipsis, tone, disabled, onClick }: CellProps) {
   const contents = (
     <>
+      {leading}
       <span class="settings-cell-main">
         <span class={ellipsis ? "settings-cell-title settings-ellipsis" : "settings-cell-title"} data-tone={tone}>
           {title}
@@ -42,12 +47,12 @@ export function Cell({ title, subtitle, value, chevron, ellipsis, tone, onClick 
         {subtitle != null && <span class="settings-cell-subtitle">{subtitle}</span>}
       </span>
       {value != null && <span class="settings-cell-value">{value}</span>}
-      {chevron && <span class="settings-cell-chevron" aria-hidden="true">›</span>}
+      {chevron && <span class="settings-cell-chevron"><ChevronRight /></span>}
     </>
   );
 
   if (onClick) {
-    return <button class="settings-cell" type="button" onClick={onClick}>{contents}</button>;
+    return <button class="settings-cell" type="button" disabled={disabled} onClick={onClick}>{contents}</button>;
   }
   return <div class="settings-cell">{contents}</div>;
 }
@@ -81,31 +86,9 @@ export function Switch({ id, describedBy, invalid, disabled, checked, onChange }
   );
 }
 
-type SelectProps = ControlProps & {
-  value: string;
-  options: readonly { value: string; label: string }[];
-  onChange: (value: string) => void;
-};
+export { MenuSelect as Select } from "./menu";
 
-export function Select({ id, describedBy, invalid, disabled, value, options, onChange }: SelectProps) {
-  return (
-    <span class="settings-select">
-      <select
-        id={id}
-        aria-describedby={describedBy}
-        aria-invalid={invalid}
-        disabled={disabled}
-        value={value}
-        onChange={(event) => onChange(event.currentTarget.value)}
-      >
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select>
-      <span class="settings-select-chevron" aria-hidden="true">⌄</span>
-    </span>
-  );
-}
-
-type StepperProps = ControlProps & NumericBounds & {
+type StepperProps = ControlProps & Pick<NumericBounds, "step"> & {
   value: number | string;
   onChange: (value: number | string) => void;
   lang?: Language;
@@ -116,16 +99,15 @@ function integerDraft(text: string): number | string {
   return /^-?\d+$/.test(text) && Number.isSafeInteger(number) ? number : text;
 }
 
-// Invalid numeric drafts are reported as text for backend validation.
-export function Stepper({ id, describedBy, invalid, disabled, value, min, max, step, onChange, lang }: StepperProps) {
+// Out-of-range values and invalid drafts are submitted as-is; the backend reports them per field.
+export function Stepper({ id, describedBy, invalid, disabled, value, step, onChange, lang }: StepperProps) {
   const strings = settingsText(lang);
   const numericValue = typeof value === "number" ? value : undefined;
   const buttonsDisabled = disabled || numericValue === undefined;
 
   function adjust(direction: number) {
     if (numericValue !== undefined) {
-      const next = numericValue + direction * (step || 1);
-      onChange(Math.min(max ?? Infinity, Math.max(min ?? -Infinity, next)));
+      onChange(numericValue + direction * (step || 1));
     }
   }
 
@@ -159,7 +141,7 @@ export function DurationSelect({ value, min, max, step, lang = language(), onCha
     label: formatDuration(seconds, lang),
   }));
 
-  return <Select {...control} value={String(value)} options={options} onChange={(option) => onChange(Number(option))} />;
+  return <MenuSelect {...control} value={String(value)} options={options} onChange={(option) => onChange(Number(option))} />;
 }
 
 type TextFieldProps = ControlProps & {

@@ -22,7 +22,7 @@ body {
   margin: 0;
   background: var(--c-bg);
   color: var(--c-text);
-  font: 1.0625rem/1.3 -apple-system, system-ui, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 1rem/1.3 -apple-system, system-ui, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
 button, input, select, textarea {
