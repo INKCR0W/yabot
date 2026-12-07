@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,14 +23,16 @@ import (
 )
 
 type Deps struct {
-	IsMaintainer func(userID int64) bool
-	Store        interface {
+	// Maintainers are the configured maintainer user IDs. They authorize requests and receive alerts.
+	Maintainers []int64
+	Store       interface {
 		Read() *sql.DB
 		Write(store.Op, func(error)) error
 	}
 	Chats interface {
 		State(chatID int64) (chats.ChatSnapshot, bool)
 		Present() []chats.ChatRef
+		OwnedBy(userID int64) []chats.ChatRef
 		Evict(chatID int64)
 	}
 	Lists interface {
@@ -54,18 +58,28 @@ type Deps struct {
 type Maintainer struct {
 	deps   Deps
 	alerts atomic.Pointer[alertSettings]
+	queue  chan alertJob
+	stop   chan struct{}
+
+	mu           sync.Mutex
+	running      bool
+	failures     map[string]*verifierFailures
+	announcement *announcementProgress
 }
 
 // New creates the maintainer API. Call Start before serving routes mounted on the shared Mini App API.
 func New(deps Deps) (*Maintainer, error) {
-	if deps.IsMaintainer == nil || deps.Store == nil || deps.Chats == nil || deps.Lists == nil ||
+	if deps.Store == nil || deps.Chats == nil || deps.Lists == nil ||
 		deps.Settings == nil || deps.Sender == nil || deps.API == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("maintainer: authorization, store, chats, lists, settings, sender, API, logger and metrics are required")
+		return nil, errors.New("maintainer: store, chats, lists, settings, sender, API, logger and metrics are required")
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	return &Maintainer{deps: deps}, nil
+	return &Maintainer{
+		deps: deps, queue: make(chan alertJob, alertQueueSize), stop: make(chan struct{}),
+		failures: make(map[string]*verifierFailures),
+	}, nil
 }
 
 func (m *Maintainer) Routes() []api.Route {
@@ -77,6 +91,8 @@ func (m *Maintainer) Routes() []api.Route {
 		{Method: http.MethodDelete, Path: "/maintainer/blacklist/{id}", Handler: m.authorize(m.editBlacklist)},
 		{Method: http.MethodGet, Path: "/maintainer/alerts", Handler: m.authorize(m.readAlerts)},
 		{Method: http.MethodPut, Path: "/maintainer/alerts", Handler: m.authorize(m.writeAlerts)},
+		{Method: http.MethodGet, Path: "/maintainer/announcements", Handler: m.authorize(m.readAnnouncement)},
+		{Method: http.MethodPost, Path: "/maintainer/announcements", Handler: m.authorize(m.announce)},
 	}
 }
 
@@ -87,7 +103,7 @@ func (m *Maintainer) authorize(next http.HandlerFunc) http.HandlerFunc {
 			m.deps.API.Error(w, r, http.StatusUnauthorized, api.CodeUnauthorized)
 			return
 		}
-		if !m.deps.IsMaintainer(identity.UserID) {
+		if !slices.Contains(m.deps.Maintainers, identity.UserID) {
 			m.countFailure(api.CodeForbidden)
 			m.deps.API.Error(w, r, http.StatusForbidden, api.CodeForbidden)
 			return
@@ -101,7 +117,9 @@ func (m *Maintainer) countFailure(code string) {
 }
 
 func (m *Maintainer) fail(w http.ResponseWriter, r *http.Request, status int, code string, level slog.Level, attrs ...any) {
-	m.deps.Log.Log(r.Context(), level, "maintainer request failed", append([]any{"outcome", code}, attrs...)...)
+	identity, _ := api.IdentityFrom(r.Context())
+	m.deps.Log.Log(r.Context(), level, "maintainer request failed",
+		append([]any{"user_id", identity.UserID, "outcome", code}, attrs...)...)
 	m.countFailure(code)
 	m.deps.API.Error(w, r, status, code)
 }
@@ -123,4 +141,25 @@ func (m *Maintainer) storeFailure(w http.ResponseWriter, r *http.Request, err er
 		level = slog.LevelInfo
 	}
 	m.fail(w, r, http.StatusServiceUnavailable, api.CodeBusy, level, "error_type", fmt.Sprintf("%T", err))
+}
+
+// Stop ends the alert and announcement goroutines without waiting for the request in flight,
+// which the sender finishes. Verifier results that arrive later are ignored.
+func (m *Maintainer) Stop(context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.running = false
+	if !m.stopping() {
+		close(m.stop)
+	}
+	return nil
+}
+
+func (m *Maintainer) stopping() bool {
+	select {
+	case <-m.stop:
+		return true
+	default:
+		return false
+	}
 }

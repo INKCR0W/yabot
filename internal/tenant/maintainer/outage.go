@@ -1,0 +1,166 @@
+package maintainer
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/go-telegram/bot"
+
+	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
+)
+
+const (
+	alertQueueSize = 64
+	failureReset   = 10 * time.Minute
+	failingCount   = 3
+	failingAfter   = time.Minute
+	channelAfter   = 5 * time.Minute
+
+	eventFailing       = "failing"
+	eventStatusChannel = "status_channel"
+	eventRecovered     = "recovered"
+)
+
+type verifierFailures struct {
+	first       time.Time
+	count       int
+	incident    *incident // Non-nil while the verifier is failing.
+	channelSent bool
+}
+
+// incident records who received the failure alerts. Only the alert goroutine touches it after
+// creation, and it handles the recovery after every failure alert of the same incident.
+type incident struct{ delivered []int64 }
+
+type alertJob struct {
+	event, kind, text string
+	targets           []int64
+	incident          *incident
+}
+
+// VerifierResult records a verification error (ok false) or a passing check (ok true) of a verifier kind.
+// It does not wait for alerts to be sent.
+func (m *Maintainer) VerifierResult(kind string, ok bool) {
+	for _, event := range m.recordResult(kind, ok) {
+		m.deps.Log.Log(context.Background(), slog.LevelInfo, "maintainer alert dropped", "event", event, "kind", kind)
+	}
+}
+
+// recordResult updates the state and queues alerts, returning the events of alerts dropped by a full queue.
+func (m *Maintainer) recordResult(kind string, ok bool) (dropped []string) {
+	now := m.deps.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running {
+		return nil
+	}
+	state := m.failures[kind]
+	if ok {
+		if state != nil && state.incident != nil {
+			m.enqueueAlert(&dropped, alertJob{
+				event: eventRecovered, kind: kind, incident: state.incident,
+				text: fmt.Sprintf("YaBot: the %s verification service has recovered. Checks are passing again.", kind),
+			})
+		}
+		delete(m.failures, kind)
+		return dropped
+	}
+	if state == nil {
+		state = &verifierFailures{}
+		m.failures[kind] = state
+	}
+	if state.incident == nil && state.count > 0 && now.Sub(state.first) > failureReset {
+		*state = verifierFailures{}
+	}
+	if state.count == 0 {
+		state.first = now
+	}
+	state.count++
+	elapsed := now.Sub(state.first)
+	config := m.alerts.Load()
+	if state.incident == nil && state.count >= failingCount && elapsed >= failingAfter {
+		state.incident = &incident{}
+		if config.maintainers {
+			m.enqueueAlert(&dropped, alertJob{
+				event: eventFailing, kind: kind, incident: state.incident, targets: m.deps.Maintainers,
+				text: failingText(kind, state.count, elapsed),
+			})
+		}
+	}
+	if state.incident != nil && !state.channelSent && elapsed >= channelAfter && config.channelID != 0 {
+		state.channelSent = true
+		m.enqueueAlert(&dropped, alertJob{
+			event: eventStatusChannel, kind: kind, incident: state.incident, targets: []int64{config.channelID},
+			text: failingText(kind, state.count, elapsed),
+		})
+	}
+	return dropped
+}
+
+func failingText(kind string, failures int, elapsed time.Duration) string {
+	return fmt.Sprintf("YaBot: the %s verification service is failing repeatedly "+
+		"(%d failed checks in %s). Join requests that use it cannot be verified until it recovers.",
+		kind, failures, elapsed.Truncate(time.Second))
+}
+
+// enqueueAlert must be called with m.mu held so that alerts queue in the order of state changes.
+func (m *Maintainer) enqueueAlert(dropped *[]string, job alertJob) {
+	select {
+	case m.queue <- job:
+	default:
+		m.countAlert(job.event, "dropped")
+		*dropped = append(*dropped, job.event)
+	}
+}
+
+func (m *Maintainer) runAlerts() {
+	for {
+		select {
+		case <-m.stop:
+			return
+		case job := <-m.queue:
+			targets := job.targets
+			if job.event == eventRecovered {
+				targets = job.incident.delivered
+			}
+			for _, target := range targets {
+				if m.stopping() {
+					return
+				}
+				// The sender logs failed requests.
+				if !delivered(m.sendText(target, job.text)) {
+					m.countAlert(job.event, "failed")
+					continue
+				}
+				m.countAlert(job.event, "sent")
+				if job.event != eventRecovered {
+					job.incident.delivered = append(job.incident.delivered, target)
+				}
+			}
+		}
+	}
+}
+
+func (m *Maintainer) countAlert(event, outcome string) {
+	m.deps.Metrics.GetOrCreateCounter(
+		fmt.Sprintf(`yabot_maintainer_alerts_total{event=%q,outcome=%q}`, event, outcome)).Inc()
+}
+
+// sendText sends plain text and waits for the result. Callers must not run on sender goroutines.
+func (m *Maintainer) sendText(chatID int64, text string) sender.Result {
+	return sender.Call(m.deps.Sender, sender.Request{
+		Class: sender.Background, ChatID: chatID, Method: "sendMessage", NoRetry: true,
+		Do: func(ctx context.Context, b *bot.Bot) error {
+			_, err := b.SendMessage(ctx, &bot.SendMessageParams{ChatID: chatID, Text: text})
+			return withoutDescription(err, b.Token())
+		},
+	})
+}
+
+// delivered relies on dropped results carrying a Retry outcome.
+func delivered(result sender.Result) bool {
+	return result.Outcome.Class == telegram.OK
+}

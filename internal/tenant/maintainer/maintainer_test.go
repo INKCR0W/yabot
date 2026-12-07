@@ -162,8 +162,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.deps = maintainer.Deps{
-		IsMaintainer: func(id int64) bool { return id == maintainerID },
-		Store:        f.store, Chats: f.chats, Lists: f.lists, Settings: f.settings,
+		Maintainers: []int64{maintainerID},
+		Store:       f.store, Chats: f.chats, Lists: f.lists, Settings: f.settings,
 		Sender: sendFunc(func(req sender.Request) error {
 			t.Errorf("unexpected Telegram request: %s", req.Method)
 			return sender.ErrInvalidRequest
@@ -219,13 +219,24 @@ func (f *fixture) mount(t *testing.T) {
 	if err := f.component.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	component := f.component
+	t.Cleanup(func() {
+		if err := component.Stop(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	f.api.Mount(f.component)
 }
 
 func (f *fixture) request(t *testing.T, method, path, body string, userID int64) *httptest.ResponseRecorder {
 	t.Helper()
+	return f.requestContext(t, context.Background(), method, path, body, userID)
+}
+
+func (f *fixture) requestContext(t *testing.T, ctx context.Context, method, path, body string, userID int64) *httptest.ResponseRecorder {
+	t.Helper()
 	f.mount(t)
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 	if userID != 0 {
 		fields := url.Values{
 			"auth_date": {strconv.FormatInt(f.now.Unix(), 10)},
@@ -257,6 +268,7 @@ func (f sendFunc) Enqueue(req sender.Request) error { return f(req) }
 
 type chatFixture struct {
 	refs    []chats.ChatRef
+	gone    map[int64]bool // Owners that no longer own any present chat.
 	states  map[int64]chats.ChatSnapshot
 	evicted []int64
 	onEvict func(int64)
@@ -268,6 +280,16 @@ func (c *chatFixture) State(id int64) (chats.ChatSnapshot, bool) {
 }
 
 func (c *chatFixture) Present() []chats.ChatRef { return c.refs }
+
+func (c *chatFixture) OwnedBy(userID int64) []chats.ChatRef {
+	owned := []chats.ChatRef{}
+	for _, ref := range c.refs {
+		if ref.OwnerID == userID && !c.gone[userID] {
+			owned = append(owned, ref)
+		}
+	}
+	return owned
+}
 
 func (c *chatFixture) Evict(id int64) {
 	c.evicted = append(c.evicted, id)

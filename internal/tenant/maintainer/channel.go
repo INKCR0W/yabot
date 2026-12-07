@@ -27,7 +27,7 @@ func (m *Maintainer) verifyChannel(w http.ResponseWriter, r *http.Request, targe
 			var err error
 			chat, err = b.GetChat(ctx, &bot.GetChatParams{ChatID: target})
 			if err != nil {
-				return channelLookupError(err, b.Token())
+				return withoutDescription(err, b.Token())
 			}
 			if chat == nil || chat.ID == 0 {
 				return errors.New("getChat returned no chat ID")
@@ -49,7 +49,7 @@ func (m *Maintainer) verifyChannel(w http.ResponseWriter, r *http.Request, targe
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			member, err := b.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: chat.ID, UserID: b.ID()})
 			if err != nil {
-				return channelLookupError(err, b.Token())
+				return withoutDescription(err, b.Token())
 			}
 			if member == nil {
 				return errors.New("getChatMember returned no member")
@@ -70,9 +70,13 @@ func (m *Maintainer) verifyChannel(w http.ResponseWriter, r *http.Request, targe
 	return chat.ID, true
 }
 
-func channelLookupError(err error, token string) error {
+// withoutDescription keeps the classification of a Telegram error without the API description,
+// because the sender logs errors.
+func withoutDescription(err error, token string) error {
+	if err == nil {
+		return nil
+	}
 	safe := telegram.SafeError(err, token)
-	// The sender logs errors. Keep the classification without the API description.
 	return &telegram.Error{Outcome: telegram.Classify(safe)}
 }
 

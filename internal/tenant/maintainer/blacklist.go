@@ -33,11 +33,9 @@ func (m *Maintainer) readBlacklist(w http.ResponseWriter, r *http.Request) {
 	}
 	page := blacklistPage{Entries: make([]blacklistEntry, 0, len(entries))}
 	for _, entry := range entries {
-		item := blacklistEntry{ID: entry.PeerID, AddedAt: entry.AddedAt.Unix()}
-		if item.ID < 0 {
-			item.Title = m.chatTitle(item.ID)
-		}
-		page.Entries = append(page.Entries, item)
+		page.Entries = append(page.Entries, blacklistEntry{
+			ID: entry.PeerID, Title: m.chatTitle(entry.PeerID), AddedAt: entry.AddedAt.Unix(),
+		})
 	}
 	if more {
 		page.Next = &next

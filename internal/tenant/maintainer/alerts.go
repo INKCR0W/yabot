@@ -37,7 +37,8 @@ type statusChannel struct {
 	Title string `json:"title"`
 }
 
-// Start loads settings from the migrated store before the API starts serving requests.
+// Start loads settings from the migrated store and starts alert delivery. Call it once, before the API
+// starts serving requests.
 func (m *Maintainer) Start(ctx context.Context) error {
 	var config alertSettings
 	var channelID sql.NullInt64
@@ -53,6 +54,12 @@ func (m *Maintainer) Start(ctx context.Context) error {
 		return fmt.Errorf("load maintainer settings: %w", err)
 	}
 	m.alerts.Store(&config)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.stopping() {
+		m.running = true
+		go m.runAlerts()
+	}
 	return nil
 }
 
