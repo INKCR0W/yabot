@@ -2,7 +2,7 @@ import type { ComponentChildren, TargetedEvent } from "preact";
 import { useId } from "preact/hooks";
 import { language } from "../../shared/lang";
 import type { Language } from "../../shared/lang";
-import { ChevronRight } from "../icons";
+import { ChevronRight, MinusIcon, PlusIcon } from "../icons";
 import { durationPresets, formatDuration } from "../schema/duration";
 import type { NumericBounds } from "../schema/types";
 import { settingsText } from "../text";
@@ -61,6 +61,7 @@ export function Cell({ class: className, leading, title, subtitle, value, chevro
 
 type ControlProps = {
   id?: string;
+  labelledBy?: string;
   describedBy?: string;
   invalid?: boolean;
   disabled?: boolean;
@@ -115,7 +116,7 @@ export function Stepper({ id, describedBy, invalid, disabled, value, step, onCha
 
   return (
     <span class="settings-stepper">
-      <button type="button" aria-label={strings.decrease} disabled={buttonsDisabled} onClick={() => adjust(-1)}>−</button>
+      <button type="button" aria-label={strings.decrease} disabled={buttonsDisabled} onClick={() => adjust(-1)}><MinusIcon /></button>
       <input
         id={id}
         type="text"
@@ -126,7 +127,7 @@ export function Stepper({ id, describedBy, invalid, disabled, value, step, onCha
         value={value}
         onInput={(event) => onChange(integerDraft(event.currentTarget.value))}
       />
-      <button type="button" aria-label={strings.increase} disabled={buttonsDisabled} onClick={() => adjust(1)}>+</button>
+      <button type="button" aria-label={strings.increase} disabled={buttonsDisabled} onClick={() => adjust(1)}><PlusIcon /></button>
     </span>
   );
 }

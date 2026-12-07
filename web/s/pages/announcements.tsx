@@ -52,7 +52,7 @@ export function AnnouncementsPage() {
   const fieldError = useSignal("");
 
   function onTop() {
-    return !expired.value && stack.value.at(-1)?.id === origin;
+    return !expired.value && stack.value[stack.value.length - 1]?.id === origin;
   }
 
   function isRunning() {

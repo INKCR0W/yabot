@@ -29,6 +29,7 @@ function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowP
   const helpID = `${id}-help`;
   const errorID = `${id}-error`;
   const describedBy = [field.help ? helpID : "", error ? errorID : ""].filter(Boolean).join(" ") || undefined;
+  const labelID = `${id}-label`;
   const controlProps = { id, describedBy, invalid: Boolean(error), disabled, onChange };
   let control;
 
@@ -50,6 +51,7 @@ function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowP
       control = (
         <Select
           {...controlProps}
+          labelledBy={labelID}
           value={typeof current === "string" ? current : field.default}
           options={field.options}
         />
@@ -59,6 +61,7 @@ function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowP
       control = (
         <DurationSelect
           {...controlProps}
+          labelledBy={labelID}
           lang={lang}
           value={typeof current === "number" ? current : field.default}
           min={field.min}
@@ -81,7 +84,7 @@ function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowP
       <div class="settings-field-row">
         {field.type === "unknown"
           ? <span class="settings-field-label">{field.label}</span>
-          : <label class="settings-field-label" for={id}>{field.label}</label>}
+          : <label class="settings-field-label" id={labelID} for={id}>{field.label}</label>}
         <div class="settings-field-control">{control}</div>
       </div>
       {field.help && <div id={helpID} class="settings-field-help">{field.help}</div>}

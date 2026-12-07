@@ -50,11 +50,8 @@ button.settings-cell {
 }
 
 button.settings-cell:active {
-  transition-duration: 0s;
-}
-
-button.settings-cell:active {
   background: var(--c-bg);
+  transition-duration: 0s;
 }
 
 .settings-cell + .settings-cell,
@@ -269,9 +266,10 @@ button.settings-cell:active {
 }
 
 .settings-stepper button {
+  display: grid;
   flex: 0 0 2.75rem;
+  place-items: center;
   color: var(--c-link);
-  font-size: 1.125rem;
 }
 
 .settings-stepper input {

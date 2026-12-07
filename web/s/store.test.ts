@@ -1,7 +1,7 @@
 import { computed, signal } from "@preact/signals";
 import { afterEach, expect, it, vi } from "vitest";
 import { initialForm, saveRequest } from "./patch";
-import { beginDeleteMyData, beginPurge, call, dirty, draft, endDeleteMyData, endPurge, expired } from "./store";
+import { call, dirty, draft, expired } from "./store";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,20 +41,3 @@ it("reads unsaved changes from the registered draft at once", () => {
   expect(dirty.value).toBe(false);
 });
 
-it("allows one purge in flight per chat", () => {
-  expect(beginPurge(-100)).toBe(true);
-  expect(beginPurge(-100)).toBe(false);
-  expect(beginPurge(-200)).toBe(true);
-  endPurge(-100);
-  expect(beginPurge(-100)).toBe(true);
-  endPurge(-100);
-  endPurge(-200);
-});
-
-it("allows one personal data deletion in flight", () => {
-  expect(beginDeleteMyData()).toBe(true);
-  expect(beginDeleteMyData()).toBe(false);
-  endDeleteMyData();
-  expect(beginDeleteMyData()).toBe(true);
-  endDeleteMyData();
-});

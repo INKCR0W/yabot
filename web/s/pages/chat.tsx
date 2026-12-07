@@ -1,10 +1,10 @@
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { tg } from "../../shared/tg";
-import { Banner, Cell, Section, Skeleton } from "../components";
+import { Cell, Section, Skeleton } from "../components";
 import { errorKind } from "../errors";
 import type { SettingsResponse } from "../schema/types";
-import { beginPurge, call, chatPath, endPurge, purgingChats, useNavigate } from "../store";
+import { call, chatPath, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError, PageTitle } from "./common";
 
@@ -27,7 +27,8 @@ export function ChatPage({ chatID }: { chatID: number }) {
   const text = settingsText();
   const load = useSignal<Load>({ status: "loading" });
   const navigate = useNavigate();
-  const banner = useSignal("");
+  const purging = useSignal(false);
+  const purgeError = useSignal("");
 
   async function fetchChat() {
     load.value = { status: "loading" };
@@ -58,18 +59,19 @@ export function ChatPage({ chatID }: { chatID: number }) {
       confirmText: text.delete,
       cancelText: text.cancel,
     });
-    if (!confirmed || !beginPurge(chatID)) {
+    if (!confirmed || purging.value) {
       return;
     }
-    banner.value = "";
+    purging.value = true;
+    purgeError.value = "";
     const result = await call("POST", chatPath(chatID, "/purge"), { confirm: title });
-    endPurge(chatID);
+    purging.value = false;
     if (result.ok) {
       navigate({ type: "finish", page: { kind: "purged" } });
     } else if (errorKind(result) === "forbidden") {
       navigate({ type: "claim", chatID });
     } else {
-      banner.value = result.message;
+      purgeError.value = result.message;
     }
   }
 
@@ -86,7 +88,6 @@ export function ChatPage({ chatID }: { chatID: number }) {
   const rightsLabel = rightsOK ? text.rightsOK : detail.state === "onboarding" ? text.notAdmin : text.rightsMissing;
   return (
     <>
-      {banner.value && <Banner message={banner.value} />}
       <PageTitle>{detail.title}</PageTitle>
       <Section header={text.status}>
         <Cell title={text.botRights} value={<Badge ok={rightsOK}>{rightsLabel}</Badge>} />
@@ -116,7 +117,8 @@ export function ChatPage({ chatID }: { chatID: number }) {
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "operators" } })} />
       </Section>
       <Section>
-        <Cell title={text.purgeChat} tone="danger" disabled={purgingChats.value.has(chatID)} onClick={() => void purge(detail.title)} />
+        <Cell title={text.purgeChat} tone="danger" disabled={purging.value} onClick={() => void purge(detail.title)} />
+        {purgeError.value && <p class="settings-field-error" role="alert">{purgeError.value}</p>}
       </Section>
     </>
   );

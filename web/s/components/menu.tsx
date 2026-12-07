@@ -6,6 +6,8 @@ export type MenuOption = { value: string; label: string };
 
 type MenuSelectProps = {
   id?: string;
+  // The field label; the trigger's name becomes "<label> <current value>".
+  labelledBy?: string;
   describedBy?: string;
   invalid?: boolean;
   disabled?: boolean;
@@ -31,8 +33,9 @@ function placeMenu(trigger: DOMRect, menuWidth: number, menuHeight: number): Pla
   return { top, left, above };
 }
 
-export function MenuSelect({ id, describedBy, invalid, disabled, value, options, onChange }: MenuSelectProps) {
+export function MenuSelect({ id, labelledBy, describedBy, invalid, disabled, value, options, onChange }: MenuSelectProps) {
   const listID = useId();
+  const valueID = `${listID}-value`;
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -156,6 +159,7 @@ export function MenuSelect({ id, describedBy, invalid, disabled, value, options,
         type="button"
         class="settings-select-trigger"
         aria-haspopup="listbox"
+        aria-labelledby={labelledBy ? `${labelledBy} ${valueID}` : undefined}
         aria-expanded={open}
         aria-controls={open ? listID : undefined}
         aria-describedby={describedBy}
@@ -164,7 +168,7 @@ export function MenuSelect({ id, describedBy, invalid, disabled, value, options,
         onClick={() => (open ? close(true) : show())}
         onKeyDown={onTriggerKeyDown}
       >
-        <span class="settings-select-label">{options[selected]?.label ?? value}</span>
+        <span class="settings-select-label" id={valueID}>{options[selected]?.label ?? value}</span>
         <span class="settings-select-chevron"><ChevronDown /></span>
       </button>
       {open && (
@@ -174,7 +178,7 @@ export function MenuSelect({ id, describedBy, invalid, disabled, value, options,
           class="settings-menu"
           role="listbox"
           tabIndex={-1}
-          aria-labelledby={id}
+          aria-labelledby={labelledBy ?? id}
           aria-activedescendant={`${listID}-${active}`}
           data-above={placement?.above || undefined}
           style={placement ? { top: `${placement.top}px`, left: `${placement.left}px` } : { visibility: "hidden" }}

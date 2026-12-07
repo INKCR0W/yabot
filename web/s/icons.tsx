@@ -13,6 +13,14 @@ export function ChevronRight() {
   return <Icon size={16}><path d="m9 6 6 6-6 6" /></Icon>;
 }
 
+export function MinusIcon() {
+  return <Icon size={16}><path d="M5 12h14" /></Icon>;
+}
+
+export function PlusIcon() {
+  return <Icon size={16}><path d="M12 5v14M5 12h14" /></Icon>;
+}
+
 export function ChevronDown() {
   return <Icon size={14}><path d="m6 9 6 6 6-6" /></Icon>;
 }

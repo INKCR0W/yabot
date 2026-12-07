@@ -14,8 +14,6 @@ export const draft = signal<ReadonlySignal<boolean> | undefined>(undefined);
 export const dirty = computed(() => draft.value?.value ?? false);
 export const saving = signal(false);
 export const expired = signal(false);
-export const purgingChats = signal<ReadonlySet<number>>(new Set());
-export const deletingMyData = signal(false);
 
 export function resetStack(pages: Page[]) {
   stack.value = pages.map(page => ({ id: ++lastID, page }));
@@ -42,34 +40,6 @@ export function useUnsavedChanges(changed: ReadonlySignal<boolean>) {
       }
     };
   }, [changed]);
-}
-
-// Returns false when a purge for the chat is already in flight; the caller must not send another.
-export function beginPurge(chatID: number): boolean {
-  if (purgingChats.value.has(chatID)) {
-    return false;
-  }
-  purgingChats.value = new Set(purgingChats.value).add(chatID);
-  return true;
-}
-
-export function endPurge(chatID: number) {
-  const next = new Set(purgingChats.value);
-  next.delete(chatID);
-  purgingChats.value = next;
-}
-
-// Returns false when a deletion is already in flight; the caller must not send another.
-export function beginDeleteMyData(): boolean {
-  if (deletingMyData.value) {
-    return false;
-  }
-  deletingMyData.value = true;
-  return true;
-}
-
-export function endDeleteMyData() {
-  deletingMyData.value = false;
 }
 
 // A 401 from an authenticated endpoint replaces the whole app with the reopen page.

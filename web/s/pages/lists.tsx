@@ -3,7 +3,7 @@ import { useContext, useEffect, useId } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import type { ConfirmationPopup } from "../../shared/tg";
-import { Banner, Cell, Section, Skeleton } from "../components";
+import { Cell, Section, Skeleton } from "../components";
 import type { ListKind } from "../nav";
 import { appendPeerPage, formatPeerRow, insertPeerEntry, parsePeerRef, peerTitle } from "../peer-list";
 import type { Peer, PeerListEntry, PeerListPage } from "../peer-list";
@@ -63,13 +63,13 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
   const loading = useSignal(false);
   const loadError = useSignal<string | undefined>(undefined);
   const denied = useSignal<string | undefined>(undefined);
-  const banner = useSignal("");
+  const removeError = useSignal("");
   const addError = useSignal("");
   const input = useSignal<Input>({ raw: "" });
   const entered = useSignal<number | undefined>(undefined);
 
   function isTop() {
-    return !expired.value && stack.value.at(-1)?.id === origin;
+    return !expired.value && stack.value[stack.value.length - 1]?.id === origin;
   }
 
   function handleAccessError({ status, code, message }: Extract<APIResult<never>, { ok: false }>) {
@@ -158,7 +158,7 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
       if (edit.method === "PUT") {
         addError.value = "";
       } else {
-        banner.value = "";
+        removeError.value = "";
       }
       const id = edit.method === "PUT" ? edit.entry.id : edit.id;
       const result = await call(edit.method, `${path}/${id}`);
@@ -167,7 +167,7 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
       }
       if (!result.ok) {
         if (!handleAccessError(result)) {
-          (edit.method === "PUT" ? addError : banner).value = result.message;
+          (edit.method === "PUT" ? addError : removeError).value = result.message;
         }
         return;
       }
@@ -241,12 +241,12 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
   const peerType = readyPeer?.type && peerTypes[readyPeer.type];
   const peerDetails = readyPeer?.name ? [peerType, readyPeer.id].filter(Boolean).join(" · ") : peerType;
   const busy = loading.value || saving.value;
-  const canAdd = !busy && (readyPeer !== undefined || ref?.kind === "id");
+  // Adding waits for the preview so the user sees who is added; after "not found" or an error the ID can still be added.
+  const canAdd = !busy && preview !== undefined && (readyPeer !== undefined || ref?.kind === "id");
   const placeholder = scope === "group" ? text.peerID : text.globalPeerRef;
   const next = current.next;
   return (
     <>
-      {banner.value && <Banner message={banner.value} />}
       <PageTitle>{title}</PageTitle>
       <Section header={text.add} footer={footer}>
         <form class="settings-cell settings-peer-input-row" onSubmit={(event) => {
@@ -273,7 +273,7 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
           />
           <button class="settings-peer-action" type="submit" disabled={!canAdd}>{text.add}</button>
         </form>
-        {ref?.kind === "username" && !preview && <Cell title={<span role="status">{text.peerLookupPending}</span>} />}
+        {ref && !preview && <Cell title={<span role="status">{text.peerLookupPending}</span>} />}
         {readyPeer && <Cell title={peerTitle(readyPeer)} subtitle={peerDetails} />}
         {preview?.kind === "missing" && <Cell title={text.peerNotFound} />}
         {message && <p class="settings-field-error" id={errorID} role="alert">{message}</p>}
@@ -292,6 +292,7 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
         {next !== null && <Cell class="settings-peer-more" title={failure === undefined ? text.loadMore : text.retry} tone="link" disabled={busy}
           onClick={() => void loadEntries(next)} />}
         {failure !== undefined && <p class="settings-field-error" role="alert">{failure}</p>}
+        {removeError.value && <p class="settings-field-error" role="alert">{removeError.value}</p>}
       </Section>
     </>
   );
