@@ -1,0 +1,111 @@
+import { useId } from "preact/hooks";
+import type { FieldError } from "../../shared/api";
+import { language } from "../../shared/lang";
+import type { Language } from "../../shared/lang";
+import { Cell, DurationSelect, Section, Select, Stepper, Switch } from "../components";
+import { settingsText } from "../text";
+import { groupFields } from "./groups";
+import type { Field, RenderedSpec, SettingsValues, SettingValue } from "./types";
+
+export type SpecFormProps = {
+  spec: RenderedSpec;
+  values: SettingsValues;
+  errors?: Readonly<Record<string, FieldError | undefined>>;
+  disabled?: boolean;
+  onChange: (key: string, value: SettingValue) => void;
+};
+
+type FieldRowProps = {
+  field: Field;
+  current: unknown;
+  error?: FieldError;
+  disabled?: boolean;
+  lang: Language;
+  onChange: (value: SettingValue) => void;
+};
+
+function FieldRow({ field, current, error, disabled, lang, onChange }: FieldRowProps) {
+  const id = useId();
+  const helpID = `${id}-help`;
+  const errorID = `${id}-error`;
+  const describedBy = [field.help ? helpID : "", error ? errorID : ""].filter(Boolean).join(" ") || undefined;
+  const controlProps = { id, describedBy, invalid: Boolean(error), disabled, onChange };
+  let control;
+
+  switch (field.type) {
+    case "bool":
+      control = <Switch {...controlProps} checked={typeof current === "boolean" ? current : field.default} />;
+      break;
+    case "int":
+      control = (
+        <Stepper
+          {...controlProps}
+          lang={lang}
+          value={typeof current === "number" || typeof current === "string" ? current : field.default}
+          min={field.min}
+          max={field.max}
+          step={field.step}
+        />
+      );
+      break;
+    case "enum":
+      control = (
+        <Select
+          {...controlProps}
+          value={typeof current === "string" ? current : field.default}
+          options={field.options}
+        />
+      );
+      break;
+    case "duration":
+      control = (
+        <DurationSelect
+          {...controlProps}
+          lang={lang}
+          value={typeof current === "number" ? current : field.default}
+          min={field.min}
+          max={field.max}
+          step={field.step}
+        />
+      );
+      break;
+    case "unknown":
+      control = settingsText(lang).newerVersion;
+      break;
+    default: {
+      const unhandled: never = field;
+      return unhandled;
+    }
+  }
+
+  return (
+    <div class="settings-field">
+      <Cell title={field.type === "unknown" ? field.label : <label for={id}>{field.label}</label>} value={control} />
+      {field.help && <div id={helpID} class="settings-field-help">{field.help}</div>}
+      {error && <div id={errorID} class="settings-field-error">{error.message}</div>}
+    </div>
+  );
+}
+
+export function SpecForm({ spec, values, errors, disabled, onChange }: SpecFormProps) {
+  const lang = language();
+  return (
+    <>
+      {groupFields(spec).map(group => (
+        <Section key={group.id ?? ""} header={group.title}>
+          {group.fields.map(field => (
+            <FieldRow
+              key={field.key}
+              field={field}
+              current={values[field.key]}
+              error={errors?.[field.key]}
+              disabled={disabled}
+              lang={lang}
+              onChange={value => onChange(field.key, value)}
+            />
+          ))}
+        </Section>
+      ))}
+    </>
+  );
+}
