@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { applySaved, changedValues, initialForm, saveRequest } from "./patch";
+import { changedValues, initialForm, saveRequest } from "./patch";
 
 it.each([
   ["no edits", { a: true, b: 3 }, { a: true, b: 3 }, {}],
@@ -20,7 +20,7 @@ it("sends the etag returned by the previous save", () => {
   const first = saveRequest({ ...loaded, edited: { ...loaded.edited, a: 2 } });
   expect(first).toEqual({ ifMatch: "\"e1\"", body: { a: 2 } });
 
-  const afterFirst = applySaved({ etag: "\"e2\"", values: { a: 2, b: true } });
+  const afterFirst = initialForm({ etag: "\"e2\"", values: { a: 2, b: true } });
   const second = saveRequest({ ...afterFirst, edited: { ...afterFirst.edited, b: false } });
   expect(second).toEqual({ ifMatch: "\"e2\"", body: { b: false } });
 });

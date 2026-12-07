@@ -6,7 +6,11 @@ export type PeerListEntry = Peer & { title?: string; added_at: number };
 
 export type PeerListPage = { entries: PeerListEntry[]; next: number | null };
 
-type PeerRef = { kind: "id"; value: number } | { kind: "username"; value: string };
+export type PreviewPeer = Peer & { type?: "user" | "group" | "channel" };
+
+export type PeerPreview = { kind: "ready"; peer: PreviewPeer } | { kind: "missing" } | { kind: "error"; message: string };
+
+export type PeerRef = { kind: "id"; value: number } | { kind: "username"; value: string };
 
 const maxPeerID = 2 ** 52 - 1;
 
@@ -35,7 +39,6 @@ export function peerTitle({ id, name, username }: Peer): string {
 type RowCopy = {
   addedOn: (date: string) => string;
   peerGroup: string;
-  peerClearedGroup: string;
   peerUser: string;
 };
 
@@ -43,12 +46,8 @@ export function formatPeerRow(entry: PeerListEntry, scope: PeerListScope, copy: 
   const date = new Date(entry.added_at * 1000);
   const monthDay = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   if (scope === "global" && entry.id < 0) {
-    return {
-      title: entry.title || String(entry.id),
-      subtitle: entry.title
-        ? `${copy.peerGroup} · ${entry.id} · ${monthDay}`
-        : `${copy.peerClearedGroup} · ${monthDay}`,
-    };
+    const details = entry.title ? [copy.peerGroup, entry.id, monthDay] : [copy.peerGroup, monthDay];
+    return { title: entry.title || String(entry.id), subtitle: details.join(" · ") };
   }
   const details = scope === "global" ? [copy.peerUser] : [];
   if (entry.name) {
@@ -58,32 +57,14 @@ export function formatPeerRow(entry: PeerListEntry, scope: PeerListScope, copy: 
   return { title: peerTitle(entry), subtitle: details.join(" · ") };
 }
 
-export function insertPeerEntry(page: PeerListPage, entry: PeerListEntry): PeerListPage {
-  if (page.entries.some(({ id }) => id === entry.id)) {
-    return page;
+// Adding waits for the preview so the user sees who is added. A numeric ID can still be added after
+// "not found" or a preview error; an @name needs the resolved ID.
+export function addablePeerID(ref: PeerRef | undefined, preview: PeerPreview | undefined): number | undefined {
+  if (!ref || !preview) {
+    return undefined;
   }
-  const { entries, next } = page;
-  if (next !== null && entry.id > next) {
-    return { entries: [entry, ...entries], next };
+  if (ref.kind === "id") {
+    return ref.value;
   }
-  const index = entries.findIndex(({ id }) => id > entry.id && (next === null || id <= next));
-  if (index === -1) {
-    return { entries: [...entries, entry], next };
-  }
-  return { entries: [...entries.slice(0, index), entry, ...entries.slice(index)], next };
-}
-
-export function appendPeerPage(current: PeerListPage, page: PeerListPage): PeerListPage {
-  const byID = new Map([...current.entries, ...page.entries].map(entry => [entry.id, entry]));
-  const pinned: PeerListEntry[] = [];
-  const sorted: PeerListEntry[] = [];
-  for (const entry of byID.values()) {
-    if (page.next !== null && entry.id > page.next) {
-      pinned.push(entry);
-    } else {
-      sorted.push(entry);
-    }
-  }
-  sorted.sort((a, b) => a.id - b.id);
-  return { entries: [...pinned, ...sorted], next: page.next };
+  return preview.kind === "ready" ? preview.peer.id : undefined;
 }

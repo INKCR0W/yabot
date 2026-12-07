@@ -505,7 +505,6 @@ button.settings-cell:active {
   border-radius: 50%;
   background: var(--c-hint);
   color: var(--c-btn-text);
-  font-size: 1.875rem;
 }
 
 .settings-full-page-icon[data-tone="success"] {

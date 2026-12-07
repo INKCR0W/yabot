@@ -3,7 +3,7 @@ import type { FieldError } from "../../shared/api";
 import { Banner } from "../components";
 import { errorKind } from "../errors";
 import { useMainButton } from "../main-button";
-import { applySaved, initialForm, saveRequest } from "../patch";
+import { initialForm, saveRequest } from "../patch";
 import type { SaveResponse } from "../patch";
 import { SpecForm } from "../schema/renderer";
 import type { RenderedSpec } from "../schema/types";
@@ -37,7 +37,7 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
     );
     saving.value = false;
     if (result.ok) {
-      form.value = applySaved(result.data);
+      form.value = initialForm(result.data);
       return;
     }
     switch (errorKind(result)) {

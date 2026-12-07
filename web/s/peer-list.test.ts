@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendPeerPage, formatPeerRow, insertPeerEntry, parsePeerRef } from "./peer-list";
+import { addablePeerID, formatPeerRow, parsePeerRef } from "./peer-list";
 import type { PeerListEntry } from "./peer-list";
 
 describe("parsePeerRef", () => {
@@ -27,7 +27,6 @@ const timestamp = new Date(2025, 11, 2, 0, 15).getTime() / 1000;
 const copy = {
   addedOn: (date: string) => `Added ${date}`,
   peerGroup: "Group",
-  peerClearedGroup: "Group (data deleted)",
   peerUser: "User",
 };
 
@@ -44,58 +43,24 @@ describe("formatPeerRow", () => {
     { scope: "global", row: entry(23, "Ada", "ada"), title: "Ada · @ada", subtitle: "User · 23 · 12-02" },
     { scope: "global", row: entry(23), title: "23", subtitle: "User · 12-02" },
     { scope: "global", row: { ...entry(-23), title: "Garden" }, title: "Garden", subtitle: "Group · -23 · 12-02" },
-    { scope: "global", row: { ...entry(-23), title: "" }, title: "-23", subtitle: "Group (data deleted) · 12-02" },
+    { scope: "global", row: { ...entry(-23), title: "" }, title: "-23", subtitle: "Group · 12-02" },
   ] as const)("formats $scope row $title", ({ scope, row, title, subtitle }) => {
     expect(formatPeerRow(row, scope, copy)).toEqual({ title, subtitle });
   });
 });
 
-describe("insertPeerEntry", () => {
+describe("addablePeerID", () => {
+  const ready = { kind: "ready", peer: { id: -1001234567893, name: "Promo", username: "promo_group" } } as const;
   it.each([
-    { ids: [10, 30], next: 30, added: 20, expected: [10, 20, 30] },
-    { ids: [10, 30], next: 30, added: 40, expected: [40, 10, 30] },
-    { ids: [40, 10, 30], next: 30, added: 20, expected: [40, 10, 20, 30] },
-    { ids: [40, 10], next: 30, added: 30, expected: [40, 10, 30] },
-    { ids: [10, 30], next: null, added: 40, expected: [10, 30, 40] },
-    { ids: [], next: null, added: 10, expected: [10] },
-    { ids: [-30, -10, 10], next: 10, added: -20, expected: [-30, -20, -10, 10] },
-  ])("inserts $added into list $ids (cursor $next)", ({ ids, next, added, expected }) => {
-    const updated = insertPeerEntry({ entries: ids.map(id => entry(id)), next }, entry(added));
-    expect(updated.entries.map(item => item.id)).toEqual(expected);
-    expect(updated.next).toBe(next);
-  });
-
-  it("keeps the recorded details when an existing entry is added again", () => {
-    const existing = entry(10, "Ada");
-    const page = { entries: [existing], next: null };
-    expect(insertPeerEntry(page, { ...entry(10), added_at: timestamp + 20 }).entries).toEqual([existing]);
-  });
-});
-
-describe("appendPeerPage", () => {
-  it.each([
-    { ids: [1, 5, 10] },
-    { ids: [-30, -10, 10] },
-  ])("keeps a new entry pinned across pages starting with $ids", ({ ids }) => {
-    const loaded = { entries: ids.map(id => entry(id)), next: 10 };
-    const added = insertPeerEntry(loaded, entry(500));
-    expect(added.entries.map(item => item.id)).toEqual([500, ...ids]);
-
-    const extended = appendPeerPage(added, { entries: [entry(20), entry(30)], next: 30 });
-    expect(extended.entries.map(item => item.id)).toEqual([500, ...ids, 20, 30]);
-    expect(extended.next).toBe(30);
-
-    const complete = appendPeerPage(extended, { entries: [entry(40), entry(500), entry(600)], next: null });
-    expect(complete.entries.map(item => item.id)).toEqual([...ids, 20, 30, 40, 500, 600]);
-    expect(complete.next).toBeNull();
-  });
-
-  it("deduplicates a newly loaded page and adopts its authoritative details", () => {
-    const previous = { entries: [entry(60), entry(40), entry(10)], next: 10 };
-    const page = { entries: [entry(30), entry(40, "Ada")], next: 40 };
-    expect(appendPeerPage(previous, page)).toEqual({
-      entries: [entry(60), entry(10), entry(30), entry(40, "Ada")],
-      next: 40,
-    });
+    { raw: "123", preview: undefined, expected: undefined },
+    { raw: "123", preview: ready, expected: 123 },
+    { raw: "123", preview: { kind: "missing" }, expected: 123 },
+    { raw: "123", preview: { kind: "error", message: "busy" }, expected: 123 },
+    { raw: "@promo_group", preview: undefined, expected: undefined },
+    { raw: "@promo_group", preview: ready, expected: -1001234567893 },
+    { raw: "@promo_group", preview: { kind: "error", message: "busy" }, expected: undefined },
+    { raw: "12a", preview: { kind: "missing" }, expected: undefined },
+  ] as const)("returns $expected for $raw with preview $preview.kind", ({ raw, preview, expected }) => {
+    expect(addablePeerID(parsePeerRef(raw, "global"), preview)).toBe(expected);
   });
 });

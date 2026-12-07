@@ -1,12 +1,13 @@
 import { useSignal } from "@preact/signals";
+import { Fragment } from "preact";
 import { useContext, useEffect, useId } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import type { ConfirmationPopup } from "../../shared/tg";
 import { Cell, Section, Skeleton } from "../components";
 import type { ListKind } from "../nav";
-import { appendPeerPage, formatPeerRow, insertPeerEntry, parsePeerRef, peerTitle } from "../peer-list";
-import type { Peer, PeerListEntry, PeerListPage } from "../peer-list";
+import { addablePeerID, formatPeerRow, parsePeerRef, peerTitle } from "../peer-list";
+import type { PeerListEntry, PeerListPage, PeerPreview, PeerRef, PreviewPeer } from "../peer-list";
 import { call, chatPath, EntryContext, expired, saving, stack, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError, MaintainerDenied, PageTitle } from "./common";
@@ -15,17 +16,11 @@ type ListProps = {
   path: string;
   peersPath: string;
   title: string;
-  footer?: string;
   chatID?: number;
 };
 
-type PreviewPeer = Peer & { type?: "user" | "group" | "channel" };
-type Preview = { kind: "ready"; peer: PreviewPeer } | { kind: "missing" } | { kind: "error"; message: string };
-type Input = { raw: string; ref?: ReturnType<typeof parsePeerRef>; preview?: Preview };
-type Edit = (
-  | { method: "PUT"; entry: Omit<PeerListEntry, "added_at"> }
-  | { method: "DELETE"; id: number }
-) & { popup?: ConfirmationPopup };
+type Input = { raw: string; ref?: PeerRef; preview?: PeerPreview };
+type Edit = { method: "PUT" | "DELETE"; id: number; popup?: ConfirmationPopup };
 
 const previewDelayMs = 400;
 const maxPopupTitleLength = 64;
@@ -37,7 +32,6 @@ export function ListsPage({ chatID, list }: { chatID: number; list: ListKind }) 
       path={chatPath(chatID, `/${list}`)}
       peersPath={chatPath(chatID, "/peers")}
       title={text[list]}
-      footer={list === "blacklist" ? text.blacklistFooter : text.operatorsFooter}
       chatID={chatID}
     />
   );
@@ -53,7 +47,7 @@ export function GlobalBlacklistPage() {
   );
 }
 
-function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
+function PeerList({ path, peersPath, title, chatID }: ListProps) {
   const scope = chatID === undefined ? "global" : "group";
   const text = settingsText();
   const origin = useContext(EntryContext);
@@ -63,7 +57,7 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
   const loading = useSignal(false);
   const loadError = useSignal<string | undefined>(undefined);
   const denied = useSignal<string | undefined>(undefined);
-  const removeError = useSignal("");
+  const removeError = useSignal<{ id: number; message: string } | undefined>(undefined);
   const addError = useSignal("");
   const input = useSignal<Input>({ raw: "" });
   const entered = useSignal<number | undefined>(undefined);
@@ -103,7 +97,9 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
     }
     if (result.ok) {
       const current = page.value;
-      page.value = current && after !== null ? appendPeerPage(current, result.data) : result.data;
+      page.value = current && after !== null
+        ? { entries: [...current.entries, ...result.data.entries], next: result.data.next }
+        : result.data;
     } else if (!handleAccessError(result)) {
       loadError.value = result.message;
     }
@@ -121,7 +117,7 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
     if (input.value !== draft || !isTop()) {
       return;
     }
-    let preview: Preview;
+    let preview: PeerPreview;
     if (result.ok) {
       preview = { kind: "ready", peer: result.data };
     } else if (handleAccessError(result)) {
@@ -147,6 +143,8 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
     if (loading.value || saving.value || !isTop()) {
       return;
     }
+    const { method, id } = edit;
+    let added = false;
     saving.value = true;
     try {
       if (edit.popup && !(await tg.showPopup(edit.popup))) {
@@ -155,49 +153,47 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
       if (!isTop()) {
         return;
       }
-      if (edit.method === "PUT") {
-        addError.value = "";
-      } else {
-        removeError.value = "";
-      }
-      const id = edit.method === "PUT" ? edit.entry.id : edit.id;
-      const result = await call(edit.method, `${path}/${id}`);
+      addError.value = "";
+      removeError.value = undefined;
+      const result = await call(method, `${path}/${id}`);
       if (!isTop()) {
         return;
       }
       if (!result.ok) {
-        if (!handleAccessError(result)) {
-          (edit.method === "PUT" ? addError : removeError).value = result.message;
+        if (handleAccessError(result)) {
+          return;
+        }
+        if (method === "PUT") {
+          addError.value = result.message;
+        } else {
+          removeError.value = { id, message: result.message };
         }
         return;
       }
       const current = page.value;
-      if (edit.method === "PUT" && current) {
-        const updated = insertPeerEntry(current, { ...edit.entry, added_at: Math.floor(Date.now() / 1000) });
-        if (updated !== current) {
-          entered.value = id;
-          page.value = updated;
-        }
+      if (method === "PUT") {
+        entered.value = id;
         input.value = { raw: "" };
-      } else if (edit.method === "DELETE" && current) {
+        added = true;
+      } else if (current) {
         page.value = { ...current, entries: current.entries.filter(entry => entry.id !== id) };
       }
     } finally {
       saving.value = false;
     }
+    // The server decides where the new entry goes; pages loaded after the first are dropped.
+    if (added) {
+      await loadEntries(null);
+    }
   }
 
-  function addPeer() {
-    const { ref, preview } = input.value;
+  function addPeer(id: number) {
+    const { preview } = input.value;
     const peer = preview?.kind === "ready" ? preview.peer : undefined;
-    const id = ref?.kind === "id" ? ref.value : peer?.id;
-    if (id === undefined) {
-      return;
-    }
     const isChat = scope === "global" && (id < 0 || peer?.type === "group" || peer?.type === "channel");
     void editPeer({
       method: "PUT",
-      entry: { id, name: peer?.name ?? "", username: peer?.username ?? "", title: isChat ? peer?.name : undefined },
+      id,
       popup: isChat ? {
         title: text.banChatTitle,
         message: text.banChatMessage,
@@ -241,18 +237,17 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
   const peerType = readyPeer?.type && peerTypes[readyPeer.type];
   const peerDetails = readyPeer?.name ? [peerType, readyPeer.id].filter(Boolean).join(" · ") : peerType;
   const busy = loading.value || saving.value;
-  // Adding waits for the preview so the user sees who is added; after "not found" or an error the ID can still be added.
-  const canAdd = !busy && preview !== undefined && (readyPeer !== undefined || ref?.kind === "id");
+  const addID = busy ? undefined : addablePeerID(ref, preview);
   const placeholder = scope === "group" ? text.peerID : text.globalPeerRef;
   const next = current.next;
   return (
     <>
       <PageTitle>{title}</PageTitle>
-      <Section header={text.add} footer={footer}>
+      <Section header={text.add}>
         <form class="settings-cell settings-peer-input-row" onSubmit={(event) => {
           event.preventDefault();
-          if (canAdd) {
-            addPeer();
+          if (addID !== undefined) {
+            addPeer(addID);
           }
         }}>
           <input
@@ -271,7 +266,7 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
               addError.value = "";
             }}
           />
-          <button class="settings-peer-action" type="submit" disabled={!canAdd}>{text.add}</button>
+          <button class="settings-peer-action" type="submit" disabled={addID === undefined}>{text.add}</button>
         </form>
         {ref && !preview && <Cell title={<span role="status">{text.peerLookupPending}</span>} />}
         {readyPeer && <Cell title={peerTitle(readyPeer)} subtitle={peerDetails} />}
@@ -280,19 +275,24 @@ function PeerList({ path, peersPath, title, footer, chatID }: ListProps) {
       </Section>
       <Section header={text.lists}>
         {current.entries.length === 0 && next === null && <Cell title={text.emptyList} />}
-        {current.entries.map(entry => (
-          <Cell
-            key={entry.id}
-            class={entered.value === entry.id ? "settings-peer-row settings-row-enter" : "settings-peer-row"}
-            {...formatPeerRow(entry, scope, text)}
-            value={<button class="settings-peer-action" type="button" data-tone="danger" disabled={busy}
-              onClick={() => removePeer(entry)}>{text.remove}</button>}
-          />
-        ))}
+        {current.entries.map(entry => {
+          const row = formatPeerRow(entry, scope, text);
+          const error = removeError.value?.id === entry.id ? removeError.value.message : "";
+          return (
+            <Fragment key={entry.id}>
+              <Cell
+                class={entered.value === entry.id ? "settings-peer-row settings-row-enter" : "settings-peer-row"}
+                {...row}
+                value={<button class="settings-peer-action" type="button" data-tone="danger" disabled={busy}
+                  aria-label={text.removePeerLabel(row.title)} onClick={() => removePeer(entry)}>{text.remove}</button>}
+              />
+              {error && <p class="settings-field-error" role="alert">{error}</p>}
+            </Fragment>
+          );
+        })}
         {next !== null && <Cell class="settings-peer-more" title={failure === undefined ? text.loadMore : text.retry} tone="link" disabled={busy}
           onClick={() => void loadEntries(next)} />}
         {failure !== undefined && <p class="settings-field-error" role="alert">{failure}</p>}
-        {removeError.value && <p class="settings-field-error" role="alert">{removeError.value}</p>}
       </Section>
     </>
   );

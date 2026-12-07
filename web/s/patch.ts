@@ -22,7 +22,3 @@ export function saveRequest(form: FormState): { ifMatch: string; body: Record<st
   const body = changedValues(form.saved, form.edited);
   return Object.keys(body).length > 0 ? { ifMatch: form.etag, body } : undefined;
 }
-
-export function applySaved(response: SaveResponse): FormState {
-  return initialForm(response);
-}
