@@ -1,0 +1,10 @@
+{
+  "status": 200,
+  "body": {
+    "maintainers": true,
+    "status_channel": {
+      "id": -1001234567888,
+      "title": "YaBot 状态"
+    }
+  }
+}

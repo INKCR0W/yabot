@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "body": {
+    "id": -1001234567893,
+    "name": "公开活动群",
+    "username": "promo_group",
+    "type": "group"
+  }
+}

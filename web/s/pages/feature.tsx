@@ -1,5 +1,4 @@
-import { useSignal } from "@preact/signals";
-import { useLayoutEffect } from "preact/hooks";
+import { useComputed, useSignal } from "@preact/signals";
 import type { FieldError } from "../../shared/api";
 import { Banner } from "../components";
 import { errorKind } from "../errors";
@@ -8,7 +7,7 @@ import { applySaved, initialForm, saveRequest } from "../patch";
 import type { SaveResponse } from "../patch";
 import { SpecForm } from "../schema/renderer";
 import type { RenderedSpec } from "../schema/types";
-import { call, chatPath, draft, saving, useNavigate } from "../store";
+import { call, chatPath, saving, useNavigate, useUnsavedChanges } from "../store";
 import { settingsText } from "../text";
 import { PageTitle } from "./common";
 
@@ -19,17 +18,8 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
   const errors = useSignal<Record<string, FieldError>>({});
   const banner = useSignal("");
 
-  const pending = saveRequest(form.value);
-  const changed = pending !== undefined;
-
-  useLayoutEffect(() => {
-    draft.value = form;
-    return () => {
-      if (draft.value === form) {
-        draft.value = undefined;
-      }
-    };
-  }, []);
+  const changed = useComputed(() => saveRequest(form.value) !== undefined);
+  useUnsavedChanges(changed);
 
   async function save() {
     const request = saveRequest(form.value);
@@ -62,7 +52,7 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
     }
   }
 
-  useMainButton(changed ? { text: text.save, onClick: save, progress: saving.value } : undefined);
+  useMainButton(changed.value ? { text: text.save, onClick: save, progress: saving.value } : undefined);
 
   return (
     <>

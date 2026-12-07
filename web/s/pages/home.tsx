@@ -1,31 +1,15 @@
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { Cell, FullPage, Section, Skeleton } from "../components";
+import { ChatListCell } from "../components/chat-list-cell";
+import type { ChatEntry } from "../components/chat-list-cell";
 import { GroupIcon } from "../icons";
 import { call, useNavigate } from "../store";
 import { settingsText } from "../text";
-import type { SettingsText } from "../text";
 import { LoadError } from "./common";
 
-type ChatState = "onboarding" | "active" | "degraded";
-type ChatEntry = { id: number; title: string; type: string; state: ChatState; guard_assigned: boolean };
 type MyChats = { chats: ChatEntry[]; maintainer: boolean };
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; data: MyChats };
-
-function chatStatus(chat: ChatEntry, text: SettingsText): { line: string; warn: boolean } {
-  switch (chat.state) {
-    case "onboarding":
-      return { line: text.chatOnboarding, warn: true };
-    case "degraded":
-      return { line: text.chatDegraded, warn: true };
-    default:
-      return chat.guard_assigned ? { line: text.chatWorking, warn: false } : { line: text.chatUnassigned, warn: false };
-  }
-}
-
-function initial(title: string) {
-  return (Array.from(title.trim())[0] ?? "#").toUpperCase();
-}
 
 export function HomePage() {
   const text = settingsText();
@@ -57,20 +41,13 @@ export function HomePage() {
         ? <FullPage icon={<GroupIcon />} title={text.emptyTitle} message={text.emptyHint} />
         : (
           <Section header={text.myChats}>
-            {chats.map(chat => {
-              const status = chatStatus(chat, text);
-              return (
-                <Cell
-                  key={chat.id}
-                  leading={<span class="settings-avatar" aria-hidden="true">{initial(chat.title)}</span>}
-                  title={chat.title}
-                  ellipsis
-                  subtitle={<span data-tone={status.warn ? "danger" : undefined}>{status.line}</span>}
-                  chevron
-                  onClick={() => navigate({ type: "push", page: { kind: "chat", chatID: chat.id } })}
-                />
-              );
-            })}
+            {chats.map(chat => (
+              <ChatListCell
+                key={chat.id}
+                chat={chat}
+                onClick={() => navigate({ type: "push", page: { kind: "chat", chatID: chat.id } })}
+              />
+            ))}
           </Section>
         )}
       <Section header={text.other}>

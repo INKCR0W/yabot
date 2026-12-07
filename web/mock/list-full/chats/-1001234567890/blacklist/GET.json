@@ -1,0 +1,26 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [
+      {
+        "id": 77310045,
+        "name": "",
+        "username": "",
+        "added_at": 1795176000
+      },
+      {
+        "id": 904411234,
+        "name": "Crypto Signals",
+        "username": "",
+        "added_at": 1795867200
+      },
+      {
+        "id": 5130022871,
+        "name": "李四",
+        "username": "lisi_shop",
+        "added_at": 1796126400
+      }
+    ],
+    "next": 5130022871
+  }
+}

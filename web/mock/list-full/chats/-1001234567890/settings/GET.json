@@ -1,0 +1,251 @@
+{
+  "status": 200,
+  "body": {
+    "schema_version": 1,
+    "specs": [
+      {
+        "feature": "guard",
+        "title": "入群验证",
+        "groups": [
+          {
+            "id": "verification",
+            "title": "验证流程"
+          },
+          {
+            "id": "handling",
+            "title": "申请处理"
+          }
+        ],
+        "fields": [
+          {
+            "key": "enabled",
+            "type": "bool",
+            "label": "要求验证",
+            "help": "关闭后，入群申请交由管理员审核。只要 bot 有处理申请的权限，黑名单中的申请人仍会被拒绝。",
+            "group": "verification",
+            "default": true
+          },
+          {
+            "key": "verifier",
+            "type": "enum",
+            "label": "验证服务",
+            "help": "选择申请人完成入群验证时使用的服务。",
+            "group": "verification",
+            "default": "turnstile",
+            "options": [
+              {
+                "value": "turnstile",
+                "label": "Cloudflare Turnstile"
+              }
+            ]
+          },
+          {
+            "key": "timeout",
+            "type": "duration",
+            "label": "验证时限",
+            "help": "从 Telegram 成功为申请人拉起验证页面时开始计时，页面加载也算在内。",
+            "group": "verification",
+            "default": 300,
+            "min": 60,
+            "max": 1800
+          },
+          {
+            "key": "max_attempts",
+            "type": "int",
+            "label": "尝试次数上限",
+            "help": "设置每次入群申请可以尝试验证的次数。",
+            "group": "verification",
+            "default": 3,
+            "min": 1,
+            "max": 5
+          },
+          {
+            "key": "on_fail",
+            "type": "enum",
+            "label": "验证失败时",
+            "help": "验证未通过或用完尝试次数时，按此方式处理申请。在时限内因核验服务出错而用完次数的，按“无法验证时”处理。",
+            "group": "handling",
+            "default": "decline",
+            "options": [
+              {
+                "value": "decline",
+                "label": "拒绝申请"
+              },
+              {
+                "value": "queue",
+                "label": "交由管理员审核"
+              }
+            ]
+          },
+          {
+            "key": "on_timeout",
+            "type": "enum",
+            "label": "验证超时时",
+            "help": "验证到期时，按此方式处理申请。",
+            "group": "handling",
+            "default": "decline",
+            "options": [
+              {
+                "value": "decline",
+                "label": "拒绝申请"
+              },
+              {
+                "value": "queue",
+                "label": "交由管理员审核"
+              }
+            ]
+          },
+          {
+            "key": "on_client_fail",
+            "type": "enum",
+            "label": "无法验证时",
+            "help": "验证页面无法使用，或在时限内的最后一次尝试因核验服务出错而失败时，按此方式处理申请。",
+            "group": "handling",
+            "default": "decline",
+            "options": [
+              {
+                "value": "decline",
+                "label": "拒绝申请"
+              },
+              {
+                "value": "queue",
+                "label": "交由管理员审核"
+              }
+            ]
+          },
+          {
+            "key": "retry_cooldown",
+            "type": "duration",
+            "label": "重新申请冷却时间",
+            "help": "验证开启时，因验证失败、用完次数或超时而被拒绝后，这段时间内再次申请会被直接拒绝。按“无法验证时”的设置被拒绝，不会触发冷却。设为 0 可关闭冷却。",
+            "group": "handling",
+            "default": 600,
+            "min": 0,
+            "max": 3600,
+            "step": 300
+          },
+          {
+            "key": "raid_rate",
+            "type": "int",
+            "label": "入群申请激增阈值",
+            "help": "最近 10 秒内平均每秒入群申请数超过此阈值时，视为申请激增。",
+            "group": "handling",
+            "default": 5,
+            "min": 1,
+            "max": 50
+          },
+          {
+            "key": "raid_policy",
+            "type": "enum",
+            "label": "入群申请激增时",
+            "help": "设置入群申请激增时如何处理新申请。本群达到验证人数上限时也按此设置处理，选择“照常验证”则交由管理员审核。",
+            "group": "handling",
+            "default": "challenge",
+            "options": [
+              {
+                "value": "challenge",
+                "label": "照常验证"
+              },
+              {
+                "value": "queue",
+                "label": "交由管理员审核"
+              },
+              {
+                "value": "decline",
+                "label": "拒绝申请"
+              },
+              {
+                "value": "ignore",
+                "label": "不处理申请"
+              }
+            ]
+          }
+        ],
+        "values": {
+          "enabled": true,
+          "verifier": "turnstile",
+          "timeout": 300,
+          "max_attempts": 3,
+          "on_fail": "decline",
+          "on_timeout": "decline",
+          "on_client_fail": "queue",
+          "retry_cooldown": 600,
+          "raid_rate": 5,
+          "raid_policy": "challenge"
+        },
+        "etag": "\"5f1c2a9be0d34e77\""
+      },
+      {
+        "feature": "commands",
+        "title": "群管理命令",
+        "groups": [
+          {
+            "id": "permissions",
+            "title": "使用权限"
+          }
+        ],
+        "fields": [
+          {
+            "key": "access",
+            "type": "enum",
+            "label": "谁可以使用 /ban 和 /unban",
+            "help": "命令白名单里的用户不受此设置限制。如果另一个机器人也响应 /ban，可用 /ban@本机器人的用户名 指定由我处理。",
+            "group": "permissions",
+            "default": "admins",
+            "options": [
+              {
+                "value": "admins",
+                "label": "群主和有封禁权限的管理员"
+              },
+              {
+                "value": "owner",
+                "label": "仅群主"
+              }
+            ]
+          }
+        ],
+        "values": {
+          "access": "admins"
+        },
+        "etag": "\"0\""
+      },
+      {
+        "feature": "general",
+        "title": "通用",
+        "groups": [
+          {
+            "id": "general",
+            "title": "通用"
+          }
+        ],
+        "fields": [
+          {
+            "key": "language",
+            "type": "enum",
+            "label": "群语言",
+            "group": "general",
+            "default": "auto",
+            "options": [
+              {
+                "value": "auto",
+                "label": "自动"
+              },
+              {
+                "value": "zh-Hans",
+                "label": "简体中文"
+              },
+              {
+                "value": "en",
+                "label": "英语"
+              }
+            ]
+          }
+        ],
+        "values": {
+          "language": "auto"
+        },
+        "etag": "\"0\""
+      }
+    ]
+  }
+}

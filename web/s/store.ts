@@ -1,23 +1,17 @@
 import { computed, signal } from "@preact/signals";
-import type { Signal } from "@preact/signals";
+import type { ReadonlySignal } from "@preact/signals";
 import { createContext } from "preact";
-import { useContext } from "preact/hooks";
+import { useContext, useLayoutEffect } from "preact/hooks";
 import { request } from "../shared/api";
 import type { APIResult } from "../shared/api";
 import { navigate } from "./nav";
 import type { Entry, NavAction, Page } from "./nav";
-import { saveRequest } from "./patch";
-import type { FormState } from "./patch";
 
 let lastID = 0;
 
 export const stack = signal<readonly Entry[]>([]);
-// The open settings form registers its draft here, so unsaved changes are read from the draft itself.
-export const draft = signal<Signal<FormState> | undefined>(undefined);
-export const dirty = computed(() => {
-  const form = draft.value?.value;
-  return form !== undefined && saveRequest(form) !== undefined;
-});
+export const draft = signal<ReadonlySignal<boolean> | undefined>(undefined);
+export const dirty = computed(() => draft.value?.value ?? false);
 export const saving = signal(false);
 export const expired = signal(false);
 export const purgingChats = signal<ReadonlySet<number>>(new Set());
@@ -37,6 +31,17 @@ export const EntryContext = createContext(0);
 export function useNavigate() {
   const origin = useContext(EntryContext);
   return (action: NavAction) => go(action, origin);
+}
+
+export function useUnsavedChanges(changed: ReadonlySignal<boolean>) {
+  useLayoutEffect(() => {
+    draft.value = changed;
+    return () => {
+      if (draft.value === changed) {
+        draft.value = undefined;
+      }
+    };
+  }, [changed]);
 }
 
 // Returns false when a purge for the chat is already in flight; the caller must not send another.

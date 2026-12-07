@@ -1,6 +1,6 @@
-import { signal } from "@preact/signals";
+import { computed, signal } from "@preact/signals";
 import { afterEach, expect, it, vi } from "vitest";
-import { initialForm } from "./patch";
+import { initialForm, saveRequest } from "./patch";
 import { beginDeleteMyData, beginPurge, call, dirty, draft, endDeleteMyData, endPurge, expired } from "./store";
 
 afterEach(() => {
@@ -33,7 +33,7 @@ it.each([
 it("reads unsaved changes from the registered draft at once", () => {
   expect(dirty.value).toBe(false);
   const form = signal(initialForm({ etag: "\"e1\"", values: { enabled: true } }));
-  draft.value = form;
+  draft.value = computed(() => saveRequest(form.value) !== undefined);
   expect(dirty.value).toBe(false);
   form.value = { ...form.value, edited: { enabled: false } };
   expect(dirty.value).toBe(true);

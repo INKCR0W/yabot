@@ -45,7 +45,3 @@ export function GroupIcon() {
     </Icon>
   );
 }
-
-export function ToolIcon() {
-  return <Icon size={30}><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z" /></Icon>;
-}

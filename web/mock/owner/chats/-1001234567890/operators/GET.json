@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [
+      {
+        "id": 5130022871,
+        "name": "李四",
+        "username": "lisi_shop",
+        "added_at": 1796126400
+      }
+    ],
+    "next": null
+  }
+}

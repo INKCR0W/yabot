@@ -12,7 +12,12 @@ export type Page =
   | { kind: "myData" }
   | { kind: "deleted" }
   | { kind: "privacy" }
-  | { kind: "maintainer" };
+  | { kind: "maintainer" }
+  | { kind: "maintainerChats" }
+  | { kind: "maintainerChatSettings"; group: { id: number; title: string } }
+  | { kind: "globalBlacklist" }
+  | { kind: "alerts" }
+  | { kind: "announcements" };
 
 export type Entry = { id: number; page: Page };
 

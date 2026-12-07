@@ -73,7 +73,12 @@ export function mockAPI(mockRoot: URL): Plugin {
             const directory = new URL(`${scenario}/`, mockRoot);
             const segments = url.pathname.slice(prefix.length).split("/").map(decodeURIComponent);
             if (segments.every((segment) => /^[\w@-]+$/.test(segment)) && /^[A-Z]+$/.test(method)) {
-              fixture = await readFixture(directory, `${segments.join("/")}/${method}.json`);
+              const route = segments.join("/");
+              const after = url.searchParams.get("after");
+              if (method === "GET" && after !== null && /^-?\d+$/.test(after)) {
+                fixture = await readFixture(directory, `${route}/GET.after-${after}.json`);
+              }
+              fixture ??= await readFixture(directory, `${route}/${method}.json`);
             }
             fixture ??= await readFixture(directory, "_default.json");
           }

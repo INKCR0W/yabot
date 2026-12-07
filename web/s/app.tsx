@@ -8,8 +8,9 @@ import { ClaimPage } from "./pages/claim";
 import { DonePage, ExpiredPage } from "./pages/common";
 import { FeaturePage } from "./pages/feature";
 import { HomePage } from "./pages/home";
-import { ListsPage } from "./pages/lists";
-import { MaintainerPage } from "./pages/maintainer";
+import { GlobalBlacklistPage, ListsPage } from "./pages/lists";
+import { AlertsPage, MaintainerChatsPage, MaintainerChatSettingsPage, MaintainerPage } from "./pages/maintainer";
+import { AnnouncementsPage } from "./pages/announcements";
 import { MyDataPage } from "./pages/my-data";
 import { PrivacyPage } from "./pages/privacy";
 import { dirty, EntryContext, expired, go, saving, stack } from "./store";
@@ -38,6 +39,16 @@ function PageView({ page }: { page: Page }) {
       return <PrivacyPage />;
     case "maintainer":
       return <MaintainerPage />;
+    case "maintainerChats":
+      return <MaintainerChatsPage />;
+    case "maintainerChatSettings":
+      return <MaintainerChatSettingsPage group={page.group} />;
+    case "globalBlacklist":
+      return <GlobalBlacklistPage />;
+    case "alerts":
+      return <AlertsPage />;
+    case "announcements":
+      return <AnnouncementsPage />;
     default: {
       const unhandled: never = page;
       return unhandled;

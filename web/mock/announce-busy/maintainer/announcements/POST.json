@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "已有公告正在发送，请稍后重试。"
+    }
+  }
+}

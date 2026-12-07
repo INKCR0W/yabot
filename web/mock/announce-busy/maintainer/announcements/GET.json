@@ -1,0 +1,14 @@
+[
+  {
+    "status": 200,
+    "body": null
+  },
+  {
+    "status": 200,
+    "body": { "running": true, "total": 1031, "sent": 412, "failed": 6 }
+  },
+  {
+    "status": 200,
+    "body": { "running": false, "total": 1031, "sent": 1025, "failed": 6 }
+  }
+]

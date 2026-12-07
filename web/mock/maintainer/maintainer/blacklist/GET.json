@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [
+      {
+        "id": -1009988776655,
+        "name": "",
+        "username": "",
+        "added_at": 1796040000,
+        "title": ""
+      },
+      {
+        "id": -1001234567890,
+        "name": "",
+        "username": "",
+        "added_at": 1796126400,
+        "title": "Go 语言中文交流"
+      },
+      {
+        "id": 6612009871,
+        "name": "王五",
+        "username": "wangwu",
+        "added_at": 1796040000,
+        "title": ""
+      }
+    ],
+    "next": null
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "status": 404,
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "已找不到这个群。"
+    }
+  }
+}

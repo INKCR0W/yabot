@@ -25,6 +25,7 @@ export function Section({ header, footer, children }: SectionProps) {
 }
 
 type CellProps = {
+  class?: string;
   leading?: ComponentChildren;
   title: ComponentChildren;
   subtitle?: ComponentChildren;
@@ -36,7 +37,8 @@ type CellProps = {
   onClick?: () => void;
 };
 
-export function Cell({ leading, title, subtitle, value, chevron, ellipsis, tone, disabled, onClick }: CellProps) {
+export function Cell({ class: className, leading, title, subtitle, value, chevron, ellipsis, tone, disabled, onClick }: CellProps) {
+  const classes = className ? `settings-cell ${className}` : "settings-cell";
   const contents = (
     <>
       {leading}
@@ -52,9 +54,9 @@ export function Cell({ leading, title, subtitle, value, chevron, ellipsis, tone,
   );
 
   if (onClick) {
-    return <button class="settings-cell" type="button" disabled={disabled} onClick={onClick}>{contents}</button>;
+    return <button class={classes} type="button" disabled={disabled} onClick={onClick}>{contents}</button>;
   }
-  return <div class="settings-cell">{contents}</div>;
+  return <div class={classes}>{contents}</div>;
 }
 
 type ControlProps = {
@@ -146,6 +148,7 @@ export function DurationSelect({ value, min, max, step, lang = language(), onCha
 
 type TextFieldProps = ControlProps & {
   label: string;
+  hideLabel?: boolean;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -155,7 +158,7 @@ type TextFieldProps = ControlProps & {
 };
 
 function TextField({
-  id, describedBy, invalid, disabled, label, value, onChange, placeholder, maxLength, error, inputMode, multiline,
+  id, describedBy, invalid, disabled, label, hideLabel, value, onChange, placeholder, maxLength, error, inputMode, multiline,
 }: TextFieldProps & { multiline?: boolean }) {
   const localID = useId();
   const fieldID = id ?? localID;
@@ -169,6 +172,7 @@ function TextField({
     placeholder,
     maxLength,
     inputMode,
+    "aria-label": hideLabel ? label : undefined,
     "aria-describedby": description,
     "aria-invalid": invalid || Boolean(error) || undefined,
     onInput: (event: TargetedEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange(event.currentTarget.value),
@@ -176,7 +180,7 @@ function TextField({
 
   return (
     <div class="settings-text-field">
-      <label class="settings-text-label" htmlFor={fieldID}>{label}</label>
+      {!hideLabel && <label class="settings-text-label" htmlFor={fieldID}>{label}</label>}
       {multiline
         ? <textarea class="settings-text-area" {...props} />
         : <input class="settings-text-input" type="text" {...props} />}
@@ -209,7 +213,7 @@ export function Skeleton({ rows = 3, lang }: { rows?: number; lang?: Language })
 type FullPageProps = {
   icon: ComponentChildren;
   title: string;
-  message: string;
+  message?: string;
   tone?: "success" | "error" | "muted";
 };
 
@@ -218,7 +222,7 @@ export function FullPage({ icon, title, message, tone = "muted" }: FullPageProps
     <div class="settings-full-page">
       <div class="settings-full-page-icon" data-tone={tone} aria-hidden="true">{icon}</div>
       <h1 class="settings-full-page-title">{title}</h1>
-      <p class="settings-full-page-message">{message}</p>
+      {message && <p class="settings-full-page-message">{message}</p>}
     </div>
   );
 }

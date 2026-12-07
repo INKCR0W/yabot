@@ -1,0 +1,9 @@
+{
+  "status": 422,
+  "body": {
+    "error": {
+      "code": "channel_unavailable",
+      "message": "找不到这个频道，或 bot 没有在频道里发消息的权限。"
+    }
+  }
+}
