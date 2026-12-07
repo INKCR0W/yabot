@@ -60,7 +60,7 @@ type Deps struct {
 	Data        []string
 	// VerifierPrivacy is optional and may be called concurrently.
 	VerifierPrivacy func(lang string) []VerifierPrivacy
-	// Maintainer is optional and may be called concurrently.
+	// Maintainer is the maintainer service's IsMaintainer; it may be called concurrently.
 	Maintainer func(userID int64) bool
 	Log        interface {
 		Log(context.Context, slog.Level, string, ...any)
@@ -80,8 +80,8 @@ type Console struct {
 // New requires at least one user eraser. The caller mounts the result on the shared Mini App API before the server starts.
 func New(deps Deps) (*Console, error) {
 	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil || deps.Lists == nil ||
-		deps.Sender == nil || deps.Erasure == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("console: API, authz, chats, settings, lists, sender, erasure gate, logger and metrics are required")
+		deps.Sender == nil || deps.Erasure == nil || deps.Maintainer == nil || deps.Log == nil || deps.Metrics == nil {
+		return nil, errors.New("console: API, authz, chats, settings, lists, sender, erasure gate, maintainer, logger and metrics are required")
 	}
 	if len(deps.UserErasers) == 0 {
 		return nil, errors.New("console: at least one user eraser is required")

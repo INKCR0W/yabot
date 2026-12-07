@@ -68,6 +68,29 @@ func TestMaintainerAuthorization(t *testing.T) {
 	}
 }
 
+func TestMaintainerListMembership(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		maintainers []int64
+		user        int64
+		status      int
+	}{
+		{"empty list denies", nil, maintainerID, 403},
+		{"later entry allowed", []int64{72, maintainerID}, maintainerID, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.deps.Maintainers = tc.maintainers
+			response := f.request(t, "GET", basePath+"/chats", "", tc.user)
+			if tc.status == 403 {
+				assertError(t, response, 403, "forbidden")
+				return
+			}
+			requireStatus(t, response, tc.status)
+		})
+	}
+}
+
 func TestPresentChatsAndReadOnlySettings(t *testing.T) {
 	f := newFixture(t)
 	got := f.request(t, "GET", basePath+"/chats", "", maintainerID)

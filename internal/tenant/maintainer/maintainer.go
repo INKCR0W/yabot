@@ -24,6 +24,7 @@ import (
 
 type Deps struct {
 	// Maintainers are the configured maintainer user IDs. They authorize requests and receive alerts.
+	// The slice is read concurrently and must not be modified after New.
 	Maintainers []int64
 	Store       interface {
 		Read() *sql.DB
@@ -106,13 +107,18 @@ func (m *Maintainer) authorize(next http.HandlerFunc) http.HandlerFunc {
 			m.deps.API.Error(w, r, http.StatusUnauthorized, api.CodeUnauthorized)
 			return
 		}
-		if !slices.Contains(m.deps.Maintainers, identity.UserID) {
+		if !m.IsMaintainer(identity.UserID) {
 			m.countFailure(api.CodeForbidden)
 			m.deps.API.Error(w, r, http.StatusForbidden, api.CodeForbidden)
 			return
 		}
 		next(w, r)
 	}
+}
+
+// IsMaintainer reports whether userID is a configured maintainer. It is safe for concurrent use.
+func (m *Maintainer) IsMaintainer(userID int64) bool {
+	return slices.Contains(m.deps.Maintainers, userID)
 }
 
 func (m *Maintainer) countFailure(code string) {

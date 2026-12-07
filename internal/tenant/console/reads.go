@@ -50,7 +50,7 @@ func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 			ID: ref.ID, Title: ref.Title, Type: ref.Type, State: ref.State, GuardAssigned: ref.GuardAssigned,
 		})
 	}
-	isMaintainer := c.deps.Maintainer != nil && c.deps.Maintainer(identity.UserID)
+	isMaintainer := c.deps.Maintainer(identity.UserID)
 	c.deps.API.WriteJSON(w, http.StatusOK, struct {
 		Chats      []chatListEntry `json:"chats"`
 		Maintainer bool            `json:"maintainer"`

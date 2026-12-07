@@ -149,9 +149,9 @@ func TestReadErrors(t *testing.T) {
 	}
 }
 
-func TestListChatsReportsMaintainerWithoutOwnedChats(t *testing.T) {
+func TestListChatsReportsMaintainer(t *testing.T) {
 	f := newReadFixture(t, func(d *Deps) {
-		d.Maintainer = func(userID int64) bool { return userID == otherUserID }
+		d.Maintainer = func(userID int64) bool { return userID == otherUserID || userID == ownerID }
 	})
 	for _, tc := range []struct {
 		name string
@@ -159,6 +159,11 @@ func TestListChatsReportsMaintainerWithoutOwnedChats(t *testing.T) {
 		want string
 	}{
 		{"maintainer", otherUserID, `{"chats":[],"maintainer":true}`},
+		{"maintainer with owned chats", ownerID, `{"chats":[
+			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
+			{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
+			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
+		],"maintainer":true}`},
 		{"ordinary user", otherUserID + 1, `{"chats":[],"maintainer":false}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -582,6 +587,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	deps := Deps{
 		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate, Lists: struct{ peerLists }{},
 		Sender:      outbound,
+		Maintainer:  func(int64) bool { return false },
 		UserErasers: []contract.UserEraser{registry},
 		Data:        []string{"guard_history", "settings_audit", "chats_owner"},
 		Log:         log, Metrics: f.metrics, Now: clock,

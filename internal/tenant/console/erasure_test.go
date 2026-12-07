@@ -20,15 +20,25 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
-func TestNewRequiresErasureGate(t *testing.T) {
-	newReadFixture(t, func(deps *Deps) {
-		withoutGate := *deps
-		withoutGate.Erasure = nil
-		c, err := New(withoutGate)
-		if c != nil || err == nil {
-			t.Fatalf("New without an erasure gate = (%p, %v), want nil console and an error", c, err)
-		}
-	})
+func TestNewRequiresDependencies(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remove func(*Deps)
+	}{
+		{"erasure gate", func(d *Deps) { d.Erasure = nil }},
+		{"maintainer predicate", func(d *Deps) { d.Maintainer = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newReadFixture(t, func(deps *Deps) {
+				missing := *deps
+				tc.remove(&missing)
+				c, err := New(missing)
+				if c != nil || err == nil {
+					t.Fatalf("New without %s = (%p, %v), want nil console and an error", tc.name, c, err)
+				}
+			})
+		})
+	}
 }
 
 func TestDeleteUserMasksSettingsDuringFirstEraser(t *testing.T) {
