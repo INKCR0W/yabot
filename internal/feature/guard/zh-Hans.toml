@@ -34,8 +34,8 @@ challenge = "照常验证"
 ignore = "不处理申请"
 
 [summary]
-enabled = "入群验证已开启"
-disabled = "入群验证已关闭"
+enabled = "已开启"
+disabled = "已关闭"
 verifying = "正在验证（{count} 人）"
 raid = "入群申请正在激增"
 

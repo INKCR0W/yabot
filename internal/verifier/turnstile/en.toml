@@ -1,3 +1,3 @@
 [privacy]
 name = "Cloudflare Turnstile"
-data = "To distinguish people from bots, Cloudflare's Turnstile widget directly collects your IP address and information about your browser and device. It also receives an identifier derived from your join request. Our server then sends Cloudflare the token the widget produced and an identifier for this verification to check the result."
+data = "To distinguish people from bots, Cloudflare's Turnstile widget directly collects your IP address and information about your browser and device. It also receives an identifier derived from your join request. The YaBot server then sends Cloudflare the token the widget produced and an identifier for this verification to check the result."

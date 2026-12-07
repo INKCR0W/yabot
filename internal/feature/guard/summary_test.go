@@ -35,13 +35,13 @@ func TestSummaryReflectsVerificationSettingsAndLiveChatActivity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assertSummary(chat, i18n.En, "Join request verification", "Verification is enabled", "Applicants in verification (0)")
+	assertSummary(chat, i18n.En, "Join request verification", "Enabled", "Applicants in verification (0)")
 	patchRuntimeSettings(t, r, chat, "raid_rate", "1")
 	accept(chat, 1)
 	r.send().Done(sender.Result{Dropped: sender.Shutdown})
 	accept(otherChat, 2)
 	r.send().Done(sender.Result{Dropped: sender.Shutdown})
-	assertSummary(chat, i18n.En, "Join request verification", "Verification is enabled", "Applicants in verification (1)")
+	assertSummary(chat, i18n.En, "Join request verification", "Enabled", "Applicants in verification (1)")
 
 	patchRuntimeSettings(t, r, chat, "enabled", "false")
 	accept(chat, 3)
@@ -53,13 +53,13 @@ func TestSummaryReflectsVerificationSettingsAndLiveChatActivity(t *testing.T) {
 	for user := int64(4); user <= 11; user++ {
 		accept(chat, user)
 	}
-	assertSummary(chat, i18n.ZhHans, "入群验证", "入群验证已关闭", "正在验证（1 人）")
+	assertSummary(chat, i18n.ZhHans, "入群验证", "已关闭", "正在验证（1 人）")
 
 	accept(chat, 12)
-	assertSummary(chat, i18n.En, "Join request verification", "Verification is disabled", "Applicants in verification (1)", "Join requests are surging")
-	assertSummary(chat, i18n.ZhHans, "入群验证", "入群验证已关闭", "正在验证（1 人）", "入群申请正在激增")
-	assertSummary(otherChat, i18n.ZhHans, "入群验证", "入群验证已开启", "正在验证（1 人）")
+	assertSummary(chat, i18n.En, "Join request verification", "Disabled", "Applicants in verification (1)", "Join requests are surging")
+	assertSummary(chat, i18n.ZhHans, "入群验证", "已关闭", "正在验证（1 人）", "入群申请正在激增")
+	assertSummary(otherChat, i18n.ZhHans, "入群验证", "已开启", "正在验证（1 人）")
 
 	r.advance(10 * time.Second)
-	assertSummary(chat, i18n.ZhHans, "入群验证", "入群验证已关闭", "正在验证（1 人）")
+	assertSummary(chat, i18n.ZhHans, "入群验证", "已关闭", "正在验证（1 人）")
 }
