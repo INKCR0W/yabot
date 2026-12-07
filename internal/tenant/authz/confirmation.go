@@ -62,12 +62,12 @@ func (z *Authz) checkChatMember(ctx context.Context, userID, chatID int64, kind 
 			return err
 		},
 		Done: func(result sender.Result) {
-			done <- z.finishChatMemberCheck(ctx, userID, chatID, kind, data, result)
+			done <- z.finishChatMemberCheck(ctx, chatID, kind, data, result)
 		},
 	})
 	if err != nil {
 		outcome, level := rejectedCheck(err)
-		z.observeCheckFailure(ctx, userID, chatID, kind, outcome, level)
+		z.observeCheckFailure(ctx, chatID, kind, outcome, level)
 		if err := ctx.Err(); err != nil {
 			return chatMemberData{}, err
 		}
@@ -80,11 +80,11 @@ func (z *Authz) checkChatMember(ctx context.Context, userID, chatID int64, kind 
 		}
 	case <-ctx.Done():
 	}
-	z.observeCheckFailure(ctx, userID, chatID, kind, "canceled", slog.LevelInfo)
+	z.observeCheckFailure(ctx, chatID, kind, "canceled", slog.LevelInfo)
 	return chatMemberData{}, ctx.Err()
 }
 
-func (z *Authz) finishChatMemberCheck(ctx context.Context, userID, chatID int64, kind checkKind, data chatMemberData, result sender.Result) chatMemberCheck {
+func (z *Authz) finishChatMemberCheck(ctx context.Context, chatID int64, kind checkKind, data chatMemberData, result sender.Result) chatMemberCheck {
 	if result.Dropped == 0 {
 		switch result.Outcome.Class {
 		case telegram.OK:
@@ -102,7 +102,7 @@ func (z *Authz) finishChatMemberCheck(ctx context.Context, userID, chatID int64,
 		}
 	}
 	outcome, level := confirmationFailure(result)
-	z.observeCheckFailure(ctx, userID, chatID, kind, outcome, level)
+	z.observeCheckFailure(ctx, chatID, kind, outcome, level)
 	return chatMemberCheck{err: ErrUnavailable}
 }
 
@@ -202,11 +202,12 @@ func (kind checkKind) successOutcome(data chatMemberData) string {
 	return "absent"
 }
 
-func (z *Authz) observeCheckFailure(ctx context.Context, userID, chatID int64, kind checkKind, outcome string, level slog.Level) {
+// observeCheckFailure leaves the user out: for a member check it can be a command target.
+func (z *Authz) observeCheckFailure(ctx context.Context, chatID int64, kind checkKind, outcome string, level slog.Level) {
 	z.countCheck(kind, outcome)
 	message := "ownership check failed"
 	if kind == memberCheck {
 		message = "member check failed"
 	}
-	z.queueLog(ctx, level, message, "user_id", userID, "chat_id", chatID, "outcome", outcome)
+	z.queueLog(ctx, level, message, "chat_id", chatID, "outcome", outcome)
 }

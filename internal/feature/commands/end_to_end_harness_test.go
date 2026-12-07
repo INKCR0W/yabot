@@ -183,7 +183,7 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 		PoisonThreshold: 3, Log: logger, Metrics: h.metrics})
 	checkFlow(t, err)
 
-	for _, component := range []app.Component{h.lists, d, tasks, outbound, h.registry, view, g, e2eMaintainerComponent{alerts}, poller} {
+	for _, component := range []app.Component{h.lists, d, tasks, outbound, h.registry, view, g, alerts, poller} {
 		checkFlow(t, component.Start(t.Context()))
 		started = append(started, component)
 	}
@@ -336,11 +336,6 @@ func (h *e2e) assertBlacklist(chat, peer int64, want bool) {
 		h.t.Errorf("SQLite blacklist of %d = %v, want %d present=%t", chat, entries, peer, want)
 	}
 }
-
-// The maintainer has the component lifecycle without a name.
-type e2eMaintainerComponent struct{ *maintainer.Maintainer }
-
-func (e2eMaintainerComponent) Name() string { return "maintainer" }
 
 type e2eCall struct {
 	seq    int

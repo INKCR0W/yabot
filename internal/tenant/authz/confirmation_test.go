@@ -669,11 +669,14 @@ func TestRejectedOwnerCheckLogsSafeOutcome(t *testing.T) {
 				log := logs.String()
 				for _, field := range []string{
 					fmt.Sprintf(`"level":%q`, tt.level), fmt.Sprintf(`"outcome":%q`, tt.outcome),
-					fmt.Sprintf(`"user_id":%d`, userID), fmt.Sprintf(`"chat_id":%d`, chatID),
+					fmt.Sprintf(`"chat_id":%d`, chatID),
 				} {
 					if !strings.Contains(log, field) {
 						t.Errorf("missing %s in %s", field, log)
 					}
+				}
+				if strings.Contains(log, `"user_id"`) {
+					t.Errorf("log contains the user ID: %s", log)
 				}
 				if strings.Contains(log, tt.err.Error()) {
 					t.Errorf("log contains the raw enqueue error: %s", log)

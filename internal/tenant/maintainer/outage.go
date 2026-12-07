@@ -157,7 +157,7 @@ func (m *Maintainer) sendText(chatID int64, text string) sender.Result {
 		Class: sender.Background, ChatID: chatID, Method: "sendMessage", NoRetry: true,
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			_, err := b.SendMessage(ctx, &bot.SendMessageParams{ChatID: chatID, Text: text})
-			return withoutDescription(err, b.Token())
+			return telegram.SafeError(err, b.Token())
 		},
 	})
 }

@@ -55,8 +55,8 @@ func assertMemberFailureLog(t *testing.T, log, level, outcome string) {
 	if strings.Count(log, "\n") != 1 ||
 		!strings.Contains(log, fmt.Sprintf(`"level":%q`, level)) ||
 		!strings.Contains(log, `"msg":"member check failed"`) ||
-		!strings.Contains(log, fmt.Sprintf(`"outcome":%q`, outcome)) {
-		t.Errorf("Member log = %q, want one %s log with outcome %q", log, level, outcome)
+		!strings.Contains(log, fmt.Sprintf(`"outcome":%q`, outcome)) || strings.Contains(log, `"user_id"`) {
+		t.Errorf("Member log = %q, want one %s log with outcome %q and no user ID", log, level, outcome)
 	}
 }
 

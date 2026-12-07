@@ -310,7 +310,7 @@ func newFakeTelegram(t *testing.T) *fakeTelegram {
 		tg.last = r.Form
 		body := `{"ok":true,"result":{"message_id":1,"date":0,"chat":{"id":1,"type":"private"}}}`
 		if tg.status != http.StatusOK {
-			body = fmt.Sprintf(`{"ok":false,"error_code":%d,"description":"Forbidden: %s"}`, tg.status, privateReply)
+			body = fmt.Sprintf(`{"ok":false,"error_code":%d,"description":"Forbidden: %s %s"}`, tg.status, privateReply, testToken)
 		}
 		return &http.Response{StatusCode: tg.status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
@@ -346,8 +346,8 @@ func (tg *fakeTelegram) answer(t *testing.T, req sender.Request, status int) sen
 	t.Helper()
 	tg.status = status
 	err := req.Do(context.Background(), tg.client)
-	if err != nil && strings.Contains(err.Error(), privateReply) {
-		t.Errorf("sender would log the Telegram reply")
+	if err != nil && strings.Contains(err.Error(), testToken) {
+		t.Errorf("sender would log the bot token")
 	}
 	req.Done(sender.Result{Outcome: telegram.Classify(err), Err: err, Attempts: 1})
 	message := sentMessage{chatID: req.ChatID, text: tg.last.Get("text"), form: tg.last}

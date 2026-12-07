@@ -201,8 +201,8 @@ func setupTelegram(t *testing.T, f *fixture, replies []botReply) *int {
 			t.Errorf("sender request = %s with deadline %s", req.Class, req.Deadline)
 		}
 		err := req.Do(context.Background(), client)
-		if err != nil && (strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), "private telegram response detail")) {
-			t.Errorf("sender received a Telegram error containing private data")
+		if err != nil && strings.Contains(err.Error(), testToken) {
+			t.Errorf("sender received a Telegram error containing the bot token")
 		}
 		req.Done(sender.Result{Outcome: telegram.Classify(err), Err: err, Attempts: 1})
 		return nil
