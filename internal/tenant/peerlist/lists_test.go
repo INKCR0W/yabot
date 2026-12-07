@@ -116,6 +116,17 @@ func readPage(t *testing.T, lists *peerlist.Lists, kind peerlist.Kind, chatID, a
 	return entries, next, more
 }
 
+func readAll(t *testing.T, lists *peerlist.Lists, kind peerlist.Kind, chatID int64) []peerlist.Entry {
+	t.Helper()
+	var all []peerlist.Entry
+	for after, more := int64(math.MinInt64), true; more; {
+		var entries []peerlist.Entry
+		entries, after, more = readPage(t, lists, kind, chatID, after)
+		all = append(all, entries...)
+	}
+	return all
+}
+
 func assertPeer(t *testing.T, lists *peerlist.Lists, chatID, peerID int64, wantBlacklisted, wantOperator bool) {
 	t.Helper()
 	if got := lists.Blacklisted(chatID, peerID); got != wantBlacklisted {
@@ -300,8 +311,8 @@ func TestPageBoundariesAndSignedOrder(t *testing.T) {
 		more        bool
 	}{
 		{name: "empty"},
-		{name: "exact page", rows: 500, first: 500, next: 498},
-		{name: "one extra", rows: 501, first: 500, next: 498, more: true},
+		{name: "exact page", rows: 50, first: 50, next: 48},
+		{name: "one extra", rows: 51, first: 50, next: 48, more: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := openStore(t, newStoreDir(t))
@@ -325,8 +336,8 @@ func TestPageBoundariesAndSignedOrder(t *testing.T) {
 			}
 			if tc.more {
 				entries, next, more = readPage(t, lists, peerlist.Blacklist, peerlist.Global, next)
-				if len(entries) != 1 || entries[0].PeerID != 499 || next != 499 || more {
-					t.Errorf("second page = (%v, next=%d, more=%t), want peer 499 with no continuation", entries, next, more)
+				if len(entries) != 1 || entries[0].PeerID != 49 || next != 49 || more {
+					t.Errorf("second page = (%v, next=%d, more=%t), want peer 49 with no continuation", entries, next, more)
 				}
 			}
 		})
@@ -360,9 +371,9 @@ func TestPurgeChatRemovesOnlyCommittedBatchRows(t *testing.T) {
 			if !errors.Is(err, tc.wantErr) || checks != 2 {
 				t.Fatalf("PurgeChat = %v after %d checks, want %v after 2 checks", err, checks, tc.wantErr)
 			}
-			blacklist, _, blackMore := readPage(t, lists, peerlist.Blacklist, chat, math.MinInt64)
-			operators, _, operatorMore := readPage(t, lists, peerlist.Operators, chat, math.MinInt64)
-			if n := len(blacklist) + len(operators); n != tc.wantRemaining || blackMore || operatorMore {
+			blacklist := readAll(t, lists, peerlist.Blacklist, chat)
+			operators := readAll(t, lists, peerlist.Operators, chat)
+			if n := len(blacklist) + len(operators); n != tc.wantRemaining {
 				t.Fatalf("PurgeChat left %d rows, want %d", n, tc.wantRemaining)
 			}
 			blackIDs, operatorIDs := make(map[int64]bool), make(map[int64]bool)

@@ -187,13 +187,13 @@ func TestChatListsAreIndependentAndIdempotent(t *testing.T) {
 	}
 	assertResponse(t, f.get(t, operators, authorization, "en"), http.StatusOK, empty)
 	assertResponse(t, f.get(t, blacklist, authorization, "en"), http.StatusOK,
-		fmt.Sprintf(`{"entries":[{"id":%d,"added_at":123}],"next":null}`, maxPeer))
+		fmt.Sprintf(`{"entries":[{"id":%d,"name":"","username":"","added_at":123}],"next":null}`, maxPeer))
 	assertResponse(t, f.write(t, http.MethodDelete, blacklist+peer, "", "", authorization), http.StatusOK, ok)
 	if lists.Blacklisted(fixtureChatID, maxPeer) {
 		t.Error("deleted blacklist entry is still present")
 	}
-	if calls := f.telegramCalls.Load(); calls != 6 {
-		t.Errorf("Telegram calls = %d, want one live ownership check per write", calls)
+	if calls := f.telegramCalls.Load(); calls != 7 {
+		t.Errorf("Telegram calls = %d, want one live ownership check per write and one name per listed entry", calls)
 	}
 }
 
@@ -234,9 +234,9 @@ func TestChatListPaginationAndCapacity(t *testing.T) {
 			}
 
 			response := f.get(t, path, authorization, "en")
-			assertChatListPage(t, response, 1, 500, addedAt, "500")
-			response = f.get(t, path+"?after=500", authorization, "en")
-			assertChatListPage(t, response, 501, 1000, addedAt, "null")
+			assertChatListPage(t, response, 1, 50, addedAt, "50")
+			response = f.get(t, path+"?after=950", authorization, "en")
+			assertChatListPage(t, response, 951, 1000, addedAt, "null")
 			for _, after := range []string{"1000", "9223372036854775807"} {
 				response := f.get(t, path+"?after="+after, authorization, "en")
 				assertResponse(t, response, http.StatusOK, `{"entries":[],"next":null}`)

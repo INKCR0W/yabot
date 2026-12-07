@@ -13,6 +13,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
@@ -50,7 +51,8 @@ type Deps struct {
 		Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (settings.PatchResult, error)
 		LocalizeFields(lang string, result settings.PatchResult) map[string]settings.LocalizedFieldResult
 	}
-	Lists peerLists
+	Lists  peerLists
+	Sender interface{ Enqueue(sender.Request) error }
 	// Erasure must be shared with the modules that write user identities.
 	Erasure     *erasure.Gate
 	Summarizers []contract.Summarizer
@@ -78,8 +80,8 @@ type Console struct {
 // New requires at least one user eraser. The caller mounts the result on the shared Mini App API before the server starts.
 func New(deps Deps) (*Console, error) {
 	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil || deps.Lists == nil ||
-		deps.Erasure == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("console: API, authz, chats, settings, lists, erasure gate, logger and metrics are required")
+		deps.Sender == nil || deps.Erasure == nil || deps.Log == nil || deps.Metrics == nil {
+		return nil, errors.New("console: API, authz, chats, settings, lists, sender, erasure gate, logger and metrics are required")
 	}
 	if len(deps.UserErasers) == 0 {
 		return nil, errors.New("console: at least one user eraser is required")
@@ -117,6 +119,7 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodPost, Path: "/chats/{id}/purge", Handler: http.HandlerFunc(c.purgeChat)},
 		{Method: http.MethodGet, Path: "/privacy", Handler: http.HandlerFunc(c.privacy), Public: true},
 		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
+		{Method: http.MethodGet, Path: "/chats/{id}/peers/{user_id}", Handler: c.withView(c.previewPeer)},
 	}
 	for _, kind := range [...]peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
 		path := "/chats/{id}/" + string(kind)

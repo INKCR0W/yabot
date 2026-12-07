@@ -84,13 +84,14 @@ func (c *Console) loadView(r *http.Request, chatID int64, read viewReader) (any,
 	if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View); err != nil {
 		return nil, err
 	}
-	buildResponse, err := read(r, chatID)
-	if err != nil {
-		return nil, err
-	}
+	buildResponse, readErr := read(r, chatID)
+	// Recheck even after a failed read so that a caller who lost access learns nothing from the outcome.
 	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View)
 	if err != nil {
 		return nil, err
+	}
+	if readErr != nil {
+		return nil, readErr
 	}
 	return buildResponse(grant.Chat), nil
 }

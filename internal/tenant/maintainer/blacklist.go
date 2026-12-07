@@ -10,9 +10,11 @@ import (
 )
 
 type blacklistEntry struct {
-	ID      int64  `json:"id"`
-	Title   string `json:"title"`
-	AddedAt int64  `json:"added_at"`
+	ID       int64  `json:"id"`
+	Title    string `json:"title"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
+	AddedAt  int64  `json:"added_at"`
 }
 
 type blacklistPage struct {
@@ -31,11 +33,21 @@ func (m *Maintainer) readBlacklist(w http.ResponseWriter, r *http.Request) {
 		m.storeFailure(w, r, err)
 		return
 	}
+	var lookups []peerlist.NameLookup
+	for _, entry := range entries {
+		if entry.PeerID > 0 {
+			lookups = append(lookups, chatLookup(entry.PeerID))
+		}
+	}
+	names := peerlist.LookupNames(r.Context(), m.deps.Sender, lookups)
 	page := blacklistPage{Entries: make([]blacklistEntry, 0, len(entries))}
 	for _, entry := range entries {
-		page.Entries = append(page.Entries, blacklistEntry{
-			ID: entry.PeerID, Title: m.chatTitle(entry.PeerID), AddedAt: entry.AddedAt.Unix(),
-		})
+		item := blacklistEntry{ID: entry.PeerID, Title: m.chatTitle(entry.PeerID), AddedAt: entry.AddedAt.Unix()}
+		if entry.PeerID > 0 {
+			item.Name, item.Username = names[0].Name, names[0].Username
+			names = names[1:]
+		}
+		page.Entries = append(page.Entries, item)
 	}
 	if more {
 		page.Next = &next

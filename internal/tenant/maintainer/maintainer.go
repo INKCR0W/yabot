@@ -89,6 +89,7 @@ func (m *Maintainer) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/maintainer/chats", Handler: m.authorize(m.listChats)},
 		{Method: http.MethodGet, Path: "/maintainer/chats/{id}/settings", Handler: m.authorize(m.readSettings)},
 		{Method: http.MethodGet, Path: "/maintainer/blacklist", Handler: m.authorize(m.readBlacklist)},
+		{Method: http.MethodGet, Path: "/maintainer/peers/{ref}", Handler: m.authorize(m.previewPeer)},
 		{Method: http.MethodPut, Path: "/maintainer/blacklist/{id}", Handler: m.authorize(m.editBlacklist)},
 		{Method: http.MethodDelete, Path: "/maintainer/blacklist/{id}", Handler: m.authorize(m.editBlacklist)},
 		{Method: http.MethodGet, Path: "/maintainer/alerts", Handler: m.authorize(m.readAlerts)},

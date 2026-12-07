@@ -565,13 +565,14 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	if err != nil {
 		t.Fatal(err)
 	}
+	outbound := enqueueFunc(func(request sender.Request) error {
+		f.enqueues.Add(1)
+		err := request.Do(context.Background(), sdk)
+		request.Done(sender.Result{Outcome: telegram.Classify(err), Err: err, Attempts: 1})
+		return nil
+	})
 	authorizer, err := authz.New(authz.Deps{
-		Chats: view, Reporter: unusedReporter{}, Log: log, Metrics: f.metrics, Now: clock, Sender: enqueueFunc(func(request sender.Request) error {
-			f.enqueues.Add(1)
-			err := request.Do(context.Background(), sdk)
-			request.Done(sender.Result{Outcome: telegram.Classify(err), Err: err, Attempts: 1})
-			return nil
-		}),
+		Chats: view, Reporter: unusedReporter{}, Log: log, Metrics: f.metrics, Now: clock, Sender: outbound,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -580,6 +581,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	registry := fixtureSettings(t, catalog, options.settingsStore, gate)
 	deps := Deps{
 		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate, Lists: struct{ peerLists }{},
+		Sender:      outbound,
 		UserErasers: []contract.UserEraser{registry},
 		Data:        []string{"guard_history", "settings_audit", "chats_owner"},
 		Log:         log, Metrics: f.metrics, Now: clock,

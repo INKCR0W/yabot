@@ -29,6 +29,11 @@ const errBadRequest requestError = "console: bad request"
 
 const errRateLimited requestError = "console: rate limited"
 
+const errPeerNotFound requestError = "console: peer not found"
+
+// The sender already logs unexpected Telegram failures of the lookup.
+const errPeerLookupFailed requestError = "console: peer lookup failed"
+
 type errorResponse struct {
 	status int
 	code   string
@@ -46,7 +51,7 @@ func classifyError(err error) errorResponse {
 		return errorResponse{http.StatusConflict, api.CodeConflict, slog.LevelInfo}
 	case errors.Is(err, peerlist.ErrFull):
 		return errorResponse{http.StatusConflict, api.CodeLimitReached, slog.LevelInfo}
-	case errors.Is(err, settings.ErrUnknownFeature):
+	case errors.Is(err, settings.ErrUnknownFeature), errors.Is(err, errPeerNotFound):
 		return errorResponse{http.StatusNotFound, api.CodeNotFound, slog.LevelInfo}
 	case errors.Is(err, settings.ErrInvalid):
 		return errorResponse{http.StatusUnprocessableEntity, api.CodeInvalid, slog.LevelInfo}
@@ -54,7 +59,7 @@ func classifyError(err error) errorResponse {
 		return errorResponse{http.StatusBadRequest, api.CodeBadRequest, slog.LevelInfo}
 	case errors.Is(err, errRateLimited):
 		return errorResponse{http.StatusTooManyRequests, api.CodeRateLimited, slog.LevelInfo}
-	case errors.Is(err, authz.ErrUnavailable), errors.Is(err, chats.ErrBusy),
+	case errors.Is(err, authz.ErrUnavailable), errors.Is(err, chats.ErrBusy), errors.Is(err, errPeerLookupFailed),
 		errors.Is(err, store.ErrBusy), errors.Is(err, store.ErrClosed),
 		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelInfo}

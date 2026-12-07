@@ -12,7 +12,7 @@ import (
 const (
 	componentName  = "peerlist"
 	chatListLimit  = 1000
-	pageSize       = 500
+	pageSize       = 50
 	purgeBatchSize = 500
 )
 
@@ -80,7 +80,7 @@ func deletePeer(tx *sql.Tx, key listKey, peerID int64) (bool, error) {
 	return deleted != 0, err
 }
 
-// Page returns up to 500 entries with peer IDs greater than after, in ascending order.
+// Page returns up to 50 entries with peer IDs greater than after, in ascending order.
 // Pass math.MinInt64 for the first page. An empty page returns a zero next cursor.
 func (l *Lists) Page(ctx context.Context, kind Kind, chatID, after int64) (entries []Entry, next int64, more bool, err error) {
 	rows, err := l.store.Read().QueryContext(ctx, `SELECT peer_id, added_at FROM peer_lists

@@ -12,8 +12,16 @@ import (
 )
 
 type peerListEntry struct {
-	ID      int64 `json:"id"`
-	AddedAt int64 `json:"added_at"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
+	AddedAt  int64  `json:"added_at"`
+}
+
+type peerPreview struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
 }
 
 type peerListPage struct {
@@ -31,15 +39,39 @@ func (c *Console) readList(kind peerlist.Kind) viewReader {
 		if err != nil {
 			return nil, err
 		}
+		lookups := make([]peerlist.NameLookup, len(entries))
+		for i, entry := range entries {
+			lookups[i] = peerlist.MemberLookup(chatID, entry.PeerID)
+		}
+		names := peerlist.LookupNames(r.Context(), c.deps.Sender, lookups)
 		page := peerListPage{Entries: make([]peerListEntry, 0, len(entries))}
-		for _, entry := range entries {
-			page.Entries = append(page.Entries, peerListEntry{ID: entry.PeerID, AddedAt: entry.AddedAt.Unix()})
+		for i, entry := range entries {
+			page.Entries = append(page.Entries, peerListEntry{
+				ID: entry.PeerID, Name: names[i].Name, Username: names[i].Username, AddedAt: entry.AddedAt.Unix(),
+			})
 		}
 		if more {
 			page.Next = &next
 		}
 		return func(chats.ChatSnapshot) any { return page }, nil
 	}
+}
+
+func (c *Console) previewPeer(r *http.Request, chatID int64) (viewResponse, error) {
+	userID, err := strconv.ParseInt(r.PathValue("user_id"), 10, 64)
+	if err != nil || userID <= 0 || userID > peerlist.MaxPeerID {
+		return nil, errBadRequest
+	}
+	found := peerlist.LookupNames(r.Context(), c.deps.Sender,
+		[]peerlist.NameLookup{peerlist.MemberLookup(chatID, userID)})[0]
+	switch {
+	case found.Missing():
+		return nil, errPeerNotFound
+	case !found.Found():
+		return nil, errPeerLookupFailed
+	}
+	preview := peerPreview{ID: userID, Name: found.Name, Username: found.Username}
+	return func(chats.ChatSnapshot) any { return preview }, nil
 }
 
 func parseListAfter(rawQuery string) (int64, error) {
