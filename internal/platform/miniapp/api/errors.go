@@ -10,17 +10,18 @@ import (
 )
 
 const (
-	CodeBadRequest   = "bad_request"
-	CodeUnauthorized = "unauthorized"
-	CodeForbidden    = "forbidden"
-	CodeBotNotAdmin  = "bot_not_admin"
-	CodeNotFound     = "not_found"
-	CodeConflict     = "conflict"
-	CodeLimitReached = "limit_reached"
-	CodeRateLimited  = "rate_limited"
-	CodeBusy         = "busy"
-	CodeInvalid      = "invalid"
-	CodeInternal     = "internal"
+	CodeBadRequest         = "bad_request"
+	CodeUnauthorized       = "unauthorized"
+	CodeForbidden          = "forbidden"
+	CodeBotNotAdmin        = "bot_not_admin"
+	CodeNotFound           = "not_found"
+	CodeConflict           = "conflict"
+	CodeLimitReached       = "limit_reached"
+	CodeRateLimited        = "rate_limited"
+	CodeBusy               = "busy"
+	CodeInvalid            = "invalid"
+	CodeChannelUnavailable = "channel_unavailable"
+	CodeInternal           = "internal"
 )
 
 //go:embed zh-Hans.toml en.toml

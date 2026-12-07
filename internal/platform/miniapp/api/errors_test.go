@@ -62,6 +62,7 @@ func TestEmbeddedTranslationsCoverExportedErrorCodes(t *testing.T) {
 		CodeRateLimited,
 		CodeBusy,
 		CodeInvalid,
+		CodeChannelUnavailable,
 		CodeInternal,
 	}
 	for _, code := range codes {
