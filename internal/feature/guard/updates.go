@@ -45,6 +45,8 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 			g.releaseClaim(w)
 		}
 	}()
+	var raidStarted bool
+	var raidEnded *raidRecord
 	result := decideApplication(in, applicationQueries{
 		chatState: func() chats.ChatState {
 			w.chatState = g.chatState(s.Chat)
@@ -53,7 +55,8 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 		age:      func() time.Duration { return g.deps.Skew.Age(s.RecvAt, s.ReqDate) },
 		settings: func() Settings { return g.chatSettings(s.Chat, w.chatState) },
 		recordRaid: func(rate int) bool {
-			raiding := g.raid.record(s.Chat, rate)
+			var raiding bool
+			raiding, raidStarted, raidEnded = g.raid.record(s.Chat, rate)
 			if raiding {
 				g.deps.Sender.SetChatWeight(s.Chat, g.deps.RaidWeight, now.Add(raidWindow))
 			}
@@ -70,6 +73,10 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 		},
 		wouldMiss: func(by time.Time) bool { return g.deps.Sender.WouldMiss(sender.Deadline, s.Chat, by) },
 	})
+	g.sendRaidSummary(raidEnded)
+	if raidStarted {
+		g.sendNotice(s.Chat, noticeRaidStarted, nil)
+	}
 	if result.outcome == applicationCreate {
 		handedOff = g.apply(sh, k, local, w, result.effects[0].Persist.Session, result.effects, now)
 		return

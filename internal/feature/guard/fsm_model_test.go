@@ -501,6 +501,9 @@ func modelEffects(before, after Session, rec modelRecord) []effect {
 	if rec.result != "" {
 		effects = append(effects, effect{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: rec.result}})
 	}
+	if rec.result == ResultMissed {
+		effects = append(effects, effect{Notice: &noticeEffect{Kind: "guard_missed"}})
+	}
 	if rec.report != 0 {
 		effects = append(effects, effect{Report: &reportEffect{
 			Kind: rec.report, Chat: after.Chat, MigrateTo: rec.input.event.SendResult.Outcome.MigrateTo,
@@ -770,6 +773,8 @@ func modelDescribeEffects(effects []effect) []any {
 			descriptions = append(descriptions, *effect.Report)
 		case effect.Metric != nil:
 			descriptions = append(descriptions, *effect.Metric)
+		case effect.Notice != nil:
+			descriptions = append(descriptions, *effect.Notice)
 		default:
 			descriptions = append(descriptions, effect)
 		}

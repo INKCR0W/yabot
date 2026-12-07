@@ -177,6 +177,16 @@ func TestApplicationDecisionPriority(t *testing.T) {
 				t.Fatalf("outcome %v checks %v, want %v %v", got.outcome, scanned, tc.outcome, tc.checks)
 			}
 			requireApplicationMissedMetric(t, got.effects, tc.missed)
+			var wantNotice string
+			switch tc.outcome {
+			case applicationUnassigned:
+				wantNotice = "guard_unassigned"
+			case applicationMissed:
+				if tc.missed != "raid" && tc.missed != "chat_limit" {
+					wantNotice = "guard_missed"
+				}
+			}
+			requireApplicationNotice(t, got.effects, wantNotice)
 			if req.active != nil && *req.active != activeBefore {
 				t.Fatalf("decision mutated the active session: %+v, was %+v", req.active, activeBefore)
 			}
@@ -403,14 +413,28 @@ func TestApplicationWatermarkWorksWithHistoryOnlyAndAfterUpdateIDReset(t *testin
 	}
 }
 
-func TestApplicationWriteBusyPreservesOldSessionAndAdvancesWatermark(t *testing.T) {
+func requireApplicationNotice(t *testing.T, effects []effect, kind string) {
+	t.Helper()
+	for i, e := range effects {
+		if e.Notice != nil && (kind == "" || e.Notice.Kind != kind || i != len(effects)-1 || i == 0) {
+			t.Fatalf("unexpected notice at effect %d: %+v, want %q after other effects", i, e.Notice, kind)
+		}
+	}
+	if kind != "" && (len(effects) == 0 || effects[len(effects)-1].Notice == nil) {
+		t.Fatalf("missing final notice %q", kind)
+	}
+}
+
+func TestApplicationOverloadPreservesOldSession(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
+		reason string
 		chat   chats.ChatState
 		report bool
 	}{
-		{"known_chat", chats.Active, false},
-		{"unknown_chat", chats.NoRecord, true},
+		{"admission", "admission", chats.Active, false},
+		{"known_chat", "write_busy", chats.Active, false},
+		{"unknown_chat", "write_busy", chats.NoRecord, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, facts := applicationFixture()
@@ -422,17 +446,18 @@ func TestApplicationWriteBusyPreservesOldSessionAndAdvancesWatermark(t *testing.
 				t.Fatalf("expected creation with supersession: %+v", proposal)
 			}
 
-			got := missedApplication(req.chat, tc.chat, "write_busy")
+			got := missedApplication(req.chat, tc.chat, tc.reason)
 			if got.outcome != applicationMissed || *req.active != active {
 				t.Fatalf("unexpected busy outcome: %+v", got)
 			}
 			want := []effect{
 				{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: ResultMissed}},
-				{Metric: &metricEffect{Name: "yabot_guard_missed_total", Reason: "write_busy", Level: slog.LevelInfo}},
+				{Metric: &metricEffect{Name: "yabot_guard_missed_total", Reason: tc.reason, Level: slog.LevelInfo}},
 			}
 			if tc.report {
 				want = append(want, effect{Report: &reportEffect{Kind: reportUnknown, Chat: req.chat}})
 			}
+			want = append(want, effect{Notice: &noticeEffect{Kind: "guard_missed"}})
 			if !reflect.DeepEqual(got.effects, want) {
 				t.Fatalf("unexpected busy effects: %+v", got.effects)
 			}

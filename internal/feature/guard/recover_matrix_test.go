@@ -14,6 +14,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 )
 
 type recoverMatrixStore struct {
@@ -116,7 +117,11 @@ func TestRecoverMatrixDecisions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := newRecoverMatrixStore(t)
-			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Store = db })
+			notices := make(chan notify.Notice, 4)
+			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+				d.Store = db
+				d.Notifier = noticeSink(func(n notify.Notice) { notices <- n })
+			})
 			now := r.clock.Now()
 			s := recoverMatrixSession(now, StateDeciding)
 			s.PresentBy, s.DecidingSince = now.Add(tc.window), now.Add(-tc.age)
@@ -141,6 +146,12 @@ func TestRecoverMatrixDecisions(t *testing.T) {
 			db.awaitCommit(t)
 			r.flush(keyOf(s.Chat, s.User))
 			assertRecoveryHistory(t, db.Store, now, tc.want, s.Reason)
+			if tc.want == ResultMissed {
+				if n := takeRuntime(t, notices); n.ChatID != s.Chat || n.Kind != "guard_missed" || n.Cooldown != time.Hour {
+					t.Fatalf("recovered missed notice = %+v", n)
+				}
+			}
+			assertFlowEmpty(t, notices)
 			assertFlowEmpty(t, r.sends)
 			if pending := r.metrics.GetOrCreateGauge("yabot_scheduler_pending", nil).Get(); pending != 0 {
 				t.Fatalf("recovered decision left %g timers", pending)

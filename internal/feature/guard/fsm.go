@@ -53,7 +53,10 @@ type effect struct {
 	Reply      *replyEffect
 	Report     *reportEffect
 	Metric     *metricEffect
+	Notice     *noticeEffect
 }
+
+type noticeEffect struct{ Kind string }
 
 // persistEffect upserts an active Session or closes a closed Session. A closed Superseded session
 // adds its history in the same write. With BestEffort, keep the closure and settle replies even if the write fails.
@@ -355,10 +358,14 @@ func present(s Session, now time.Time, p policy) Session {
 func closeSession(s Session, result Result, now time.Time) (Session, []effect) {
 	s.State, s.Result, s.Inflight = StateClosed, result, false
 	s.Seq++
-	return s, []effect{
+	effects := []effect{
 		{Persist: &persistEffect{Session: s, At: now}},
 		{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: result, Level: slog.LevelInfo}},
 	}
+	if result == ResultMissed {
+		effects = append(effects, effect{Notice: &noticeEffect{Kind: noticeMissed}})
+	}
+	return s, effects
 }
 
 func scheduleExpiry(s Session) effect {

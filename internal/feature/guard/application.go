@@ -51,7 +51,10 @@ type applicationResult struct {
 // The caller releases any reserved slot on a missed or failed creation.
 func decideApplication(in application, q applicationQueries) applicationResult {
 	if in.queryID == "" {
-		return applicationResult{outcome: applicationUnassigned, effects: []effect{observe("unassigned", "", slog.LevelInfo)}}
+		return applicationResult{outcome: applicationUnassigned, effects: []effect{
+			observe("unassigned", "", slog.LevelInfo),
+			{Notice: &noticeEffect{Kind: noticeUnassigned}},
+		}}
 	}
 
 	var active Session
@@ -156,10 +159,11 @@ func missedApplication(chatID int64, chat chats.ChatState, reason string) applic
 		{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: ResultMissed}},
 		observe("missed", reason, slog.LevelInfo),
 	}
-	return applicationResult{
-		outcome: applicationMissed,
-		effects: appendUnknownChatReport(effects, chat, chatID),
+	effects = appendUnknownChatReport(effects, chat, chatID)
+	if reason != "raid" && reason != "chat_limit" {
+		effects = append(effects, effect{Notice: &noticeEffect{Kind: noticeMissed}})
 	}
+	return applicationResult{outcome: applicationMissed, effects: effects}
 }
 
 func appendUnknownChatReport(effects []effect, chat chats.ChatState, chatID int64) []effect {

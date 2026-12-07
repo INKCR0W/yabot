@@ -19,6 +19,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/verifier"
 	"github.com/VictoriaMetrics/metrics"
 	"github.com/go-telegram/bot/models"
@@ -173,6 +174,10 @@ type runtimeVerifier struct{ verifier.Verifier }
 
 func (runtimeVerifier) Kind() string { return "test" }
 
+type noticeSink func(notify.Notice)
+
+func (f noticeSink) Send(n notify.Notice) { f(n) }
+
 func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHarness {
 	t.Helper()
 	r := &runtimeHarness{t: t, clock: scheduler.NewFakeClock(time.Unix(1_800_000_000, 0)), metrics: metrics.NewSet(),
@@ -184,6 +189,7 @@ func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHar
 	}
 	chatView := runtimeChats{reports: r.reports}
 	d := Deps{Store: r.store, Sender: r.sender, Chats: chatView, Reporter: chatView, Settings: newGuardSettingsRegistry(t),
+		Notifier: noticeSink(func(notify.Notice) {}), Language: func(int64) string { return "" },
 		Catalog: i18n.New(i18n.Deps{}), Verifiers: &verifiers, Now: r.clock.Now, Skew: telegram.NewTimeSkew(nil, nil),
 		Janitor: janitor.New(janitor.Deps{}), HistoryRetention: 30 * 24 * time.Hour,
 		Metrics: r.metrics, PublicBaseURL: "https://guard.example/", PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,

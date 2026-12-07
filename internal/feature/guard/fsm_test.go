@@ -48,6 +48,7 @@ type stepEffects struct {
 	reply    *replyEffect
 	report   *reportEffect
 	metrics  []*metricEffect
+	notice   *noticeEffect
 }
 
 func inspectStepEffects(t *testing.T, effects []effect) stepEffects {
@@ -56,7 +57,7 @@ func inspectStepEffects(t *testing.T, effects []effect) stepEffects {
 	for i, effect := range effects {
 		slots := []bool{
 			effect.Persist != nil, effect.Send != nil, effect.ScheduleAt != nil,
-			effect.Reply != nil, effect.Report != nil, effect.Metric != nil,
+			effect.Reply != nil, effect.Report != nil, effect.Metric != nil, effect.Notice != nil,
 		}
 		count := 0
 		for _, set := range slots {
@@ -95,6 +96,11 @@ func inspectStepEffects(t *testing.T, effects []effect) stepEffects {
 			found.report = effect.Report
 		case effect.Metric != nil:
 			found.metrics = append(found.metrics, effect.Metric)
+		case effect.Notice != nil:
+			if found.notice != nil || found.persist == nil {
+				t.Fatal("notice repeated or emitted before persistence")
+			}
+			found.notice = effect.Notice
 		}
 	}
 	return found
@@ -103,7 +109,7 @@ func inspectStepEffects(t *testing.T, effects []effect) stepEffects {
 func requireStepIgnored(t *testing.T, before, after Session, effects stepEffects) {
 	t.Helper()
 	if before != after || effects.persist != nil || effects.send != nil || effects.schedule != nil ||
-		effects.reply != nil || effects.report != nil || len(effects.metrics) != 1 {
+		effects.reply != nil || effects.report != nil || effects.notice != nil || len(effects.metrics) != 1 {
 		t.Fatalf("ignored event changed session or emitted effects beyond its metric: %+v, %+v", after, effects)
 	}
 }
@@ -118,6 +124,13 @@ func requireStepClosed(t *testing.T, before, after Session, now time.Time, effec
 	}
 	if effects.reply != nil || effects.send != nil || effects.schedule != nil {
 		t.Fatalf("close effects = %+v, want no reply or future requests", effects)
+	}
+	if result == ResultMissed {
+		if effects.notice == nil || effects.notice.Kind != "guard_missed" {
+			t.Fatalf("missed closure notice = %+v, want guard_missed", effects.notice)
+		}
+	} else if effects.notice != nil {
+		t.Fatalf("unexpected notice for %q: %+v", result, effects.notice)
 	}
 	for _, metric := range effects.metrics {
 		if metric.Result == result {

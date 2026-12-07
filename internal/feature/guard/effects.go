@@ -43,6 +43,8 @@ func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWo
 			if g.metrics.record(*e.Metric) && (log == nil || log.Level <= e.Metric.Level) {
 				log = e.Metric
 			}
+		case e.Notice != nil:
+			g.sendNotice(k.A, e.Notice.Kind, nil)
 		}
 	}
 	if log != nil {

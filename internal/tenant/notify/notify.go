@@ -25,7 +25,7 @@ type Notice struct {
 	Cooldown time.Duration
 	// Text is escaped HTML.
 	Text string
-	// Buttons must not be modified after Send.
+	// Buttons may contain only URL buttons and are shared by private and group messages. Do not modify them after Send.
 	Buttons [][]models.InlineKeyboardButton
 }
 

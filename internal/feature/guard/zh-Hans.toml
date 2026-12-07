@@ -38,3 +38,12 @@ enabled = "入群验证已开启"
 disabled = "入群验证已关闭"
 verifying = "正在验证（{count} 人）"
 raid = "入群申请正在激增"
+
+[notices]
+guard_unassigned = "<b>{title}</b> 收到了入群申请。YaBot 尚未被设为本群的入群审核机器人，这些申请没有经过验证。请在群设置中查看并完成指派。"
+guard_missed = "<b>{title}</b> 有些入群申请未能及时处理，原因可能是机器人重启或 Telegram 响应较慢。请查看入群申请列表，人工审核还在其中的申请。"
+raid_started_challenge = "<b>{title}</b> 的入群申请突然增多。YaBot 正按设置照常验证新申请。"
+raid_started_queue = "<b>{title}</b> 的入群申请突然增多。YaBot 正按设置将新申请交由管理员审核。"
+raid_started_decline = "<b>{title}</b> 的入群申请突然增多。YaBot 正按设置拒绝新申请。"
+raid_started_ignore = "<b>{title}</b> 的入群申请突然增多。YaBot 按设置不处理新申请，请管理员审核。"
+raid_summary = "<b>{title}</b> 的入群申请激增已结束。统计 {minutes} 分钟：申请 {applications} 条，通过 {approved} 条，拒绝 {declined} 条，转人工 {queued} 条。"

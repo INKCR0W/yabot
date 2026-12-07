@@ -45,10 +45,6 @@ const (
 	e2eSecret    = "fixture-secret"
 )
 
-type discardChatNotices struct{}
-
-func (discardChatNotices) Send(notify.Notice) {}
-
 func TestGuardEndToEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -193,7 +189,8 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	registry, err := settings.New(settings.Deps{Store: db, Catalog: catalog, Janitor: jobs, Erasure: gate,
 		AuditRetention: 90 * 24 * time.Hour, Now: clock.Now})
 	requireE2E(t, err)
-	view, err := chats.New(chats.Deps{Store: db, Dispatcher: r.dispatcher, Router: r.router, Sender: outbound, Notifier: discardChatNotices{},
+	notifier := noticeSink(func(notify.Notice) {})
+	view, err := chats.New(chats.Deps{Store: db, Dispatcher: r.dispatcher, Router: r.router, Sender: outbound, Notifier: notifier,
 		Banned:  func(int64) bool { return false },
 		Janitor: jobs, Catalog: catalog, Settings: registry, Erasure: gate, Now: clock.Now, BotID: 123456, BotUsername: "guard_bot"})
 	requireE2E(t, err)
@@ -204,6 +201,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	requireE2E(t, err)
 	r.g, err = New(Deps{API: miniApp, Dispatcher: r.dispatcher, Router: r.router, Scheduler: r.scheduler,
 		Store: db, Sender: outbound, Chats: view, Reporter: view, Settings: registry, Janitor: jobs, Catalog: catalog,
+		Notifier: notifier, Language: view.Language,
 		Verifiers: guardVerifierRegistry(t, v), Skew: telegram.NewTimeSkew(nil, nil), Now: clock.Now,
 		PublicBaseURL: "https://guard.example/", PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
 		MaxActivePerChat: 20, MaxActiveTotal: 20, RaidWeight: .25, HistoryRetention: 30 * 24 * time.Hour})

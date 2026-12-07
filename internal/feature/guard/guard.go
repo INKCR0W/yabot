@@ -19,6 +19,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 	"github.com/INKCR0W/yabot/internal/verifier"
 )
@@ -57,11 +58,15 @@ type Deps struct {
 	Scheduler  taskScheduler
 	Chats      chats.View
 	Reporter   chatReporter
-	Settings   *settings.Registry
-	Verifiers  *verifier.Registry
-	Catalog    interface {
+	Notifier   interface{ Send(notify.Notice) }
+	// Language returns an empty string when no chat language is set.
+	Language  func(chatID int64) string
+	Settings  *settings.Registry
+	Verifiers *verifier.Registry
+	Catalog   interface {
 		Register(string, fs.FS) error
 		T(string, string, i18n.Args) string
+		HTML(string, string, i18n.Args) string
 	}
 	Janitor interface {
 		Register(string, time.Duration, func(context.Context) (int, error))
@@ -99,7 +104,7 @@ type Guard struct {
 func New(d Deps) (*Guard, error) {
 	if d.API == nil || d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
 		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
-		d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
+		d.Notifier == nil || d.Language == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
 		return nil, errors.New("guard: missing required dependency")
 	}
 	if d.HistoryRetention <= 0 {
@@ -130,7 +135,9 @@ func New(d Deps) (*Guard, error) {
 	d.Dispatcher.OnTick(g.reconcileChats)
 	d.Dispatcher.OnTick(func(_ context.Context, sh *dispatch.Shard) {
 		if sh.Index() == 0 {
-			g.raid.sweep()
+			for _, record := range g.raid.sweep() {
+				g.sendRaidSummary(record)
+			}
 		}
 	})
 	d.Router.Register(dispatch.Route{

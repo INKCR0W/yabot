@@ -211,6 +211,9 @@ func (g *Guard) finishWrite(sh *dispatch.Shard, k dispatch.Key, p *pendingWrite,
 	sh.Release(k)
 	released = true
 	p.work.answer(nil)
+	if p.next.State == StateClosed {
+		g.sendRaidSummary(g.raid.recordResult(k.A, p.next.Result))
+	}
 	g.executeEffects(sh, k, p.work, p.effects, false)
 }
 
