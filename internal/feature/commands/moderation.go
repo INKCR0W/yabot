@@ -70,10 +70,8 @@ func (c *Commands) stillAllowed(basis permission) bool {
 	return basis.access != accessAdmins || c.settings.Get(basis.chatID).Access == accessAdmins
 }
 
-const maxPeerID = 1<<52 - 1
-
 func (c *Commands) validTarget(targetID int64) bool {
-	return targetID > 0 && targetID <= maxPeerID && targetID != c.deps.BotID
+	return targetID > 0 && targetID <= peerlist.MaxPeerID && targetID != c.deps.BotID
 }
 
 func (c *Commands) execBan(ctx context.Context, basis permission, chatType models.ChatType, targetID int64) commandResult {

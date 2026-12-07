@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"math"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
@@ -9,14 +10,15 @@ import (
 func TestParseMessageCommand(t *testing.T) {
 	const username = "OurBot"
 	for _, tc := range []struct {
-		name     string
-		chatType models.ChatType
-		text     string
-		length   int
-		username string
-		edit     func(*models.Message)
-		want     commandName
-		args     string
+		name      string
+		chatType  models.ChatType
+		text      string
+		length    int
+		username  string
+		edit      func(*models.Message)
+		want      commandName
+		args      string
+		anonymous bool
 	}{
 		{name: "group ban without username", chatType: models.ChatTypeGroup, text: "/ban 12", length: 4, want: banCommand, args: "12"},
 		{name: "supergroup unban with username", chatType: models.ChatTypeSupergroup, text: "/UNbAN@oURbOT  12 ", length: 13, want: unbanCommand, args: "12"},
@@ -46,7 +48,11 @@ func TestParseMessageCommand(t *testing.T) {
 		{name: "entity ending inside surrogate pair", chatType: models.ChatTypeGroup, username: "測🙂Bot", text: "/ban@測🙂Bot 12", length: 7},
 		{name: "sender absent", chatType: models.ChatTypeGroup, text: "/ban 12", length: 4,
 			edit: func(m *models.Message) { m.From = nil }},
-		{name: "anonymous administrator", chatType: models.ChatTypeSupergroup, text: "/ban 12", length: 4,
+		{name: "anonymous administrator", chatType: models.ChatTypeSupergroup, text: "/ban 12", length: 4, want: banCommand, args: "12", anonymous: true,
+			edit: func(m *models.Message) { m.SenderChat = &m.Chat }},
+		{name: "anonymous administrator without From", chatType: models.ChatTypeGroup, text: "/unban 12", length: 6, want: unbanCommand, args: "12", anonymous: true,
+			edit: func(m *models.Message) { m.SenderChat, m.From = &m.Chat, nil }},
+		{name: "private sender chat", chatType: models.ChatTypePrivate, text: "/start", length: 6,
 			edit: func(m *models.Message) { m.SenderChat = &m.Chat }},
 		{name: "channel identity", chatType: models.ChatTypeSupergroup, text: "/ban 12", length: 4,
 			edit: func(m *models.Message) { m.SenderChat = &models.Chat{ID: -200, Type: models.ChatTypeChannel} }},
@@ -71,7 +77,10 @@ func TestParseMessageCommand(t *testing.T) {
 			}
 			want := messageCommand{
 				chatID: -100, chatType: tc.chatType, userID: 23, userLanguage: "zh-CN",
-				name: tc.want, args: tc.args, messageID: 9,
+				name: tc.want, args: tc.args, messageID: 9, anonymous: tc.anonymous,
+			}
+			if tc.anonymous {
+				want.userID, want.userLanguage = 0, ""
 			}
 			if message.IsTopicMessage {
 				want.threadID = message.MessageThreadID
@@ -81,6 +90,76 @@ func TestParseMessageCommand(t *testing.T) {
 			}
 			if got != want {
 				t.Fatalf("parse = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestParseButton(t *testing.T) {
+	for _, tc := range []struct {
+		name, data string
+		change     func(*models.CallbackQuery)
+		action     commandName
+		targetID   int64
+	}{
+		{name: "ban", data: "ban:1", action: banCommand, targetID: 1},
+		{name: "unban", data: "unban:4503599627370495", action: unbanCommand, targetID: 4503599627370495},
+		{name: "target validation follows authorization", data: "ban:4503599627370496", action: banCommand, targetID: 4503599627370496},
+		{name: "overflow reaches target validation", data: "ban:9223372036854775808", action: banCommand, targetID: math.MaxInt64},
+		{name: "ordinary group", data: "close", action: closeCommand,
+			change: func(q *models.CallbackQuery) { q.Message.Message.Chat.Type = models.ChatTypeGroup }},
+		{name: "blank"},
+		{name: "unknown action", data: "kick:1"},
+		{name: "uppercase action", data: "BAN:1"},
+		{name: "missing separator", data: "ban1"},
+		{name: "missing target", data: "ban:"},
+		{name: "extra separator", data: "unban:1:2"},
+		{name: "close with target", data: "close:1"},
+		{name: "close with spaces", data: " close "},
+		{name: "zero", data: "ban:0"},
+		{name: "leading zero", data: "ban:01"},
+		{name: "positive sign", data: "ban:+1"},
+		{name: "negative sign", data: "unban:-1"},
+		{name: "leading space", data: "ban: 1"},
+		{name: "trailing newline", data: "ban:1\n"},
+		{name: "decimal point", data: "ban:1.2"},
+		{name: "non-ASCII digit", data: "ban:１"},
+		{name: "overflow with invalid digit", data: "ban:9223372036854775808x"},
+		{name: "inaccessible", data: "close", change: func(q *models.CallbackQuery) {
+			q.Message = models.MaybeInaccessibleMessage{
+				Type:                models.MaybeInaccessibleMessageTypeInaccessibleMessage,
+				InaccessibleMessage: &models.InaccessibleMessage{Chat: q.Message.Message.Chat, MessageID: 9},
+			}
+		}},
+		{name: "absent message", data: "close",
+			change: func(q *models.CallbackQuery) { q.Message.Message = nil }},
+		{name: "inline", data: "ban:1", change: func(q *models.CallbackQuery) {
+			q.InlineMessageID, q.Message = "inline-message", models.MaybeInaccessibleMessage{}
+		}},
+		{name: "private", data: "close",
+			change: func(q *models.CallbackQuery) { q.Message.Message.Chat.Type = models.ChatTypePrivate }},
+		{name: "channel", data: "close",
+			change: func(q *models.CallbackQuery) { q.Message.Message.Chat.Type = models.ChatTypeChannel }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &models.CallbackQuery{ID: "click", Data: tc.data, From: models.User{ID: 23, LanguageCode: "zh-CN"},
+				Message: models.MaybeInaccessibleMessage{Type: models.MaybeInaccessibleMessageTypeMessage,
+					Message: &models.Message{ID: 9, Date: 1, Chat: models.Chat{ID: -100, Type: models.ChatTypeSupergroup}}},
+			}
+			if tc.change != nil {
+				tc.change(q)
+			}
+			got, ok := parseButton(q)
+			if accepted := tc.action != ""; ok != accepted {
+				t.Fatalf("parseButton matched = %t, want %t", ok, accepted)
+			}
+			if !ok {
+				return
+			}
+			want := buttonCommand{chatID: -100, chatType: q.Message.Message.Chat.Type, messageID: 9,
+				callbackID: "click", userID: 23, userLanguage: "zh-CN", action: tc.action, targetID: tc.targetID}
+			if got != want {
+				t.Errorf("parseButton = %+v, want %+v", got, want)
 			}
 		})
 	}

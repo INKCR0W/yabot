@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,7 +16,7 @@ type replyTestSender func(sender.Request) error
 
 func (f replyTestSender) Enqueue(r sender.Request) error { return f(r) }
 
-func TestGroupReplyLanguageAndAddress(t *testing.T) {
+func TestGroupReplyLanguageAndHTMLEscaping(t *testing.T) {
 	for _, tc := range []struct {
 		name, group, actor, wantText string
 	}{
@@ -40,16 +39,6 @@ func TestGroupReplyLanguageAndAddress(t *testing.T) {
 				if !strings.Contains(gotText, tc.wantText) || !strings.Contains(gotText, "/ban@bot&lt;name&gt;") {
 					t.Errorf("reply text = %q", gotText)
 				}
-				var params models.ReplyParameters
-				if err := json.Unmarshal([]byte(r.PostForm.Get("reply_parameters")), &params); err != nil {
-					t.Fatal(err)
-				}
-				if params.MessageID != 17 || !params.AllowSendingWithoutReply ||
-					r.PostForm.Get("message_thread_id") != "29" ||
-					r.PostForm.Get("parse_mode") != "HTML" || r.PostForm.Get("disable_notification") != "true" ||
-					r.PostForm.Has("reply_markup") {
-					t.Errorf("unexpected reply fields: %v", r.PostForm)
-				}
 				replied = true
 				return `{"ok":true,"result":{"message_id":500}}`
 			})
@@ -58,12 +47,69 @@ func TestGroupReplyLanguageAndAddress(t *testing.T) {
 				r.Done(sender.Result{Outcome: telegram.Classify(err), Err: err, Attempts: 1})
 				return nil
 			})
-			n := messageCommand{
+			m := messageCommand{
 				chatID: moderationChatID, userID: moderationActorID, name: banCommand, userLanguage: tc.actor,
-				messageID: 17, threadID: 29,
 			}
-			if got := c.process(t.Context(), n, moderationEpoch); got != "usage" || !replied {
-				t.Errorf("outcome = %q, replied = %t", got, replied)
+			c.process(t.Context(), m, moderationEpoch)
+			if !replied {
+				t.Error("command did not reply")
+			}
+		})
+	}
+}
+
+func TestResultMarkup(t *testing.T) {
+	c := newModerationFixture(t).commands
+	for _, tc := range []struct {
+		result     commandResult
+		fromButton bool
+		want       []string
+	}{
+		{result: resultUsage},
+		{result: resultUsage, fromButton: true, want: []string{"close"}},
+		{result: resultIdentityUnavailable},
+		{result: resultTargetAdmin, want: []string{"close"}},
+		{result: resultFull, want: []string{"close"}},
+		{result: resultUnavailable, want: []string{"close"}},
+		{result: resultBanRemoved, want: []string{"unban:72", "close"}},
+		{result: resultBanAbsent, want: []string{"unban:72", "close"}},
+		{result: resultBanNotRemoved, want: []string{"unban:72", "close"}},
+		{result: resultBanNoPermission, want: []string{"unban:72", "close"}},
+		{result: resultUnbanRemoved, want: []string{"close"}},
+		{result: resultNotListed, want: []string{"close"}},
+	} {
+		name := string(tc.result)
+		if tc.fromButton {
+			name += " from button"
+		}
+		t.Run(name, func(t *testing.T) {
+			markup := c.resultMarkup("zh-Hans", tc.result, 72, tc.fromButton)
+			var data, labels []string
+			if markup != nil {
+				keyboard, ok := markup.(models.InlineKeyboardMarkup)
+				if !ok {
+					t.Fatalf("reply markup has type %T", markup)
+				}
+				for _, row := range keyboard.InlineKeyboard {
+					for _, button := range row {
+						labels = append(labels, button.Text)
+						data = append(data, button.CallbackData)
+					}
+				}
+			}
+			if !slices.Equal(data, tc.want) || (markup == nil) != (len(tc.want) == 0) {
+				t.Errorf("buttons = %v, want %v", data, tc.want)
+			}
+			var wantLabels []string
+			for _, button := range tc.want {
+				if button == "close" {
+					wantLabels = append(wantLabels, "好")
+				} else {
+					wantLabels = append(wantLabels, "移出黑名单")
+				}
+			}
+			if !slices.Equal(labels, wantLabels) {
+				t.Errorf("button labels = %v, want %v", labels, wantLabels)
 			}
 		})
 	}

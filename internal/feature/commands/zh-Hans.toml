@@ -15,6 +15,17 @@ start = "打开群设置"
 ban = "把用户加入本群黑名单并移出群"
 unban = "把用户移出本群黑名单"
 
+[confirm]
+ban = '要把 <a href="tg://user?id={id}">{id}</a> 加入黑名单并移出群吗？'
+unban = '要把 <a href="tg://user?id={id}">{id}</a> 移出本群黑名单吗？'
+
+[button]
+confirm = "确认"
+cancel = "取消"
+remove = "移出黑名单"
+ok = "好"
+denied = "你没有权限。"
+
 [result]
 usage_ban = "请回复用户的消息并发送 /ban，或发送 /ban 用户 ID。可用 /ban@{username} 指定由我处理。"
 usage_unban = "请回复用户的消息并发送 /unban，或发送 /unban 用户 ID。"

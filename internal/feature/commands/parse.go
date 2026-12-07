@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -14,6 +15,7 @@ const (
 	startCommand commandName = "start"
 	banCommand   commandName = "ban"
 	unbanCommand commandName = "unban"
+	closeCommand commandName = "close"
 )
 
 type messageCommand struct {
@@ -21,6 +23,7 @@ type messageCommand struct {
 	chatType                 models.ChatType
 	userID                   int64
 	userLanguage             string
+	anonymous                bool
 	name                     commandName
 	args                     string
 	replyID                  int64
@@ -30,7 +33,11 @@ type messageCommand struct {
 }
 
 func parse(m *models.Message, botUsername string) (messageCommand, bool) {
-	if m == nil || m.SenderChat != nil || m.From == nil || len(m.Entities) == 0 {
+	if m == nil || len(m.Entities) == 0 {
+		return messageCommand{}, false
+	}
+	anonymous := m.SenderChat != nil
+	if anonymous && m.SenderChat.ID != m.Chat.ID || !anonymous && m.From == nil {
 		return messageCommand{}, false
 	}
 	entity := m.Entities[0]
@@ -52,7 +59,7 @@ func parse(m *models.Message, botUsername string) (messageCommand, bool) {
 	cmd := commandName(strings.ToLower(name))
 	switch m.Chat.Type {
 	case models.ChatTypePrivate:
-		if cmd != startCommand {
+		if cmd != startCommand || anonymous {
 			return messageCommand{}, false
 		}
 	case models.ChatTypeGroup, models.ChatTypeSupergroup:
@@ -65,9 +72,11 @@ func parse(m *models.Message, botUsername string) (messageCommand, bool) {
 
 	parsed := messageCommand{
 		chatID: m.Chat.ID, chatType: m.Chat.Type,
-		userID: m.From.ID, userLanguage: m.From.LanguageCode,
-		name: cmd, args: strings.TrimSpace(m.Text[end:]),
+		name: cmd, args: strings.TrimSpace(m.Text[end:]), anonymous: anonymous,
 		messageID: m.ID,
+	}
+	if !anonymous {
+		parsed.userID, parsed.userLanguage = m.From.ID, m.From.LanguageCode
 	}
 	// Outside forum topics the thread ID names a reply thread, which sendMessage does not accept.
 	if m.IsTopicMessage {
@@ -81,6 +90,52 @@ func parse(m *models.Message, botUsername string) (messageCommand, bool) {
 			parsed.replyID = reply.From.ID
 		}
 	}
+	return parsed, true
+}
+
+type buttonCommand struct {
+	chatID       int64
+	chatType     models.ChatType
+	messageID    int
+	callbackID   string
+	userID       int64
+	userLanguage string
+	action       commandName
+	targetID     int64
+}
+
+func parseButton(q *models.CallbackQuery) (buttonCommand, bool) {
+	if q == nil || q.Message.Type != models.MaybeInaccessibleMessageTypeMessage || q.Message.Message == nil {
+		return buttonCommand{}, false
+	}
+	m := q.Message.Message
+	if m.Chat.Type != models.ChatTypeGroup && m.Chat.Type != models.ChatTypeSupergroup {
+		return buttonCommand{}, false
+	}
+	parsed := buttonCommand{
+		chatID: m.Chat.ID, chatType: m.Chat.Type, messageID: m.ID,
+		callbackID: q.ID, userID: q.From.ID, userLanguage: q.From.LanguageCode,
+	}
+	if q.Data == string(closeCommand) {
+		parsed.action = closeCommand
+		return parsed, true
+	}
+	action, value, _ := strings.Cut(q.Data, ":")
+	parsed.action = commandName(action)
+	if (parsed.action != banCommand && parsed.action != unbanCommand) || value == "" || value[0] == '0' {
+		return buttonCommand{}, false
+	}
+	for i := range len(value) {
+		if value[i] < '0' || value[i] > '9' {
+			return buttonCommand{}, false
+		}
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		// An overflowing decimal still needs to reach target validation after authorization.
+		id = math.MaxInt64
+	}
+	parsed.targetID = id
 	return parsed, true
 }
 

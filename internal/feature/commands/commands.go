@@ -25,6 +25,7 @@ import (
 const (
 	SpaceCommand   dispatch.Space = 3
 	feature                       = "commands"
+	buttonRoute                   = "commands_button"
 	commandTimeout                = 30 * time.Second
 	requestTimeout                = 5 * time.Second
 )
@@ -69,7 +70,8 @@ type Commands struct {
 	webApp   string
 }
 
-// New registers the message route and settings, so call it before Router.AllowedUpdates, the dispatcher, and the registry start.
+// New must run before the Router's first AllowedUpdates or Accept call, before
+// the dispatcher starts, and before the settings registry's Freeze call.
 func New(d Deps) (*Commands, error) {
 	if d.Router == nil || d.Dispatcher == nil || d.Sender == nil || d.Chats == nil ||
 		d.Authz == nil || d.Lists == nil || d.Settings == nil || d.Catalog == nil || d.Language == nil ||
@@ -99,6 +101,15 @@ func New(d Deps) (*Commands, error) {
 		Key:    func(u *models.Update) dispatch.Key { return commandKey(u.Message.Chat.ID) },
 		Handle: c.handleMessage,
 	})
+	d.Router.Register(dispatch.Route{
+		Name: buttonRoute, Kinds: dispatch.KindCallbackQuery.Mask(),
+		Match: func(u *models.Update) bool {
+			_, ok := parseButton(u.CallbackQuery)
+			return ok
+		},
+		Key:    func(u *models.Update) dispatch.Key { return commandKey(u.CallbackQuery.Message.Message.Chat.ID) },
+		Handle: c.handleButton,
+	})
 	return c, nil
 }
 
@@ -109,10 +120,26 @@ func (c *Commands) handleMessage(ctx context.Context, sh *dispatch.Shard, u *mod
 	if !ok {
 		return
 	}
-	key := commandKey(m.chatID)
+	c.enqueue(ctx, sh, m.chatID, m.name, func(ctx context.Context, epoch uint64) string {
+		return c.process(ctx, m, epoch)
+	})
+}
+
+func (c *Commands) handleButton(ctx context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
+	b, ok := parseButton(u.CallbackQuery)
+	if !ok {
+		return
+	}
+	c.enqueue(ctx, sh, b.chatID, b.name(), func(ctx context.Context, epoch uint64) string {
+		return c.processButton(ctx, b, epoch)
+	})
+}
+
+func (c *Commands) enqueue(ctx context.Context, sh *dispatch.Shard, chatID int64, name commandName, process func(context.Context, uint64) string) {
+	key := commandKey(chatID)
 	var epoch uint64
-	if m.name != startCommand {
-		snapshot, _ := c.deps.Chats.State(m.chatID)
+	if name != startCommand {
+		snapshot, _ := c.deps.Chats.State(chatID)
 		epoch = snapshot.MemberEpoch
 	}
 
@@ -120,42 +147,41 @@ func (c *Commands) handleMessage(ctx context.Context, sh *dispatch.Shard, u *mod
 		Name: feature,
 		Run: func(ctx context.Context, sh *dispatch.Shard) {
 			if ctx.Err() != nil {
-				c.drop(ctx, m)
+				c.drop(ctx, chatID, name)
 				return
 			}
 			ticket, ok := sh.Admit()
 			if !ok {
-				c.drop(ctx, m)
+				c.drop(ctx, chatID, name)
 				return
 			}
 			sh.Hold(key)
 			ctx, cancel := context.WithTimeout(ctx, commandTimeout)
-			go c.run(ctx, cancel, ticket, m, epoch)
+			go c.run(ctx, cancel, ticket, key, name, func() string { return process(ctx, epoch) })
 		},
-		Abort: func(error) { c.drop(ctx, m) },
+		Abort: func(error) { c.drop(ctx, chatID, name) },
 	}
 	if !sh.Defer(key, item) {
-		c.drop(ctx, m)
+		c.drop(ctx, chatID, name)
 	}
 }
 
-func (c *Commands) run(ctx context.Context, cancel context.CancelFunc, ticket dispatch.Ticket, m messageCommand, epoch uint64) {
-	key := commandKey(m.chatID)
+func (c *Commands) run(ctx context.Context, cancel context.CancelFunc, ticket dispatch.Ticket, key dispatch.Key, name commandName, process func() string) {
 	defer ticket.Complete(func(_ context.Context, sh *dispatch.Shard) { sh.Release(key) })
 	defer cancel()
 	outcome := "panic"
 	defer func() {
 		if value := recover(); value != nil {
-			c.log(ctx, slog.LevelError, fmt.Sprintf("command panicked (%T)\n%s", value, debug.Stack()), m.chatID, m.name, outcome)
+			c.log(ctx, slog.LevelError, fmt.Sprintf("command panicked (%T)\n%s", value, debug.Stack()), key.A, name, outcome)
 		}
-		c.count(m.name, outcome)
+		c.count(name, outcome)
 	}()
-	outcome = c.process(ctx, m, epoch)
+	outcome = process()
 }
 
-func (c *Commands) drop(ctx context.Context, m messageCommand) {
-	c.count(m.name, "dropped")
-	c.log(ctx, slog.LevelInfo, "command dropped", m.chatID, m.name, "dropped")
+func (c *Commands) drop(ctx context.Context, chatID int64, name commandName) {
+	c.count(name, "dropped")
+	c.log(ctx, slog.LevelInfo, "command dropped", chatID, name, "dropped")
 }
 
 func (c *Commands) count(name commandName, outcome string) {

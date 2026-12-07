@@ -274,8 +274,8 @@ func TestBanExecution(t *testing.T) {
 		{name: "missing ban permission", target: moderationTargetID, kickBody: permissionError, want: resultBanNoPermission, events: []string{"getChatMember", "add", "unbanChatMember"}, listed: true},
 		{name: "migrated chat", target: moderationTargetID, kickBody: migration, want: resultBanNotRemoved, events: []string{"getChatMember", "add", "unbanChatMember"}, listed: true},
 		{name: "sender rejects kick", target: moderationTargetID, enqueueErr: sender.ErrBusy, want: resultBanNotRemoved, events: []string{"getChatMember", "add", "unbanChatMember"}, listed: true},
-		{name: "list full", target: moderationTargetID, writeError: peerlist.ErrFull, want: resultFull, events: []string{"getChatMember", "add"}},
-		{name: "stale write", target: moderationTargetID, writeError: peerlist.ErrStale, want: resultDenied, events: []string{"getChatMember", "add"}},
+		{name: "list full", target: moderationTargetID, writeError: &store.OpError{Err: peerlist.ErrFull}, want: resultFull, events: []string{"getChatMember", "add"}},
+		{name: "stale write", target: moderationTargetID, writeError: &store.OpError{Err: peerlist.ErrStale}, want: resultDenied, events: []string{"getChatMember", "add"}},
 		{name: "write queue full", target: moderationTargetID, writeError: store.ErrBusy, want: resultUnavailable, events: []string{"getChatMember", "add"}},
 		{name: "write fails", target: moderationTargetID, writeError: errors.New("private write failure"), want: resultUnavailable, events: []string{"getChatMember", "add"}},
 	} {
@@ -349,7 +349,7 @@ func TestUnbanExecution(t *testing.T) {
 	}{
 		{name: "present in list", target: moderationTargetID, listed: true, want: resultUnbanRemoved, writes: 1},
 		{name: "not listed", target: moderationTargetID, want: resultNotListed, writes: 1},
-		{name: "stale", target: moderationTargetID, listed: true, err: peerlist.ErrStale, want: resultDenied, writes: 1},
+		{name: "stale", target: moderationTargetID, listed: true, err: &store.OpError{Err: peerlist.ErrStale}, want: resultDenied, writes: 1},
 		{name: "write fails", target: moderationTargetID, listed: true, err: errors.New("write failed"), want: resultUnavailable, writes: 1},
 		{name: "bot itself", target: moderationBotID, want: resultUsage},
 		{name: "too large", target: 1 << 52, want: resultUsage},
@@ -487,7 +487,7 @@ func (f *moderationFixture) listWrite(kind peerlist.Kind, chatID, target int64, 
 		f.beforeWrite()
 	}
 	if !valid() {
-		return peerlist.ErrStale
+		return &store.OpError{Err: peerlist.ErrStale}
 	}
 	return f.writeError
 }

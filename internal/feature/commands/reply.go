@@ -51,6 +51,9 @@ func (c *Commands) process(ctx context.Context, m messageCommand, epoch uint64) 
 		}
 		return "unavailable"
 	}
+	if m.anonymous {
+		return c.confirmAnonymous(ctx, m, epoch)
+	}
 	basis, ok := c.authorize(ctx, m.chatID, m.userID, epoch)
 	if !ok {
 		return "denied"
@@ -64,16 +67,49 @@ func (c *Commands) process(ctx context.Context, m messageCommand, epoch uint64) 
 			result = c.execUnban(ctx, basis, targetID)
 		}
 	}
-	outcome := result.outcome()
-	switch result {
-	case resultDenied:
-		return outcome
-	case resultUsage, resultIdentityUnavailable, resultTargetAdmin, resultFull, resultNotListed:
-		c.log(ctx, slog.LevelInfo, "command could not be applied", m.chatID, m.name, outcome)
+	if result == resultDenied {
+		return result.outcome()
 	}
 	lang := i18n.Resolve(c.deps.Language(m.chatID), m.userLanguage)
-	text := c.renderResult(lang, m.name, result, targetID)
-	c.reply(ctx, m, text, nil)
+	return c.replyResult(ctx, m, lang, result, targetID)
+}
+
+func (c *Commands) confirmAnonymous(ctx context.Context, m messageCommand, epoch uint64) string {
+	snapshot, ok := c.deps.Chats.State(m.chatID)
+	if !ok || !usableChat(snapshot, epoch) {
+		return "denied"
+	}
+	targetID, result := m.target()
+	if result == "" && !c.validTarget(targetID) {
+		result = resultUsage
+	}
+	lang := i18n.Resolve(c.deps.Language(m.chatID))
+	if result != "" {
+		return c.replyResult(ctx, m, lang, result, targetID)
+	}
+	text := c.deps.Catalog.HTML(lang, feature+".confirm."+string(m.name), targetArgs(targetID))
+	markup := inlineKeyboard(
+		c.callbackButton(lang, "confirm", targetButtonData(m.name, targetID)),
+		c.callbackButton(lang, "cancel", string(closeCommand)),
+	)
+	if c.reply(ctx, m, text, markup) {
+		return "confirming"
+	}
+	return "unavailable"
+}
+
+func (c *Commands) replyResult(ctx context.Context, m messageCommand, lang string, result commandResult, targetID int64) string {
+	outcome := c.resultOutcome(ctx, m.chatID, m.name, result)
+	c.reply(ctx, m, c.renderResult(lang, m.name, result, targetID), c.resultMarkup(lang, result, targetID, false))
+	return outcome
+}
+
+func (c *Commands) resultOutcome(ctx context.Context, chatID int64, name commandName, result commandResult) string {
+	outcome := result.outcome()
+	switch result {
+	case resultUsage, resultIdentityUnavailable, resultTargetAdmin, resultFull, resultNotListed:
+		c.log(ctx, slog.LevelInfo, "command could not be applied", chatID, name, outcome)
+	}
 	return outcome
 }
 
@@ -86,8 +122,42 @@ func (c *Commands) renderResult(lang string, name commandName, result commandRes
 	case resultIdentityUnavailable, resultFull, resultUnavailable:
 		return c.deps.Catalog.HTML(lang, key, nil)
 	default:
-		return c.deps.Catalog.HTML(lang, key, i18n.Args{"id": strconv.FormatInt(targetID, 10)})
+		return c.deps.Catalog.HTML(lang, key, targetArgs(targetID))
 	}
+}
+
+func targetArgs(targetID int64) i18n.Args {
+	return i18n.Args{"id": strconv.FormatInt(targetID, 10)}
+}
+
+func (c *Commands) resultMarkup(lang string, result commandResult, targetID int64, fromButton bool) models.ReplyMarkup {
+	switch result {
+	case resultIdentityUnavailable:
+		return nil
+	case resultUsage:
+		if !fromButton {
+			return nil
+		}
+	}
+	closeButton := c.callbackButton(lang, "ok", string(closeCommand))
+	switch result {
+	case resultBanRemoved, resultBanAbsent, resultBanNotRemoved, resultBanNoPermission:
+		return inlineKeyboard(c.callbackButton(lang, "remove", targetButtonData(unbanCommand, targetID)), closeButton)
+	default:
+		return inlineKeyboard(closeButton)
+	}
+}
+
+func (c *Commands) callbackButton(lang, label, data string) models.InlineKeyboardButton {
+	return models.InlineKeyboardButton{Text: c.deps.Catalog.T(lang, feature+".button."+label, nil), CallbackData: data}
+}
+
+func inlineKeyboard(buttons ...models.InlineKeyboardButton) models.InlineKeyboardMarkup {
+	return models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{buttons}}
+}
+
+func targetButtonData(action commandName, targetID int64) string {
+	return string(action) + ":" + strconv.FormatInt(targetID, 10)
 }
 
 func (c *Commands) welcome(ctx context.Context, m messageCommand) bool {
@@ -96,7 +166,7 @@ func (c *Commands) welcome(ctx context.Context, m messageCommand) bool {
 	button := models.InlineKeyboardButton{
 		Text: c.deps.Catalog.T(lang, "commands.start.settings", nil), WebApp: &models.WebAppInfo{URL: c.webApp},
 	}
-	return c.reply(ctx, m, text, models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{button}}})
+	return c.reply(ctx, m, text, inlineKeyboard(button))
 }
 
 func (c *Commands) outboundDeadline(ctx context.Context) (time.Time, bool) {
@@ -112,21 +182,27 @@ func (c *Commands) outboundDeadline(ctx context.Context) (time.Time, bool) {
 }
 
 func (c *Commands) reply(ctx context.Context, m messageCommand, text string, markup models.ReplyMarkup) bool {
-	deadline, ok := c.outboundDeadline(ctx)
-	if !ok {
-		return false
-	}
 	params := bot.SendMessageParams{
 		ChatID: m.chatID, Text: text, MessageThreadID: m.threadID,
 		ParseMode: models.ParseModeHTML, DisableNotification: true, ReplyMarkup: markup,
 		ReplyParameters: &models.ReplyParameters{MessageID: m.messageID, AllowSendingWithoutReply: true},
 	}
-	result := sender.Call(c.deps.Sender, sender.Request{
-		Class: sender.Interactive, ChatID: m.chatID, Method: "sendMessage", Deadline: deadline, NoRetry: true,
-		Do: func(ctx context.Context, b *bot.Bot) error {
-			_, err := b.SendMessage(ctx, &params)
-			return telegram.SafeError(err, b.Token())
-		},
+	outcome := c.interactive(ctx, m.chatID, "sendMessage", func(ctx context.Context, b *bot.Bot) error {
+		_, err := b.SendMessage(ctx, &params)
+		return err
 	})
-	return result.Outcome.Class == telegram.OK
+	return outcome.Class == telegram.OK
+}
+
+func (c *Commands) interactive(ctx context.Context, chatID int64, method string, call func(context.Context, *bot.Bot) error) telegram.Outcome {
+	deadline, ok := c.outboundDeadline(ctx)
+	if !ok {
+		return telegram.Outcome{Class: telegram.Retry}
+	}
+	return sender.Call(c.deps.Sender, sender.Request{
+		Class: sender.Interactive, ChatID: chatID, Method: method, Deadline: deadline, NoRetry: true,
+		Do: func(ctx context.Context, b *bot.Bot) error {
+			return telegram.SafeError(call(ctx, b), b.Token())
+		},
+	}).Outcome
 }

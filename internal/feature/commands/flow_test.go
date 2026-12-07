@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,12 +41,13 @@ import (
 )
 
 const (
-	flowChat      int64 = -201
-	flowOtherChat int64 = -202
-	flowOperator  int64 = 41
-	flowTarget    int64 = 72
-	flowThread          = 77
-	flowWait            = 10 * time.Second
+	flowChat        int64 = -201
+	flowOtherChat   int64 = -202
+	flowOperator    int64 = 41
+	flowTarget      int64 = 72
+	flowThread            = 77
+	flowMailboxSize       = 4
+	flowWait              = 10 * time.Second
 )
 
 func TestPrivateStartSendsLocalizedSettingsLink(t *testing.T) {
@@ -94,65 +96,60 @@ func TestPrivateStartSendsLocalizedSettingsLink(t *testing.T) {
 }
 
 func TestBanThenUnbanWithSQLite(t *testing.T) {
-	dir := flowStoreDir(t)
-	synctest.Test(t, func(t *testing.T) {
-		db, err := store.Open(t.Context(), store.Deps{
-			Dir: dir, CacheKiB: 8000, WriteQueue: 8, CheckpointInterval: time.Hour,
-			BackupKeep: 1, Metrics: metrics.NewSet(), Health: obs.NewHealth(),
-			Fatal: func(component string, err error) { t.Errorf("%s failed: %v", component, err) },
+	for _, access := range []string{"admins", "owner"} {
+		t.Run(access, func(t *testing.T) {
+			dir := flowStoreDir(t)
+			synctest.Test(t, func(t *testing.T) { testBanThenUnbanWithSQLite(t, dir, access) })
 		})
-		checkFlow(t, err)
-		t.Cleanup(func() { stopFlow(t, db.Stop) })
-		checkFlow(t, db.Migrate(t.Context(), peerlist.Migrations(), settings.Migrations()))
-		checkFlow(t, db.Start(t.Context()))
-		lists, err := peerlist.New(peerlist.Deps{Store: db})
-		checkFlow(t, err)
-		checkFlow(t, lists.Start(t.Context()))
+	}
+}
 
-		releaseKick := make(chan struct{})
-		s, calls := newFlowSender(t, func(ctx context.Context) error {
-			select {
-			case <-releaseKick:
-				return nil
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		})
-		view := newFlowView()
-		f := startCommandFlow(t, 2, db, commands.Deps{
-			Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: lists,
-		})
-		startFlowSender(t, s)
-
-		f.accept(flowChat, 101, "/ban 72")
-		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
-		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "72")
-		kick := takeFlow(t, calls)
-		assertFlowCall(t, kick, "unbanChatMember", "72")
-		if kick.form.Get("only_if_banned") == "true" {
-			t.Error("kick only applies to users that were already banned")
+func testBanThenUnbanWithSQLite(t *testing.T, dir, access string) {
+	db, lists := newFlowDatabase(t, dir)
+	releaseKick := make(chan struct{})
+	s, calls := newFlowSender(t, func(ctx context.Context) error {
+		select {
+		case <-releaseKick:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		assertFlowBlacklist(t, lists, true)
-
-		f.accept(flowChat, 102, "/unban 72")
-		f.barrier()
-		synctest.Wait()
-		assertNoFlowValue(t, calls)
-		assertFlowBlacklist(t, lists, true)
-		close(releaseKick)
-
-		banReply := assertFlowReply(t, takeFlow(t, calls), 101)
-		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
-		unbanReply := assertFlowReply(t, takeFlow(t, calls), 102)
-		if banReply == unbanReply {
-			t.Errorf("ban and unban have the same reply: %q", banReply)
-		}
-		synctest.Wait()
-		assertFlowBlacklist(t, lists, false)
-		assertNoFlowValue(t, calls)
-		f.assertOutcomes(map[string]uint64{flowMetric("ban", "ok"): 1, flowMetric("unban", "ok"): 1})
-		f.assertTicketsReturned()
 	})
+	view := newFlowView()
+	f := startCommandFlow(t, 2, db, commands.Deps{
+		Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: lists,
+	})
+	f.setAccess(access)
+	startFlowSender(t, s)
+
+	f.accept(flowChat, 101, "/ban 72")
+	assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+	assertFlowCall(t, takeFlow(t, calls), "getChatMember", "72")
+	kick := takeFlow(t, calls)
+	assertFlowCall(t, kick, "unbanChatMember", "72")
+	if kick.form.Get("only_if_banned") == "true" {
+		t.Error("kick only applies to users that were already banned")
+	}
+	assertFlowBlacklist(t, lists, true)
+
+	f.accept(flowChat, 102, "/unban 72")
+	f.barrier()
+	synctest.Wait()
+	assertNoFlowValue(t, calls)
+	assertFlowBlacklist(t, lists, true)
+	close(releaseKick)
+
+	banReply := assertFlowReply(t, takeFlow(t, calls), 101, "unban:72", "close")
+	assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+	unbanReply := assertFlowReply(t, takeFlow(t, calls), 102, "close")
+	if banReply == unbanReply {
+		t.Errorf("ban and unban have the same reply: %q", banReply)
+	}
+	synctest.Wait()
+	assertFlowBlacklist(t, lists, false)
+	assertNoFlowValue(t, calls)
+	f.assertOutcomes(map[string]uint64{flowMetric("ban", "ok"): 1, flowMetric("unban", "ok"): 1})
+	f.assertTicketsReturned()
 }
 
 func TestBlockedCommandLetsAnotherChatRunAndRejectsOldEpoch(t *testing.T) {
@@ -210,6 +207,102 @@ func TestBlockedCommandLetsAnotherChatRunAndRejectsOldEpoch(t *testing.T) {
 			flowMetric("unban", "ok"): 1, flowMetric("unban", "denied"): 1})
 		f.assertTicketsReturned()
 	})
+}
+
+func TestFullCommandMailboxDropsOneCommand(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lookups := make(chan int64, flowMailboxSize+2)
+		requests := make(chan sender.Request, flowMailboxSize+2)
+		release := make(chan struct{})
+		f := startCommandFlow(t, 1, nil, commands.Deps{
+			Chats: newFlowView(), Sender: flowAcceptSender(requests), Lists: &flowListStub{},
+			Authz: flowMemberFunc(func(ctx context.Context, userID, _ int64) (authz.Member, error) {
+				lookups <- userID
+				select {
+				case <-release:
+					return authz.Member{CanBan: true}, nil
+				case <-ctx.Done():
+					return authz.Member{}, ctx.Err()
+				}
+			}),
+		})
+		f.accept(flowChat, 100, "/unban 72")
+		takeFlow(t, lookups)
+		for i := range flowMailboxSize + 1 {
+			f.accept(flowChat, 101+i, "/unban 72")
+		}
+		f.barrier()
+		synctest.Wait()
+		f.assertOutcomes(map[string]uint64{flowMetric("unban", "dropped"): 1})
+		assertNoFlowValue(t, lookups)
+		close(release)
+		for range flowMailboxSize + 1 {
+			if r := takeFlow(t, requests); r.Method != "sendMessage" || r.ChatID != flowChat {
+				t.Errorf("unexpected reply method %q or chat %d", r.Method, r.ChatID)
+			}
+		}
+		for range flowMailboxSize {
+			if who := takeFlow(t, lookups); who != flowOperator {
+				t.Errorf("looked up user %d, want %d", who, flowOperator)
+			}
+		}
+		synctest.Wait()
+		assertNoFlowValue(t, lookups)
+		assertNoFlowValue(t, requests)
+		f.assertOutcomes(map[string]uint64{flowMetric("unban", "ok"): flowMailboxSize + 1, flowMetric("unban", "dropped"): 1})
+		f.assertTicketsReturned()
+	})
+}
+
+func TestBanKickMethodAndMissingPermissionReply(t *testing.T) {
+	for _, tc := range []struct {
+		chatType models.ChatType
+		kick     string
+	}{
+		{models.ChatTypeGroup, "banChatMember"},
+		{models.ChatTypeSupergroup, "unbanChatMember"},
+	} {
+		t.Run(string(tc.chatType), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, calls := newFlowTelegram(t, func(_ *http.Request, call flowBotCall) (string, error) {
+					if call.method == tc.kick {
+						return `{"ok":false,"error_code":400,"description":"Bad Request: not enough rights to restrict members"}`, nil
+					}
+					return "", nil
+				})
+				view := newFlowView()
+				snapshot, _ := view.State(flowChat)
+				snapshot.Type = tc.chatType
+				view.rows.Store(flowChat, snapshot)
+				f := startCommandFlow(t, 1, nil, commands.Deps{
+					Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: &flowListStub{},
+					Language: func(int64) string { return "zh-Hans" },
+				})
+				startFlowSender(t, s)
+				m := &models.Message{
+					ID: 101, Chat: models.Chat{ID: flowChat, Type: tc.chatType},
+					From: &models.User{ID: flowOperator}, Text: "/ban 72",
+					Entities: []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Length: len("/ban")}},
+				}
+				f.acceptMessage(m)
+				assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+				assertFlowCall(t, takeFlow(t, calls), "getChatMember", "72")
+				kick := takeFlow(t, calls)
+				assertFlowCall(t, kick, tc.kick, "72")
+				if kick.form.Get("revoke_messages") == "true" || kick.form.Get("only_if_banned") == "true" {
+					t.Errorf("kick had unexpected flags: %v", kick.form)
+				}
+				reply := takeFlow(t, calls)
+				assertFlowCall(t, reply, "sendMessage", "")
+				if text := reply.form.Get("text"); !strings.Contains(text, "缺少封禁权限") {
+					t.Errorf("reply lacks missing permission explanation: %q", text)
+				}
+				synctest.Wait()
+				assertNoFlowValue(t, calls)
+				f.assertOutcomes(map[string]uint64{flowMetric("ban", "not_removed"): 1})
+			})
+		})
+	}
 }
 
 func TestCommandPanicReturnsTicketAndReleasesQueuedWork(t *testing.T) {
@@ -378,13 +471,14 @@ type commandFlow struct {
 	t          *testing.T
 	dispatcher *dispatch.Dispatcher
 	router     *dispatch.Router
+	registry   *settings.Registry
 	metrics    *metrics.Set
 }
 
 func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, deps commands.Deps) *commandFlow {
 	t.Helper()
 	set := metrics.NewSet()
-	d, err := dispatch.New(dispatch.Deps{Shards: 1, Inbox: 16, TicketsPerShard: tickets, MailboxPerEntity: 4, Metrics: set,
+	d, err := dispatch.New(dispatch.Deps{Shards: 1, Inbox: 16, TicketsPerShard: tickets, MailboxPerEntity: flowMailboxSize, Metrics: set,
 		NewTicker: func(int, time.Duration) (<-chan time.Time, func()) { return nil, nil }})
 	checkFlow(t, err)
 	router := dispatch.NewRouter(d, dispatch.RouterDeps{Metrics: set})
@@ -397,24 +491,45 @@ func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, d
 	checkFlow(t, err)
 	deps.Router, deps.Dispatcher, deps.Settings, deps.Catalog, deps.Metrics = router, d, registry, catalog, set
 	deps.BotID, deps.BotUsername, deps.PublicBaseURL = 99, "flow_bot", "https://flow.example/"
-	deps.Language, deps.Now = func(int64) string { return "" }, time.Now
+	if deps.Language == nil {
+		deps.Language = func(int64) string { return "" }
+	}
+	deps.Now = time.Now
 	_, err = commands.New(deps)
 	checkFlow(t, err)
 	registry.Freeze()
 	checkFlow(t, d.Start(t.Context()))
 	t.Cleanup(func() { stopFlow(t, d.Stop) })
-	return &commandFlow{t: t, dispatcher: d, router: router, metrics: set}
+	return &commandFlow{t: t, dispatcher: d, router: router, registry: registry, metrics: set}
 }
 
 func (f *commandFlow) accept(chatID int64, messageID int, value string) {
 	f.t.Helper()
 	command, _, _ := strings.Cut(value, " ")
-	u := &models.Update{ID: int64(messageID), Message: &models.Message{
+	f.acceptMessage(&models.Message{
 		ID: messageID, Chat: models.Chat{ID: chatID, Type: models.ChatTypeSupergroup},
 		From: &models.User{ID: flowOperator}, Text: value, MessageThreadID: flowThread, IsTopicMessage: true,
 		Entities: []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Length: len(command)}},
-	}}
+	})
+}
+
+func (f *commandFlow) acceptMessage(message *models.Message) {
+	f.t.Helper()
+	u := &models.Update{ID: int64(message.ID), Message: message}
 	checkFlow(f.t, f.router.Accept(u, time.Now()).Wait(flowWait))
+}
+
+func (f *commandFlow) setAccess(access string) {
+	f.t.Helper()
+	for _, spec := range f.registry.Render(flowChat, "en").Specs {
+		if spec.Feature == "commands" {
+			_, err := f.registry.Patch(f.t.Context(), spec.Feature, flowChat, settings.Actor{},
+				map[string]json.RawMessage{"access": json.RawMessage(strconv.Quote(access))}, spec.ETag, func() bool { return true })
+			checkFlow(f.t, err)
+			return
+		}
+	}
+	f.t.Fatal("commands settings are unavailable")
 }
 
 func (f *commandFlow) barrier() {
@@ -499,7 +614,7 @@ func (*flowListStub) Operator(_, _ int64) bool { return false }
 
 func (l *flowListStub) Add(ctx context.Context, _ peerlist.Kind, _, _ int64, valid func() bool) error {
 	if !valid() {
-		return peerlist.ErrStale
+		return &store.OpError{Err: peerlist.ErrStale}
 	}
 	if l.onAdd != nil {
 		l.onAdd(ctx)
@@ -509,7 +624,7 @@ func (l *flowListStub) Add(ctx context.Context, _ peerlist.Kind, _, _ int64, val
 
 func (*flowListStub) Remove(_ context.Context, _ peerlist.Kind, _, _ int64, valid func() bool) (bool, error) {
 	if !valid() {
-		return false, peerlist.ErrStale
+		return false, &store.OpError{Err: peerlist.ErrStale}
 	}
 	return true, nil
 }
@@ -554,33 +669,50 @@ func (f flowRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func newFlowSender(t *testing.T, kick func(context.Context) error) (*sender.Sender, <-chan flowBotCall) {
 	t.Helper()
+	return newFlowTelegram(t, func(req *http.Request, call flowBotCall) (string, error) {
+		if call.method == "banChatMember" || call.method == "unbanChatMember" {
+			return "", kick(req.Context())
+		}
+		return "", nil
+	})
+}
+
+func newFlowTelegram(t *testing.T, respond func(*http.Request, flowBotCall) (string, error)) (*sender.Sender, <-chan flowBotCall) {
+	t.Helper()
 	calls := make(chan flowBotCall, 16)
 	transport := flowRoundTripper(func(req *http.Request) (*http.Response, error) {
 		if err := errors.Join(req.ParseMultipartForm(32<<10), req.Body.Close()); err != nil {
 			return nil, err
 		}
-		method := path.Base(req.URL.Path)
-		calls <- flowBotCall{method: method, form: req.PostForm}
-		var result string
-		switch method {
-		case "getChatMember":
-			user := req.PostForm.Get("user_id")
-			status := "member"
-			if user == strconv.FormatInt(flowOperator, 10) {
-				status = "creator"
-			}
-			result = fmt.Sprintf(`{"status":%q,"user":{"id":%s}}`, status, user)
-		case "unbanChatMember":
-			if err := kick(req.Context()); err != nil {
+		call := flowBotCall{method: path.Base(req.URL.Path), form: req.PostForm}
+		calls <- call
+		var body string
+		if respond != nil {
+			var err error
+			body, err = respond(req, call)
+			if err != nil {
 				return nil, err
 			}
-			result = `true`
-		case "sendMessage":
-			result = `{"message_id":200}`
-		default:
-			return nil, fmt.Errorf("unexpected Telegram method %s", method)
 		}
-		body := `{"ok":true,"result":` + result + `}`
+		if body == "" {
+			var result string
+			switch call.method {
+			case "getChatMember":
+				user := req.PostForm.Get("user_id")
+				status := "member"
+				if user == strconv.FormatInt(flowOperator, 10) {
+					status = "creator"
+				}
+				result = fmt.Sprintf(`{"status":%q,"user":{"id":%s}}`, status, user)
+			case "banChatMember", "unbanChatMember", "answerCallbackQuery", "deleteMessage":
+				result = `true`
+			case "sendMessage", "editMessageText":
+				result = `{"message_id":200}`
+			default:
+				return nil, fmt.Errorf("unexpected Telegram method %s", call.method)
+			}
+			body = `{"ok":true,"result":` + result + `}`
+		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})
 	b, err := bot.New("1:fixture", bot.WithSkipGetMe(), bot.WithServerURL("https://telegram.test"),
@@ -605,14 +737,25 @@ func assertFlowCall(t *testing.T, call flowBotCall, method, userID string) {
 	}
 }
 
-func assertFlowReply(t *testing.T, call flowBotCall, messageID int) string {
+func assertFlowReply(t *testing.T, call flowBotCall, messageID int, buttons ...string) string {
 	t.Helper()
 	assertFlowCall(t, call, "sendMessage", "")
 	var reply models.ReplyParameters
 	checkFlow(t, json.Unmarshal([]byte(call.form.Get("reply_parameters")), &reply))
 	if reply.MessageID != messageID || !reply.AllowSendingWithoutReply || call.form.Get("message_thread_id") != strconv.Itoa(flowThread) ||
-		call.form.Get("disable_notification") != "true" || call.form.Get("parse_mode") != string(models.ParseModeHTML) || call.form.Has("reply_markup") {
-		t.Errorf("reply did not use the original message/topic, silent HTML and no buttons: %v", call.form)
+		call.form.Get("disable_notification") != "true" || call.form.Get("parse_mode") != string(models.ParseModeHTML) {
+		t.Errorf("reply did not use the original message and topic with silent HTML: %v", call.form)
+	}
+	var markup models.InlineKeyboardMarkup
+	checkFlow(t, json.Unmarshal([]byte(call.form.Get("reply_markup")), &markup))
+	var data []string
+	for _, row := range markup.InlineKeyboard {
+		for _, button := range row {
+			data = append(data, button.CallbackData)
+		}
+	}
+	if !slices.Equal(data, buttons) {
+		t.Errorf("reply buttons = %v, want %v", data, buttons)
 	}
 	text := call.form.Get("text")
 	if !strings.Contains(text, `<a href="tg://user?id=72">72</a>`) {
@@ -698,4 +841,21 @@ func flowStoreDir(t *testing.T) string {
 		})
 	}
 	return dir
+}
+
+func newFlowDatabase(t *testing.T, dir string) (*store.Store, *peerlist.Lists) {
+	t.Helper()
+	db, err := store.Open(t.Context(), store.Deps{
+		Dir: dir, CacheKiB: 8000, WriteQueue: 8, CheckpointInterval: time.Hour,
+		BackupKeep: 1, Metrics: metrics.NewSet(), Health: obs.NewHealth(),
+		Fatal: func(component string, err error) { t.Errorf("%s failed: %v", component, err) },
+	})
+	checkFlow(t, err)
+	t.Cleanup(func() { stopFlow(t, db.Stop) })
+	checkFlow(t, db.Migrate(t.Context(), peerlist.Migrations(), settings.Migrations()))
+	checkFlow(t, db.Start(t.Context()))
+	lists, err := peerlist.New(peerlist.Deps{Store: db})
+	checkFlow(t, err)
+	checkFlow(t, lists.Start(t.Context()))
+	return db, lists
 }

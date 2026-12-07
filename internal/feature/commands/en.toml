@@ -15,6 +15,17 @@ start = "Open group settings"
 ban = "Add a user to this group’s blacklist and remove them"
 unban = "Remove a user from this group’s blacklist"
 
+[confirm]
+ban = 'Add <a href="tg://user?id={id}">{id}</a> to the blacklist and remove them from the group?'
+unban = 'Remove <a href="tg://user?id={id}">{id}</a> from this group’s blacklist?'
+
+[button]
+confirm = "Confirm"
+cancel = "Cancel"
+remove = "Remove from blacklist"
+ok = "OK"
+denied = "You don’t have permission."
+
 [result]
 usage_ban = "Reply to a user’s message with /ban or use /ban USER_ID. Use /ban@{username} to address this bot."
 usage_unban = "Reply to a user’s message with /unban or use /unban USER_ID."
