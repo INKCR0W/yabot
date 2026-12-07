@@ -100,15 +100,13 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
     }
   }
 
-  // Loads the script if it never loaded, then draws the widget if it is not drawn yet.
+  // Loads the script if it never loaded, then draws the widget. Callers only get here while nothing is drawn.
   function show() {
     if (!target || isLoading) {
       return;
     }
     if (api) {
-      if (id === undefined) {
-        draw(api, target.site, target.onEvent);
-      }
+      draw(api, target.site, target.onEvent);
       return;
     }
     isLoading = true;

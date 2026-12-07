@@ -3,7 +3,7 @@
   "body": {
     "error": {
       "code": "not_found",
-      "message": "This join request has ended."
+      "message": "未找到所请求的资源。"
     }
   }
 }

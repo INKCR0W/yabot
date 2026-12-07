@@ -5,6 +5,7 @@ export type ConfirmationPopup = {
   message: string;
   confirmText: string;
   cancelText: string;
+  destructive?: boolean;
 };
 
 function webApp(): WebApp | undefined {
@@ -50,8 +51,8 @@ export const tg = {
     hide() {
       webApp()?.MainButton.hide();
     },
-    showProgress(leaveActive = false) {
-      webApp()?.MainButton.showProgress(leaveActive);
+    showProgress() {
+      webApp()?.MainButton.showProgress();
     },
     hideProgress() {
       webApp()?.MainButton.hideProgress();
@@ -79,7 +80,7 @@ export const tg = {
       };
     },
   },
-  async showPopup({ title, message, confirmText, cancelText }: ConfirmationPopup): Promise<boolean> {
+  async showPopup({ title, message, confirmText, cancelText, destructive }: ConfirmationPopup): Promise<boolean> {
     const app = supported("6.2");
     if (!app) {
       const prompt = title ? `${title}\n\n${message}` : message;
@@ -91,17 +92,10 @@ export const tg = {
         message,
         buttons: [
           { id: "cancel", type: "default", text: cancelText },
-          { id: "confirm", type: "default", text: confirmText },
+          { id: "confirm", type: destructive ? "destructive" : "default", text: confirmText },
         ],
       }, (id) => resolve(id === "confirm"));
     });
-  },
-  async showConfirm(message: string): Promise<boolean> {
-    const app = supported("6.2");
-    if (!app) {
-      return globalThis.window?.confirm(message) ?? false;
-    }
-    return new Promise((resolve) => app.showConfirm(message, resolve));
   },
   enableClosingConfirmation() {
     supported("6.2")?.enableClosingConfirmation();

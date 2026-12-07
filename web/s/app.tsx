@@ -34,7 +34,7 @@ function PageView({ page }: { page: Page }) {
     case "myData":
       return <MyDataPage />;
     case "deleted":
-      return <DonePage title={text.deletedTitle} message={text.deletedMessage} />;
+      return <DonePage title={text.deletedTitle} />;
     case "privacy":
       return <PrivacyPage />;
     case "maintainer":
@@ -62,7 +62,13 @@ async function back() {
   if (!top || decision === "ignore") {
     return;
   }
-  if (decision === "confirm" && !(await tg.showConfirm(settingsText().discardChanges))) {
+  const text = settingsText();
+  if (decision === "confirm" && !(await tg.showPopup({
+    message: text.discardChanges,
+    confirmText: text.discard,
+    cancelText: text.cancel,
+    destructive: true,
+  }))) {
     return;
   }
   go({ type: "pop" }, top.id);

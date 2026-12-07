@@ -4,7 +4,7 @@
     "body": {
       "error": {
         "code": "busy",
-        "message": "The service is busy. Try again shortly."
+        "message": "服务器繁忙。"
       }
     }
   },

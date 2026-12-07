@@ -158,6 +158,20 @@ it("treats the first Turnstile callback as loaded", async () => {
   expect(app.calls).toEqual([{ route: "open" }]);
 });
 
+it("resets once for the next attempt when Turnstile issues a token without an interactive challenge", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const app = runWithTurnstile(
+    { open: [ok({ ...presented, remaining_sec: 60 })], submit: [ok({ result: "retry", attempt: 2 })] },
+    async () => turnstile,
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  renders[0]![1].callback("t1");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.calls).toEqual([{ route: "open" }, { route: "submit", attempt: 1, token: "t1" }]);
+  expect(turnstile.reset).toHaveBeenCalledExactlyOnceWith("w1");
+  expect(app.last()).toMatchObject({ screen: "challenge", session: { attempt: 2 } });
+});
+
 it("drops a render still waiting for the script once the result is shown", async () => {
   const { turnstile, calls: renders } = stubTurnstile();
   let loaded: (value: Turnstile) => void = () => {};
@@ -407,7 +421,7 @@ it("keeps the 15 second deadline when the widget errors and the reset never call
   );
   await vi.advanceTimersByTimeAsync(14_000);
   renders[0]![1]["error-callback"]("200500");
-  expect(turnstile.reset).toHaveBeenCalledOnce();
+  expect(turnstile.reset).toHaveBeenCalledExactlyOnceWith("w1");
 
   await vi.advanceTimersByTimeAsync(999);
   expect(app.calls).toEqual([{ route: "open" }]);
@@ -424,14 +438,14 @@ it("resets once after unsupported and reports once after the next error", async 
   await vi.advanceTimersByTimeAsync(0);
   const options = renders[0]![1];
   options["unsupported-callback"]();
-  expect(turnstile.reset).toHaveBeenCalledOnce();
+  expect(turnstile.reset).toHaveBeenCalledExactlyOnceWith("w1");
   await vi.advanceTimersByTimeAsync(0);
   expect(app.calls).toEqual([{ route: "open" }]);
 
   options["error-callback"]("300010");
   await vi.advanceTimersByTimeAsync(0);
   expect(app.calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "300010", phase: "challenge" }]);
-  expect(turnstile.reset).toHaveBeenCalledOnce();
+  expect(turnstile.reset).toHaveBeenCalledExactlyOnceWith("w1");
 });
 
 it("tells Turnstile not to retry on its own", async () => {

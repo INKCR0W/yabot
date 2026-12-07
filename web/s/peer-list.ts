@@ -60,6 +60,14 @@ export function formatPeerRow(entry: PeerListEntry, scope: PeerListScope, copy: 
   return { title: peerTitle(entry), subtitle: details.join(" · ") };
 }
 
+// Telegram rejects a popup whose message is longer than 256 UTF-16 code units.
+const maxPopupMessageLength = 256;
+
+export function removalMessage(entry: PeerListEntry, removeTitle: (name: string) => string): string {
+  const message = removeTitle(entry.title || entry.name || String(entry.id));
+  return message.length <= maxPopupMessageLength ? message : removeTitle(String(entry.id));
+}
+
 // Adding waits for the preview so the user sees who is added. A numeric ID can still be added after
 // "not found" or a preview error; an @name needs the resolved ID.
 export function addablePeerID(ref: PeerRef | undefined, preview: PeerPreview | undefined): number | undefined {

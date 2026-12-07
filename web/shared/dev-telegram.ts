@@ -124,9 +124,9 @@ export function installDevTelegram() {
         mainState.visible = false;
         renderMain();
       },
-      showProgress(leaveActive = false) {
+      showProgress() {
         mainState.progress = true;
-        mainState.active = leaveActive;
+        mainState.active = false;
         renderMain();
       },
       hideProgress() {
@@ -150,9 +150,6 @@ export function installDevTelegram() {
     showPopup(params: { title?: string; message: string }, callback: (id: string) => void) {
       const prompt = params.title ? `${params.title}\n\n${params.message}` : params.message;
       callback(confirm(prompt) ? "confirm" : "cancel");
-    },
-    showConfirm(message: string, callback: (ok: boolean) => void) {
-      callback(confirm(message));
     },
     enableClosingConfirmation() {},
     disableClosingConfirmation() {},

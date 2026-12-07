@@ -25,6 +25,11 @@ export function go(action: NavAction, origin: number) {
 
 export const EntryContext = createContext(0);
 
+// Whether the page of this stack entry is still the one on screen.
+export function isTop(origin: number) {
+  return !expired.value && stack.value[stack.value.length - 1]?.id === origin;
+}
+
 // Navigation from a page is tied to its stack entry, so a response that arrives after the user left is ignored.
 export function useNavigate() {
   const origin = useContext(EntryContext);

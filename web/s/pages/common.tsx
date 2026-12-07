@@ -20,7 +20,7 @@ export function ExpiredPage() {
   return <FullPage icon={<ReloadIcon />} title={text.expiredTitle} message={text.expiredMessage} />;
 }
 
-export function DonePage({ title, message }: { title: string; message: string }) {
+export function DonePage({ title, message }: { title: string; message?: string }) {
   return <FullPage icon={<CheckIcon />} tone="success" title={title} message={message} />;
 }
 

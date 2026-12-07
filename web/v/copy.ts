@@ -75,6 +75,6 @@ export const copies: Record<"zh" | "en", Copy> = {
     endedTitle: "Request closed",
     reopen: ["Reopen the app", "Your session has expired. Close and reopen the app."],
     close: "Close",
-    retry: "Try again",
+    retry: "Retry",
   },
 };

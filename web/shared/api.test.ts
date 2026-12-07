@@ -55,6 +55,7 @@ it.each([
 it.each([
   { status: 502, body: "<html>Gateway error</html>" },
   { status: 503, body: '{"error":{}}' },
+  { status: 400, body: '{"error":{"code":"bad_request","message":42}}' },
   { status: 200, body: "" },
 ])("returns a local error for an unexpected response with HTTP $status", async ({ status, body }) => {
   vi.stubGlobal("navigator", { language: "en-US" });

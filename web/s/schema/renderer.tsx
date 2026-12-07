@@ -44,6 +44,7 @@ function FieldRow({ field, current, saved, error, disabled, lang, onChange }: Fi
         <Stepper
           {...controlProps}
           lang={lang}
+          label={field.label}
           value={typeof current === "number" || typeof current === "string" ? current : field.default}
           step={field.step}
         />

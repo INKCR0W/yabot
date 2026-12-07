@@ -23,11 +23,14 @@ export function durationPresets(savedSeconds: number, { min, max, step = 0 }: Nu
 }
 
 export function formatDuration(seconds: number, lang: Language): string {
-  if (seconds !== 0 && seconds % secondsPerHour === 0) {
+  if (seconds === 0) {
+    return lang === "zh" ? "不冷却（0）" : "No cooldown (0)";
+  }
+  if (seconds % secondsPerHour === 0) {
     const hours = seconds / secondsPerHour;
     return lang === "zh" ? `${hours} 小时` : `${hours} h`;
   }
-  if (seconds !== 0 && seconds % secondsPerMinute === 0) {
+  if (seconds % secondsPerMinute === 0) {
     const minutes = seconds / secondsPerMinute;
     return lang === "zh" ? `${minutes} 分钟` : `${minutes} min`;
   }

@@ -1,6 +1,7 @@
 /*
- * Turnstile's flexible size needs at least 300px. On narrow screens the card margin, tray border
- * and tray padding add up to 10px per side, so a 320px screen still leaves exactly 300px.
+ * Turnstile's flexible size needs at least 300px. Below 352px the card margin, tray border and tray
+ * padding add up to 10px per side (320px leaves 300px). From 352px the card adds 12px margin and 8px
+ * padding: 12 + 8 + 1 + 5 = 26px per side, which still leaves 300px at 352px.
  */
 /* Keeps the card margin inside the full-height page instead of adding a scrollbar. */
 .app.verify {
@@ -41,6 +42,13 @@
   color: var(--c-hint);
   font-size: 0.8125rem;
   text-align: center;
+}
+
+@media (min-width: 352px) {
+  .verify .card {
+    margin-inline: 12px;
+    padding-inline: 8px;
+  }
 }
 
 @media (min-width: 400px) {
@@ -148,7 +156,7 @@
   }
 }
 
-/* Entrance motion only; the spinner keeps turning because it is progress feedback. */
+/* The spinner keeps turning under reduced motion because it is progress feedback. */
 @media (prefers-reduced-motion: no-preference) {
   .verify .card,
   .verify .icon {
@@ -158,6 +166,17 @@
   .verify .hint.danger,
   .verify [data-screen="error"] .hint {
     animation: fade 220ms ease-out;
+  }
+
+  .verify .skel,
+  .verify .skel-box {
+    animation: shimmer 1.4s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes shimmer {
+  to {
+    opacity: 0.45;
   }
 }
 

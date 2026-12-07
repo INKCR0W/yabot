@@ -4,7 +4,7 @@ import { tg } from "../../shared/tg";
 import { announcementLimit, canSendAnnouncement, shouldPollAnnouncement } from "../announcements";
 import { Banner, Cell, Section, Skeleton, TextArea } from "../components";
 import { useMainButton } from "../main-button";
-import { call, EntryContext, expired, stack } from "../store";
+import { call, EntryContext, isTop } from "../store";
 import { settingsText } from "../text";
 import { LoadError, MaintainerDenied, PageTitle } from "./common";
 
@@ -51,21 +51,17 @@ export function AnnouncementsPage() {
   const banner = useSignal("");
   const fieldError = useSignal("");
 
-  function onTop() {
-    return !expired.value && stack.value[stack.value.length - 1]?.id === origin;
-  }
-
   function isRunning() {
     const state = load.value;
     return awaitingProgress.value || (state.status === "ready" && state.progress?.running === true);
   }
 
   async function refresh() {
-    if (!onTop()) {
+    if (!isTop(origin)) {
       return;
     }
     const result = await call<Progress | null>("GET", path);
-    if (!onTop()) {
+    if (!isTop(origin)) {
       return;
     }
     if (result.ok) {
@@ -78,7 +74,7 @@ export function AnnouncementsPage() {
     } else {
       banner.value = result.message;
     }
-    if (shouldPollAnnouncement(isRunning(), onTop())) {
+    if (shouldPollAnnouncement(isRunning(), isTop(origin))) {
       timer.current = window.setTimeout(() => void refresh(), pollDelayMs);
     }
   }
@@ -95,7 +91,7 @@ export function AnnouncementsPage() {
 
   async function send() {
     const value = announcement.value;
-    if (submission.value !== "idle" || !onTop() || !canSendAnnouncement(value, isRunning())) {
+    if (submission.value !== "idle" || !isTop(origin) || !canSendAnnouncement(value, isRunning())) {
       return;
     }
     submission.value = "confirming";
@@ -105,7 +101,7 @@ export function AnnouncementsPage() {
       cancelText: text.cancel,
       confirmText: text.send,
     });
-    if (!confirmed || !onTop()) {
+    if (!confirmed || !isTop(origin)) {
       submission.value = "idle";
       return;
     }
@@ -113,7 +109,7 @@ export function AnnouncementsPage() {
     fieldError.value = "";
     banner.value = "";
     const result = await call("POST", path, { text: value });
-    if (!onTop()) {
+    if (!isTop(origin)) {
       return;
     }
     if (result.ok) {
@@ -161,7 +157,7 @@ export function AnnouncementsPage() {
           placeholder={text.announcementPlaceholder}
           maxLength={announcementLimit}
           disabled={submission.value !== "idle"}
-          error={fieldError.value}
+          error={isRunning() ? fieldError.value : ""}
           onChange={value => {
             announcement.value = value;
             fieldError.value = "";

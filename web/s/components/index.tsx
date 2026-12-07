@@ -92,6 +92,7 @@ export function Switch({ id, describedBy, invalid, disabled, checked, onChange }
 export { MenuSelect as Select } from "./menu";
 
 type StepperProps = ControlProps & Pick<NumericBounds, "step"> & {
+  label: string;
   value: number | string;
   onChange: (value: number | string) => void;
   lang?: Language;
@@ -103,7 +104,7 @@ function integerDraft(text: string): number | string {
 }
 
 // Out-of-range values and invalid drafts are submitted as-is; the backend reports them per field.
-export function Stepper({ id, describedBy, invalid, disabled, value, step, onChange, lang }: StepperProps) {
+export function Stepper({ id, describedBy, invalid, disabled, label, value, step, onChange, lang }: StepperProps) {
   const strings = settingsText(lang);
   const numericValue = typeof value === "number" ? value : undefined;
   const buttonsDisabled = disabled || numericValue === undefined;
@@ -116,7 +117,7 @@ export function Stepper({ id, describedBy, invalid, disabled, value, step, onCha
 
   return (
     <span class="settings-stepper">
-      <button type="button" aria-label={strings.decrease} disabled={buttonsDisabled} onClick={() => adjust(-1)}><MinusIcon /></button>
+      <button type="button" aria-label={strings.decrease(label)} disabled={buttonsDisabled} onClick={() => adjust(-1)}><MinusIcon /></button>
       <input
         id={id}
         type="text"
@@ -127,7 +128,7 @@ export function Stepper({ id, describedBy, invalid, disabled, value, step, onCha
         value={value}
         onInput={(event) => onChange(integerDraft(event.currentTarget.value))}
       />
-      <button type="button" aria-label={strings.increase} disabled={buttonsDisabled} onClick={() => adjust(1)}><PlusIcon /></button>
+      <button type="button" aria-label={strings.increase(label)} disabled={buttonsDisabled} onClick={() => adjust(1)}><PlusIcon /></button>
     </span>
   );
 }

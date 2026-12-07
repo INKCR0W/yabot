@@ -46,6 +46,8 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
         break;
       case "invalid":
         errors.value = result.fields ?? {};
+        // Focus lands after the render that re-enables the controls.
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('.settings-field [aria-invalid="true"]')?.focus());
         break;
       default:
         banner.value = result.message;

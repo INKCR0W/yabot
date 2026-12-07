@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addablePeerID, formatPeerRow, moreCursor, parsePeerRef } from "./peer-list";
+import { addablePeerID, formatPeerRow, moreCursor, parsePeerRef, removalMessage } from "./peer-list";
 import type { LoadFailure, PeerListEntry } from "./peer-list";
 
 describe("parsePeerRef", () => {
@@ -78,4 +78,18 @@ describe("moreCursor", () => {
       expect(moreCursor(next, failure)).toBe(expected);
     },
   );
+});
+
+describe("removalMessage", () => {
+  const removeTitle = (name: string) => `Remove ${name}?`;
+  const entry = (title: string): PeerListEntry => ({ id: -1001, name: "", username: "", title, added_at: 0 });
+
+  it.each([
+    ["a name that fits", "Group", "Remove Group?"],
+    ["exactly 256 UTF-16 units", "a".repeat(248), `Remove ${"a".repeat(248)}?`],
+    ["one unit over the limit", "a".repeat(249), "Remove -1001?"],
+    ["emoji counted as two units each", "\u{1F600}".repeat(128), "Remove -1001?"],
+  ])("uses the name or falls back to the ID for %s", (_case, title, expected) => {
+    expect(removalMessage(entry(title), removeTitle)).toBe(expected);
+  });
 });

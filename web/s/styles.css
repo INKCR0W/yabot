@@ -55,12 +55,14 @@ button.settings-cell:active {
 }
 
 .settings-cell + .settings-cell,
+.settings-field-error + .settings-cell,
 .settings-field + .settings-field,
 .settings-text-field + .settings-text-field {
   position: relative;
 }
 
 .settings-cell + .settings-cell::before,
+.settings-field-error + .settings-cell::before,
 .settings-field + .settings-field::before,
 .settings-text-field + .settings-text-field::before {
   position: absolute;
@@ -252,7 +254,7 @@ button.settings-cell:active {
   display: inline-flex;
   max-width: 100%;
   border-radius: 0.625rem;
-  box-shadow: inset 0 0 0 0.0625rem var(--c-sep);
+  box-shadow: inset 0 0 0 0.0625rem var(--c-hint);
   vertical-align: middle;
 }
 
@@ -275,7 +277,7 @@ button.settings-cell:active {
 .settings-stepper input {
   width: 2.75rem;
   min-width: 0;
-  border-inline: 0.0625rem solid var(--c-sep);
+  border-inline: 0.0625rem solid var(--c-hint);
   color: var(--c-text);
   font-size: 1rem;
   font-variant-numeric: tabular-nums;
@@ -336,7 +338,7 @@ button.settings-cell:active {
   width: 100%;
   min-height: 2.75rem;
   padding: 0.5rem 0.625rem;
-  border: 0.0625rem solid var(--c-sep);
+  border: 0.0625rem solid var(--c-hint);
   border-radius: 0.625rem;
   background: var(--c-card);
   color: var(--c-text);
@@ -539,9 +541,10 @@ button.settings-cell:active {
   outline-offset: -0.125rem;
 }
 
+/* The select value is already hint-colored, so dimming it again would make it unreadable. */
 .settings-cell:disabled,
 .settings-cell :disabled,
-.settings-field :disabled,
+.settings-field :disabled:not(.settings-select-trigger),
 .settings-text-field :disabled {
   opacity: 0.55;
 }

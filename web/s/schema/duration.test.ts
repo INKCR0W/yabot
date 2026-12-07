@@ -6,6 +6,7 @@ import type { NumericBounds } from "./types";
 it.each([
   ["all presets", 60, {}, [60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600]],
   ["zero and inclusive maximum", 0, { min: 0, max: 120 }, [0, 60, 120]],
+  ["zero preset from a zero minimum", 60, { min: 0, max: 120 }, [0, 60, 120]],
   ["inclusive minimum", 120, { min: 120, max: 300 }, [120, 180, 300]],
   ["step relative to minimum", 180, { min: 30, max: 310, step: 90 }, [120, 180, 300]],
   ["step relative to zero without a minimum", 90, { max: 180, step: 90 }, [90, 180]],
@@ -23,11 +24,11 @@ it.each([
   [300, "zh", "5 分钟"],
   [3600, "zh", "1 小时"],
   [90, "zh", "90 秒"],
-  [0, "zh", "0 秒"],
+  [0, "zh", "不冷却（0）"],
   [300, "en", "5 min"],
   [3600, "en", "1 h"],
   [90, "en", "90 s"],
-  [0, "en", "0 s"],
+  [0, "en", "No cooldown (0)"],
   [60, "en", "1 min"],
 ] satisfies [number, Language, string][])(
   "formats %i seconds in %s",

@@ -1,14 +1,14 @@
 import { useSignal } from "@preact/signals";
 import { Fragment } from "preact";
-import { useContext, useEffect, useId } from "preact/hooks";
+import { useContext, useEffect, useId, useRef } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import type { ConfirmationPopup } from "../../shared/tg";
 import { Cell, Section, Skeleton } from "../components";
 import type { ListKind } from "../nav";
-import { addablePeerID, formatPeerRow, moreCursor, parsePeerRef, peerTitle } from "../peer-list";
+import { addablePeerID, formatPeerRow, moreCursor, parsePeerRef, peerTitle, removalMessage } from "../peer-list";
 import type { LoadFailure, PeerListEntry, PeerListPage, PeerPreview, PeerRef, PreviewPeer } from "../peer-list";
-import { call, chatPath, EntryContext, expired, saving, stack, useNavigate } from "../store";
+import { call, chatPath, EntryContext, isTop, saving, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError, MaintainerDenied, PageTitle } from "./common";
 
@@ -23,7 +23,6 @@ type Input = { raw: string; ref?: PeerRef; preview?: PeerPreview };
 type Edit = { method: "PUT" | "DELETE"; id: number; popup?: ConfirmationPopup };
 
 const previewDelayMs = 400;
-const maxPopupTitleLength = 64;
 
 export function ListsPage({ chatID, list }: { chatID: number; list: ListKind }) {
   const text = settingsText();
@@ -61,10 +60,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   const addError = useSignal("");
   const input = useSignal<Input>({ raw: "" });
   const entered = useSignal<number | undefined>(undefined);
-
-  function isTop() {
-    return !expired.value && stack.value[stack.value.length - 1]?.id === origin;
-  }
+  const inputRef = useRef<HTMLInputElement>(null);
 
   function handleAccessError({ status, code, message }: Extract<APIResult<never>, { ok: false }>) {
     if (status === 401) {
@@ -84,7 +80,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   }
 
   async function loadEntries(after: number | null) {
-    if (loading.value || saving.value || !isTop()) {
+    if (loading.value || saving.value || !isTop(origin)) {
       return;
     }
     loading.value = true;
@@ -92,7 +88,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
     const query = after === null ? "" : `?after=${after}`;
     const result = await call<PeerListPage>("GET", `${path}${query}`);
     loading.value = false;
-    if (!isTop()) {
+    if (!isTop(origin)) {
       return;
     }
     if (result.ok) {
@@ -110,11 +106,11 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   }, [path]);
 
   async function previewInput(draft: Input, ref: NonNullable<Input["ref"]>) {
-    if (input.value !== draft || !isTop()) {
+    if (input.value !== draft || !isTop(origin)) {
       return;
     }
     const result = await call<PreviewPeer>("GET", `${peersPath}/${encodeURIComponent(ref.value)}`);
-    if (input.value !== draft || !isTop()) {
+    if (input.value !== draft || !isTop(origin)) {
       return;
     }
     let preview: PeerPreview;
@@ -140,7 +136,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   }, [draft]);
 
   async function editPeer(edit: Edit) {
-    if (loading.value || saving.value || !isTop()) {
+    if (loading.value || saving.value || !isTop(origin)) {
       return;
     }
     const { method, id } = edit;
@@ -150,13 +146,13 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
       if (edit.popup && !(await tg.showPopup(edit.popup))) {
         return;
       }
-      if (!isTop()) {
+      if (!isTop(origin)) {
         return;
       }
       addError.value = "";
       removeError.value = undefined;
       const result = await call(method, `${path}/${id}`);
-      if (!isTop()) {
+      if (!isTop(origin)) {
         return;
       }
       if (!result.ok) {
@@ -183,6 +179,8 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
     }
     // The server decides where the new entry goes; pages loaded after the first are dropped.
     if (added) {
+      // The input is re-enabled on the next render.
+      requestAnimationFrame(() => inputRef.current?.focus());
       await loadEntries(null);
     }
   }
@@ -204,14 +202,11 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   }
 
   function removePeer(entry: PeerListEntry) {
-    const id = String(entry.id);
-    const title = text.removePeerTitle(entry.title || entry.name || id);
     void editPeer({
       method: "DELETE",
       id: entry.id,
       popup: {
-        title: title.length <= maxPopupTitleLength ? title : text.removePeerTitle(id),
-        message: text.removePeerMessage,
+        message: removalMessage(entry, text.removePeerTitle),
         cancelText: text.cancel,
         confirmText: text.remove,
       },
@@ -230,7 +225,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   }
 
   const { ref, preview } = draft;
-  const hint = scope === "group" && draft.raw.trimStart().startsWith("@") ? text.numericIDOnly : "";
+  const hint = scope === "group" && draft.raw.trim() !== "" && !ref ? text.numericIDOnly : "";
   const message = addError.value || hint || (preview?.kind === "error" ? preview.message : "");
   const readyPeer = preview?.kind === "ready" ? preview.peer : undefined;
   const peerTypes = { group: text.peerGroup, channel: text.peerChannel, user: text.peerUser };
@@ -252,6 +247,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
           }
         }}>
           <input
+            ref={inputRef}
             class="settings-text-input"
             type="text"
             inputMode={scope === "group" ? "numeric" : "text"}
@@ -270,7 +266,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
           <button class="settings-peer-action" type="submit" disabled={addID === undefined}>{text.add}</button>
         </form>
         {ref && !preview && <Cell title={<span role="status">{text.peerLookupPending}</span>} />}
-        {readyPeer && <Cell title={peerTitle(readyPeer)} subtitle={peerDetails} />}
+        {readyPeer && <Cell title={peerTitle(readyPeer)} subtitle={peerDetails} ellipsis />}
         {preview?.kind === "missing" && <Cell title={text.peerNotFound} />}
         {message && <p class="settings-field-error" id={errorID} role="alert">{message}</p>}
       </Section>
@@ -284,6 +280,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
               <Cell
                 class={entered.value === entry.id ? "settings-peer-row settings-row-enter" : "settings-peer-row"}
                 {...row}
+                ellipsis
                 value={<button class="settings-peer-action" type="button" data-tone="danger" disabled={busy}
                   aria-label={text.removePeerLabel(row.title)} onClick={() => removePeer(entry)}>{text.remove}</button>}
               />
