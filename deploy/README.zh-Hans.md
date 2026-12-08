@@ -24,7 +24,7 @@
 
 YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`，`all_chat_administrators` 作用域里的 `/ban`、`/unban`，每个作用域各有默认语言（`language_code` 为空）和 `zh` 两份。`telegram.commands = true` 时写入这 4 份，`false` 时删掉这 4 份。
 
-其他作用域和语言的菜单 YaBot 不管。这个 token 以前在别处设过菜单的，要自己按原来的作用域和语言删掉。下面的脚本运行时会提示输入 token（输入不回显），token 不会留在 shell 历史和进程参数里。照着示例，按遗留菜单的作用域（`default`、`chat`、`chat_administrators`、`chat_member`、其他语言等）和群 ID 写（`chat_member` 还要用户 ID），每份菜单一行。成功打印 `"ok":true`，失败会打印 Telegram 给的原因。每次调用成功会打印 `"ok":true`。
+其他作用域和语言的菜单 YaBot 不管。这个 token 以前在别处设过菜单的，要自己按原来的作用域和语言删掉。下面的脚本运行时会提示输入 token（输入不回显），token 不会留在 shell 历史和进程参数里。照着示例，按遗留菜单的作用域（`default`、`chat`、`chat_administrators`、`chat_member`、其他语言等）和群 ID 写（`chat_member` 还要用户 ID），每份菜单一行。成功打印 `"ok":true`，失败会打印 Telegram 给的原因。
 
 ```bash
 (
@@ -88,7 +88,7 @@ YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`
    sudo systemctl enable --now yabot
    ```
 
-5. 日志里带 user_id 和 chat_id，删除接口清不掉 journald 里的日志。把 journald 的保留期设成 30 天，隐私页写的就是 30 天：
+5. 日志里带 user_id 和 chat_id，删除接口清不掉 journald 里的日志。把 journald 的保留期设成 30 天，隐私页写的就是 30 天。这个设置对整台机器的所有服务生效：
 
    ```sh
    sudo install -d /etc/systemd/journald.conf.d
@@ -162,7 +162,7 @@ sudo /usr/local/sbin/yabot-offsite-backup
 
 ### 恢复
 
-**演练不要在生产机上做**：下面的脚本会用旧快照替换当前的库，快照之后的设置、名单和申请记录都会丢。演练用另一台机器，并给它一个自己的子域名：DNS 指向演练机，演练机的 Caddyfile 站点名、`http.public_base_url`、`turnstile.hostname` 都用这个子域名，并把它加进 Turnstile widget 允许的 hostname。按第 3 节装好，`yabot.env` 里填一个按第 2 节配好的测试 bot 的 token（它的 Main Mini App URL 也指向这个子域名）（用生产 token 会和线上实例抢更新，见第 8 节），从异机备份取一份快照，按下面的步骤恢复，再用测试 bot 走一遍入群申请（测试群里要把这个测试 bot 指派为入群审核 bot）。演练完把那台机器上的数据删掉。
+**演练不要在生产机上做**：下面的脚本会用旧快照替换当前的库，快照之后的设置、名单和申请记录都会丢。演练用另一台机器，并给它一个自己的子域名：DNS 指向演练机，演练机的 Caddyfile 站点名、`http.public_base_url`、`turnstile.hostname` 都用这个子域名，并把它加进 Turnstile widget 允许的 hostname。按第 3 节装好，`yabot.env` 里填一个按第 2 节配好的测试 bot 的 token，它的 Main Mini App URL 也指向这个子域名。不能用生产 token，否则会和线上实例抢更新（第 8 节）。然后从异机备份取一份快照，按下面的步骤恢复，再用测试 bot 走一遍入群申请（测试群里要把这个测试 bot 指派为入群审核 bot）。演练完把那台机器上的数据删掉。
 
 真正需要恢复时，在维护窗口里做。挑一份和当前二进制兼容的快照，把下面的 `snapshot` 换成它的完整路径。
 

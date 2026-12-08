@@ -24,7 +24,7 @@ Replace `yabot.example.com` with your own domain everywhere below.
 
 YaBot manages 4 command menus: `/start` in the `all_private_chats` scope and `/ban`, `/unban` in the `all_chat_administrators` scope, each in the default language (empty `language_code`) and `zh`. With `telegram.commands = true` it writes these 4; with `false` it deletes them.
 
-YaBot leaves every other scope and language alone. If this token had menus set elsewhere before, delete them yourself with the scope and language they were set with. The script below prompts for the token without echoing it, so the token stays out of shell history and process arguments. Following the examples, write one line per leftover menu with its scope (`default`, `chat`, `chat_administrators`, `chat_member`, another language, and so on) and chat ID (plus the user ID for `chat_member`). Success prints `"ok":true`; a failure prints Telegram's reason. Each successful call prints `"ok":true`.
+YaBot leaves every other scope and language alone. If this token had menus set elsewhere before, delete them yourself with the scope and language they were set with. The script below prompts for the token without echoing it, so the token stays out of shell history and process arguments. Following the examples, write one line per leftover menu with its scope (`default`, `chat`, `chat_administrators`, `chat_member`, another language, and so on) and chat ID (plus the user ID for `chat_member`). Success prints `"ok":true`; a failure prints Telegram's reason.
 
 ```bash
 (
@@ -88,7 +88,7 @@ YaBot leaves every other scope and language alone. If this token had menus set e
    sudo systemctl enable --now yabot
    ```
 
-5. Logs carry user and chat IDs, and the data deletion features cannot remove them from journald. Limit journald retention to 30 days:
+5. Logs carry user and chat IDs, and the data deletion features cannot remove them from journald. Limit journald retention to 30 days, which is what the privacy page states. This applies to every service on the machine:
 
    ```sh
    sudo install -d /etc/systemd/journald.conf.d
@@ -162,7 +162,7 @@ Finally add a line with `sudo crontab -e` to run it daily at 4 am: `0 4 * * * /u
 
 ### Restore
 
-**Do not rehearse on the production machine**: the script below replaces the current database with an old snapshot, losing settings, lists and join request records written after it. Rehearse on another machine with its own subdomain: point DNS at it, use the subdomain as the site name in its Caddyfile, in `http.public_base_url` and in `turnstile.hostname`, and add it to the Turnstile widget's allowed hostnames. Install it as in section 3 with the token of a test bot set up as in section 2 in `yabot.env` (its Main Mini App URL also pointing at the subdomain) (the production token would fight the live instance for updates, see section 8), take a snapshot from your off-host copies, restore it with the steps below, and run a join request through the test bot (the test group must have that bot assigned as its join request guard). Delete that machine's data afterwards.
+**Do not rehearse on the production machine**: the script below replaces the current database with an old snapshot, losing settings, lists and join request records written after it. Rehearse on another machine with its own subdomain: point DNS at it, use the subdomain as the site name in its Caddyfile, in `http.public_base_url` and in `turnstile.hostname`, and add it to the Turnstile widget's allowed hostnames. Install it as in section 3 with the token of a test bot set up as in section 2 in `yabot.env`; its Main Mini App URL also points at the subdomain. Do not use the production token, which would fight the live instance for updates (section 8). Then take a snapshot from your off-host copies, restore it with the steps below, and run a join request through the test bot (the test group must have that bot assigned as its join request guard). Delete that machine's data afterwards.
 
 For a real restore, work in a maintenance window. Pick a snapshot compatible with the current binary and set `snapshot` below to its full path.
 

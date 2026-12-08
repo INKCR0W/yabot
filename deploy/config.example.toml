@@ -1,5 +1,3 @@
-# Run only one instance per bot token.
-
 [telegram]
 token = ""                    # Set YABOT_TELEGRAM_TOKEN in /etc/yabot/yabot.env.
 api_server = "https://api.telegram.org" # Plain HTTP is allowed only for localhost or a loopback IP literal.
