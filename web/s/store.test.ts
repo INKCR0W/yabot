@@ -99,6 +99,19 @@ it("does not pass a late failure from an earlier load to the page", async () => 
   expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
 });
 
+it("ignores a late result after dispose", async () => {
+  const { calls, fetch } = pending();
+  const handled = vi.fn(() => true);
+  const { load, refresh, dispose } = createLoad(fetch, handled);
+  void refresh();
+  dispose();
+  calls[0]!(forbidden);
+  calls[1]!({ ok: true, status: 200, data: { chats: [1] } });
+  await settled();
+  expect(handled).not.toHaveBeenCalled();
+  expect(load.value).toEqual({ status: "loading" });
+});
+
 it("ignores a late result from an earlier load", async () => {
   const { calls, fetch } = pending();
   const { load, reload } = createLoad(fetch);

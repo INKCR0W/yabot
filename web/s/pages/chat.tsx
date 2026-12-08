@@ -23,13 +23,15 @@ function Badge({ ok, children }: { ok: boolean; children: string }) {
   return <span class="settings-badge" data-tone={ok ? "ok" : "warn"}>{children}</span>;
 }
 
-// Lost access on either request wins over a temporary failure of the other.
+// A 403 on either request wins over a temporary failure of the other, and lost access wins over other 403s.
 export function combineChat(detail: APIResult<ChatDetail>, settings: APIResult<SettingsResponse>): APIResult<Loaded> {
   if (detail.ok && settings.ok) {
     return { ok: true, status: 200, data: { detail: detail.data, settings: settings.data } };
   }
   const failures = [detail, settings].flatMap(result => result.ok ? [] : [result]);
-  return failures.find(failure => errorKind(failure) === "forbidden") ?? failures[0]!;
+  return failures.find(failure => errorKind(failure) === "forbidden")
+    ?? failures.find(failure => failure.status === 403)
+    ?? failures[0]!;
 }
 
 const checkingDelayMs = 500;

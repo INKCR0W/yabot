@@ -1,7 +1,7 @@
 import { computed, signal } from "@preact/signals";
 import type { ReadonlySignal } from "@preact/signals";
 import { createContext } from "preact";
-import { useContext, useLayoutEffect, useMemo } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
 import { request } from "../shared/api";
 import type { APIResult } from "../shared/api";
 import { navigate } from "./nav";
@@ -67,7 +67,7 @@ export type Load<T> =
 
 export type Failure = Extract<APIResult<never>, { ok: false }>;
 
-// Starts loading at once; only the newest load may act on its result. A failure for which handled returns true
+// Starts loading at once; only the newest load may act on its result, and none after dispose. A failure for which handled returns true
 // was taken care of by the page and leaves the state as it is. refresh keeps the current state on screen until its result arrives,
 // and keeps loaded data when the refresh fails on the network or a server error.
 export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (failure: Failure) => boolean) {
@@ -93,8 +93,11 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (fai
 
   const reload = () => run(true);
   const refresh = () => run(false);
+  const dispose = () => {
+    latest++;
+  };
   void reload();
-  return { load, reload, refresh };
+  return { load, reload, refresh, dispose };
 }
 
 // Shows first, then later once delayMs has passed; dispose stops the switch.
@@ -106,7 +109,9 @@ export function createDelayedText(first: string, later: string, delayMs: number)
   return { text, dispose: () => clearTimeout(timer) };
 }
 
-// A new key starts a new load, so a late result for the old key cannot reach it.
+// A new key or an unmount drops the old load, so its late result cannot reach the page.
 export function useLoad<T>(fetch: () => Promise<APIResult<T>>, key: unknown, handled?: (failure: Failure) => boolean) {
-  return useMemo(() => createLoad(fetch, handled), [key]);
+  const loaded = useMemo(() => createLoad(fetch, handled), [key]);
+  useEffect(() => loaded.dispose, [loaded]);
+  return loaded;
 }

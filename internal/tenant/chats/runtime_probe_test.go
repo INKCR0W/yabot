@@ -932,7 +932,7 @@ func TestRuntimeRefreshForViewGivesUpOnStuckProbe(t *testing.T) {
 	second := h.refreshAsync(id)
 	h.awaitCounter(`yabot_chats_probe_total{trigger="viewed",outcome="in_flight"}`, 1)
 	for _, returned := range []<-chan time.Duration{first, second} {
-		if elapsed := runtimeReceive(t, returned); elapsed < 2*time.Second {
+		if elapsed := runtimeReceive(t, returned); elapsed < 2*time.Second || elapsed >= 3*time.Second {
 			t.Fatalf("page refresh gave up after %v", elapsed)
 		}
 	}
@@ -962,7 +962,7 @@ func TestRuntimeRefreshForViewGivesUpOnBusyChat(t *testing.T) {
 	unblock := blockMaintenanceWriter(t, h)
 	// The update holds the chat's key on the stalled write, so the page check is deferred.
 	receipt := h.update(runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true))
-	if elapsed := h.refresh(id); elapsed < 2*time.Second {
+	if elapsed := h.refresh(id); elapsed < 2*time.Second || elapsed >= 3*time.Second {
 		t.Fatalf("page refresh of a busy chat returned after %v", elapsed)
 	}
 	if waiters := h.probeWaiters(id); waiters != 0 {
