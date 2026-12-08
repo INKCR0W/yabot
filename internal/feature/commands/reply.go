@@ -161,7 +161,7 @@ func targetButtonData(action commandName, targetID int64) string {
 }
 
 func (c *Commands) welcome(ctx context.Context, m messageCommand) bool {
-	lang := i18n.Resolve(m.userLanguage)
+	lang := i18n.Resolve(c.deps.UserLanguage(m.userID), m.userLanguage)
 	text := c.deps.Catalog.HTML(lang, "commands.start.welcome", nil)
 	button := models.InlineKeyboardButton{
 		Text: c.deps.Catalog.T(lang, "commands.start.settings", nil), WebApp: &models.WebAppInfo{URL: c.webApp},

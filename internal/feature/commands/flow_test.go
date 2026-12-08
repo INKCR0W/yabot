@@ -51,6 +51,31 @@ const (
 )
 
 func TestPrivateStartSendsLocalizedSettingsLink(t *testing.T) {
+	for _, tc := range []struct {
+		name, telegram, text, button string
+		preference                   func(int64) string
+	}{
+		{"follow Telegram", "zh-CN", "入群申请", "打开设置", func(int64) string { return "" }},
+		{"prefer English", "zh-CN", "verify join requests", "Open Settings", flowStartPreference("en")},
+		{"prefer Chinese", "en-US", "入群申请", "打开设置", flowStartPreference("zh")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testPrivateStart(t, tc.telegram, tc.text, tc.button, tc.preference)
+		})
+	}
+}
+
+func flowStartPreference(language string) func(int64) string {
+	return func(userID int64) string {
+		if userID == flowOperator {
+			return language
+		}
+		return ""
+	}
+}
+
+func testPrivateStart(t *testing.T, telegram, wantText, wantButton string, preference func(int64) string) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		s, calls := newFlowSender(t, func(context.Context) error { return errors.New("unexpected kick") })
 		f := startCommandFlow(t, 1, nil, commands.Deps{
@@ -58,7 +83,7 @@ func TestPrivateStartSendsLocalizedSettingsLink(t *testing.T) {
 				t.Errorf("private command looked up chat state for %d", chatID)
 				return chats.ChatSnapshot{}, false
 			}),
-			Sender: s, Lists: &flowListStub{},
+			Sender: s, Lists: &flowListStub{}, UserLanguage: preference,
 			Authz: flowMemberFunc(func(context.Context, int64, int64) (authz.Member, error) {
 				t.Error("private command required authorization")
 				return authz.Member{}, authz.ErrForbidden
@@ -67,7 +92,7 @@ func TestPrivateStartSendsLocalizedSettingsLink(t *testing.T) {
 		startFlowSender(t, s)
 		m := models.Message{
 			ID: 81, Chat: models.Chat{ID: flowOperator, Type: models.ChatTypePrivate},
-			From: &models.User{ID: flowOperator, LanguageCode: "zh-CN"}, Text: "/start payload",
+			From: &models.User{ID: flowOperator, LanguageCode: telegram}, Text: "/start payload",
 			Entities: []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Length: len("/start")}},
 		}
 		unmatched := m
@@ -78,12 +103,12 @@ func TestPrivateStartSendsLocalizedSettingsLink(t *testing.T) {
 		var markup models.InlineKeyboardMarkup
 		checkFlow(t, json.Unmarshal([]byte(call.form.Get("reply_markup")), &markup))
 		if call.method != "sendMessage" || call.form.Get("chat_id") != strconv.FormatInt(flowOperator, 10) ||
-			!strings.Contains(call.form.Get("text"), "入群申请") ||
+			!strings.Contains(call.form.Get("text"), wantText) ||
 			len(markup.InlineKeyboard) != 1 || len(markup.InlineKeyboard[0]) != 1 {
 			t.Fatalf("unexpected welcome request: %s %v", call.method, call.form)
 		}
 		button := markup.InlineKeyboard[0][0]
-		if button.Text != "打开设置" || button.WebApp == nil || button.WebApp.URL != "https://flow.example/s/" {
+		if button.Text != wantButton || button.WebApp == nil || button.WebApp.URL != "https://flow.example/s/" {
 			t.Errorf("unexpected settings button: %+v", button)
 		}
 		synctest.Wait()
@@ -493,6 +518,9 @@ func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, d
 	deps.BotID, deps.BotUsername, deps.PublicBaseURL = 99, "flow_bot", "https://flow.example/"
 	if deps.Language == nil {
 		deps.Language = func(int64) string { return "" }
+	}
+	if deps.UserLanguage == nil {
+		deps.UserLanguage = func(int64) string { return "" }
 	}
 	deps.Now = time.Now
 	_, err = commands.New(deps)

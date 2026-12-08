@@ -65,9 +65,10 @@ type resultBody struct {
 }
 
 type openBody struct {
-	State  State   `json:"state"`
-	Result *string `json:"result"`
-	Chat   struct {
+	State    State   `json:"state"`
+	Result   *string `json:"result"`
+	Language string  `json:"language"`
+	Chat     struct {
 		Title string `json:"title"`
 	} `json:"chat"`
 	RemainingSec int64          `json:"remaining_sec"`
@@ -245,7 +246,10 @@ func reportCodeGroup(code string) string {
 
 func (g *Guard) openResponse(w *eventWork, reply replyEffect) apiResponse {
 	s := w.source
-	body := openBody{State: reply.State, Attempt: reply.Attempt, MaxAttempts: w.settings.MaxAttempts}
+	body := openBody{
+		State: reply.State, Attempt: reply.Attempt, MaxAttempts: w.settings.MaxAttempts,
+		Language: g.deps.UserLanguage(s.User),
+	}
 	if snap, ok := g.deps.Chats.State(s.Chat); ok {
 		body.Chat.Title = snap.Title
 	}

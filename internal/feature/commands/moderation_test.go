@@ -429,8 +429,9 @@ func newModerationFixture(t *testing.T) *moderationFixture {
 	f.commands = &Commands{
 		deps: Deps{
 			Chats: f, Authz: z, Lists: f, Sender: f, Catalog: catalog,
-			Language: func(int64) string { return "" }, BotID: moderationBotID,
-			Now: time.Now, Log: slog.New(slog.NewJSONHandler(&f.logs, nil)),
+			Language: func(int64) string { return "" }, UserLanguage: func(int64) string { return "" },
+			BotID: moderationBotID,
+			Now:   time.Now, Log: slog.New(slog.NewJSONHandler(&f.logs, nil)),
 		},
 		settings: f,
 	}

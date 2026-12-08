@@ -32,6 +32,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/maintainer"
 	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/INKCR0W/yabot/internal/tenant/prefs"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 	"github.com/INKCR0W/yabot/internal/verifier"
 	"github.com/INKCR0W/yabot/internal/verifier/turnstile"
@@ -76,7 +77,7 @@ func assemble(ctx context.Context, a assembly) ([]app.Component, error) {
 func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, error) {
 	cfg, log, set := a.cfg, a.log, a.metrics
 	if err := db.Migrate(ctx, peerlist.Migrations(), settings.Migrations(), chats.Migrations(),
-		guard.Migrations(), maintainer.Migrations(), ingress.Migrations()); err != nil {
+		guard.Migrations(), maintainer.Migrations(), ingress.Migrations(), prefs.Migrations()); err != nil {
 		return nil, fmt.Errorf("migrate store: %w", err)
 	}
 	hmacKey, err := cfg.Security.HMACKeyBytes()
@@ -119,6 +120,10 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	})
 
 	gate := erasure.New()
+	preferences, err := prefs.New(prefs.Deps{Store: db, Erasure: gate})
+	if err != nil {
+		return nil, err
+	}
 	registry, err := settings.New(settings.Deps{
 		Store: db, Catalog: catalog, Janitor: jobs, Erasure: gate,
 		AuditRetention: cfg.Retention.SettingsAudit.Std(), Metrics: set, Log: log,
@@ -159,6 +164,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	miniApp, err := api.New(api.Deps{
 		Server: server, BotToken: cfg.Telegram.Token.Reveal(), MaxAge: cfg.Security.InitDataMaxAge.Std(),
 		UserRPS: h.UserRPS, UserBurst: h.UserBurst, Catalog: catalog, Metrics: set, Log: log,
+		UserLanguage: preferences.Language,
 	})
 	if err != nil {
 		return nil, err
@@ -193,9 +199,9 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	g := cfg.Guard
 	joins, err := guard.New(guard.Deps{
 		API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound, Scheduler: tasks,
-		Chats: view, Reporter: view, Notifier: notifier, Language: view.Language, Settings: registry,
-		Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: a.skew, Now: time.Now, Log: log, Metrics: set,
-		Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL,
+		Chats: view, Reporter: view, Notifier: notifier, Language: view.Language, UserLanguage: preferences.Language,
+		Settings: registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: a.skew, Now: time.Now,
+		Log: log, Metrics: set, Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL,
 		PresentBudget: g.PresentBudget.Std(), BacklogCutoff: g.BacklogCutoff.Std(),
 		MaxActivePerChat: g.MaxActivePerChat, MaxActiveTotal: g.MaxActiveTotal, RaidWeight: cfg.Sender.RaidWeight,
 		HistoryRetention: cfg.Retention.GuardHistory.Std(), VerifierResult: maintainers.VerifierResult,
@@ -207,9 +213,10 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	owners, err := console.New(console.Deps{
 		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Sender: outbound, Erasure: gate,
-		Summarizers: []contract.Summarizer{joins}, UserErasers: []contract.UserEraser{view, registry, joins},
+		Prefs: preferences, Summarizers: []contract.Summarizer{joins},
+		UserErasers: []contract.UserEraser{view, registry, joins, preferences},
 		// Stored data categories shown on the public privacy page.
-		Data:            []string{"guard_history", "settings_audit", "chats_owner", "chat_lists"},
+		Data:            []string{"guard_history", "settings_audit", "chats_owner", "chat_lists", "language_preference"},
 		VerifierPrivacy: verifierPrivacy(verifiers), Maintainer: maintainers.IsMaintainer,
 		Log: log, Metrics: set,
 	})
@@ -221,7 +228,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if cfg.Telegram.Commands {
 		if _, err := commands.New(commands.Deps{
 			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access, Lists: lists,
-			Settings: registry, Catalog: catalog, Language: view.Language, BotID: a.me.ID,
+			Settings: registry, Catalog: catalog, Language: view.Language, UserLanguage: preferences.Language, BotID: a.me.ID,
 			BotUsername: a.me.Username, PublicBaseURL: h.PublicBaseURL, Log: log, Metrics: set,
 		}); err != nil {
 			return nil, err
@@ -241,7 +248,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	return []app.Component{
 		admin, db, d, tasks, authzCloser{access}, outbound,
-		lists, registry, view, maintainers, joins,
+		lists, registry, view, maintainers, preferences, joins,
 		jobs, server, poller,
 		newBotSetup(a.client.Bot, catalog, cfg.Telegram.Commands, h.PublicBaseURL, log),
 	}, nil

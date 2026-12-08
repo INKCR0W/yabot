@@ -27,6 +27,7 @@ func TestNewRequiresDependencies(t *testing.T) {
 	}{
 		{"erasure gate", func(d *Deps) { d.Erasure = nil }},
 		{"maintainer predicate", func(d *Deps) { d.Maintainer = nil }},
+		{"language preferences", func(d *Deps) { d.Prefs = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			newReadFixture(t, func(deps *Deps) {

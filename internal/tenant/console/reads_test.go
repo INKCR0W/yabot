@@ -94,8 +94,8 @@ func TestReadResponses(t *testing.T) {
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
 			{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
-		],"maintainer":false}`, ownerID},
-		{"no owned chats", listPath, `{"chats":[],"maintainer":false}`, otherUserID},
+		],"maintainer":false,"language":""}`, ownerID},
+		{"no owned chats", listPath, `{"chats":[],"maintainer":false,"language":""}`, otherUserID},
 		{"chat information and summaries", detailPath, `{
 			"id":-1001234567890,"title":"Main room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
@@ -158,13 +158,13 @@ func TestListChatsReportsMaintainer(t *testing.T) {
 		id   int64
 		want string
 	}{
-		{"maintainer", otherUserID, `{"chats":[],"maintainer":true}`},
+		{"maintainer", otherUserID, `{"chats":[],"maintainer":true,"language":""}`},
 		{"maintainer with owned chats", ownerID, `{"chats":[
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
 			{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
-		],"maintainer":true}`},
-		{"ordinary user", otherUserID + 1, `{"chats":[],"maintainer":false}`},
+		],"maintainer":true,"language":""}`},
+		{"ordinary user", otherUserID + 1, `{"chats":[],"maintainer":false,"language":""}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			authorization := signedAuthorization(tc.id, "en", f.now)
@@ -508,7 +508,7 @@ func TestEmptyDetailSummaries(t *testing.T) {
 }
 
 func TestPublicPrivacyUsesRequestLanguage(t *testing.T) {
-	data := []string{"settings_audit", "chat_lists"}
+	data := []string{"settings_audit", "chat_lists", "language_preference"}
 	var languages []string
 	f := newReadFixture(t, func(d *Deps) {
 		d.Data = data
@@ -532,7 +532,7 @@ func TestPublicPrivacyUsesRequestLanguage(t *testing.T) {
 			languages = nil
 			response := f.get(t, privacyPath, tc.authorization, tc.acceptLanguage)
 			assertResponse(t, response, http.StatusOK, `{
-				"data":["settings_audit","chat_lists"],
+				"data":["settings_audit","chat_lists","language_preference"],
 				"verifiers":[{"kind":"example","name":"Example Verifier","data":"Browser information","policy_url":"https://example.test/policy"}]
 			}`)
 			if !slices.Equal(languages, []string{tc.lang}) {
@@ -664,6 +664,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	deps := Deps{
 		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate, Lists: struct{ peerLists }{},
 		Sender:      outbound,
+		Prefs:       testLanguagePreferences{},
 		Maintainer:  func(int64) bool { return false },
 		UserErasers: []contract.UserEraser{registry},
 		Data:        []string{"guard_history", "settings_audit", "chats_owner"},

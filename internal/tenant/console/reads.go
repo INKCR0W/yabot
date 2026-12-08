@@ -54,7 +54,8 @@ func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 	c.deps.API.WriteJSON(w, http.StatusOK, struct {
 		Chats      []chatListEntry `json:"chats"`
 		Maintainer bool            `json:"maintainer"`
-	}{Chats: entries, Maintainer: isMaintainer})
+		Language   string          `json:"language"`
+	}{Chats: entries, Maintainer: isMaintainer, Language: c.deps.Prefs.Language(identity.UserID)})
 }
 
 type viewResponse func(chats.ChatSnapshot) any

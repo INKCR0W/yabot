@@ -53,6 +53,7 @@ type Deps struct {
 		HTML(string, string, i18n.Args) string
 	}
 	Language      func(chatID int64) string
+	UserLanguage  func(userID int64) string
 	BotID         int64
 	BotUsername   string
 	PublicBaseURL string
@@ -74,7 +75,8 @@ type Commands struct {
 // the dispatcher starts, and before the settings registry's Freeze call.
 func New(d Deps) (*Commands, error) {
 	if d.Router == nil || d.Dispatcher == nil || d.Sender == nil || d.Chats == nil ||
-		d.Authz == nil || d.Lists == nil || d.Settings == nil || d.Catalog == nil || d.Language == nil ||
+		d.Authz == nil || d.Lists == nil || d.Settings == nil || d.Catalog == nil ||
+		d.Language == nil || d.UserLanguage == nil ||
 		d.BotID <= 0 || d.BotUsername == "" || d.PublicBaseURL == "" {
 		return nil, errors.New("commands: missing required dependency")
 	}

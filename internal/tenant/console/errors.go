@@ -17,6 +17,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/INKCR0W/yabot/internal/tenant/prefs"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -53,14 +54,14 @@ func classifyError(err error) errorResponse {
 		return errorResponse{http.StatusConflict, api.CodeLimitReached, slog.LevelInfo}
 	case errors.Is(err, settings.ErrUnknownFeature), errors.Is(err, errPeerNotFound):
 		return errorResponse{http.StatusNotFound, api.CodeNotFound, slog.LevelInfo}
-	case errors.Is(err, settings.ErrInvalid):
+	case errors.Is(err, settings.ErrInvalid), errors.Is(err, prefs.ErrInvalidLanguage):
 		return errorResponse{http.StatusUnprocessableEntity, api.CodeInvalid, slog.LevelInfo}
 	case errors.Is(err, errBadRequest):
 		return errorResponse{http.StatusBadRequest, api.CodeBadRequest, slog.LevelInfo}
 	case errors.Is(err, errRateLimited):
 		return errorResponse{http.StatusTooManyRequests, api.CodeRateLimited, slog.LevelInfo}
 	case errors.Is(err, authz.ErrUnavailable), errors.Is(err, chats.ErrBusy), errors.Is(err, errPeerLookupFailed),
-		errors.Is(err, store.ErrBusy), errors.Is(err, store.ErrClosed),
+		errors.Is(err, store.ErrBusy), errors.Is(err, store.ErrClosed), errors.Is(err, prefs.ErrErasing),
 		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelInfo}
 	case errors.Is(err, store.ErrAborted), errors.Is(err, store.ErrFaulted):

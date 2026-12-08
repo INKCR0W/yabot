@@ -55,6 +55,10 @@ type Deps struct {
 	}
 	Lists  peerLists
 	Sender interface{ Enqueue(sender.Request) error }
+	Prefs  interface {
+		Language(userID int64) string
+		SetLanguage(ctx context.Context, userID int64, lang string) error
+	}
 	// Erasure must be shared with the modules that write user identities.
 	Erasure     *erasure.Gate
 	Summarizers []contract.Summarizer
@@ -82,8 +86,8 @@ type Console struct {
 // New requires at least one user eraser. The caller mounts the result on the shared Mini App API before the server starts.
 func New(deps Deps) (*Console, error) {
 	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil || deps.Lists == nil ||
-		deps.Sender == nil || deps.Erasure == nil || deps.Maintainer == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("console: API, authz, chats, settings, lists, sender, erasure gate, maintainer, logger and metrics are required")
+		deps.Sender == nil || deps.Prefs == nil || deps.Erasure == nil || deps.Maintainer == nil || deps.Log == nil || deps.Metrics == nil {
+		return nil, errors.New("console: API, authz, chats, settings, lists, sender, preferences, erasure gate, maintainer, logger and metrics are required")
 	}
 	if len(deps.UserErasers) == 0 {
 		return nil, errors.New("console: at least one user eraser is required")
@@ -114,6 +118,7 @@ func New(deps Deps) (*Console, error) {
 func (c *Console) Routes() []api.Route {
 	routes := []api.Route{
 		{Method: http.MethodGet, Path: "/me/chats", Handler: http.HandlerFunc(c.listChats)},
+		{Method: http.MethodPut, Path: "/me/language", Handler: http.HandlerFunc(c.setLanguage)},
 		{Method: http.MethodPost, Path: "/chats/{id}/claim", Handler: http.HandlerFunc(c.claimChat)},
 		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.withRefreshedView(c.chatDetail)},
 		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(c.chatSettings)},

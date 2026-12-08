@@ -169,7 +169,7 @@ func assertGuardError(t *testing.T, response *httptest.ResponseRecorder, status 
 }
 
 func openJSON(state State, resultJSON, title string, remaining, attempt, maxAttempts int, challengeJSON string) string {
-	return fmt.Sprintf(`{"state":%q,"result":%s,"chat":{"title":%q},"remaining_sec":%d,"attempt":%d,"max_attempts":%d%s}`,
+	return fmt.Sprintf(`{"state":%q,"result":%s,"language":"","chat":{"title":%q},"remaining_sec":%d,"attempt":%d,"max_attempts":%d%s}`,
 		state, resultJSON, title, remaining, attempt, maxAttempts, challengeJSON)
 }
 
@@ -187,6 +187,41 @@ func seedGuardAPISession(r *runtimeHarness, s Session) {
 	r.onShard(k, func(sh *dispatch.Shard) {
 		r.g.shards.Get(sh).sessions[k] = activeSession{Session: s}
 	})
+}
+
+func TestGuardOpenReturnsApplicantLanguagePreference(t *testing.T) {
+	for _, tc := range []struct{ name, language string }{
+		{"follow Telegram", ""},
+		{"Chinese", "zh"},
+		{"English", "en"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+				d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
+				d.UserLanguage = func(userID int64) string {
+					if userID == apiUser {
+						return tc.language
+					}
+					return ""
+				}
+			})
+			seedGuardAPISession(r, guardAPISession(r, StatePresented))
+
+			response := r.guardRoundTrip("open", apiQuery, r.clock.Now(), "{}")
+			if response.Code != http.StatusOK {
+				t.Fatalf("open returned %d: %s", response.Code, response.Body)
+			}
+			var body struct {
+				Language *string `json:"language"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Language == nil || *body.Language != tc.language {
+				t.Errorf("open response language = %s, want %q", response.Body, tc.language)
+			}
+		})
+	}
 }
 
 func TestGuardAPIVerifyingAndDecidingResponses(t *testing.T) {

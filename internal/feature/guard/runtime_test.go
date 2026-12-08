@@ -190,7 +190,8 @@ func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHar
 	chatView := runtimeChats{reports: r.reports}
 	d := Deps{Store: r.store, Sender: r.sender, Chats: chatView, Reporter: chatView, Settings: newGuardSettingsRegistry(t),
 		Notifier: noticeSink(func(notify.Notice) {}), Language: func(int64) string { return "" },
-		Catalog: i18n.New(i18n.Deps{}), Verifiers: &verifiers, Now: r.clock.Now, Skew: telegram.NewTimeSkew(nil, nil),
+		UserLanguage: func(int64) string { return "" }, Catalog: i18n.New(i18n.Deps{}), Verifiers: &verifiers,
+		Now: r.clock.Now, Skew: telegram.NewTimeSkew(nil, nil),
 		Janitor: janitor.New(janitor.Deps{}), HistoryRetention: 30 * 24 * time.Hour,
 		Metrics: r.metrics, PublicBaseURL: "https://guard.example/", PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
 		MaxActivePerChat: 100, MaxActiveTotal: 100, RaidWeight: .25}

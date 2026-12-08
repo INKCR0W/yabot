@@ -214,7 +214,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	requireE2E(t, err)
 	r.g, err = New(Deps{API: miniApp, Dispatcher: r.dispatcher, Router: r.router, Scheduler: r.scheduler,
 		Store: db, Sender: outbound, Chats: view, Reporter: view, Settings: registry, Janitor: jobs, Catalog: catalog,
-		Notifier: notifier, Language: view.Language,
+		Notifier: notifier, Language: view.Language, UserLanguage: func(int64) string { return "" },
 		Verifiers: guardVerifierRegistry(t, v), Skew: telegram.NewTimeSkew(nil, nil), Now: clock.Now,
 		PublicBaseURL: "https://guard.example/", PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
 		MaxActivePerChat: 20, MaxActiveTotal: 20, RaidWeight: .25, HistoryRetention: 30 * 24 * time.Hour})

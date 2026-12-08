@@ -30,6 +30,8 @@ type Deps struct {
 	Metrics   *metrics.Set
 	Log       *slog.Logger
 	Now       func() time.Time
+	// UserLanguage may be called concurrently. Nil or an empty result keeps the verified language.
+	UserLanguage func(userID int64) string
 }
 
 type API struct {
@@ -41,6 +43,7 @@ type API struct {
 	catalog        *i18n.Catalog
 	log            *slog.Logger
 	now            func() time.Time
+	userLanguage   func(userID int64) string
 	users          *httpx.KeyedLimiter[int64]
 	authFailures   map[string]*metrics.Counter
 	authErrors     *metrics.Counter
@@ -88,6 +91,7 @@ func New(d Deps) (*API, error) {
 		catalog:        d.Catalog,
 		log:            d.Log,
 		now:            d.Now,
+		userLanguage:   d.UserLanguage,
 		users:          httpx.NewKeyedLimiter[int64](d.UserRPS, d.UserBurst, userLimiterCapacity, evictions.Inc),
 		authFailures:   failures,
 		authErrors:     d.Metrics.GetOrCreateCounter(`yabot_miniapp_internal_errors_total{reason="auth"}`),

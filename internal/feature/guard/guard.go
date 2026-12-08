@@ -60,10 +60,12 @@ type Deps struct {
 	Reporter   chatReporter
 	Notifier   interface{ Send(notify.Notice) }
 	// Language returns an empty string when no chat language is set.
-	Language  func(chatID int64) string
-	Settings  *settings.Registry
-	Verifiers *verifier.Registry
-	Catalog   interface {
+	Language func(chatID int64) string
+	// UserLanguage returns the applicant's raw preference for Mini App responses.
+	UserLanguage func(userID int64) string
+	Settings     *settings.Registry
+	Verifiers    *verifier.Registry
+	Catalog      interface {
 		Register(string, fs.FS) error
 		T(string, string, i18n.Args) string
 		HTML(string, string, i18n.Args) string
@@ -104,7 +106,7 @@ type Guard struct {
 func New(d Deps) (*Guard, error) {
 	if d.API == nil || d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
 		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
-		d.Notifier == nil || d.Language == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
+		d.Notifier == nil || d.Language == nil || d.UserLanguage == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
 		return nil, errors.New("guard: missing required dependency")
 	}
 	if d.HistoryRetention <= 0 {

@@ -167,7 +167,7 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 	checkFlow(t, err)
 	miniApp.Mount(alerts)
 	g, err := guard.New(guard.Deps{API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound,
-		Scheduler: tasks, Chats: view, Reporter: view, Notifier: notifier, Language: view.Language,
+		Scheduler: tasks, Chats: view, Reporter: view, Notifier: notifier, Language: view.Language, UserLanguage: func(int64) string { return "" },
 		Settings: h.registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: skew, Now: time.Now, Log: logger,
 		Metrics: h.metrics, Blacklisted: h.lists.Blacklisted, PublicBaseURL: e2eBaseURL,
 		PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second, MaxActivePerChat: 20, MaxActiveTotal: 20,
@@ -175,7 +175,8 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 	checkFlow(t, err)
 	_, err = commands.New(commands.Deps{Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access,
 		Lists: h.lists, Settings: h.registry, Catalog: catalog, Language: view.Language, BotID: e2eBotID,
-		BotUsername: e2eBotName, PublicBaseURL: e2eBaseURL, Log: logger, Metrics: h.metrics})
+		UserLanguage: func(int64) string { return "" },
+		BotUsername:  e2eBotName, PublicBaseURL: e2eBaseURL, Log: logger, Metrics: h.metrics})
 	checkFlow(t, err)
 	poller, err := ingress.New(ingress.Deps{Source: ingress.TelegramSource(client), Router: router, Store: db, Skew: skew,
 		Fatal:       func(component string, err error) { t.Errorf("%s failed: %v", component, err) },

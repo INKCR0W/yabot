@@ -51,6 +51,11 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 			}
 			return
 		}
+		if a.userLanguage != nil {
+			if lang := a.userLanguage(identity.UserID); lang != "" {
+				identity.Lang = lang
+			}
+		}
 		ctx := context.WithValue(r.Context(), identityKey{}, identity)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
