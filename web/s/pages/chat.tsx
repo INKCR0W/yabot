@@ -95,7 +95,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
   return (
     <>
       <PageTitle>{detail.title}</PageTitle>
-      <Section header={text.status}>
+      <Section header={text.status} footer={text.guardDelay}>
         <Cell title={text.botRights} value={<Badge ok={rightsOK}>{rightsOK ? text.rightsOK : text.rightsMissing}</Badge>} />
         <Cell
           title={text.guardBot}
