@@ -51,6 +51,7 @@ YaBot 只监听本机的 `127.0.0.1:8080`，对外由你的 Web 服务器负责 
 1. **在同一台机器上，转发到 `http://127.0.0.1:8080`。** YaBot 只认来自 127.0.0.1 的代理头。如果面板把 Nginx 跑在不用宿主机网络的容器里，它的 127.0.0.1 是容器自己，会一直 502。
 2. **把用户 IP 加到 `X-Forwarded-For`。** YaBot 取这个头最右边的值当用户 IP 做限流。一定要显式设置：Nginx 不设的话会把用户自己带来的头原样转发，IP 就能被伪造。
 3. **对外是 HTTPS。** Telegram 的 Mini App 只能用 https 打开。
+4. **访问日志不记查询串。** 私信验证链接带一个 `?t=` 票据，默认的访问日志会把它连同完整网址存下来。建议给这个站点的访问日志去掉查询串（Nginx 用 `$uri` 代替 `$request`），或者直接关掉访问日志。
 
 通用的 Nginx 写法：
 
@@ -154,7 +155,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康状态
 - 接着打开数据库、跑迁移，然后依次启动 admin、store、dispatcher、scheduler、authz、sender、租户服务、guard、janitor、HTTP、ingress 和 `bot_setup`，每个组件都有一条 `component start finished`。ingress 开始拉取前会删掉已有的 webhook，不会丢弃待处理的更新。
 - `bot_setup` 在后台设置命令菜单、私聊左下角的 **Settings** 按钮和默认管理员权限，不会耽误服务开始处理申请。哪一项失败会记 `Telegram bot setting failed; will retry`，指出是哪一步，之后自动重试；全部设好记 `Telegram bot settings applied`。
 
-停止时组件按启动的逆序停下，每个最多等 10 秒，最后记 `YaBot stopped`；compose 给了 150 秒的宽限。重启不会重复审批：已经落库的状态启动时从 SQLite 恢复，还没确认的更新 Telegram 会重新投递。但不论是停机前没处理完的，还是停机期间新来的申请，等恢复拉取时如果已经超过处理窗口（Telegram 交给 YaBot 的申请是 9 秒；没交给 YaBot、要私信验证的申请约 4 分半），都会记为错过（`result="missed"`），留给群管理员手工审批；已经落库的申请（弹出过验证页、发过私信或已经作出决定的）会从库里恢复，不受这个窗口限制。
+停止时组件按启动的逆序停下，每个最多等 10 秒，最后记 `YaBot stopped`；compose 给了 150 秒的宽限。重启不会重复审批：已经落库的状态启动时从 SQLite 恢复，还没确认的更新 Telegram 会重新投递。但不论是停机前没处理完的，还是停机期间新来的申请，等恢复拉取时如果已经超过处理窗口（Telegram 交给 YaBot 的申请是 9 秒；没交给 YaBot、要私信验证的申请约 4 分半），都会记为错过（`result="missed"`），留给群管理员手工审批；已经弹出过验证页或发过私信的申请会从库里恢复，不受这个窗口限制；私信申请已作出的决定也会照常发出。Telegram 交给 YaBot 的申请如果决定已落库、还没发出就停机，超过 9 秒后同样记为错过。
 
 进程崩溃或报错退出后，Docker 会自动拉起：间隔从 0.1 秒开始翻倍，最多 1 分钟。启动失败时，用 `docker compose logs` 找当次启动的第一条错误。
 
