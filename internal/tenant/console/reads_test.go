@@ -246,7 +246,7 @@ func TestDetailReauthorizesAfterSummary(t *testing.T) {
 	}
 }
 
-func TestOnlyAuthorizedDetailReportsView(t *testing.T) {
+func TestOnlyAuthorizedDetailRefreshesView(t *testing.T) {
 	for _, test := range []struct {
 		name, path string
 		user       int64
@@ -276,7 +276,48 @@ func TestOnlyAuthorizedDetailReportsView(t *testing.T) {
 				t.Fatalf("status = %d, want %d", got, test.status)
 			}
 			if !slices.Equal(view.viewed, test.want) {
-				t.Fatalf("reported views = %v, want %v", view.viewed, test.want)
+				t.Fatalf("refreshed views = %v, want %v", view.viewed, test.want)
+			}
+		})
+	}
+}
+
+func TestDetailReturnsSnapshotAfterRefresh(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		probe    func(*chats.ChatSnapshot)
+		status   int
+		assigned bool
+	}{
+		{"guard unassigned", func(chat *chats.ChatSnapshot) { chat.GuardAssigned = false }, http.StatusOK, false},
+		{"guard reassigned", func(chat *chats.ChatSnapshot) { chat.GuardAssigned = true }, http.StatusOK, true},
+		{"owner replaced", func(chat *chats.ChatSnapshot) { chat.OwnerID = otherUserID }, http.StatusForbidden, false},
+		{"chat removed", func(chat *chats.ChatSnapshot) { chat.State = chats.Removed }, http.StatusForbidden, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newReadFixture(t, func(d *Deps) {
+				view := &viewedChats{fixtureChats: d.Chats.(fixtureChats), probe: test.probe}
+				view.fixtureChats[0].GuardAssigned = !test.assigned
+				d.Chats = view
+			})
+			response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
+			if response.Code != test.status {
+				t.Fatalf("status = %d, want %d", response.Code, test.status)
+			}
+			if test.status != http.StatusOK {
+				if strings.Contains(response.Body.String(), "guard_assigned") {
+					t.Fatalf("denied response leaked the chat: %s", response.Body)
+				}
+				return
+			}
+			var body struct {
+				GuardAssigned bool `json:"guard_assigned"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.GuardAssigned != test.assigned {
+				t.Fatalf("guard_assigned = %t, want %t", body.GuardAssigned, test.assigned)
 			}
 		})
 	}
@@ -762,14 +803,20 @@ func (fixtureChats) SetOwner(context.Context, int64, int64, chats.ClaimToken) er
 	panic("unexpected owner write")
 }
 
-func (fixtureChats) ReportViewed(int64) {}
+func (fixtureChats) RefreshForView(context.Context, int64) {}
 
 type viewedChats struct {
 	fixtureChats
 	viewed []int64
+	probe  func(*chats.ChatSnapshot)
 }
 
-func (v *viewedChats) ReportViewed(chatID int64) { v.viewed = append(v.viewed, chatID) }
+func (v *viewedChats) RefreshForView(_ context.Context, chatID int64) {
+	v.viewed = append(v.viewed, chatID)
+	if v.probe != nil {
+		v.probe(&v.fixtureChats[0])
+	}
+}
 
 type unusedReporter struct{}
 

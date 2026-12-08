@@ -32,6 +32,13 @@ type shardState struct {
 	leaves         map[leaveFlight]int
 	onboarding     onboardingCooldowns
 	epoch          uint64
+	probeWaits     map[int64]probeWait
+}
+
+// probeWait is closed once the chat no longer runs request.
+type probeWait struct {
+	request ProbeRequest
+	done    chan struct{}
 }
 
 func newShardState(memoryCapacity int) *shardState {
@@ -42,6 +49,7 @@ func newShardState(memoryCapacity int) *shardState {
 		memoryCapacity: memoryCapacity,
 		idleDue:        make(map[int64]time.Time),
 		leaves:         make(map[leaveFlight]int),
+		probeWaits:     make(map[int64]probeWait),
 	}
 }
 
@@ -74,6 +82,8 @@ func (c *Chats) install(sh *dispatch.Shard, shard *shardState, entity *chatEntit
 	id := next.Record.ChatID
 	before := entity.state
 	entity.state = next
+	// Wake viewers only after the new snapshot is published.
+	defer shard.wakeProbeWaiters(id, next.Probe.InFlight)
 	if next.Record.State == NoRecord {
 		delete(shard.records, id)
 		deleted := before.Record.State != NoRecord
@@ -172,4 +182,25 @@ func (m *memoryEntry) pinned(sh *dispatch.Shard) bool {
 func (s *shardState) removeMemory(entry *list.Element) {
 	delete(s.memory, entry.Value.(*memoryEntry).entity.state.Record.ChatID)
 	s.lru.Remove(entry)
+}
+
+func (s *shardState) wakeProbeWaiters(chatID int64, inFlight ProbeRequest) {
+	if wait, ok := s.probeWaits[chatID]; ok && wait.request != inFlight {
+		close(wait.done)
+		delete(s.probeWaits, chatID)
+	}
+}
+
+// probeDone returns nil when the chat is not present or runs no Probe.
+func (s *shardState) probeDone(chatID int64) <-chan struct{} {
+	entity := s.records[chatID]
+	if entity == nil || !entity.state.Record.State.isPresent() || entity.state.Probe.InFlight.Trigger == "" {
+		return nil
+	}
+	wait, ok := s.probeWaits[chatID]
+	if !ok {
+		wait = probeWait{request: entity.state.Probe.InFlight, done: make(chan struct{})}
+		s.probeWaits[chatID] = wait
+	}
+	return wait.done
 }

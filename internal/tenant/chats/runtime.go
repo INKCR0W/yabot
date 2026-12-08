@@ -81,6 +81,51 @@ func (c *Chats) SetOwner(ctx context.Context, chatID, userID int64, token ClaimT
 	return err
 }
 
+// viewWait bounds how long opening the chat page waits for a Probe.
+const viewWait = 2 * time.Second
+
+// RefreshForView starts or joins a Probe when the owner opens the chat page and
+// waits for it, so facts Telegram does not push, such as guard_bot, are current.
+// It returns early when rate limited, busy, canceled or after viewWait.
+func (c *Chats) RefreshForView(ctx context.Context, chatID int64) {
+	ctx, cancel := context.WithTimeout(ctx, viewWait)
+	defer cancel()
+	k := keyOf(chatID)
+	started := make(chan (<-chan struct{}), 1)
+	err := c.dispatch.Submit(k, func(runCtx context.Context, sh *dispatch.Shard) {
+		c.enqueueExternal(runCtx, sh, k, &eventWork{
+			event: ProbeTriggered{Trigger: ProbeViewed},
+			reply: func(err error) {
+				var done <-chan struct{}
+				// Only a nil answer comes from the shard after the event ran.
+				if err == nil {
+					done = c.local(sh).probeDone(chatID)
+				}
+				started <- done
+			},
+		})
+	})
+	if err != nil {
+		if errors.Is(err, dispatch.ErrBusy) {
+			c.count(`yabot_chats_overload_total{source="view_inbox"}`)
+		}
+		return
+	}
+	var done <-chan struct{}
+	select {
+	case <-ctx.Done():
+		return
+	case done = <-started:
+	}
+	if done == nil {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
+}
+
 func (c *Chats) enqueueExternal(ctx context.Context, sh *dispatch.Shard, k dispatch.Key, work *eventWork) {
 	item := c.eventItem(k, work)
 	if sh.Busy(k) {

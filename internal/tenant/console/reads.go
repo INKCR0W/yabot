@@ -62,13 +62,22 @@ type viewResponse func(chats.ChatSnapshot) any
 type viewReader func(*http.Request, int64) (viewResponse, error)
 
 func (c *Console) withView(read viewReader) http.HandlerFunc {
+	return c.serveView(read, false)
+}
+
+// withRefreshedView asks chats to recheck facts that Telegram does not push before answering.
+func (c *Console) withRefreshedView(read viewReader) http.HandlerFunc {
+	return c.serveView(read, true)
+}
+
+func (c *Console) serveView(read viewReader, refresh bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
 			c.writeError(w, r, 0, errBadRequest, nil)
 			return
 		}
-		response, err := c.loadView(r, chatID, read)
+		response, err := c.loadView(r, chatID, read, refresh)
 		if err != nil {
 			c.writeAuthzError(w, r, chatID, err)
 			return
@@ -77,7 +86,7 @@ func (c *Console) withView(read viewReader) http.HandlerFunc {
 	}
 }
 
-func (c *Console) loadView(r *http.Request, chatID int64, read viewReader) (any, error) {
+func (c *Console) loadView(r *http.Request, chatID int64, read viewReader, refresh bool) (any, error) {
 	const group = ""
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
@@ -92,6 +101,13 @@ func (c *Console) loadView(r *http.Request, chatID int64, read viewReader) (any,
 	}
 	if readErr != nil {
 		return nil, readErr
+	}
+	if refresh {
+		c.deps.Chats.RefreshForView(ctx, chatID)
+		// The Probe may have changed the owner or state, so authorize the refreshed snapshot.
+		if grant, err = c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View); err != nil {
+			return nil, err
+		}
 	}
 	return buildResponse(grant.Chat), nil
 }
@@ -111,19 +127,6 @@ func (c *Console) chatDetail(r *http.Request, chatID int64) (viewResponse, error
 			ID: chat.ChatID, Title: chat.Title, State: chat.State, BotRights: botRights(chat.BotRights),
 			GuardAssigned: chat.GuardAssigned, Summaries: summaries,
 		}
-	}, nil
-}
-
-// openChatDetail also asks chats to refresh facts that Telegram does not push.
-func (c *Console) openChatDetail(r *http.Request, chatID int64) (viewResponse, error) {
-	build, err := c.chatDetail(r, chatID)
-	if err != nil {
-		return nil, err
-	}
-	// The response is built only after the final authorization check.
-	return func(chat chats.ChatSnapshot) any {
-		c.deps.Chats.ReportViewed(chatID)
-		return build(chat)
 	}, nil
 }
 

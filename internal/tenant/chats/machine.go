@@ -102,7 +102,7 @@ type Policy struct {
 const (
 	ProbeInterval = 10 * time.Minute
 	// ViewedProbeInterval limits Probes requested by an owner opening the chat page.
-	ViewedProbeInterval = time.Minute
+	ViewedProbeInterval = 5 * time.Second
 	MessageCooldown     = 24 * time.Hour
 )
 

@@ -28,7 +28,6 @@ const (
 	reportMigrated       reportKind = "migrated"
 	reportUnknown        reportKind = "unknown"
 	reportOwnerStale     reportKind = "owner_stale"
-	reportViewed         reportKind = "viewed"
 )
 
 type reportKey struct {
@@ -62,11 +61,6 @@ func (c *Chats) ReportUnknown(chatID int64) {
 
 func (c *Chats) ReportOwnerStale(chatID int64) {
 	c.report(reportKey{chatID, reportOwnerStale}, ProbeTriggered{Trigger: ProbeOwnerStale})
-}
-
-// ReportViewed refreshes facts Telegram does not push, such as guard_bot, when the owner opens the chat page.
-func (c *Chats) ReportViewed(chatID int64) {
-	c.report(reportKey{chatID, reportViewed}, ProbeTriggered{Trigger: ProbeViewed})
 }
 
 func (c *Chats) report(key reportKey, event Event) {

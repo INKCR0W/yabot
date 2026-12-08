@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
@@ -766,22 +767,68 @@ func TestRuntimeErasureScrubsProbeReplayAfterWriteFailure(t *testing.T) {
 	}
 }
 
-func TestRuntimeViewedProbeRefreshesGuardAssignmentBothWays(t *testing.T) {
+func (h *runtimeHarness) refreshAsync(chatID int64) <-chan time.Duration {
+	returned := make(chan time.Duration, 1)
+	go func() {
+		started := time.Now()
+		h.chats.RefreshForView(h.t.Context(), chatID)
+		returned <- time.Since(started)
+	}()
+	return returned
+}
+
+func (h *runtimeHarness) refresh(chatID int64) time.Duration {
+	h.t.Helper()
+	return runtimeReceive(h.t, h.refreshAsync(chatID))
+}
+
+func (h *runtimeHarness) assertWaiting(returned <-chan time.Duration) {
+	h.t.Helper()
+	select {
+	case <-returned:
+		h.t.Fatal("page refresh returned before the Probe finished")
+	default:
+	}
+}
+
+func (h *runtimeHarness) awaitCounter(name string, value uint64) {
+	h.t.Helper()
+	deadline := time.Now().Add(runtimeWait)
+	for h.metrics.GetOrCreateCounter(name).Get() != value {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("%s did not reach %d", name, value)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (h *runtimeHarness) probeWaiters(chatID int64) int {
+	h.t.Helper()
+	count := make(chan int, 1)
+	if err := h.dispatcher.Submit(keyOf(chatID), func(_ context.Context, sh *dispatch.Shard) {
+		count <- len(h.chats.local(sh).probeWaits)
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+	return runtimeReceive(h.t, count)
+}
+
+func TestRuntimeRefreshForViewReturnsGuardAssignmentBothWays(t *testing.T) {
 	t.Parallel()
 	const id int64 = -100715
 	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
 	if h.snapshot(id).GuardAssigned {
 		t.Fatal("seeded chat already has the guard assigned")
 	}
-	h.chats.ReportViewed(id)
-	h.tick()
-	h.inspectProbeRequest(h.nextRequest("getChat"), id, `{"id":-100715,"type":"supergroup","title":"Initial title","guard_bot":{"id":44,"is_bot":true}}`)
+	returned := h.refreshAsync(id)
+	request := h.nextRequest("getChat")
+	h.assertWaiting(returned)
+	h.inspectProbeRequest(request, id, `{"id":-100715,"type":"supergroup","title":"Initial title","guard_bot":{"id":44,"is_bot":true}}`)
 	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
 	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, `[{"status":"creator","user":{"id":81}}]`)
-	h.settleEffects(id)
-	h.assertNoRequest()
+	runtimeReceive(t, returned)
 	if snap := h.snapshot(id); !snap.GuardAssigned || snap.State != Active || snap.OwnerID != 81 {
-		t.Fatalf("unexpected snapshot after the viewed Probe: %+v", snap)
+		t.Fatalf("page refresh returned before the Probe result was visible: %+v", snap)
 	}
 	var stored bool
 	if err := h.store.Read().QueryRowContext(t.Context(), `SELECT guard_assigned FROM chats WHERE chat_id=?`, id).Scan(&stored); err != nil {
@@ -793,16 +840,14 @@ func TestRuntimeViewedProbeRefreshesGuardAssignmentBothWays(t *testing.T) {
 	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="ok"}`, 1)
 
 	// Unassigning sends no update either, so the next view must clear the flag.
-	h.advance(time.Minute)
-	h.chats.ReportViewed(id)
-	h.tick()
+	h.advance(5 * time.Second)
+	returned = h.refreshAsync(id)
 	h.inspectProbeRequest(h.nextRequest("getChat"), id, `{"id":-100715,"type":"supergroup","title":"Initial title"}`)
 	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
 	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, `[{"status":"creator","user":{"id":81}}]`)
-	h.settleEffects(id)
-	h.assertNoRequest()
+	runtimeReceive(t, returned)
 	if snap := h.snapshot(id); snap.GuardAssigned {
-		t.Fatalf("guard still assigned after the viewed Probe saw none: %+v", snap)
+		t.Fatalf("guard still assigned after the page refresh saw none: %+v", snap)
 	}
 	if err := h.store.Read().QueryRowContext(t.Context(), `SELECT guard_assigned FROM chats WHERE chat_id=?`, id).Scan(&stored); err != nil {
 		t.Fatal(err)
@@ -810,54 +855,116 @@ func TestRuntimeViewedProbeRefreshesGuardAssignmentBothWays(t *testing.T) {
 	if stored {
 		t.Fatal("guard unassignment was not persisted")
 	}
+	h.assertNoRequest()
+	if waiters := h.probeWaiters(id); waiters != 0 {
+		t.Fatalf("%d Probe waiters left", waiters)
+	}
 }
 
-func TestRuntimeViewedProbeUsesItsOwnRateLimit(t *testing.T) {
+func TestRuntimeRefreshForViewRateLimit(t *testing.T) {
 	t.Parallel()
 	const id int64 = -100716
 	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
-	view := func() {
-		h.chats.ReportViewed(id)
-		h.tick()
-		h.barrier(id)
+	returned := h.refreshAsync(id)
+	h.nextRequest("getChat").Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+	runtimeReceive(t, returned)
+
+	h.advance(5*time.Second - time.Nanosecond)
+	if elapsed := h.refresh(id); elapsed >= 2*time.Second {
+		t.Fatalf("rate-limited page refresh waited %v", elapsed)
 	}
-
-	view()
-	first := h.nextRequest("getChat")
-	view()
 	h.assertNoRequest()
-	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="in_flight"}`, 1)
-	first.Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
-	h.settleEffects(id)
+	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="rate_limited"}`, 1)
 
-	h.advance(time.Minute - time.Nanosecond)
+	// Page checks still count against the limit shared by the other triggers.
 	h.chats.ReportOwnerStale(id)
 	h.tick()
 	h.barrier(id)
 	h.assertNoRequest()
 	h.assertCounter(`yabot_chats_probe_total{trigger="report_owner_stale",outcome="rate_limited"}`, 1)
-	view()
-	h.assertNoRequest()
-	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="rate_limited"}`, 1)
 
 	h.advance(time.Nanosecond)
-	view()
+	returned = h.refreshAsync(id)
 	if request := h.nextRequest("getChat"); request.ChatID != id {
-		t.Fatalf("viewed Probe targeted %d, want %d", request.ChatID, id)
+		t.Fatalf("page refresh probed %d, want %d", request.ChatID, id)
+	} else {
+		request.Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+	}
+	runtimeReceive(t, returned)
+}
+
+func TestRuntimeRefreshForViewJoinsProbeInFlight(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100718
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	request := h.startReportedProbe(id)
+	first := h.refreshAsync(id)
+	h.awaitCounter(`yabot_chats_probe_total{trigger="viewed",outcome="in_flight"}`, 1)
+	second := h.refreshAsync(id)
+	h.awaitCounter(`yabot_chats_probe_total{trigger="viewed",outcome="in_flight"}`, 2)
+	h.assertWaiting(first)
+	h.assertWaiting(second)
+	h.inspectProbeRequest(request, id, `{"id":-100718,"type":"supergroup","title":"Initial title","guard_bot":{"id":44,"is_bot":true}}`)
+	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
+	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, `[{"status":"creator","user":{"id":81}}]`)
+	for _, returned := range []<-chan time.Duration{first, second} {
+		if elapsed := runtimeReceive(t, returned); elapsed >= 2*time.Second {
+			t.Fatalf("page refresh waited %v after the running Probe finished", elapsed)
+		}
+	}
+	if snap := h.snapshot(id); !snap.GuardAssigned {
+		t.Fatalf("page refresh returned before the running Probe was visible: %+v", snap)
+	}
+	h.assertNoRequest()
+	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="ok"}`, 0)
+	h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="ok"}`, 1)
+}
+
+func TestRuntimeRefreshForViewGivesUpOnStuckProbe(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100719
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	first := h.refreshAsync(id)
+	request := h.nextRequest("getChat")
+	second := h.refreshAsync(id)
+	h.awaitCounter(`yabot_chats_probe_total{trigger="viewed",outcome="in_flight"}`, 1)
+	for _, returned := range []<-chan time.Duration{first, second} {
+		if elapsed := runtimeReceive(t, returned); elapsed < 2*time.Second {
+			t.Fatalf("page refresh gave up after %v", elapsed)
+		}
+	}
+	if snap := h.snapshot(id); snap.GuardAssigned {
+		t.Fatalf("page refresh changed the snapshot without a Probe result: %+v", snap)
+	}
+	if waiters := h.probeWaiters(id); waiters != 1 {
+		t.Fatalf("page refreshes registered %d Probe waits, want one shared wait", waiters)
+	}
+
+	h.inspectProbeRequest(request, id, `{"id":-100719,"type":"supergroup","title":"Initial title","guard_bot":{"id":44,"is_bot":true}}`)
+	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
+	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, `[{"status":"creator","user":{"id":81}}]`)
+	h.settleEffects(id)
+	if snap := h.snapshot(id); !snap.GuardAssigned {
+		t.Fatalf("late Probe result was not applied: %+v", snap)
+	}
+	if waiters := h.probeWaiters(id); waiters != 0 {
+		t.Fatalf("%d Probe waiters left after the Probe finished", waiters)
 	}
 }
 
-func TestRuntimeViewedProbeIgnoresRemovedChat(t *testing.T) {
+func TestRuntimeRefreshForViewIgnoresAbsentChats(t *testing.T) {
 	t.Parallel()
-	const id int64 = -100717
+	const removed, unknown int64 = -100717, -100720
 	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) {
-		h.seedActive(id, 1)
+		h.seedActive(removed, 1)
 		h.exec(`UPDATE chats SET state='removed',removed_reason='left',removed_at=?,purge_after=? WHERE chat_id=?`,
-			h.now().Unix(), h.now().Add(time.Hour).Unix(), id)
+			h.now().Unix(), h.now().Add(time.Hour).Unix(), removed)
 	}})
-	h.chats.ReportViewed(id)
-	h.tick()
-	h.barrier(id)
+	for _, id := range []int64{removed, unknown} {
+		if elapsed := h.refresh(id); elapsed >= 2*time.Second {
+			t.Fatalf("page refresh of absent chat %d waited %v", id, elapsed)
+		}
+	}
 	h.assertNoRequest()
 	for _, outcome := range []string{"rate_limited", "in_flight"} {
 		h.assertCounter(fmt.Sprintf(`yabot_chats_probe_total{trigger="viewed",outcome=%q}`, outcome), 0)
