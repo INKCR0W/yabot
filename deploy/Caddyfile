@@ -1,4 +1,0 @@
-yabot.example.com {
-	# Caddy sets X-Forwarded-For to the direct peer IP by default.
-	reverse_proxy 127.0.0.1:8080
-}

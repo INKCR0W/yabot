@@ -1,0 +1,24 @@
+services:
+  yabot:
+    # Use edge for the latest main build or pin a release such as 1.2.3.
+    image: inkcrow/yabot:latest
+    # The host reverse proxy connects to YaBot's IPv4 loopback listener.
+    network_mode: host
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./config.toml:/etc/yabot/config.toml:ro
+      - ./data:/var/lib/yabot
+    # Shutdown is sequential, with up to 10 seconds for each of 15 components.
+    stop_grace_period: 150s
+    read_only: true
+    # SQLite can spill temporary data outside the database directory.
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: journald
+      options:
+        tag: "{{.Name}}"
+    # For load tests, add cpus: 1 and mem_limit: 1g to this service.

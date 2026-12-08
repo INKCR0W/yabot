@@ -1,5 +1,5 @@
 [telegram]
-token = ""                    # Set YABOT_TELEGRAM_TOKEN in /etc/yabot/yabot.env.
+token = ""                    # Set YABOT_TELEGRAM_TOKEN in .env.
 api_server = "https://api.telegram.org" # Plain HTTP is allowed only for localhost or a loopback IP literal.
 poll_timeout = "25s"
 settle_timeout = "5s"
@@ -8,8 +8,8 @@ poison_threshold = 3
 commands = true               # Subscribe to message and callback_query updates for /start, /ban, and /unban.
 
 [http]
-listen = "127.0.0.1:8080"     # Caddy proxies to this IPv4 loopback address.
-public_base_url = "https://yabot.example.com" # Match the Caddy site and Turnstile hostname.
+listen = "127.0.0.1:8080"     # Point the panel site's proxy here. Use a distinct loopback port per instance.
+public_base_url = "https://yabot.example.com" # Match the panel site and Turnstile hostname.
 trusted_proxy_header = "X-Forwarded-For"
 max_inflight = 256
 ip_rps = 20
@@ -18,14 +18,14 @@ user_rps = 5
 user_burst = 10
 
 [admin]
-listen = "127.0.0.1:9090"     # Keep metrics, profiling, and health endpoints on IPv4 loopback.
+listen = "127.0.0.1:9090"     # Use a distinct loopback port per instance for metrics, profiling, and health.
 
 [log]
 level = "info"
 format = "json"
 
 [store]
-dir = "/var/lib/yabot"         # Holds the database, lock file, and backups. Must match the unit's StateDirectory.
+dir = "/var/lib/yabot"         # Keep this container path. It maps to the instance's data/ directory.
 cache_kib = 8000
 checkpoint_interval = "500ms"
 write_queue = 4096
@@ -56,14 +56,14 @@ max_active_total = 100000
 
 [turnstile]
 site_key = ""                 # Required and public. Set it here. No environment override.
-secret = ""                   # Set YABOT_TURNSTILE_SECRET in /etc/yabot/yabot.env.
+secret = ""                   # Set YABOT_TURNSTILE_SECRET in .env.
 hostname = "yabot.example.com"
 timeout = "3s"
 concurrency = 16
 
 [security]
 # Base64-encoded 32-byte key for cData and the UUIDv5 namespace.
-hmac_key = ""                 # Set YABOT_HMAC_KEY in /etc/yabot/yabot.env.
+hmac_key = ""                 # Set YABOT_HMAC_KEY in .env.
 initdata_max_age = "24h"
 
 [tenant]
