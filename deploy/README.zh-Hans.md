@@ -2,23 +2,25 @@
 
 [English](README.md)
 
-下文的 `yabot.example.com` 一律换成你自己的域名。
+YaBot 以 Docker 镜像 `inkcrow/yabot` 发布。服务器上一个目录就是一个实例：配置、机密、数据库和备份都放在这个目录里，容器只负责运行。下文以 `/opt/yabot` 为例，`yabot.example.com` 一律换成你自己的域名。
 
 ## 1. 上线前检查
 
+- [ ] 服务器装好 Docker 和 Compose 插件（`docker compose version` 能输出版本）。
+- [ ] 有一个能做 HTTPS 反向代理的 Web 服务器，比如 1Panel 的 OpenResty、宝塔的 Nginx，或者自己装的 Nginx（第 3 节）。
 - [ ] 按第 2 节配好 BotFather。
 - [ ] 在 Cloudflare 建一个正式的 Turnstile widget，hostname 填你的域名。`http.public_base_url`、`turnstile.hostname` 和 widget 必须是同一个域名。Cloudflare 的公开测试 key 过不了后端的绑定核对，只能用正式 widget 的 site key 和 secret。
-- [ ] DNS 指向 VPS，入站开放 TCP 80 和 443，证书由 Caddy 自动申请和续期。域名托管在 Cloudflare 的话，这条记录要设成 DNS only（灰云）：开了代理，YaBot 看到的客户端 IP 全是 Cloudflare 节点，按 IP 限流会把很多用户算进同一个桶。装好后打开 `https://yabot.example.com/s/`，确认页面能出来、证书有效。
-- [ ] 配好备份的异机同步（第 6 节），确认每天的快照确实传到了异机，并在另一台机器上做一次恢复演练（第 6 节）。
+- [ ] DNS 指向服务器，入站开放 TCP 80 和 443。域名托管在 Cloudflare 的话，这条记录要设成 DNS only（灰云）：开了代理，YaBot 看到的客户端 IP 全是 Cloudflare 节点，按 IP 限流会把很多用户算进同一个桶。装好后打开 `https://yabot.example.com/s/`，确认页面能出来、证书有效。
+- [ ] 配好备份的异机同步（第 7 节），确认每天的快照确实传到了异机，并在另一台机器上做一次恢复演练。
 - [ ] 把维护者的 Telegram 用户 ID 写进 `maintainer.user_ids`。维护者要先私聊 bot 发一次 `/start`，否则 bot 没法给他发私信。要用状态频道的话，先把 bot 设成频道管理员（给发消息和邀请用户的权限），再到 Mini App 的「故障推送」里填频道。
-- [ ] 同一个 bot token 只能跑一个实例，测试机也算（第 8 节）。
+- [ ] 同一个 bot token 只能跑一个实例，测试机也算（第 9 节）。
 
 ## 2. BotFather 配置
 
 - [ ] 打开 Guard Mode、Allow Groups、Group Privacy。
 - [ ] Main Mini App 的 URL 设为 `https://yabot.example.com/s/`。
 - [ ] 默认管理员权限设为邀请用户和限制成员（`invite_users`、`restrict_members`）。YaBot 每次启动也会自动设一遍。
-- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。这个页面是内置的，写的是默认保留期：验证历史、退群或迁移后的群数据 30 天，设置审计 90 天，备份 7 天。改了 `retention.*`、`store.backup_keep`，异机备份留得比 7 天久，或者没按第 3 节把日志保留期设成 30 天，页面就不准了。
+- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。这个页面是内置的，写的是默认保留期：验证历史、退群或迁移后的群数据 30 天，设置审计 90 天，备份 7 天，服务日志 30 天。改了 `retention.*`、`store.backup_keep`，异机备份留得比 7 天久，或者没按第 4 节把日志保留期设成 30 天，页面就不准了。
 - [ ] Inline、Secretary、Bot-to-Bot、Threaded、Guest、Bot Management 保持关闭。
 - [ ] 清掉以前留下的命令菜单（见下）。
 
@@ -42,145 +44,159 @@ YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`
 )
 ```
 
-## 3. 安装
+## 3. 反向代理与 HTTPS
 
-1. 在仓库根目录构建，`v1.2.3` 换成要部署的版本号。`CGO_ENABLED=0` 得到静态二进制，不依赖 VPS 上的 glibc 版本。VPS 是 arm64 的话把 `GOARCH` 改成 `arm64`。
+YaBot 只监听本机的 `127.0.0.1:8080`，对外由你的 Web 服务器负责 HTTPS 并转发过来。用什么都行，满足三条：
 
-   ```sh
-   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=v1.2.3" ./cmd/yabot
-   ```
+1. **在同一台机器上，转发到 `http://127.0.0.1:8080`。** YaBot 只认来自 127.0.0.1 的代理头。如果面板把 Nginx 跑在不用宿主机网络的容器里，它的 127.0.0.1 是容器自己，会一直 502。
+2. **把用户 IP 加到 `X-Forwarded-For`。** YaBot 取这个头最右边的值当用户 IP 做限流。一定要显式设置：Nginx 不设的话会把用户自己带来的头原样转发，IP 就能被伪造。
+3. **对外是 HTTPS。** Telegram 的 Mini App 只能用 https 打开。
 
-2. 把 `yabot` 二进制和 `deploy/` 目录传到 VPS，在它们所在的目录执行下面的命令。建用户那一行只需执行一次。
+通用的 Nginx 写法：
 
-   ```sh
-   sudo useradd --system --user-group --home-dir /var/lib/yabot --shell /usr/sbin/nologin yabot
-   sudo install -d -o root -g yabot -m 0750 /etc/yabot
-   sudo install -d -o yabot -g yabot -m 0700 /var/lib/yabot
-   sudo install -o root -g root -m 0755 yabot /usr/local/bin/yabot
-   sudo install -o root -g yabot -m 0640 deploy/config.example.toml /etc/yabot/config.toml
-   sudo install -o root -g root -m 0600 deploy/yabot.env.example /etc/yabot/yabot.env
-   openssl rand -base64 32
-   sudoedit /etc/yabot/config.toml /etc/yabot/yabot.env
-   ```
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
 
-   `config.toml` 里要改的是 `http.public_base_url`、`turnstile.hostname`、`turnstile.site_key` 和 `maintainer.user_ids`。机密放在 `yabot.env`：`YABOT_TELEGRAM_TOKEN`、`YABOT_TURNSTILE_SECRET`，以及 `YABOT_HMAC_KEY`（填上面 `openssl` 生成的那串）。这个文件只有 root 能读，由 systemd 读取后传给服务。hmac_key 要另外保存一份，迁机和恢复时还要用。
+不要加 gzip 或改写 `Content-Security-Policy`，YaBot 自己会处理压缩和安全头。
 
-3. 配 Caddy（假设已经装好 Caddy 的 systemd 服务）。Caddy 已经在服务别的站点的话，不要执行下面第一行，否则会覆盖掉原来的配置，而是把 `deploy/Caddyfile` 里的站点块手工合并进现有的 `/etc/caddy/Caddyfile`。这台机器上只跑 YaBot 时，直接用附带的文件：
+- **1Panel**：网站 → 创建网站 → 反向代理，主域名填你的域名，代理地址填 `http://127.0.0.1:8080`。建好后在网站的 HTTPS 设置里申请证书并开启 HTTPS。
+- **宝塔**：网站 → 添加站点（填域名，不建数据库和 FTP），然后在站点设置的「反向代理」里加一条，目标 URL 填 `http://127.0.0.1:8080`；在「SSL」里申请 Let's Encrypt 证书并开启强制 HTTPS。
 
-   ```sh
-   sudo install -o root -g root -m 0644 deploy/Caddyfile /etc/caddy/Caddyfile
-   ```
+建好后打开面板生成的配置看一眼，确认有 `X-Forwarded-For` 那一行（值是 `$proxy_add_x_forwarded_for` 或 `$remote_addr` 都可以）。
 
-   然后改域名、检查配置、启动：
+## 4. 首次部署
 
-   ```sh
-   sudoedit /etc/caddy/Caddyfile
-   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-   sudo systemctl enable --now caddy
-   sudo systemctl reload caddy
-   ```
-
-4. 装上 systemd unit 并启动 YaBot。
-
-   ```sh
-   sudo install -o root -g root -m 0644 deploy/yabot.service /etc/systemd/system/yabot.service
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now yabot
-   ```
-
-5. 日志里带 user_id 和 chat_id，删除接口清不掉 journald 里的日志。把 journald 的保留期设成 30 天，隐私页写的就是 30 天。这个设置对整台机器的所有服务生效：
-
-   ```sh
-   sudo install -d /etc/systemd/journald.conf.d
-   printf '[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\n' | sudo tee /etc/systemd/journald.conf.d/retention.conf
-   sudo systemctl restart systemd-journald
-   ```
-
-   装了 rsyslog 的系统（比如 Ubuntu）会把同样的日志写进 `/var/log/syslog`，要确认它的 logrotate 轮换周期也不超过 30 天。
-
-## 4. 启动与停止
+用 root 在服务器上执行（`sudo -i`）。`ref` 是要部署的版本标签，比如 `v1.2.3`，也可以填 `main`：
 
 ```sh
-sudo systemctl start yabot
-sudo systemctl stop yabot
-sudo systemctl restart yabot
-sudo journalctl -u yabot -b -n 100 --no-pager
-sudo journalctl -u yabot -f
+install -d -m 0750 /opt/yabot
+cd /opt/yabot
+install -d -o 65532 -g 65532 -m 0700 data
+
+ref=main
+base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
+curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
+curl -fsSL "$base/config.example.toml" -o config.toml
+install -m 0600 /dev/null .env
+curl -fsSL "$base/env.example" >> .env
+
+openssl rand -base64 32
 ```
+
+`data/` 要属于 65532，那是镜像里运行 YaBot 的非 root 用户。`ref` 填了版本标签的话，把 `docker-compose.yml` 里的 `image` 也改成同一个版本（比如 `inkcrow/yabot:1.2.3`），不然拉到的是 `latest`，可能比配置示例新。
+
+然后改两个文件（`nano .env`、`nano config.toml`）：
+
+- `.env`：`YABOT_TELEGRAM_TOKEN`、`YABOT_TURNSTILE_SECRET`，以及 `YABOT_HMAC_KEY`（填上面 `openssl` 生成的那串，另外存一份，迁机和恢复时还要用）。
+- `config.toml`：`http.public_base_url`、`turnstile.hostname`、`turnstile.site_key`、`maintainer.user_ids`。
+
+启动有两种方式，选一种：
+
+- **在 1Panel 里**：容器 → 编排 → 创建编排 → 路径选择，选 `/opt/yabot/docker-compose.yml`。之后在 1Panel 里就能启停、看日志。
+- **命令行**：在 `/opt/yabot` 里执行 `docker compose up -d`。
+
+同一个实例只用一种方式管理。两边各起一个容器的话，后起的那个拿不到数据目录的锁，会一直重启。
+
+最后把日志保留期设成 30 天。日志里带 user_id 和 chat_id，删除接口清不掉，隐私页写的就是 30 天。这个设置对整台机器的所有服务生效：
+
+```sh
+install -d /etc/systemd/journald.conf.d
+printf '[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\n' > /etc/systemd/journald.conf.d/retention.conf
+systemctl restart systemd-journald
+```
+
+装了 rsyslog 的系统（比如 Ubuntu）会把同样的日志写进 `/var/log/syslog`，要确认它的 logrotate 轮换周期也不超过 30 天。
+
+## 5. 启动、停止与日志
+
+在 `/opt/yabot` 里执行（用了 1Panel 的话，在编排页面点对应按钮也一样）：
+
+```sh
+docker compose up -d                   # 启动；改了 .env 或 docker-compose.yml 后也用它
+docker compose restart                 # 重启；改了 config.toml 后用它
+docker compose stop                    # 停止
+docker compose logs --tail=100 -f      # 看日志
+curl -i http://127.0.0.1:9090/healthz  # 健康状态
+```
+
+`config.toml` 改完 `restart` 就生效；`.env` 只在创建容器时读取，改完要 `up -d`。
 
 启动时日志的顺序：
 
 - 先是 `starting YaBot`，然后是 `Telegram getMe succeeded`。如果里面 `"supports_join_request_queries":false`，YaBot 会告警但照常启动，这时去 BotFather 看 Guard Mode 有没有开。
-- getMe 碰到 401 或 404（token 错，或 `telegram.api_server` 错），会记一条带原因的错误并退出，systemd 会按本节末尾的规则不停重启它，改好配置后 `sudo systemctl restart yabot` 就行。改 `config.toml` 或 `yabot.env` 都要重启才生效。碰到网络错误、5xx、429 这类临时问题，会记 `Telegram getMe failed; retrying` 然后等一会儿再试：从 1 秒开始翻倍，最多 1 分钟；Telegram 给了更长的 `retry_after` 就按它的来。一直等到成功或被停止，不会退出。
+- getMe 碰到 401 或 404（token 错，或 `telegram.api_server` 错），会记一条带原因的错误并退出，Docker 会不停重启它，改好配置再 `up -d` 就行。碰到网络错误、5xx、429 这类临时问题，会记 `Telegram getMe failed; retrying` 然后等一会儿再试：从 1 秒开始翻倍，最多 1 分钟；Telegram 给了更长的 `retry_after` 就按它的来。一直等到成功或被停止，不会退出。
 - 接着打开数据库、跑迁移，然后依次启动 admin、store、dispatcher、scheduler、authz、sender、租户服务、guard、janitor、HTTP、ingress 和 `bot_setup`，每个组件都有一条 `component start finished`。ingress 开始拉取前会删掉已有的 webhook，不会丢弃待处理的更新。
 - `bot_setup` 在后台设置命令菜单、私聊左下角的 **Settings** 按钮和默认管理员权限，不会耽误服务开始处理申请。哪一项失败会记 `Telegram bot setting failed; will retry`，指出是哪一步，之后自动重试；全部设好记 `Telegram bot settings applied`。
 
-停止时（`systemctl stop` 或 `restart` 发 SIGTERM），组件按启动的逆序停下，每个最多等 10 秒，最后记 `YaBot stopped`。重启不会重复审批：已经落库的状态启动时从 SQLite 恢复，还没确认的更新 Telegram 会重新投递。但不论是停机前没处理完的，还是停机期间新来的申请，等恢复拉取时如果已经超过 9 秒的处理窗口，都会记为错过（`result="missed"`），留给群管理员手工审批；已经弹出过验证页的申请会从库里恢复，不受这个窗口限制。
+停止时组件按启动的逆序停下，每个最多等 10 秒，最后记 `YaBot stopped`；compose 给了 150 秒的宽限。重启不会重复审批：已经落库的状态启动时从 SQLite 恢复，还没确认的更新 Telegram 会重新投递。但不论是停机前没处理完的，还是停机期间新来的申请，等恢复拉取时如果已经超过 9 秒的处理窗口，都会记为错过（`result="missed"`），留给群管理员手工审批；已经弹出过验证页的申请会从库里恢复，不受这个窗口限制。
 
-进程崩溃后 systemd 会自动拉起：第一次等 1 秒，之后逐步拉长到 1 分钟（systemd 254 起；更旧的版本一直是 1 秒）。启动失败时，用上面的 `journalctl` 找当次启动的第一条错误。
+进程崩溃或报错退出后，Docker 会自动拉起：间隔从 0.1 秒开始翻倍，最多 1 分钟。启动失败时，用 `docker compose logs` 找当次启动的第一条错误。
 
-## 5. 升级与回滚
+## 6. 升级与回滚
 
-先留一份旧二进制，再换新的、重启。新版本没起来要重试时，不要再执行第一行，否则 `yabot.previous` 会被新版本盖掉，就回滚不了了。
+`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版）。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级：
 
 ```sh
-sudo cp -p /usr/local/bin/yabot /usr/local/bin/yabot.previous
-sudo install -o root -g root -m 0755 ./yabot /usr/local/bin/yabot
-sudo systemctl restart yabot
-sudo journalctl -u yabot -b -n 100 --no-pager
+docker compose pull
+docker compose up -d
+docker compose logs --tail=100 -f
 ```
 
-新版本要迁移数据库时（第一次安装时空库也算），store 会先做一份快照再迁移，日志里是带文件路径的 `store backup published`，快照在 `/var/lib/yabot/backup/`，文件名形如 `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 位十六进制>.db`。每个迁移完的组件记一条 `store component migrated`。上次升级中途失败、这次重试时，可能看到 `reusing store backup before migration`，表示沿用了上次的快照。
+新版本要迁移数据库时（第一次部署时空库也算），store 会先做一份快照再迁移，日志里是带文件路径的 `store backup published`，快照在 `data/backup/`，文件名形如 `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 位十六进制>.db`。每个迁移完的组件记一条 `store component migrated`。上次升级中途失败、这次重试时，可能看到 `reusing store backup before migration`，表示沿用了上次的快照。
 
-回滚：停服，`sudo install -o root -g root -m 0755 /usr/local/bin/yabot.previous /usr/local/bin/yabot` 换回旧二进制。如果新版本改过数据库结构，旧二进制会拒绝启动，这时先按第 6 节恢复那份迁移前快照，再启动；快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。异机备份也只留 7 天，所以回滚要在升级后一周内做。
+回滚：把 `docker-compose.yml` 里的 `image` 改成旧版本号，再 `docker compose pull && docker compose up -d`。如果新版本改过数据库结构，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。异机备份也只留 7 天，所以回滚要在升级后一周内做。
 
-## 6. 备份与恢复
+## 7. 备份与恢复
 
-YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/var/lib/yabot/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。成功时记 `store backup published`。出现带 `"task":"backup"` 的 `janitor task failed` 时看错误原因：可能是快照没做成，也可能是新快照已经生成、只是后面的步骤（同步目录、删旧快照）失败了。只有看到 `store backup published` 才算这次备份确认成功。
+YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/opt/yabot/data/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。成功时记 `store backup published`。出现带 `"task":"backup"` 的 `janitor task failed` 时看错误原因：可能是快照没做成，也可能是新快照已经生成、只是后面的步骤（同步目录、删旧快照）失败了。只有看到 `store backup published` 才算这次备份确认成功。
 
 本地快照按份数轮换，默认保留 `store.backup_keep` = 7 份，正常运行时就是 7 天。服务停着或备份连续失败时，旧快照会留得更久。
 
 ### 异机同步
 
-只同步备份目录里的快照，不要同步数据目录里正在用的 `yabot.db` 和它的 `-wal`、`-shm`。异机上的快照也要在 7 天后删掉，才和隐私页的说法一致。
+只同步备份目录里的快照，不要同步正在用的 `data/yabot.db` 和它的 `-wal`、`-shm`。异机上的快照也要在 7 天后删掉，才和隐私页的说法一致。
 
-下面用 rclone：先把新快照复制过去，再删掉远端超过 6 天的（每天只清理一次，这样最老的一份不会超过 7 天）。`backup-remote:yabot` 是示例，换成你的远端和路径，S3 要写成 `远端:桶名/前缀`。远端要选能保留文件修改时间、删除后不进回收站的，比如另一台机器的 SFTP（配置时设好 `known_hosts_file`，校验对方主机密钥），或没开版本控制的 S3 兼容存储；否则会按上传时间算 7 天，或者删掉的文件还能从回收站找回来。Google Drive 要给 `rclone delete` 加 `--drive-use-trash=false`。备份目录只有 root 和 yabot 能读，所以用 root 跑：`sudo rclone config` 配好远端（配置存在 root 名下），再建一个脚本并手动跑一次，确认远端有文件、没有报错。cron 里的 PATH 通常只有 `/usr/bin:/bin`，rclone 装在别处的话，脚本里写它的完整路径（`command -v rclone` 可查）。
+下面用 rclone：先把新快照复制过去，再删掉远端超过 6 天的（每天只清理一次，这样最老的一份不会超过 7 天）。`backup-remote:yabot` 是示例，换成你的远端和路径，S3 要写成 `远端:桶名/前缀`。远端要选能保留文件修改时间、删除后不进回收站的，比如另一台机器的 SFTP（配置时设好 `known_hosts_file`，校验对方主机密钥），或没开版本控制的 S3 兼容存储；否则会按上传时间算 7 天，或者删掉的文件还能从回收站找回来。Google Drive 要给 `rclone delete` 加 `--drive-use-trash=false`。备份目录只有 root 能读，所以用 root 跑：`rclone config` 配好远端，再建一个脚本并手动跑一次，确认远端有文件、没有报错。cron 里的 PATH 通常只有 `/usr/bin:/bin`，rclone 装在别处的话，脚本里写它的完整路径（`command -v rclone` 可查）。
 
 ```sh
-sudo tee /usr/local/sbin/yabot-offsite-backup >/dev/null <<'EOF'
+cat > /usr/local/sbin/yabot-offsite-backup <<'EOF'
 #!/bin/sh
-rclone copy /var/lib/yabot/backup backup-remote:yabot --include 'yabot-*.db' --max-age 6d
+rclone copy /opt/yabot/data/backup backup-remote:yabot --include 'yabot-*.db' --max-age 6d
 copied=$?
 rclone delete backup-remote:yabot --include 'yabot-*.db' --min-age 6d || exit 1
 exit $copied
 EOF
-sudo chmod 0755 /usr/local/sbin/yabot-offsite-backup
-sudo /usr/local/sbin/yabot-offsite-backup
+chmod 0755 /usr/local/sbin/yabot-offsite-backup
+/usr/local/sbin/yabot-offsite-backup
 ```
 
-最后 `sudo crontab -e` 加一行，每天凌晨 4 点跑：`0 4 * * * /usr/local/sbin/yabot-offsite-backup`。cron 出错没人会通知你，隔段时间去远端看一眼最新快照的日期。
+最后 `crontab -e` 加一行，每天凌晨 4 点跑：`0 4 * * * /usr/local/sbin/yabot-offsite-backup`。cron 出错没人会通知你，隔段时间去远端看一眼最新快照的日期。
 
 ### 恢复
 
-**演练不要在生产机上做**：下面的脚本会用旧快照替换当前的库，快照之后的设置、名单和申请记录都会丢。演练用另一台机器，并给它一个自己的子域名：DNS 指向演练机，演练机的 Caddyfile 站点名、`http.public_base_url`、`turnstile.hostname` 都用这个子域名，并把它加进 Turnstile widget 允许的 hostname。按第 3 节装好，`yabot.env` 里填一个按第 2 节配好的测试 bot 的 token，它的 Main Mini App URL 也指向这个子域名。不能用生产 token，否则会和线上实例抢更新（第 8 节）。然后从异机备份取一份快照，按下面的步骤恢复，再用测试 bot 走一遍入群申请（测试群里要把这个测试 bot 指派为入群审核 bot）。演练完把那台机器上的数据删掉。
+**演练不要在生产机上做**：下面的脚本会用旧快照替换当前的库，快照之后的设置、名单和申请记录都会丢。演练用另一台机器，并给它一个自己的子域名：DNS 指向演练机，演练机的反代站点、`http.public_base_url`、`turnstile.hostname` 都用这个子域名，并把它加进 Turnstile widget 允许的 hostname。按第 3、4 节装好，`.env` 里填一个按第 2 节配好的测试 bot 的 token，它的 Main Mini App URL 也指向这个子域名。不能用生产 token，否则会和线上实例抢更新（第 9 节）。然后从异机备份取一份快照，按下面的步骤恢复，再用测试 bot 走一遍入群申请（测试群里要把这个测试 bot 指派为入群审核 bot）。演练完把那台机器上的数据删掉。
 
-真正需要恢复时，在维护窗口里做。挑一份和当前二进制兼容的快照，把下面的 `snapshot` 换成它的完整路径。
+真正需要恢复时，在维护窗口里用 root 执行。挑一份和当前镜像版本兼容的快照，把下面的 `snapshot` 换成它的完整路径：
 
 ```sh
 (
   set -eu
-  snapshot=/var/lib/yabot/backup/yabot-20261208T020000.000Z.db
-  state=/var/lib/yabot
-  sudo test -s "$snapshot"
-  sudo systemctl stop yabot
-  saved=$(sudo mktemp -d "$state/restore-old.XXXXXXXX")
+  cd /opt/yabot
+  snapshot=/opt/yabot/data/backup/yabot-20261208T020000.000Z.db
+  test -s "$snapshot"
+  docker compose stop
+  saved=$(mktemp -d /opt/yabot/restore-old.XXXXXXXX)
   for file in yabot.db yabot.db-wal yabot.db-shm; do
-    if sudo test -e "$state/$file"; then
-      sudo mv "$state/$file" "$saved/"
-    fi
+    if [ -e "data/$file" ]; then mv "data/$file" "$saved/"; fi
   done
-  sudo install -o yabot -g yabot -m 0600 "$snapshot" "$state/yabot.db"
-  sudo systemctl start yabot
+  install -o 65532 -g 65532 -m 0600 "$snapshot" data/yabot.db
+  docker compose up -d
 )
 ```
 
@@ -192,24 +208,24 @@ sudo /usr/local/sbin/yabot-offsite-backup
 curl -i http://127.0.0.1:9090/healthz
 ```
 
-`/healthz` 正常只说明进程和数据库正常，不代表已经在收入群申请。最后用小号在测试群里申请一次、走完验证，被批准才算恢复成功。确认没问题后，删掉移出来的旧库（`/var/lib/yabot/restore-old.*`）。它里面有用户数据，不受保留期清理，放着就会一直留着。
+`/healthz` 正常只说明进程和数据库正常，不代表已经在收入群申请。最后用小号在测试群里申请一次、走完验证，被批准才算恢复成功。确认没问题后，删掉移出来的旧库（`/opt/yabot/restore-old.*`）。它里面有用户数据，不受保留期清理，放着就会一直留着。
 
 恢复会把快照之后删掉的数据带回来。服务不记录谁删过数据，没法替用户重做，这段时间里点过「删除我的数据」或「删除本群数据」的人需要重新删一次。
 
-## 7. 需要关注的信号
+## 8. 需要关注的信号
 
 没有告警系统，admin 端口只在本机，靠你自己上去看。计数器每次重启归零，看增长要比较同一次运行里两个时间点的读数。
 
 ```sh
 curl -s http://127.0.0.1:9090/metrics |
   grep -E '^yabot_(store_(batch_aborts_total|wal_pages|wal_growing)|maintainer_alerts_total|clock_skew_seconds|sender_(gate_paused|requests_total)|guard_closed_total|ingress_(lag_seconds_|settle_seconds_|full_batch_ratio|dead_letters_total))'
-sudo journalctl -u yabot -b -n 100 --no-pager
+docker compose logs --tail=100
 curl -i http://127.0.0.1:9090/healthz
 ```
 
-**store 故障。** 正常不会出现。写库连续 3 批失败会记 `store entered fault state`，进程以错误退出，由 systemd 重启。查之前的 `store batch failed`，看磁盘空间、权限和磁盘 I/O，以及 `yabot_store_batch_aborts_total` 有没有在涨。
+**store 故障。** 正常不会出现。写库连续 3 批失败会记 `store entered fault state`，进程以错误退出，由 Docker 重启。查之前的 `store batch failed`，看磁盘空间、`data/` 的属主和权限、磁盘 I/O，以及 `yabot_store_batch_aborts_total` 有没有在涨。
 
-**验证服务故障。** 这里只算验证服务本身出错（比如 Cloudflare 不可达），用户没通过不算。判断只在有新的验证结果时进行：某种验证器累计至少错了 3 次、而且离第一次出错已经过了 1 分钟，就推送给维护者（维护者推送开着时）；出错的结果离第一次出错已经过了 5 分钟时，再发一条到状态频道（如果配了），两条可能由同一次结果同时触发。还没到推送条件时，离第一次出错超过 10 分钟才来的新错误会重新开始计数。下一次验证成功时，收到过故障消息的人会收到恢复通知。用正式 widget 走一遍验证，并检查 VPS 到 Cloudflare 的网络。收不到推送时，查私聊和频道权限、`yabot_maintainer_alerts_total`，以及日志里的 `maintainer alert not delivered`、`maintainer alert dropped`。
+**验证服务故障。** 这里只算验证服务本身出错（比如 Cloudflare 不可达），用户没通过不算。判断只在有新的验证结果时进行：某种验证器累计至少错了 3 次、而且离第一次出错已经过了 1 分钟，就推送给维护者（维护者推送开着时）；出错的结果离第一次出错已经过了 5 分钟时，再发一条到状态频道（如果配了），两条可能由同一次结果同时触发。还没到推送条件时，离第一次出错超过 10 分钟才来的新错误会重新开始计数。下一次验证成功时，收到过故障消息的人会收到恢复通知。用正式 widget 走一遍验证，并检查服务器到 Cloudflare 的网络。收不到推送时，查私聊和频道权限、`yabot_maintainer_alerts_total`，以及日志里的 `maintainer alert not delivered`、`maintainer alert dropped`。
 
 **时钟偏差。** `yabot_clock_skew_seconds` 的绝对值应该在 2 秒以内，超过会记 `Telegram clock skew exceeds threshold`。检查 NTP，同步系统时钟。
 
@@ -225,16 +241,41 @@ curl -i http://127.0.0.1:9090/healthz
 
 **死信。** `yabot_ingress_dead_letters_total` 正常不涨。涨了就看日志里的 `update moved to dead letter`，里面有更新类型和错误原因；查清是哪个处理逻辑或哪种数据反复出错，并到 Telegram 看受影响的申请。死信默认保留 30 天。
 
-## 8. 同一个 token 只能跑一个实例
+## 9. 实例与 token
 
-同一个数据目录上开第二个实例，会拿不到 `/var/lib/yabot/yabot.lock` 的锁，直接退出。另一台机器（或者另一个数据目录）上用同一个 token 再跑一个，两边同时拉更新，Telegram 会返回 409，YaBot 遇到 409 就退出。但 systemd 会按第 4 节的规则把它重新拉起来，两个实例会一直这样互相顶掉，必须手动停掉其中一个。
+**同一个 token 只能跑一个实例。** 同一个 `data/` 上开第二个实例，会拿不到 `data/yabot.lock` 的锁，直接退出。另一台机器（或者另一个目录）上用同一个 token 再跑一个，两边同时拉更新，Telegram 会返回 409，YaBot 遇到 409 就退出。但 Docker 会把它重新拉起来，两个实例会一直这样互相顶掉，必须手动停掉其中一个。迁机时先在旧机器上 `docker compose down`，再在新机器上启动。
 
-迁机时先在旧机器上 `sudo systemctl disable --now yabot`，再在新机器上启动。
+**一台机器跑多个 bot。** 每个 bot 一个目录、一个 token。compose 用目录名区分实例，所以目录名不能重复（`/opt/a/yabot` 和 `/opt/b/yabot` 会被当成同一个）。再建一个目录（比如 `/opt/yabot2`），照第 4 节完整走一遍，`data/` 也要先建好并交给 65532，否则 Docker 会自动建一个 root 的空目录，YaBot 写不进去。然后在它的 `config.toml` 里把 `http.listen`、`admin.listen` 换成另一组没被占用的本机端口（比如 `127.0.0.1:8081`、`127.0.0.1:9091`），再在面板里给它建一个新网站，反代到新的 HTTP 端口。容器里的 `store.dir` 不用改。性能目标按一个实例 1 核 1 GB 算，机器配置要够。
 
-## 9. 常见问题
+## 10. 常见问题
 
-- **getMe 返回 401 或 404**：401 是 token 不对，检查 `/etc/yabot/yabot.env`；404 是 token 格式不对，或者 `telegram.api_server` 写错了（默认 `https://api.telegram.org`）。改完重启。
+- **getMe 返回 401 或 404**：401 是 token 不对，检查 `.env`；404 是 token 格式不对，或者 `telegram.api_server` 写错了（默认 `https://api.telegram.org`）。改完 `docker compose up -d`。
 - **Turnstile 提示 hostname 不符**：widget 的域名、`http.public_base_url` 里的域名、`turnstile.hostname` 三处要一致，site key 和 secret 要来自同一个正式 widget。
+- **打开页面是 502**：YaBot 没在跑（`docker compose ps`），或者反代转发不到 `127.0.0.1:8080`（见第 3 节第 1 条）。
 - **恢复或重启后收不到申请**：`/healthz` 正常，但日志里一直是 `retry deleting Telegram webhook`，说明 ingress 还没开始拉取，检查到 Telegram 的网络。
-- **Mini App 打不开**：检查 DNS、证书和 BotFather 里的 Main Mini App URL。直接访问 `https://yabot.example.com/s/`，打不开就看 Caddy 和 YaBot 的日志。
+- **Mini App 打不开**：检查 DNS、证书和 BotFather 里的 Main Mini App URL。直接访问 `https://yabot.example.com/s/`，打不开就看反代和 YaBot 的日志。
+- **启动报数据库权限错误**：`data/` 和里面的文件要属于 65532（`chown -R 65532:65532 /opt/yabot/data`）。
 - **bot 收不到入群申请，或者申请没有弹出验证页**：确认 Guard Mode 已开、群设置里已把这个 bot 指派为入群审核 bot、测试用的邀请链接需要审批、bot 是群管理员且有邀请用户和限制成员的权限、getMe 返回 `"supports_join_request_queries":true`、日志里没有 409。
+
+## 11. 发布镜像
+
+镜像由 GitHub Actions 构建（`.github/workflows/ci.yml`）：先跑检查，通过后推到 Docker Hub。push 到 `main` 推 `edge`；推 `v1.2.3` 这样的标签，推 `1.2.3`、`1.2` 和 `latest`。仓库的 Settings → Secrets and variables → Actions 里要配 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN`。
+
+发正式版：
+
+```sh
+git tag -a v1.2.3 -m "Release v1.2.3"
+git push origin v1.2.3
+```
+
+需要手动发布时，在仓库根目录执行：
+
+```sh
+docker login -u inkcrow
+docker buildx build -f deploy/Dockerfile \
+  --platform linux/amd64,linux/arm64 \
+  --provenance=false \
+  --build-arg VERSION=v1.2.3 \
+  -t inkcrow/yabot:1.2.3 -t inkcrow/yabot:1.2 -t inkcrow/yabot:latest \
+  --push .
+```
