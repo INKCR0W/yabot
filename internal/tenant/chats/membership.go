@@ -74,7 +74,6 @@ func MemberUpdateOf(update *models.Update) (MemberUpdate, bool) {
 	return MemberUpdate{
 		Order: order, Type: member.Chat.Type, Title: member.Chat.Title,
 		Old: MembershipOf(member.OldChatMember), New: MembershipOf(member.NewChatMember),
-		LanguageCode: member.From.LanguageCode,
 	}, true
 }
 
@@ -154,12 +153,12 @@ func (s *step) applyMembership(event MemberUpdate, after ChatState, reason Remov
 	record.BotRights = event.New.Rights
 	if !before.isPresent() || oldState == Removed {
 		s.enterMembership(after)
-		s.triggerProbe(ProbeTransition, FollowUp{Onboarding: true, LanguageCode: event.LanguageCode})
+		s.triggerProbe(ProbeTransition, FollowUp{Onboarding: true, Language: event.Language})
 		return
 	}
 	if before != after {
 		s.setState(after)
-		s.notifyDowngrade(before, event.LanguageCode)
+		s.notifyDowngrade(before)
 		s.triggerProbe(ProbeTransition, FollowUp{})
 	}
 }

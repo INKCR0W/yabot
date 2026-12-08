@@ -23,7 +23,7 @@ func TestRuntimeSetOwnerReportsSubmissionErrors(t *testing.T) {
 	const id = -615
 	var submissionError error
 	var submissions int
-	h := newRuntimeHarness(t, runtimeOptions{configure: func(d *Deps) {
+	h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) {
 		actual := d.Dispatcher
 		d.Dispatcher = preloadDispatcher{Dispatcher: actual, submit: func(key dispatch.Key, task dispatch.Task) error {
 			submissions++
@@ -58,7 +58,7 @@ func TestRuntimeSetOwnerReportsStoreBackpressureAndRemainingErrors(t *testing.T)
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets:     1,
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Store = &rejectFirstChatWrite{Store: d.Store, reject: store.ErrBusy}
 		},
 	})
@@ -178,7 +178,7 @@ func TestRuntimeRecordlessEffectReplaysAfterTicketReturn(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const id = -619
-			h := newRuntimeHarness(t, runtimeOptions{tickets: 1, configure: func(d *Deps) { d.AcceptNewChats = tc.accept }})
+			h := newRuntimeHarness(t, runtimeOptions{tickets: 1, configure: func(d *runtimeDeps) { d.AcceptNewChats = tc.accept }})
 			returnTicket := holdOnlyRuntimeTicket(t, h, id)
 			tc.trigger(h, id)
 			h.barrier(id)
@@ -216,7 +216,7 @@ func TestRuntimeRecordlessEffectReplaysAfterTicketReturn(t *testing.T) {
 func TestRuntimeRejectedLeaveReplaysAfterSenderQueueRecovers(t *testing.T) {
 	t.Parallel()
 	const id int64 = -632
-	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, memoryCapacity: 1, configure: func(d *Deps) { d.AcceptNewChats = false }})
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, memoryCapacity: 1, configure: func(d *runtimeDeps) { d.AcceptNewChats = false }})
 	h.sender.mu.Lock()
 	h.sender.reject = "leaveChat"
 	h.sender.mu.Unlock()
@@ -256,7 +256,7 @@ func TestRuntimeRejectedLeaveReplaysAfterSenderQueueRecovers(t *testing.T) {
 func TestRuntimeDroppingRecordlessReplayReleasesMemory(t *testing.T) {
 	t.Parallel()
 	const id = -630
-	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, configure: func(d *Deps) { d.AcceptNewChats = false }})
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, configure: func(d *runtimeDeps) { d.AcceptNewChats = false }})
 	returnTicket := holdOnlyRuntimeTicket(t, h, id)
 	h.apply(runtimeUpdate(id, 1, h.now().Unix(), models.ChatMemberTypeLeft, models.ChatMemberTypeMember, false))
 	h.advance(memoryTTL)
@@ -291,7 +291,7 @@ func TestRuntimeRecordlessReplayCapacityRejectsNewChats(t *testing.T) {
 	t.Parallel()
 	const capacity, first = 64, -900000
 	const idle, overflow = first + capacity, first + capacity + 1
-	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, memoryCapacity: capacity, configure: func(d *Deps) {
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, memoryCapacity: capacity, configure: func(d *runtimeDeps) {
 		d.AcceptNewChats = false
 	}})
 	returnTicket := holdOnlyRuntimeTicket(t, h, first)
@@ -412,7 +412,7 @@ func TestRuntimeRecordlessWriteReplayPreservesWatermark(t *testing.T) {
 	const id = -632
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets: 1,
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Store = &rejectFirstChatWrite{Store: d.Store, reject: store.ErrBusy}
 		},
 	})
@@ -442,7 +442,7 @@ func TestRuntimeCanceledQueuedOwnerClaimDoesNotWrite(t *testing.T) {
 	var observe atomic.Bool
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Dispatcher
 			d.Dispatcher = preloadDispatcher{Dispatcher: actual, submit: func(key dispatch.Key, task dispatch.Task) error {
 				err := actual.Submit(key, task)
@@ -495,7 +495,7 @@ func TestRuntimeSynchronousStorePanicReleasesHoldAndTicket(t *testing.T) {
 	var attempts atomic.Int32
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets: 1,
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Store
 			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 				switch attempts.Add(1) {
@@ -532,7 +532,7 @@ func TestRuntimeSynchronousStorePanicReleasesHoldAndTicket(t *testing.T) {
 func TestRuntimeDeferredMembershipPanicSettlesAndIsAttributedToTheRoute(t *testing.T) {
 	t.Parallel()
 	const id = -623
-	h := newRuntimeHarness(t, runtimeOptions{configure: func(d *Deps) {
+	h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) {
 		d.Store = maintenanceStore{Store: d.Store, write: func(store.Op, func(error)) error {
 			panic("store panicked on deferred member update")
 		}}
@@ -559,7 +559,7 @@ func TestRuntimeImmediateOwnerClaimPanicSettlesBeforeDeadline(t *testing.T) {
 	const id = -624
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Store = maintenanceStore{Store: d.Store, write: func(store.Op, func(error)) error {
 				panic("store panicked on owner update")
 			}}
@@ -607,7 +607,7 @@ func TestRuntimeReplayingReportDoesNotForgetTheNextQueuedReport(t *testing.T) {
 	const id = -625
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Store = &rejectFirstChatWrite{Store: d.Store, reject: store.ErrBusy}
 		},
 	})

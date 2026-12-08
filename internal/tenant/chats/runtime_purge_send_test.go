@@ -24,7 +24,7 @@ func TestRuntimePurgeCanceledInMailboxDoesNotEnqueueLeave(t *testing.T) {
 	var watchEntry atomic.Bool
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Dispatcher
 			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
 				if !watchEntry.Swap(false) {
@@ -280,7 +280,7 @@ func TestRuntimePurgeRecoversFromSynchronousLeaveRejection(t *testing.T) {
 			h := newRuntimeHarness(t, runtimeOptions{
 				tickets:     1,
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					outbound := d.Sender
 					firstLeave := true
 					d.Sender = purgeSenderFunc(func(req sender.Request) error {
@@ -516,7 +516,7 @@ func TestRuntimePurgeErasureClearsIntentBeforePublication(t *testing.T) {
 	delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			delayed.Store, d.Store = d.Store, delayed
 		},
 	})
@@ -593,7 +593,7 @@ func TestRuntimePurgeProbeRetriesNewMembershipWhileOldReceiptIsPending(t *testin
 			const id = -100865
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure:   func(d *Deps) { d.Purgers = []contract.ChatPurger{d.Settings} },
+				configure:   func(d *runtimeDeps) { d.Purgers = []contract.ChatPurger{d.Settings} },
 			})
 			oldEpoch := h.snapshot(id).MemberEpoch
 			oldLeave := acceptRuntimePurge(h, id)
@@ -686,7 +686,7 @@ func TestRuntimePurgePendingReceiptBlocksSweepProbe(t *testing.T) {
 	writes.open.Store(true)
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			writes.Store, d.Store = d.Store, writes
 		},
 	})
@@ -725,7 +725,7 @@ func TestRuntimePurgeSweepDeduplicatesWhileMembershipWriteIsHeld(t *testing.T) {
 			h.exec(`UPDATE chats SET purge_requested=1 WHERE chat_id=?`, id)
 			seedPurgeSettings(h, id)
 		},
-		configure: func(d *Deps) { d.Purgers = []contract.ChatPurger{d.Settings} },
+		configure: func(d *runtimeDeps) { d.Purgers = []contract.ChatPurger{d.Settings} },
 	})
 	release := blockMaintenanceWriter(t, h)
 	update := purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true)

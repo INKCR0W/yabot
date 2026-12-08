@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -24,7 +23,6 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/notify"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
 const SpaceChat dispatch.Space = 1
@@ -85,7 +83,7 @@ type Deps struct {
 	Janitor          Janitor
 	Purgers          []contract.ChatPurger
 	Catalog          Catalog
-	Settings         *settings.Registry
+	UserLanguage     func(userID int64) string // Returns an empty string when the user has no preference.
 	Erasure          *erasure.Gate
 	Log              *slog.Logger
 	Metrics          *metrics.Set
@@ -101,10 +99,6 @@ type Deps struct {
 	PurgeLeaveEvery time.Duration
 }
 
-type General struct {
-	Language string `json:"language"`
-}
-
 type Chats struct {
 	view
 	maintenance
@@ -115,7 +109,7 @@ type Chats struct {
 	banned        func(int64) bool
 	purgers       []contract.ChatPurger
 	catalog       Catalog
-	general       *settings.Handle[General]
+	userLanguage  func(int64) string
 	erasure       *erasure.Gate
 	log           *slog.Logger
 	metrics       *metrics.Set
@@ -140,8 +134,8 @@ var chatTranslations embed.FS
 
 func New(d Deps) (*Chats, error) {
 	if d.Store == nil || d.Dispatcher == nil || d.Router == nil || d.Sender == nil || d.Notifier == nil ||
-		d.Janitor == nil || d.Catalog == nil || d.Settings == nil || d.Erasure == nil {
-		return nil, errors.New("chats: store, dispatcher, router, sender, notifier, janitor, catalog, settings and erasure gate are required")
+		d.Janitor == nil || d.Catalog == nil || d.UserLanguage == nil || d.Erasure == nil {
+		return nil, errors.New("chats: store, dispatcher, router, sender, notifier, janitor, catalog, user language and erasure gate are required")
 	}
 	if d.Banned == nil {
 		return nil, errors.New("chats: banned lookup is required")
@@ -188,7 +182,7 @@ func New(d Deps) (*Chats, error) {
 	}
 	c := &Chats{
 		store: d.Store, dispatch: d.Dispatcher, sender: d.Sender, notifier: d.Notifier, catalog: d.Catalog, erasure: d.Erasure,
-		banned:  d.Banned,
+		banned: d.Banned, userLanguage: d.UserLanguage,
 		purgers: append([]contract.ChatPurger(nil), d.Purgers...),
 		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername,
 		policy:        Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},
@@ -199,7 +193,6 @@ func New(d Deps) (*Chats, error) {
 	if d.Metrics != nil {
 		c.reports.dropped = d.Metrics.GetOrCreateCounter(`yabot_chats_reports_dropped_total{reason="capacity"}`)
 	}
-	c.general = registerGeneral(d.Settings)
 	d.Dispatcher.RegisterSpace("chat", SpaceChat)
 	d.Dispatcher.OnTick(c.tick)
 	d.Router.Register(dispatch.Route{
@@ -218,22 +211,6 @@ func New(d Deps) (*Chats, error) {
 	return c, nil
 }
 
-func registerGeneral(registry *settings.Registry) *settings.Handle[General] {
-	return settings.Register[General](registry, settings.Spec{
-		Feature: "general", Version: 1, PermGroup: "general", Title: "chats.general.title",
-		Groups: []settings.GroupMeta{{ID: "general", Title: "chats.general.group"}},
-		Fields: []settings.Field{{
-			Key: "language", Type: settings.FieldEnum, Group: "general", Label: "chats.general.language",
-			Default: json.RawMessage(`"auto"`),
-			Options: []settings.Option{
-				{Value: "auto", Label: "chats.general.auto"},
-				{Value: "zh-Hans", Label: "chats.general.zh_hans"},
-				{Value: "en", Label: "chats.general.en"},
-			},
-		}},
-	})
-}
-
 func validUsername(name string) bool {
 	if name == "" {
 		return false
@@ -250,17 +227,7 @@ func keyOf(id int64) dispatch.Key { return dispatch.Key{Space: SpaceChat, A: id}
 
 func (c *Chats) Name() string { return "chats" }
 
-// Language returns the explicit group language, or an empty string for automatic selection.
-func (c *Chats) Language(chatID int64) string {
-	language := c.general.Get(chatID).Language
-	if language == "auto" {
-		return ""
-	}
-	return language
-}
-
-// Start requires a running store and dispatcher, a migrated schema, and a frozen settings registry.
-// Call New to register the general Spec, then wait for settings.Registry.Start to return successfully before calling Start.
+// Start requires a running store and dispatcher and a migrated schema.
 func (c *Chats) Start(ctx context.Context) error {
 	err := readRecords(ctx, c.store.Read(), func(row Record) error {
 		return c.submitPreload(ctx, row)

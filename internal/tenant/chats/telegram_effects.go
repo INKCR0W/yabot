@@ -240,7 +240,7 @@ func (c *Chats) sendOnboarding(sh *dispatch.Shard, k dispatch.Key, ticket dispat
 }
 
 func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.SendMessageParams {
-	lang := i18n.Resolve(c.Language(chatID), effect.Language.Actor)
+	lang := i18n.Resolve(effect.Language)
 	guardKey := "chats.onboarding.guard_unknown"
 	if effect.GuardKnown {
 		guardKey = "chats.onboarding.guard_unassigned"
@@ -271,9 +271,9 @@ func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.Sen
 	}
 }
 
-func (c *Chats) notifyPermissionLost(record Record, actorLanguage string) {
+func (c *Chats) notifyPermissionLost(record Record) {
 	const cooldown = 24 * time.Hour
-	lang := i18n.Resolve(c.Language(record.ChatID), actorLanguage)
+	lang := i18n.Resolve(c.userLanguage(record.OwnerID))
 	channel := record.Type == models.ChatTypeChannel
 	key := "chats.downgrade.group"
 	if channel {

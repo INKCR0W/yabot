@@ -43,13 +43,20 @@ type runtimeOptions struct {
 	shards, tickets int
 	memoryCapacity  int
 	beforeStart     func(*runtimeHarness)
-	configure       func(*Deps)
+	configure       func(*runtimeDeps)
 	deferChatsStart bool
 	migrate         bool
 	storeDir        string
 }
 
+// runtimeDeps gives configure hooks the harness settings registry alongside the chats dependencies.
+type runtimeDeps struct {
+	Deps
+	Settings *settings.Registry
+}
+
 type runtimeHarness struct {
+	languages  sync.Map // user ID to preferred language
 	t          *testing.T
 	chats      *Chats
 	store      *store.Store
@@ -283,19 +290,19 @@ func newRuntimeHarness(t *testing.T, opts runtimeOptions) *runtimeHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps := Deps{
+	deps := runtimeDeps{Settings: h.settings, Deps: Deps{
 		Store: h.store, Dispatcher: h.dispatcher, Router: h.router, Sender: h.sender, Janitor: h.janitor,
-		Notifier: runtimeDiscardNotifier{},
-		Banned:   func(int64) bool { return false },
-		Settings: h.settings, Erasure: h.erasure, Catalog: h.catalog, Metrics: h.metrics, Log: logger, Now: h.now,
+		Notifier:     runtimeDiscardNotifier{},
+		Banned:       func(int64) bool { return false },
+		UserLanguage: h.userLanguage, Erasure: h.erasure, Catalog: h.catalog, Metrics: h.metrics, Log: logger, Now: h.now,
 		BotID: runtimeBotID, BotUsername: "ExampleGuardBot",
 		AcceptNewChats: true, RemovedRetention: 720 * time.Hour, IdleLeaveAfter: 168 * time.Hour,
 		ProbePeriodic: 24 * time.Hour, ProbePeriodicRPS: 0.2,
-	}
+	}}
 	if opts.configure != nil {
 		opts.configure(&deps)
 	}
-	h.chats, err = New(deps)
+	h.chats, err = New(deps.Deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,6 +330,12 @@ func newRuntimeHarness(t *testing.T, opts runtimeOptions) *runtimeHarness {
 		t.Cleanup(func() { runtimeStop(t, h.chats.Stop) })
 	}
 	return h
+}
+
+func (h *runtimeHarness) userLanguage(userID int64) string {
+	lang, _ := h.languages.Load(userID)
+	s, _ := lang.(string)
+	return s
 }
 
 func runtimeStoreDir(t *testing.T) string {
@@ -572,7 +585,7 @@ func TestRuntimeSettlesStaleMemberUpdateWhileLogSinkIsBlocked(t *testing.T) {
 	defer close(release)
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 2) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Log = slog.New(slog.NewJSONHandler(runtimeBlockingStaleLog{entered: entered, release: release}, nil))
 		},
 	})
@@ -735,7 +748,7 @@ func TestRuntimeCommitCallbackPanicSettlesAckAndReleasesHold(t *testing.T) {
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets:     1,
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure:   func(d *Deps) { d.Log = slog.New(runtimePanicLog{Handler: slog.DiscardHandler}) },
+		configure:   func(d *runtimeDeps) { d.Log = slog.New(runtimePanicLog{Handler: slog.DiscardHandler}) },
 	})
 	h.exec(`CREATE TRIGGER test_callback_panic BEFORE UPDATE ON chats WHEN NEW.member_event_update_id = 2
 		BEGIN SELECT raise(ABORT, 'forced operation failure'); END`)
@@ -786,7 +799,7 @@ func TestRuntimeRecordlessWatermarkDoesNotCarryActiveEvidenceIntoCreation(t *tes
 func TestRuntimeRecordlessWatermarksEvictOldestAndExpire(t *testing.T) {
 	t.Parallel()
 	const capacity, first = 64, -900000
-	h := newRuntimeHarness(t, runtimeOptions{memoryCapacity: capacity, configure: func(d *Deps) {
+	h := newRuntimeHarness(t, runtimeOptions{memoryCapacity: capacity, configure: func(d *runtimeDeps) {
 		d.Store = &rejectFirstChatWrite{Store: d.Store, reject: store.ErrBusy}
 	}})
 	now := h.now()

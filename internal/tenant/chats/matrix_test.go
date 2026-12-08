@@ -177,7 +177,7 @@ func TestMemberUpdateStateMatrix(t *testing.T) {
 				if matrixPresent(tc.state) && from != tc.state {
 					wantProbe := chats.StartProbe{Trigger: chats.ProbeTransition}
 					if joined {
-						wantProbe.Actions = chats.FollowUp{Onboarding: true, LanguageCode: "zh-Hans"}
+						wantProbe.Actions = chats.FollowUp{Onboarding: true}
 					}
 					if len(probe) != 1 || probe[0] != wantProbe {
 						t.Fatalf("probe=%+v, want %+v", probe, wantProbe)

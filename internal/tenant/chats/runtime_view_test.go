@@ -202,7 +202,7 @@ func TestRuntimeBannedLeaveRejectionWaitsForPeriodicProbe(t *testing.T) {
 			h := newRuntimeHarness(t, runtimeOptions{
 				tickets:     1,
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure: func(deps *Deps) {
+				configure: func(deps *runtimeDeps) {
 					deps.Banned = func(chatID int64) bool { return chatID == id }
 					dispatcher.Dispatcher = deps.Dispatcher
 					deps.Dispatcher = dispatcher
@@ -263,7 +263,7 @@ func TestRuntimeReporterRetriesOnlyBusySubmissions(t *testing.T) {
 			dispatcher := &rejectReportDispatcher{key: keyOf(id), err: tc.err}
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure: func(deps *Deps) {
+				configure: func(deps *runtimeDeps) {
 					dispatcher.Dispatcher = deps.Dispatcher
 					deps.Dispatcher = dispatcher
 				},
@@ -477,7 +477,7 @@ func TestRuntimeAdmissionSwitchRejectsJoinsAndProbeRecovery(t *testing.T) {
 			h.seedActive(removedID, 1)
 			h.exec(`UPDATE chats SET state = 'removed', removed_at = ? WHERE chat_id = ?`, h.now().Unix(), removedID)
 		},
-		configure: func(deps *Deps) { deps.AcceptNewChats = false },
+		configure: func(deps *runtimeDeps) { deps.AcceptNewChats = false },
 	})
 	original := h.snapshot(removedID)
 	version := h.chats.Version()
@@ -608,7 +608,7 @@ func TestRuntimeViewAndReporterWorkWithoutMetrics(t *testing.T) {
 	const id = -2015
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure:   func(d *Deps) { d.Metrics = nil },
+		configure:   func(d *runtimeDeps) { d.Metrics = nil },
 	})
 	before := h.chats.Version()
 	h.chats.ReportMigrated(id, id-1)
@@ -785,7 +785,7 @@ func TestRuntimeClearWriteFailurePreservesRecordAndMemoryCapacity(t *testing.T) 
 			h := newRuntimeHarness(t, runtimeOptions{
 				memoryCapacity: 1,
 				beforeStart:    func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					actual := d.Store
 					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 						if fail.Swap(false) {
@@ -838,7 +838,7 @@ func TestRuntimeStoreCompletionPanicReleasesHoldAndUnusedTicket(t *testing.T) {
 		beforeStart: func(h *runtimeHarness) {
 			h.seedActive(chatID, 1)
 		},
-		configure: func(deps *Deps) {
+		configure: func(deps *runtimeDeps) {
 			now, actual := deps.Now, deps.Store
 			deps.Now = func() time.Time {
 				if panicOnProbeStart.Swap(false) {
@@ -898,7 +898,7 @@ func TestRuntimeSynchronousWriteRejectionCancelsTicketBeforeRetry(t *testing.T) 
 	const chatID = -12101
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets: 1,
-		configure: func(deps *Deps) {
+		configure: func(deps *runtimeDeps) {
 			deps.Store = &rejectFirstChatWrite{Store: deps.Store, reject: store.ErrBusy}
 		},
 	})

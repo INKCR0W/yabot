@@ -148,7 +148,7 @@ func TestMembershipAdmissionGuidesForEveryPreviousIdentity(t *testing.T) {
 				ev.Old = tc.old
 				d := chats.Step(state, ev, now, policy)
 				row := lifecycleRequire[chats.Persist](t, d).Record
-				wantProbe := chats.StartProbe{Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, LanguageCode: ev.LanguageCode}}
+				wantProbe := chats.StartProbe{Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, Language: ev.Language}}
 				if row.AddedAt != now.Unix() {
 					t.Fatalf("added_at = %d, want %d for the new membership", row.AddedAt, now.Unix())
 				}
@@ -161,7 +161,7 @@ func TestMembershipAdmissionGuidesForEveryPreviousIdentity(t *testing.T) {
 				}
 				state = lifecycleCommit(d, now, &seq)
 				finished := chats.Step(state, lifecycleProbe(state.Probe.InFlight, admin, chats.InviteUsers), now, policy)
-				if msg := lifecycleRequire[chats.OnboardingMessage](t, finished); msg.Language.Actor != ev.LanguageCode {
+				if msg := lifecycleRequire[chats.OnboardingMessage](t, finished); msg.Language != ev.Language {
 					t.Fatalf("admission sent an incorrect guide: %+v", finished.Effects)
 				}
 			})
@@ -177,7 +177,7 @@ func TestMissedJoinSupersedesGuideQueuedForPreviousMembership(t *testing.T) {
 	state = lifecycleCommit(chats.Step(state, chats.ProbeTriggered{Trigger: chats.ProbeUnknown}, now, policy), now, &seq)
 	request := state.Probe.InFlight
 	recovery := lifecycleUpdate(3, member, admin, chats.InviteUsers)
-	recovery.LanguageCode = "en"
+	recovery.Language = "en"
 	for _, update := range []chats.MemberUpdate{
 		lifecycleUpdate(1, left, member, 0),
 		lifecycleUpdate(2, member, left, 0),
@@ -187,7 +187,7 @@ func TestMissedJoinSupersedesGuideQueuedForPreviousMembership(t *testing.T) {
 		state = lifecycleCommit(chats.Step(state, update, now, policy), now, &seq)
 	}
 	finished := chats.Step(state, lifecycleProbe(request, admin, chats.InviteUsers), now, policy)
-	want := chats.StartProbe{Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, LanguageCode: recovery.LanguageCode}}
+	want := chats.StartProbe{Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, Language: recovery.Language}}
 	if intent := lifecycleRequire[chats.StartProbe](t, finished); intent != want {
 		t.Fatalf("recovery inherited a guide from the previous membership: %+v", intent)
 	}
@@ -473,7 +473,7 @@ func TestStaleProbeGuidesTheSameMembershipUsingCurrentState(t *testing.T) {
 	result.Chat.GuardAssigned, result.Chat.JoinByRequest = true, true
 	completion := chats.Step(state, result, now, policy)
 	message := lifecycleRequire[chats.OnboardingMessage](t, completion)
-	if message.Language.Actor != join.LanguageCode ||
+	if message.Language != join.Language ||
 		message.GuardKnown || message.JoinByRequest || message.NeedsInviteUsers ||
 		completion.Next.Record.GuardAssigned {
 		t.Fatalf("onboarding used stale Probe data or lost the trigger language: %+v", message)
@@ -850,7 +850,7 @@ func TestProbeWithErasedCreatorStillAppliesChatFacts(t *testing.T) {
 				t.Fatalf("Probe did not apply only the eligible facts: %+v", decision)
 			}
 			message, guided := lifecycleEffect[chats.OnboardingMessage](decision)
-			if guided != recovered || guided && (message.Language.Actor != "" ||
+			if guided != recovered || guided && (message.Language != "" ||
 				!message.GuardKnown || !message.GuardAssigned || !message.JoinByRequest || message.NeedsInviteUsers) {
 				t.Fatalf("unexpected guide after Probe: %+v", decision.Effects)
 			}
@@ -866,7 +866,7 @@ func TestPendingOnboardingUsesLatestMembershipLanguage(t *testing.T) {
 	admin := models.ChatMemberTypeAdministrator
 	first := lifecycleUpdate(1, models.ChatMemberTypeLeft, admin, chats.InviteUsers)
 	second := lifecycleUpdate(2, models.ChatMemberTypeLeft, admin, chats.InviteUsers)
-	second.LanguageCode = "en"
+	second.Language = "en"
 	for _, update := range []chats.MemberUpdate{first, second} {
 		now = now.Add(time.Second)
 		changed := chats.Step(state, update, now, policy)
@@ -880,7 +880,7 @@ func TestPendingOnboardingUsesLatestMembershipLanguage(t *testing.T) {
 	state, request = chats.BeginProbe(completed.Next, pending, now, erasure.Mark{})
 	finished := chats.Step(state, lifecycleProbe(request, admin, chats.InviteUsers), now, policy)
 	message := lifecycleRequire[chats.OnboardingMessage](t, finished)
-	if message.Language.Actor != second.LanguageCode {
+	if message.Language != second.Language {
 		t.Fatalf("onboarding did not use the latest membership language: %+v", message)
 	}
 }

@@ -109,6 +109,49 @@ func TestOnlyPassRecoversAndChannelOncePerIncident(t *testing.T) {
 	})
 }
 
+func TestAlertsUseEachMaintainerLanguageAndEnglishInChannel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const other int64 = 4242
+		f := newFixture(t)
+		f.deps.Maintainers = []int64{maintainerID, other}
+		f.deps.Now = time.Now
+		f.languages = map[int64]string{maintainerID: "zh-Hans", other: "en", statusChannelID: "zh-Hans"}
+		tg := newFakeTelegram(t)
+		f.deps.Sender = tg
+		storeAlertSettings(t, f, true, statusChannelID)
+		f.mount(t)
+		m := f.component
+		failFor(m, "turnstile", 3, time.Minute)
+		want := []struct {
+			chatID int64
+			text   string
+		}{
+			{maintainerID, "YaBot：turnstile 核验服务连续失败（1m0s 内失败 3 次）"},
+			{other, "turnstile verification service is failing repeatedly (3 failed checks in 1m0s)"},
+		}
+		for _, w := range want {
+			if got := tg.reply(t, http.StatusOK); got.chatID != w.chatID || !strings.Contains(got.text, w.text) {
+				t.Fatalf("alert = %+v, want %q to %d", got, w.text, w.chatID)
+			}
+		}
+		time.Sleep(4 * time.Minute)
+		m.VerifierResult("turnstile", false)
+		if got := tg.reply(t, http.StatusOK); got.chatID != statusChannelID || !strings.Contains(got.text, "is failing repeatedly") {
+			t.Fatalf("channel alert = %+v, want English", got)
+		}
+		m.VerifierResult("turnstile", true)
+		for _, w := range []struct {
+			chatID int64
+			text   string
+		}{{maintainerID, "核验服务已恢复"}, {other, "has recovered"}, {statusChannelID, "has recovered"}} {
+			if got := tg.reply(t, http.StatusOK); got.chatID != w.chatID || !strings.Contains(got.text, w.text) {
+				t.Fatalf("recovery = %+v, want %q to %d", got, w.text, w.chatID)
+			}
+		}
+		tg.idle(t)
+	})
+}
+
 func TestVerifierKindsAreIndependent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, tg := newAlertFixture(t, 0, maintainerID)

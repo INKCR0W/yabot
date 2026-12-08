@@ -40,7 +40,7 @@ func TestRuntimeEraseReturnsWriteFailuresAndAllowsRetry(t *testing.T) {
 			var reject atomic.Bool
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					actual := d.Store
 					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 						if reject.Swap(false) {
@@ -117,7 +117,7 @@ func TestRuntimeEraseCompletesWithNoShardTicketsAvailable(t *testing.T) {
 			h := newRuntimeHarness(t, runtimeOptions{
 				tickets:     1,
 				beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					actual := d.Store
 					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 						writes.Add(1)
@@ -161,7 +161,7 @@ func TestRuntimeEraseRetriesAnInFlightOwnerWriteAfterEnqueueFailure(t *testing.T
 	var writes atomic.Int64
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Store
 			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 				switch writes.Add(1) {
@@ -243,7 +243,7 @@ func TestRuntimeEraseDuringClaimCompletion(t *testing.T) {
 			var holdCompletion atomic.Bool
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					actual := d.Store
 					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 						if !holdCompletion.Swap(false) {
@@ -324,7 +324,7 @@ func TestRuntimeEraseSkipsCanceledTargetShard(t *testing.T) {
 			defer cancelDispatch()
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					actual := d.Dispatcher
 					d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, runAll: func(ctx context.Context, task dispatch.AsyncTask) error {
 						if !gate.armed.Load() {
@@ -391,7 +391,7 @@ func TestRuntimeEraseWaitsForStartedShard(t *testing.T) {
 		gate := newPrivacyRaceGate()
 		h := newRuntimeHarness(t, runtimeOptions{
 			beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-			configure: func(d *Deps) {
+			configure: func(d *runtimeDeps) {
 				actual := d.Dispatcher
 				d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, runAll: func(ctx context.Context, task dispatch.AsyncTask) error {
 					return actual.RunOnAll(ctx, func(shCtx context.Context, sh *dispatch.Shard, done func(error)) {
@@ -454,7 +454,7 @@ func TestRuntimeEraseBatchLimitAndSettlement(t *testing.T) {
 							"INSERT INTO chats (chat_id, type, state, updated_at, owner_id) "+
 							"SELECT id, 'supergroup', 'active', ?, ? FROM ids", first, last, h.now().Unix(), userID)
 					},
-					configure: func(d *Deps) {
+					configure: func(d *runtimeDeps) {
 						actual := d.Store
 						d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 							if writes.Add(1) != tc.pausedBatch {

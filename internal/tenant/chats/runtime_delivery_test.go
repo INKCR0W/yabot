@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,7 +22,6 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/notify"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
 type deliveredMessage struct {
@@ -62,18 +60,15 @@ func TestRuntimeGroupOnboardingDelivery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const chatID int64 = -100781
 			h := newRuntimeHarness(t, runtimeOptions{tickets: 1})
+			if tc.english {
+				// The adder's preference wins over their zh-CN Telegram language.
+				h.languages.Store(int64(83), "en")
+			}
 			joinDeliveryChat(h, chatID, 1, models.ChatTypeSupergroup, false)
 			finishDeliveryProbe(h, chatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, false)
 			request := h.nextRequest("sendMessage")
 			if !request.NoRetry {
 				t.Fatal("onboarding message can retry")
-			}
-			if tc.english {
-				_, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{UserID: 70, Public: true, Erasure: h.erasure.Mark()},
-					map[string]json.RawMessage{"language": json.RawMessage(`"en"`)}, `"0"`, func() bool { return true })
-				if err != nil {
-					t.Fatal(err)
-				}
 			}
 			message := captureDelivery(h, request, tc.result)
 			assertDelivery(t, message, chatID, tc.english)
@@ -152,21 +147,21 @@ func TestRuntimeDropsOnboardingWhileAnAttemptIsInFlight(t *testing.T) {
 	h.assertProbeTicket(0)
 }
 
-func TestRuntimeDowngradeNoticeUsesCommittedChatAndLocalizesAuthorization(t *testing.T) {
+func TestRuntimeDowngradeNoticeUsesCommittedChatAndOwnerLanguage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, setting, actor string
-		channel              bool
-		fragments            []string
-		button               string
+		name, owner, actor string
+		channel            bool
+		fragments          []string
+		button             string
 	}{
-		{"group setting overrides actor", "en", "zh-CN", false,
-			[]string{"lost the Invite Users permission", "handle join requests", "Restrict Members is optional", "/ban", "Select this chat"}, "Grant Invite Users"},
-		{"auto falls back to actor", "auto", "zh-CN", false,
+		{"owner preference wins over actor", "zh-Hans", "en", false,
 			[]string{"邀请用户权限", "处理入群申请", "封禁权限用于 /ban 踢人，可以不给", "选择当前群"}, "授予邀请用户权限"},
-		{"channel falls back to actor", "auto", "zh-CN", true,
+		{"owner without preference gets English, not the actor's language", "", "zh-CN", false,
+			[]string{"lost the Invite Users permission", "handle join requests", "Restrict Members is optional", "/ban", "Select this chat"}, "Grant Invite Users"},
+		{"channel follows owner preference", "zh-Hans", "es", true,
 			[]string{"邀请用户权限", "处理加入申请", "选择这个频道"}, "授予邀请用户权限"},
-		{"channel uses English when actor language is unsupported", "auto", "es", true,
+		{"channel owner without preference gets English", "", "zh-CN", true,
 			[]string{"lost the Invite Users permission", "handle join requests", "Select this channel"}, "Grant Invite Users"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,15 +170,11 @@ func TestRuntimeDowngradeNoticeUsesCommittedChatAndLocalizesAuthorization(t *tes
 			notices := make(chan notify.Notice, 1)
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					d.Notifier = runtimeNotifier(func(n notify.Notice) { notices <- n })
 				},
 			})
-			_, err := h.settings.Patch(t.Context(), "general", id, settings.Actor{UserID: 81, Public: true, Erasure: h.erasure.Mark()},
-				map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", tc.setting))}, `"0"`, func() bool { return true })
-			if err != nil {
-				t.Fatal(err)
-			}
+			h.languages.Store(int64(81), tc.owner)
 			update := runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false)
 			update.MyChatMember.From.LanguageCode = tc.actor
 			update.MyChatMember.Chat.Title = title
@@ -229,7 +220,7 @@ func TestRuntimeProbeDowngradeNotifiesNewOwnerOnceAfterCommit(t *testing.T) {
 		text     string
 	}{
 		{Degraded, models.ChatMemberTypeAdministrator, "zh-Hans", "YaBot 已失去 <b>Initial title</b> 的邀请用户权限"},
-		{Onboarding, models.ChatMemberTypeMember, "auto", "YaBot lost the Invite Users permission in <b>Initial title</b>"},
+		{Onboarding, models.ChatMemberTypeMember, "", "YaBot lost the Invite Users permission in <b>Initial title</b>"},
 	} {
 		t.Run(string(tc.state), func(t *testing.T) {
 			type observedNotice struct {
@@ -240,17 +231,18 @@ func TestRuntimeProbeDowngradeNotifiesNewOwnerOnceAfterCommit(t *testing.T) {
 			var h *runtimeHarness
 			h = newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, priorUpdateID) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					d.Notifier = runtimeNotifier(func(n notify.Notice) {
 						snap, _ := h.chats.State(chatID)
 						notices <- observedNotice{n, snap}
 					})
 				},
 			})
-			_, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{UserID: 81, Public: true, Erasure: h.erasure.Mark()},
-				map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", tc.language))}, `"0"`, func() bool { return true })
-			if err != nil {
-				t.Fatal(err)
+			// The Probe finds owner 71; the seeded owner 81 prefers the other language.
+			h.languages.Store(int64(71), tc.language)
+			h.languages.Store(int64(81), "zh-Hans")
+			if tc.language != "" {
+				h.languages.Store(int64(81), "en")
 			}
 			seededWatermark := dispatch.Order{Date: h.now().Unix(), ID: priorUpdateID}
 
@@ -303,7 +295,7 @@ func TestRuntimeDeliveryAndRejectedLeaveUseSDKMigration(t *testing.T) {
 			t.Run(effect+"/"+tc.outcome, func(t *testing.T) {
 				t.Parallel()
 				h := newRuntimeHarness(t, runtimeOptions{
-					configure: func(d *Deps) { d.AcceptNewChats = effect != "leave_outcome" },
+					configure: func(d *runtimeDeps) { d.AcceptNewChats = effect != "leave_outcome" },
 				})
 				var request sender.Request
 				switch effect {
@@ -963,7 +955,7 @@ func TestRuntimeIdleLeaveObservesOwnerErasure(t *testing.T) {
 					h.exec(`INSERT INTO chats (chat_id, type, title, state, added_at, updated_at, owner_id)
 						VALUES (?, 'supergroup', 'Idle chat', 'onboarding', ?, ?, ?)`, chatID, at, at, previousOwner)
 				},
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					delayed.Store = d.Store
 					d.Store = maintenanceStore{Store: delayed, write: func(op store.Op, done func(error)) error {
 						if rejectErasure.Swap(false) {
@@ -1139,66 +1131,6 @@ func successfulRuntimeLeaveBot(t *testing.T, calls *int) *bot.Bot {
 		t.Fatal(err)
 	}
 	return upstream
-}
-
-func TestRuntimeChatLanguageReadsCurrentSetting(t *testing.T) {
-	t.Parallel()
-	const chatID = -100780
-	h := newRuntimeHarness(t, runtimeOptions{})
-	etag := `"0"`
-	for _, tc := range []struct {
-		setting, want string
-	}{
-		{},
-		{setting: "zh-Hans", want: "zh-Hans"},
-		{setting: "en", want: "en"},
-		{setting: "auto"},
-	} {
-		if tc.setting != "" {
-			patch := map[string]json.RawMessage{"language": json.RawMessage(fmt.Sprintf("%q", tc.setting))}
-			result, err := h.settings.Patch(t.Context(), "general", chatID, settings.Actor{}, patch, etag, func() bool { return true })
-			if err != nil {
-				t.Fatalf("patch language %q: %v", tc.setting, err)
-			}
-			etag = result.ETag
-		}
-		if got := h.chats.Language(chatID); got != tc.want {
-			t.Fatalf("language with setting %q = %q, want %q", tc.setting, got, tc.want)
-		}
-	}
-}
-
-func TestRuntimeGeneralLanguageSchemaRendersRegisteredTranslations(t *testing.T) {
-	t.Parallel()
-	h := newRuntimeHarness(t, runtimeOptions{})
-	if group, ok := h.settings.PermGroup("general"); !ok || group != "general" {
-		t.Fatalf("permission group = %q, %t", group, ok)
-	}
-	for _, tc := range []struct {
-		lang, title, field string
-		labels             []string
-	}{
-		{"en", "General", "Chat language", []string{"Automatic", "Simplified Chinese", "English"}},
-		{"zh-Hans", "通用", "群语言", []string{"自动", "简体中文", "英语"}},
-	} {
-		schema := h.settings.Render(-100780, tc.lang)
-		if len(schema.Specs) != 1 {
-			t.Fatalf("schema specs = %+v", schema.Specs)
-		}
-		spec := schema.Specs[0]
-		if spec.Feature != "general" || spec.Title != tc.title || string(spec.Values["language"]) != `"auto"` ||
-			!slices.Equal(spec.Groups, []settings.RenderedGroup{{ID: "general", Title: tc.title}}) || len(spec.Fields) != 1 {
-			t.Fatalf("general schema for %s = %+v", tc.lang, spec)
-		}
-		field := spec.Fields[0]
-		options := []settings.RenderedOption{
-			{Value: "auto", Label: tc.labels[0]}, {Value: "zh-Hans", Label: tc.labels[1]}, {Value: "en", Label: tc.labels[2]},
-		}
-		if field.Key != "language" || field.Group != "general" || field.Type != settings.FieldEnum || field.Label != tc.field ||
-			string(field.Default) != `"auto"` || !slices.Equal(field.Options, options) {
-			t.Fatalf("language field for %s = %+v", tc.lang, field)
-		}
-	}
 }
 
 func TestRuntimeOnboardingUsesKnownGuardAndCurrentInviteRights(t *testing.T) {

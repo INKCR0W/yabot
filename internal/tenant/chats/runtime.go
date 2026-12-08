@@ -9,6 +9,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 )
 
@@ -43,6 +44,9 @@ func (c *Chats) handleMemberUpdate(ctx context.Context, sh *dispatch.Shard, u *m
 		return
 	}
 	chatID := u.MyChatMember.Chat.ID
+	// The actor's identity is not kept; only their language is.
+	from := u.MyChatMember.From
+	update.Language = i18n.Resolve(c.userLanguage(from.ID), from.LanguageCode)
 	c.enqueueExternal(ctx, sh, keyOf(chatID), &eventWork{
 		event: update, reply: ack.Done,
 	})
@@ -461,7 +465,7 @@ func (c *Chats) runEffects(ctx context.Context, sh *dispatch.Shard, k dispatch.K
 		case Reply:
 			work.answer(replyError(effect))
 		case DowngradeMessage:
-			c.notifyPermissionLost(entity.state.Record, effect.Language.Actor)
+			c.notifyPermissionLost(entity.state.Record)
 		case StartProbe, OnboardingMessage, LeaveChat:
 			if leave, ok := effect.(LeaveChat); ok && leave.Source == LeaveBanned {
 				c.sendBannedLeave(sh, k)

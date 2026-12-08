@@ -190,7 +190,13 @@ func TestAnonymousCommandOnlyConfirmsValidTargetsInUsableGroups(t *testing.T) {
 				})
 				f := startCommandFlow(t, 1, nil, commands.Deps{
 					Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: &buttonFlowNoWrites{t: t},
-					Language: func(int64) string { return "zh-Hans" },
+					// Only the owner prefers Chinese; the anonymous sender's English must not win.
+					UserLanguage: func(id int64) string {
+						if id == flowOperator {
+							return "zh-Hans"
+						}
+						return "en"
+					},
 				})
 				startFlowSender(t, s)
 				group := models.Chat{ID: flowChat, Type: models.ChatTypeSupergroup}
@@ -253,22 +259,34 @@ func TestButtonTargetValidationProducesUsageAndClose(t *testing.T) {
 	}
 }
 
-func TestButtonResultUsesGroupLanguageFirst(t *testing.T) {
+func TestButtonRepliesUseClickerLanguage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		const outsider = 45
 		s, calls := newFlowTelegram(t, nil)
 		view := newFlowView()
+		preferences := map[int64]string{outsider: "en"}
 		f := startCommandFlow(t, 1, nil, commands.Deps{
 			Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: &flowListStub{},
-			Language: func(int64) string { return "en" },
+			UserLanguage: func(id int64) string { return preferences[id] },
 		})
 		startFlowSender(t, s)
+		f.acceptButton(250, outsider, "outsider", "unban:72")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "45")
+		denied := takeFlow(t, calls)
+		if text := denied.form.Get("text"); denied.method != "answerCallbackQuery" || text != "You don’t have permission." {
+			t.Errorf("denied popup = %s %q, want the clicker's English", denied.method, text)
+		}
+		synctest.Wait()
+		assertNoFlowValue(t, calls)
+
+		preferences[flowOperator] = "en"
 		f.acceptButton(200, flowOperator, "english", "unban:72")
 		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
 		assertButtonFlowAnswer(t, takeFlow(t, calls), "english", false)
 		edit := takeFlow(t, calls)
 		assertFlowCall(t, edit, "editMessageText", "")
 		if text := edit.form.Get("text"); !strings.Contains(text, "blacklist") {
-			t.Errorf("edit text = %q, want the group's English", text)
+			t.Errorf("edit text = %q, want the clicker's English", text)
 		}
 		synctest.Wait()
 		assertNoFlowValue(t, calls)

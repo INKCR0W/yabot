@@ -301,7 +301,7 @@ func TestBanKickMethodAndMissingPermissionReply(t *testing.T) {
 				view.rows.Store(flowChat, snapshot)
 				f := startCommandFlow(t, 1, nil, commands.Deps{
 					Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: &flowListStub{},
-					Language: func(int64) string { return "zh-Hans" },
+					UserLanguage: func(int64) string { return "zh-Hans" },
 				})
 				startFlowSender(t, s)
 				m := &models.Message{
@@ -517,9 +517,6 @@ func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, d
 	checkFlow(t, err)
 	deps.Router, deps.Dispatcher, deps.Settings, deps.Catalog, deps.Metrics = router, d, registry, catalog, set
 	deps.BotID, deps.BotUsername, deps.PublicBaseURL = 99, "flow_bot", "https://flow.example/"
-	if deps.Language == nil {
-		deps.Language = func(int64) string { return "" }
-	}
 	if deps.UserLanguage == nil {
 		deps.UserLanguage = func(int64) string { return "" }
 	}

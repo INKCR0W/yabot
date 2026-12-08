@@ -205,7 +205,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	notifier := noticeSink(func(notify.Notice) {})
 	view, err := chats.New(chats.Deps{Store: db, Dispatcher: r.dispatcher, Router: r.router, Sender: outbound, Notifier: notifier,
 		Banned:  func(int64) bool { return false },
-		Janitor: jobs, Catalog: catalog, Settings: registry, Erasure: gate, Now: clock.Now, BotID: 123456, BotUsername: "guard_bot"})
+		Janitor: jobs, Catalog: catalog, UserLanguage: func(int64) string { return "" }, Erasure: gate, Now: clock.Now, BotID: 123456, BotUsername: "guard_bot"})
 	requireE2E(t, err)
 	server := httpx.New(httpx.Deps{Now: clock.Now, Metrics: metricSet})
 	r.http = server.Handler()
@@ -214,7 +214,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	requireE2E(t, err)
 	r.g, err = New(Deps{API: miniApp, Dispatcher: r.dispatcher, Router: r.router, Scheduler: r.scheduler,
 		Store: db, Sender: outbound, Chats: view, Reporter: view, Settings: registry, Janitor: jobs, Catalog: catalog,
-		Notifier: notifier, Language: view.Language, UserLanguage: func(int64) string { return "" },
+		Notifier: notifier, UserLanguage: func(int64) string { return "" },
 		Verifiers: guardVerifierRegistry(t, v), Skew: telegram.NewTimeSkew(nil, nil), Now: clock.Now,
 		PublicBaseURL: "https://guard.example/", PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
 		MaxActivePerChat: 20, MaxActiveTotal: 20, RaidWeight: .25, HistoryRetention: 30 * 24 * time.Hour})

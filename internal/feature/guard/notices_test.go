@@ -30,7 +30,7 @@ func (v noticeTestView) State(chatID int64) (chats.ChatSnapshot, bool) {
 	return v.chat, true
 }
 
-func TestGuardNoticesUseCurrentChatStateAndLanguage(t *testing.T) {
+func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 	const chatID = -100122
 	for _, tc := range []struct {
 		name     string
@@ -46,7 +46,7 @@ func TestGuardNoticesUseCurrentChatStateAndLanguage(t *testing.T) {
 			"Review the chat settings", "Please check the pending join requests", "verifying new requests as usual",
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
-		{"active_channel_uses_chat_language", chats.Active, models.ChatTypeChannel, 41, "zh-CN", false, false, []string{
+		{"active_channel_uses_owner_language", chats.Active, models.ChatTypeChannel, 41, "zh-CN", false, false, []string{
 			"请在群设置中查看并完成指派", "请查看入群申请列表", "照常验证新申请",
 			"统计 11 分钟：申请 21 条，通过 4 条，拒绝 2 条，转人工 3 条",
 		}},
@@ -71,9 +71,9 @@ func TestGuardNoticesUseCurrentChatStateAndLanguage(t *testing.T) {
 					GuardAssigned: tc.assigned,
 				}}
 				d.Notifier = noticeSink(func(n notify.Notice) { sent = append(sent, n) })
-				d.Language = func(id int64) string {
-					if id != chatID {
-						t.Errorf("language requested for chat %d, want %d", id, chatID)
+				d.UserLanguage = func(id int64) string {
+					if id != tc.owner {
+						t.Errorf("language requested for user %d, want owner %d", id, tc.owner)
 					}
 					return tc.language
 				}
@@ -126,7 +126,7 @@ func TestGuardRaidStartedNoticeDescribesCurrentPolicy(t *testing.T) {
 			var sent []notify.Notice
 			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
 				d.Notifier = noticeSink(func(n notify.Notice) { sent = append(sent, n) })
-				d.Language = func(int64) string { return language }
+				d.UserLanguage = func(int64) string { return language }
 			})
 			for _, tc := range []struct{ policy, english, chinese string }{
 				{"challenge", "verifying new requests as usual", "照常验证新申请"},
@@ -179,7 +179,7 @@ func TestUnqueriedApplicationNoticeFollowsGuardAssignment(t *testing.T) {
 	out := &countingSender{}
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
 		d.Chats = view
-		d.Language = func(int64) string { return "zh-Hans" }
+		d.UserLanguage = func(int64) string { return "zh-Hans" }
 	})
 	notifier, err := notify.New(notify.Deps{Sender: out, Now: r.clock.Now})
 	if err != nil {
@@ -235,7 +235,7 @@ func TestBypassedNoticeCopy(t *testing.T) {
 			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
 				d.Chats = view
 				d.Notifier = noticeSink(func(n notify.Notice) { sent = append(sent, n) })
-				d.Language = func(int64) string { return tc.language }
+				d.UserLanguage = func(int64) string { return tc.language }
 			})
 			r.g.sendNotice(-100122, noticeUnassigned, nil)
 			if len(sent) != 1 || sent[0].Kind != "guard_bypassed" || !strings.Contains(sent[0].Text, "<b>team</b>") ||

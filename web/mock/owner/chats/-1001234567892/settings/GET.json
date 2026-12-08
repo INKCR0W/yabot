@@ -217,43 +217,6 @@
           "access": "admins"
         },
         "etag": "\"0\""
-      },
-      {
-        "feature": "general",
-        "title": "通用",
-        "groups": [
-          {
-            "id": "general",
-            "title": "通用"
-          }
-        ],
-        "fields": [
-          {
-            "key": "language",
-            "type": "enum",
-            "label": "群语言",
-            "group": "general",
-            "default": "auto",
-            "options": [
-              {
-                "value": "auto",
-                "label": "自动"
-              },
-              {
-                "value": "zh-Hans",
-                "label": "简体中文"
-              },
-              {
-                "value": "en",
-                "label": "英语"
-              }
-            ]
-          }
-        ],
-        "values": {
-          "language": "auto"
-        },
-        "etag": "\"0\""
       }
     ]
   }

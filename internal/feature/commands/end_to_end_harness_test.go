@@ -145,7 +145,7 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 	notifier, err := notify.New(notify.Deps{Sender: outbound, Log: logger, Metrics: h.metrics})
 	checkFlow(t, err)
 	view, err := chats.New(chats.Deps{Store: db, Dispatcher: d, Router: router, Sender: outbound, Notifier: notifier,
-		Banned: h.lists.Banned, Janitor: jobs, Catalog: catalog, Settings: h.registry, Erasure: gate, Log: logger,
+		Banned: h.lists.Banned, Janitor: jobs, Catalog: catalog, UserLanguage: func(int64) string { return "" }, Erasure: gate, Log: logger,
 		Metrics: h.metrics, BotID: e2eBotID, BotUsername: e2eBotName, AcceptNewChats: true})
 	checkFlow(t, err)
 	access, err := authz.New(authz.Deps{Chats: view, Reporter: view, Sender: outbound, Log: logger, Metrics: h.metrics})
@@ -163,18 +163,19 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 	checkFlow(t, err)
 	checkFlow(t, verifiers.Register(v))
 	alerts, err := maintainer.New(maintainer.Deps{Maintainers: []int64{e2eMaintainer}, Store: db, Chats: view,
-		Lists: h.lists, Settings: h.registry, Sender: outbound, API: miniApp, Log: logger, Metrics: h.metrics})
+		Lists: h.lists, Settings: h.registry, Sender: outbound, Catalog: catalog,
+		UserLanguage: func(int64) string { return "" }, API: miniApp, Log: logger, Metrics: h.metrics})
 	checkFlow(t, err)
 	miniApp.Mount(alerts)
 	g, err := guard.New(guard.Deps{API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound,
-		Scheduler: tasks, Chats: view, Reporter: view, Notifier: notifier, Language: view.Language, UserLanguage: func(int64) string { return "" },
+		Scheduler: tasks, Chats: view, Reporter: view, Notifier: notifier, UserLanguage: func(int64) string { return "" },
 		Settings: h.registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: skew, Now: time.Now, Log: logger,
 		Metrics: h.metrics, Blacklisted: h.lists.Blacklisted, PublicBaseURL: e2eBaseURL,
 		PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second, MaxActivePerChat: 20, MaxActiveTotal: 20,
 		RaidWeight: .25, HistoryRetention: 30 * 24 * time.Hour, VerifierResult: alerts.VerifierResult})
 	checkFlow(t, err)
 	_, err = commands.New(commands.Deps{Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access,
-		Lists: h.lists, Settings: h.registry, Catalog: catalog, Language: view.Language, BotID: e2eBotID,
+		Lists: h.lists, Settings: h.registry, Catalog: catalog, BotID: e2eBotID,
 		UserLanguage: func(int64) string { return "" },
 		BotUsername:  e2eBotName, PublicBaseURL: e2eBaseURL, Log: logger, Metrics: h.metrics})
 	checkFlow(t, err)

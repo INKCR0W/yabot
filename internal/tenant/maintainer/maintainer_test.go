@@ -137,6 +137,7 @@ type fixture struct {
 	log       *recordedLog
 	metrics   *metrics.Set
 	now       time.Time
+	languages map[int64]string // Preferences by user ID; set before mount.
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -191,7 +192,8 @@ func newFixture(t *testing.T) *fixture {
 			t.Errorf("unexpected Telegram request: %s", req.Method)
 			return sender.ErrInvalidRequest
 		}),
-		Log: f.log, Metrics: f.metrics, Now: func() time.Time { return clock },
+		UserLanguage: func(id int64) string { return f.languages[id] },
+		Log:          f.log, Metrics: f.metrics, Now: func() time.Time { return clock },
 	}
 	return f
 }
@@ -235,6 +237,8 @@ func (f *fixture) mount(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.deps.API = f.api
+	// Each mount builds a new component, which registers its translations again.
+	f.deps.Catalog = i18n.New(i18n.Deps{})
 	f.component, err = maintainer.New(f.deps)
 	if err != nil {
 		t.Fatal(err)

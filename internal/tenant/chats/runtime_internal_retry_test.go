@@ -57,7 +57,7 @@ func TestRuntimeReplaysInternalEventAfterBatchCommitFailure(t *testing.T) {
 	writes := make(chan error, 2)
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Store
 			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 				return actual.Write(op, func(err error) {
@@ -120,7 +120,7 @@ func TestRuntimeInternalWriteBackoffPreservesMailboxOrder(t *testing.T) {
 	var writes atomic.Int32
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(chatID, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Store
 			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 				if writes.Add(1) <= 2 {

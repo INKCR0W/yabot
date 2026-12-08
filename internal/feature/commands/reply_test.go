@@ -18,9 +18,9 @@ func (f replyTestSender) Enqueue(r sender.Request) error { return f(r) }
 
 func TestGroupReplyLanguageAndHTMLEscaping(t *testing.T) {
 	for _, tc := range []struct {
-		name, group, actor, wantText string
+		name, preference, actor, wantText string
 	}{
-		{name: "group overrides actor", group: "zh-Hans", actor: "en", wantText: "请回复"},
+		{name: "operator preference overrides Telegram language", preference: "zh-Hans", actor: "en", wantText: "请回复"},
 		{name: "actor language", actor: "zh-CN", wantText: "请回复"},
 		{name: "default language", actor: "es", wantText: "Reply to a user"},
 	} {
@@ -28,7 +28,12 @@ func TestGroupReplyLanguageAndHTMLEscaping(t *testing.T) {
 			f := newModerationFixture(t)
 			f.operator = true
 			c := f.commands
-			c.deps.Language = func(int64) string { return tc.group }
+			c.deps.UserLanguage = func(id int64) string {
+				if id == moderationActorID {
+					return tc.preference
+				}
+				return "en"
+			}
 			c.deps.BotUsername = "bot<name>"
 			replied := false
 			upstream := newMenuTestBot(t, func(r *http.Request) string {

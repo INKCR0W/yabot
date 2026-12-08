@@ -362,10 +362,11 @@ func newStoredConsoleFixture(t *testing.T, transport transportFunc, summaries fu
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerGeneralSpec(registry)
 	chatService, err := chats.New(chats.Deps{
 		Store: db, Dispatcher: shards, Router: dispatch.NewRouter(shards, dispatch.RouterDeps{}), Sender: outbound, Notifier: discardChatNotices{},
 		Banned:  func(int64) bool { return false },
-		Janitor: sweeper, Settings: registry, Catalog: catalog, Erasure: gate, Now: clock, BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
+		Janitor: sweeper, UserLanguage: func(int64) string { return "" }, Catalog: catalog, Erasure: gate, Now: clock, BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
 	})
 	if err != nil {
 		t.Fatal(err)

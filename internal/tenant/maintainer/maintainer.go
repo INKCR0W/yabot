@@ -3,8 +3,10 @@ package maintainer
 import (
 	"context"
 	"database/sql"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
@@ -44,8 +47,14 @@ type Deps struct {
 	Settings interface {
 		Render(chatID int64, lang string) settings.Schema
 	}
-	Sender interface{ Enqueue(sender.Request) error }
-	API    interface {
+	Sender  interface{ Enqueue(sender.Request) error }
+	Catalog interface {
+		Register(string, fs.FS) error
+		T(string, string, i18n.Args) string
+	}
+	// UserLanguage returns a maintainer's raw preference, or an empty string when none is set.
+	UserLanguage func(userID int64) string
+	API          interface {
 		Error(http.ResponseWriter, *http.Request, int, string)
 		WriteJSON(http.ResponseWriter, int, any)
 	}
@@ -55,6 +64,9 @@ type Deps struct {
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
 	Now     func() time.Time
 }
+
+//go:embed en.toml zh-Hans.toml
+var translations embed.FS
 
 type Maintainer struct {
 	deps   Deps
@@ -70,9 +82,12 @@ type Maintainer struct {
 
 // New creates the maintainer API. Call Start before serving routes mounted on the shared Mini App API.
 func New(deps Deps) (*Maintainer, error) {
-	if deps.Store == nil || deps.Chats == nil || deps.Lists == nil ||
-		deps.Settings == nil || deps.Sender == nil || deps.API == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("maintainer: store, chats, lists, settings, sender, API, logger and metrics are required")
+	if deps.Store == nil || deps.Chats == nil || deps.Lists == nil || deps.Settings == nil || deps.Sender == nil ||
+		deps.Catalog == nil || deps.UserLanguage == nil || deps.API == nil || deps.Log == nil || deps.Metrics == nil {
+		return nil, errors.New("maintainer: store, chats, lists, settings, sender, catalog, user language, API, logger and metrics are required")
+	}
+	if err := deps.Catalog.Register("maintainer", translations); err != nil {
+		return nil, fmt.Errorf("register maintainer translations: %w", err)
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now

@@ -29,7 +29,7 @@ func TestRuntimePurgeRejectsInvalidSnapshot(t *testing.T) {
 			h.seedActive(onboarding, 1)
 			h.exec(`UPDATE chats SET state = ?, bot_rights = 0 WHERE chat_id = ?`, Onboarding, onboarding)
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Dispatcher
 			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
 				if watching.Load() {
@@ -80,7 +80,7 @@ func TestRuntimePurgeDoesNotRewriteAnExpiredRemoval(t *testing.T) {
 			seedRemovedForSweep(h, id, h.now().Add(time.Hour).Unix())
 			h.exec(`UPDATE chats SET owner_id=81 WHERE chat_id=?`, id)
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Store
 			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 				writes.Add(1)
@@ -124,7 +124,7 @@ func TestRuntimePurgeChecksChangesCommittedBeforeShardProcessing(t *testing.T) {
 			var watchPurge atomic.Bool
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					delayed.Store, d.Store = d.Store, delayed
 					actual := d.Dispatcher
 					d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
@@ -190,7 +190,7 @@ func TestRuntimePurgeCanceledBeforeShardRuns(t *testing.T) {
 	var watchPurge atomic.Bool
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Dispatcher
 			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
 				err := actual.Submit(k, task)
@@ -307,7 +307,7 @@ func TestRuntimePurgeReplaysAbortedIntentWrite(t *testing.T) {
 			var watchWrite atomic.Bool
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					actual := d.Store
 					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 						if !watchWrite.Swap(false) {
@@ -402,7 +402,7 @@ func TestRuntimePurgeReplaysSynchronousWriteRejection(t *testing.T) {
 	rejected := make(chan struct{}, 1)
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Store
 			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 				if reject.Swap(false) {
@@ -446,7 +446,7 @@ func TestRuntimePurgeAbandonsRepeatedOperationErrors(t *testing.T) {
 			h.exec(`CREATE TRIGGER reject_purge BEFORE UPDATE ON chats WHEN NEW.purge_requested = 1
 				BEGIN SELECT raise(ABORT, 'private SQLite failure details'); END`)
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Store
 			d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 				return actual.Write(op, func(err error) {
@@ -509,7 +509,7 @@ func TestRuntimePurgeWaitsForIntentPublication(t *testing.T) {
 			delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 1)}
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					delayed.Store, d.Store = d.Store, delayed
 				},
 			})

@@ -101,7 +101,7 @@ func TestRuntimeClaimsAndProbeCannotWriteDuringEraseOnAnotherShard(t *testing.T)
 			var blockedShard int
 			h := newRuntimeHarness(t, runtimeOptions{
 				shards: 2, deferChatsStart: true,
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					actual := d.Dispatcher
 					d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, runAll: func(ctx context.Context, task dispatch.AsyncTask) error {
 						if !erasing.Load() {

@@ -3,6 +3,7 @@ package console
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -306,11 +307,12 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerGeneralSpec(registry)
 	router := dispatch.NewRouter(shards, dispatch.RouterDeps{})
 	chatDeps := chats.Deps{
 		Store: db, Dispatcher: shards, Router: router, Sender: outbound, Notifier: discardChatNotices{},
 		Banned:  func(int64) bool { return false },
-		Janitor: tasks, Settings: registry, Catalog: catalog, Erasure: gate, Purgers: []contract.ChatPurger{registry},
+		Janitor: tasks, UserLanguage: func(int64) string { return "" }, Catalog: catalog, Erasure: gate, Purgers: []contract.ChatPurger{registry},
 		BotID: 123, BotUsername: "ConsoleFixtureBot", AcceptNewChats: true,
 	}
 	for _, configure := range configureChats {
@@ -454,4 +456,21 @@ type consoleJanitorTasks map[string]func(context.Context) (int, error)
 
 func (tasks consoleJanitorTasks) Register(name string, _ time.Duration, run func(context.Context) (int, error)) {
 	tasks[name] = run
+}
+
+// registerGeneralSpec registers a one-field chat setting that the live fixtures edit.
+func registerGeneralSpec(registry *settings.Registry) {
+	settings.Register[struct {
+		Language string `json:"language"`
+	}](registry, settings.Spec{
+		Feature: "general", Version: 1, PermGroup: "general", Title: "general.title",
+		Groups: []settings.GroupMeta{{ID: "general", Title: "general.group"}},
+		Fields: []settings.Field{{
+			Key: "language", Type: settings.FieldEnum, Group: "general", Label: "general.language",
+			Default: json.RawMessage(`"auto"`),
+			Options: []settings.Option{
+				{Value: "auto", Label: "general.auto"}, {Value: "zh-Hans", Label: "general.zh_hans"}, {Value: "en", Label: "general.en"},
+			},
+		}},
+	})
 }

@@ -25,7 +25,7 @@ import (
 func TestRuntimeBannedChatLeavesOnJoinAndProbe(t *testing.T) {
 	t.Parallel()
 	const id int64 = -100870
-	h := newRuntimeHarness(t, runtimeOptions{configure: func(d *Deps) {
+	h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) {
 		d.Banned = func(chatID int64) bool { return chatID == id }
 	}})
 	var previousEpoch uint64
@@ -68,7 +68,7 @@ func TestRuntimeEvictLeavesAnyLocalMembership(t *testing.T) {
 			seedRemovedForSweep(h, removed, h.now().Add(time.Hour).Unix())
 			h.seedActive(present, 1)
 		},
-		configure: func(d *Deps) { d.Banned = func(int64) bool { return true } },
+		configure: func(d *runtimeDeps) { d.Banned = func(int64) bool { return true } },
 	})
 	for _, tc := range []struct {
 		name string
@@ -108,7 +108,7 @@ func TestRuntimeBannedLeaveCancelsWhenUnbanned(t *testing.T) {
 			const id int64 = -100874
 			var banned atomic.Bool
 			banned.Store(true)
-			h := newRuntimeHarness(t, runtimeOptions{configure: func(d *Deps) {
+			h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) {
 				d.Banned = func(chatID int64) bool { return chatID == id && banned.Load() }
 			}})
 			h.chats.Evict(id)
@@ -185,7 +185,7 @@ func TestRuntimeBanDuringProbeAppliesResultAndLeaves(t *testing.T) {
 	var banned atomic.Bool
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Banned = func(chatID int64) bool { return chatID == id && banned.Load() }
 			d.Notifier = runtimeNotifier(func(n notify.Notice) { t.Errorf("banned chat sent a notice: %+v", n) })
 		},
@@ -212,7 +212,7 @@ func TestRuntimeLateBannedLeaveFailureKeepsRejoinedChat(t *testing.T) {
 	banned.Store(true)
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure:   func(d *Deps) { d.Banned = func(chatID int64) bool { return chatID == id && banned.Load() } },
+		configure:   func(d *runtimeDeps) { d.Banned = func(chatID int64) bool { return chatID == id && banned.Load() } },
 	})
 	h.chats.Evict(id)
 	leave := nextBannedLeave(h, id)
@@ -235,7 +235,7 @@ func TestRuntimeBannedLeaveReportsMigration(t *testing.T) {
 	const id int64 = -100875
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure:   func(d *Deps) { d.Banned = func(chatID int64) bool { return chatID == id } },
+		configure:   func(d *runtimeDeps) { d.Banned = func(chatID int64) bool { return chatID == id } },
 	})
 	h.chats.Evict(id)
 	h.finishRequestEnvelope(nextBannedLeave(h, id), runtimeMigrationEnvelope)
@@ -260,7 +260,7 @@ func TestRuntimeBannedLeavePreservesTheOwnersPurge(t *testing.T) {
 			h.seedActive(id, 1)
 			seedPurgeSettings(h, id)
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Banned = func(chatID int64) bool { return chatID == id && banned.Load() }
 			d.Purgers = []contract.ChatPurger{d.Settings}
 		},
@@ -320,7 +320,7 @@ func TestRuntimeUnbannedRejoinPreservesDataDuringPurgeSweep(t *testing.T) {
 			h.seedActive(id, 1)
 			seedSettingsAndAudit(h, id)
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Banned = func(chatID int64) bool { return chatID == id && banned.Load() }
 			registry := d.Settings
 			d.Purgers = []contract.ChatPurger{runtimePurger(func(ctx context.Context, chatID int64, valid func() bool) error {

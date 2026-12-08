@@ -83,7 +83,7 @@ func TestRuntimeOldCommitCannotReleaseReplacementHold(t *testing.T) {
 			delayed := &runtimeDelayedStoreDone{callbacks: make(chan func(), 8)}
 			h := newRuntimeHarness(t, runtimeOptions{tickets: 2,
 				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 10) },
-				configure: func(deps *Deps) {
+				configure: func(deps *runtimeDeps) {
 					delayed.Store = deps.Store
 					deps.Store = delayed
 				},

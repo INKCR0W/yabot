@@ -189,7 +189,7 @@ func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHar
 	}
 	chatView := runtimeChats{reports: r.reports}
 	d := Deps{Store: r.store, Sender: r.sender, Chats: chatView, Reporter: chatView, Settings: newGuardSettingsRegistry(t),
-		Notifier: noticeSink(func(notify.Notice) {}), Language: func(int64) string { return "" },
+		Notifier:     noticeSink(func(notify.Notice) {}),
 		UserLanguage: func(int64) string { return "" }, Catalog: i18n.New(i18n.Deps{}), Verifiers: &verifiers,
 		Now: r.clock.Now, Skew: telegram.NewTimeSkew(nil, nil),
 		Janitor: janitor.New(janitor.Deps{}), HistoryRetention: 30 * 24 * time.Hour,

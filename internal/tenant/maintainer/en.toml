@@ -1,0 +1,3 @@
+[alerts]
+failing = "YaBot: the {kind} verification service is failing repeatedly ({failures} failed checks in {elapsed}). Join requests that use it cannot be verified until it recovers."
+recovered = "YaBot: the {kind} verification service has recovered. Checks are passing again."

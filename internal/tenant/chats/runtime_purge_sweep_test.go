@@ -50,7 +50,7 @@ func TestRuntimePurgeSweepScansDueRemovedChatsUsingIndex(t *testing.T) {
 			h.seedActive(firstID-3, 1)
 			h.exec(`UPDATE chats SET purge_after = ? WHERE chat_id = ?`, cutoff-1, firstID-3)
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Purgers = []contract.ChatPurger{runtimePurger(func(_ context.Context, id int64, valid func() bool) error {
 				calls = append(calls, id)
 				if !valid() {
@@ -108,7 +108,7 @@ func TestRuntimePurgeSweepInvalidatesOldRemoval(t *testing.T) {
 			var version uint64
 			h = newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { seedRemovedForSweep(h, id, h.now().Unix()) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					d.Purgers = []contract.ChatPurger{
 						runtimePurger(func(_ context.Context, chatID int64, valid func() bool) error {
 							calls = append(calls, "first")
@@ -181,7 +181,7 @@ func TestRuntimePurgeSweepSkipsCandidateWhoseSnapshotChanged(t *testing.T) {
 					seedRemovedForSweep(h, firstID, h.now().Unix())
 					seedRemovedForSweep(h, secondID, h.now().Unix())
 				},
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					d.Purgers = []contract.ChatPurger{runtimePurger(func(_ context.Context, id int64, _ func() bool) error {
 						calls = append(calls, id)
 						if id != firstID {
@@ -227,7 +227,7 @@ func TestRuntimePurgeSweepRetriesPurgersAfterFailure(t *testing.T) {
 			var calls []int
 			h := newRuntimeHarness(t, runtimeOptions{
 				beforeStart: func(h *runtimeHarness) { seedRemovedForSweep(h, id, h.now().Unix()) },
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					d.Purgers = []contract.ChatPurger{
 						runtimePurger(func(_ context.Context, _ int64, _ func() bool) error {
 							calls = append(calls, 1)
@@ -297,7 +297,7 @@ func TestRuntimePurgeSweepReplaysDeleteWithoutRerunningPurgers(t *testing.T) {
 	h := newRuntimeHarness(t, runtimeOptions{
 		tickets:     1,
 		beforeStart: func(h *runtimeHarness) { seedRemovedForSweep(h, id, h.now().Unix()) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Purgers = []contract.ChatPurger{runtimePurger(func(_ context.Context, _ int64, _ func() bool) error {
 				calls++
 				return nil
@@ -353,7 +353,7 @@ func TestRuntimePurgeClearsDataThroughScheduledJanitor(t *testing.T) {
 				seedPurgeSettings(h, id)
 				h.exec(`INSERT INTO settings_audit (chat_id, feature, diff, created_at) VALUES (?, 'general', '{}', ?)`, id, h.now().Unix())
 			},
-			configure: func(d *Deps) {
+			configure: func(d *runtimeDeps) {
 				j = janitor.New(janitor.Deps{Metrics: d.Metrics, Log: d.Log})
 				d.Janitor = j
 				d.Purgers = []contract.ChatPurger{
@@ -397,7 +397,7 @@ func TestRuntimePurgeClearsDataThroughScheduledJanitor(t *testing.T) {
 		err := h.store.Read().QueryRowContext(t.Context(), `SELECT
 			(SELECT count(*) FROM chat_settings WHERE chat_id = ?),
 			(SELECT count(*) FROM settings_audit WHERE chat_id = ?)`, id, id).Scan(&data, &audit)
-		if err != nil || data != 0 || audit != 0 || h.chats.general.Get(id).Language != "auto" {
+		if err != nil || data != 0 || audit != 0 {
 			t.Fatalf("purge left settings rows=%d, audit rows=%d, read error=%v", data, audit, err)
 		}
 		h.assertCounter(`yabot_janitor_rows_total{task="chats_purge"}`, 1)
@@ -418,7 +418,7 @@ func TestRuntimePurgeOfRemovedChatSurvivesOwnerErasure(t *testing.T) {
 			h.seedActive(id, 1)
 			seedPurgeSettings(h, id)
 		},
-		configure: func(d *Deps) { d.Purgers = []contract.ChatPurger{d.Settings} },
+		configure: func(d *runtimeDeps) { d.Purgers = []contract.ChatPurger{d.Settings} },
 	})
 	h.apply(purgeMemberUpdate(h, id, 2, models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
 	before := h.snapshot(id)

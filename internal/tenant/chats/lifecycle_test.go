@@ -54,7 +54,7 @@ func lifecycleState(state chats.ChatState) chats.State {
 func lifecycleUpdate(id int64, old, new models.ChatMemberType, rights chats.BotRights) chats.MemberUpdate {
 	return chats.MemberUpdate{
 		Order: dispatch.Order{Date: lifecycleNow().Unix(), ID: id},
-		Type:  models.ChatTypeSupergroup, Title: "Example", LanguageCode: "zh-CN",
+		Type:  models.ChatTypeSupergroup, Title: "Example", Language: "zh-CN",
 		Old: chats.Membership{Status: old}, New: chats.Membership{Status: new, Rights: rights},
 	}
 }
@@ -184,7 +184,7 @@ func TestCommitAllocatesEpochForInferredReentry(t *testing.T) {
 			}
 			lifecycleForbid[chats.OnboardingMessage](t, d)
 			newProbe := lifecycleRequire[chats.StartProbe](t, d)
-			if newProbe.Trigger != chats.ProbeTransition || !newProbe.Actions.Onboarding || newProbe.Actions.LanguageCode != join.LanguageCode {
+			if newProbe.Trigger != chats.ProbeTransition || !newProbe.Actions.Onboarding || newProbe.Actions.Language != join.Language {
 				t.Fatalf("pending Probe lost reentry context %+v", newProbe)
 			}
 			s = lifecycleCommit(d, now, &seq)
@@ -192,7 +192,7 @@ func TestCommitAllocatesEpochForInferredReentry(t *testing.T) {
 				t.Fatalf("Probe did not snapshot committed membership %+v", s.Probe.InFlight)
 			}
 			d = chats.Step(s, lifecycleProbe(s.Probe.InFlight, models.ChatMemberTypeAdministrator, chats.InviteUsers), now, policy)
-			if msg := lifecycleRequire[chats.OnboardingMessage](t, d); msg.Language.Actor != join.LanguageCode {
+			if msg := lifecycleRequire[chats.OnboardingMessage](t, d); msg.Language != join.Language {
 				t.Fatalf("onboarding lost current membership language: %+v", msg)
 			}
 		})
@@ -633,7 +633,7 @@ func TestOnboardingUsesProbeFacts(t *testing.T) {
 				return
 			}
 			want := chats.OnboardingMessage{
-				Language:      chats.LanguageCandidates{Actor: join.LanguageCode},
+				Language:      join.Language,
 				GuardAssigned: tc.guard, GuardKnown: tc.guard, JoinByRequest: true, NeedsInviteUsers: tc.rights == 0,
 			}
 			if message != want {
@@ -650,7 +650,7 @@ func TestOnboardingStillRunsWhenProbeFails(t *testing.T) {
 	s := lifecycleCommit(chats.Step(lifecycleState(chats.NoRecord), join, now, policy), now, &seq)
 	probe := chats.ProbeFinished{Request: s.Probe.InFlight, Chat: chats.ProbeChat{Result: lifecycleResult(telegram.Fatal)}}
 	d := chats.Step(s, probe, now, policy)
-	if msg := lifecycleRequire[chats.OnboardingMessage](t, d); msg.GuardKnown || msg.Language.Actor != join.LanguageCode {
+	if msg := lifecycleRequire[chats.OnboardingMessage](t, d); msg.GuardKnown || msg.Language != join.Language {
 		t.Fatalf("failed Probe lost generic onboarding context %+v", msg)
 	}
 }
@@ -669,13 +669,12 @@ func TestDowngradeNotifiesForGroupsAndChannels(t *testing.T) {
 				t.Run(string(target.state)+"/"+string(chatType)+"/"+source, func(t *testing.T) {
 					s := lifecycleState(chats.Active)
 					s.Record.Type = chatType
-					actor := ""
 					var event chats.Event
 					if source == "member update" {
 						update := lifecycleUpdate(1, models.ChatMemberTypeAdministrator, target.role, 0)
 						update.Type = chatType
 						update.Old.Rights = chats.InviteUsers
-						actor, event = update.LanguageCode, update
+						event = update
 					} else {
 						var request chats.ProbeRequest
 						s, request = chats.BeginProbe(s, chats.StartProbe{Trigger: chats.ProbePermissionLost}, now, erasure.Mark{})
@@ -685,8 +684,8 @@ func TestDowngradeNotifiesForGroupsAndChannels(t *testing.T) {
 					}
 					d := chats.Step(s, event, now, policy)
 					notices := matrixEffects[chats.DowngradeMessage](d)
-					if len(notices) != 1 || notices[0].Language.Actor != actor {
-						t.Fatalf("downgrade notices = %+v, want one with language %q", notices, actor)
+					if len(notices) != 1 {
+						t.Fatalf("downgrade notices = %+v, want one", notices)
 					}
 					if d.Next.Record.State != target.state || d.NewMemberEpoch {
 						t.Fatalf("downgrade applied wrong membership %+v", d)
@@ -801,8 +800,8 @@ func TestNewerMemberUpdateNotifiesDowngradeFromCommittedActiveState(t *testing.T
 
 			decision := chats.Step(state, newer, now, policy)
 			messages := matrixEffects[chats.DowngradeMessage](decision)
-			if len(messages) != 1 || messages[0].Language.Actor != newer.LanguageCode {
-				t.Fatalf("downgrade notifications = %+v, want one with language %q", messages, newer.LanguageCode)
+			if len(messages) != 1 {
+				t.Fatalf("downgrade notifications = %+v, want one", messages)
 			}
 			row := lifecycleRequire[chats.Persist](t, decision).Record
 			if row.State != tc.state || row.Watermark != newer.Order || decision.NewMemberEpoch {

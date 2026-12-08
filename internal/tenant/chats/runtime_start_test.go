@@ -17,7 +17,6 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
 func TestNewValidatesPurgeLeaveInterval(t *testing.T) {
@@ -40,15 +39,9 @@ func TestNewValidatesPurgeLeaveInterval(t *testing.T) {
 			catalog := i18n.New(i18n.Deps{})
 			janitor := make(runtimeJanitor)
 			gate := erasure.New()
-			registry, err := settings.New(settings.Deps{
-				Store: db, Catalog: catalog, Janitor: janitor, Erasure: gate, AuditRetention: time.Hour,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			service, err := New(Deps{
 				Store: db, Dispatcher: dispatcher, Router: dispatch.NewRouter(dispatcher, dispatch.RouterDeps{}),
-				Sender: &runtimeSender{}, Janitor: janitor, Catalog: catalog, Settings: registry, Erasure: gate,
+				Sender: &runtimeSender{}, Janitor: janitor, Catalog: catalog, UserLanguage: func(int64) string { return "" }, Erasure: gate,
 				Notifier: runtimeDiscardNotifier{},
 				Banned:   func(int64) bool { return false },
 				BotID:    runtimeBotID, BotUsername: "ExampleGuardBot", PurgeLeaveEvery: tc.every,
@@ -164,7 +157,7 @@ func TestRuntimePreloadHandlesDispatcherFailures(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var submitted bool
-			h := newRuntimeHarness(t, runtimeOptions{deferChatsStart: true, configure: func(deps *Deps) {
+			h := newRuntimeHarness(t, runtimeOptions{deferChatsStart: true, configure: func(deps *runtimeDeps) {
 				actual := deps.Dispatcher
 				deps.Dispatcher = preloadDispatcher{
 					Dispatcher: actual,
@@ -240,7 +233,7 @@ func TestRuntimePreloadDoesNotPublishWhenIterationFailsAfterAValidRow(t *testing
 func TestRuntimePreloadCancellationDoesNotSubmitRows(t *testing.T) {
 	t.Parallel()
 	var submissions int
-	h := newRuntimeHarness(t, runtimeOptions{deferChatsStart: true, configure: func(d *Deps) {
+	h := newRuntimeHarness(t, runtimeOptions{deferChatsStart: true, configure: func(d *runtimeDeps) {
 		underlying := d.Dispatcher
 		d.Dispatcher = preloadDispatcher{Dispatcher: underlying, submit: func(key dispatch.Key, task dispatch.Task) error {
 			submissions++
@@ -301,7 +294,7 @@ func TestRuntimeDefaultIntervalsAndLogging(t *testing.T) {
 			h.exec(`INSERT INTO chats (chat_id, type, state, updated_at) VALUES (?, 'supergroup', 'onboarding', ?)`,
 				idle, h.now().Add(-7*24*time.Hour+time.Second).Unix())
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.RemovedRetention, d.IdleLeaveAfter, d.ProbePeriodic, d.ProbePeriodicRPS = 0, 0, 0, 0
 			d.Log = nil
 		},

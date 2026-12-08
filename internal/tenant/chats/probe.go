@@ -74,7 +74,7 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 			probe.Pending = true
 			if actions.Onboarding {
 				probe.PendingActions.Onboarding = true
-				probe.PendingActions.LanguageCode = actions.LanguageCode
+				probe.PendingActions.Language = actions.Language
 			}
 			return
 		}
@@ -208,7 +208,7 @@ func (s *step) finishProbe(event ProbeFinished) bool {
 				s.next.GuardKnown = true
 			}
 		}
-		s.notifyDowngrade(before, "")
+		s.notifyDowngrade(before)
 	}
 	s.applyProbeOwner(event, resolution.state, accepted)
 	s.completeProbeActions(event, resolution.state, accepted, idle)
@@ -318,12 +318,12 @@ func (s *step) guideAfterProbe(request ProbeRequest, actions FollowUp) {
 	if !s.newEpoch && (!actions.Onboarding || request.MemberEpoch != s.next.MemberEpoch) {
 		return
 	}
-	languageCode := actions.LanguageCode
+	language := actions.Language
 	if s.newEpoch {
-		languageCode = ""
+		language = ""
 	}
 	s.effects = append(s.effects, OnboardingMessage{
-		Language:         LanguageCandidates{Actor: languageCode},
+		Language:         language,
 		GuardAssigned:    record.GuardAssigned,
 		GuardKnown:       s.next.GuardKnown,
 		JoinByRequest:    s.next.JoinByRequest,
@@ -331,9 +331,9 @@ func (s *step) guideAfterProbe(request ProbeRequest, actions FollowUp) {
 	})
 }
 
-func (s *step) notifyDowngrade(before ChatState, languageCode string) {
+func (s *step) notifyDowngrade(before ChatState) {
 	if before == Active && (s.next.Record.State == Degraded || s.next.Record.State == Onboarding) {
-		s.effects = append(s.effects, DowngradeMessage{Language: LanguageCandidates{Actor: languageCode}})
+		s.effects = append(s.effects, DowngradeMessage{})
 	}
 }
 

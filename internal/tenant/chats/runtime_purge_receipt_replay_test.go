@@ -35,7 +35,7 @@ func TestRuntimePurgeReplaysAbortedLeaveReceipt(t *testing.T) {
 					h.seedActive(id, 1)
 					seedPurgeSettings(h, id)
 				},
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					d.Purgers = []contract.ChatPurger{d.Settings}
 					actual := d.Store
 					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {

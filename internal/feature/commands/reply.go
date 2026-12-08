@@ -70,7 +70,7 @@ func (c *Commands) process(ctx context.Context, m messageCommand, epoch uint64) 
 	if result == resultDenied {
 		return result.outcome()
 	}
-	lang := i18n.Resolve(c.deps.Language(m.chatID), m.userLanguage)
+	lang := i18n.Resolve(c.deps.UserLanguage(m.userID), m.userLanguage)
 	return c.replyResult(ctx, m, lang, result, targetID)
 }
 
@@ -83,7 +83,8 @@ func (c *Commands) confirmAnonymous(ctx context.Context, m messageCommand, epoch
 	if result == "" && !c.validTarget(targetID) {
 		result = resultUsage
 	}
-	lang := i18n.Resolve(c.deps.Language(m.chatID))
+	// Anonymous admins have no user to ask, so the confirmation follows the owner.
+	lang := i18n.Resolve(c.deps.UserLanguage(snapshot.OwnerID))
 	if result != "" {
 		return c.replyResult(ctx, m, lang, result, targetID)
 	}

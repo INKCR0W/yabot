@@ -81,7 +81,7 @@ func TestRuntimeProbeSDKMigrationAtEachStage(t *testing.T) {
 func TestRuntimeProbeMigrationDoesNotCreateRecordsForUnknownChat(t *testing.T) {
 	t.Parallel()
 	const chatID = -100724
-	h := newRuntimeHarness(t, runtimeOptions{configure: func(deps *Deps) {
+	h := newRuntimeHarness(t, runtimeOptions{configure: func(deps *runtimeDeps) {
 		deps.AcceptNewChats = false
 	}})
 	version := h.chats.Version()
@@ -558,7 +558,7 @@ func TestRuntimeProbeAbandonmentFreesSlotAndStartsPendingTransition(t *testing.T
 	var opErrors atomic.Int32
 	h := newRuntimeHarness(t, runtimeOptions{
 		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Store = runtimeCountedStore{Store: d.Store.(*store.Store), opErrors: &opErrors}
 		},
 	})
@@ -602,7 +602,7 @@ func TestRuntimeAbandonedJoinProbeGuidesFromCommittedStateAndFreesSlot(t *testin
 	const id = -10079
 	var opErrors atomic.Int32
 	h := newRuntimeHarness(t, runtimeOptions{
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Store = runtimeCountedStore{Store: d.Store.(*store.Store), opErrors: &opErrors}
 		},
 	})
@@ -705,7 +705,7 @@ func TestRuntimeErasureScrubsProbeReplayAfterWriteFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writes := make(chan struct{}, 4)
 			h := newRuntimeHarness(t, runtimeOptions{
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					actual := d.Store
 					d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 						err := actual.Write(op, done)

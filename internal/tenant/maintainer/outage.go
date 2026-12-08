@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/go-telegram/bot"
 
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
@@ -36,9 +38,11 @@ type verifierFailures struct {
 type incident struct{ delivered []int64 }
 
 type alertJob struct {
-	event, kind, text string
-	targets           []int64
-	incident          *incident
+	event, kind string
+	failures    int
+	elapsed     time.Duration
+	targets     []int64
+	incident    *incident
 }
 
 // VerifierResult records a verification error (ok false) or a passing check (ok true) of a verifier kind.
@@ -62,7 +66,6 @@ func (m *Maintainer) recordResult(kind string, ok bool) (dropped []string) {
 		if state != nil && state.incident != nil {
 			m.enqueueAlert(&dropped, alertJob{
 				event: eventRecovered, kind: kind, incident: state.incident,
-				text: fmt.Sprintf("YaBot: the %s verification service has recovered. Checks are passing again.", kind),
 			})
 		}
 		delete(m.failures, kind)
@@ -86,7 +89,7 @@ func (m *Maintainer) recordResult(kind string, ok bool) (dropped []string) {
 		if config.maintainers {
 			m.enqueueAlert(&dropped, alertJob{
 				event: eventFailing, kind: kind, incident: state.incident, targets: m.deps.Maintainers,
-				text: failingText(kind, state.count, elapsed),
+				failures: state.count, elapsed: elapsed,
 			})
 		}
 	}
@@ -94,16 +97,24 @@ func (m *Maintainer) recordResult(kind string, ok bool) (dropped []string) {
 		state.channelSent = true
 		m.enqueueAlert(&dropped, alertJob{
 			event: eventStatusChannel, kind: kind, incident: state.incident, targets: []int64{config.channelID},
-			text: failingText(kind, state.count, elapsed),
+			failures: state.count, elapsed: elapsed,
 		})
 	}
 	return dropped
 }
 
-func failingText(kind string, failures int, elapsed time.Duration) string {
-	return fmt.Sprintf("YaBot: the %s verification service is failing repeatedly "+
-		"(%d failed checks in %s). Join requests that use it cannot be verified until it recovers.",
-		kind, failures, elapsed.Truncate(time.Second))
+// alertText renders the job for one recipient: maintainers get their own language, the status channel English.
+func (m *Maintainer) alertText(job alertJob, target int64) string {
+	lang := i18n.En
+	if target > 0 {
+		lang = i18n.Resolve(m.deps.UserLanguage(target))
+	}
+	if job.event == eventRecovered {
+		return m.deps.Catalog.T(lang, "maintainer.alerts.recovered", i18n.Args{"kind": job.kind})
+	}
+	return m.deps.Catalog.T(lang, "maintainer.alerts.failing", i18n.Args{
+		"kind": job.kind, "failures": strconv.Itoa(job.failures), "elapsed": job.elapsed.Truncate(time.Second).String(),
+	})
 }
 
 // enqueueAlert must be called with m.mu held so that alerts queue in the order of state changes.
@@ -130,7 +141,7 @@ func (m *Maintainer) runAlerts() {
 				if m.stopping() {
 					return
 				}
-				if result := m.sendText(target, job.text); !delivered(result) {
+				if result := m.sendText(target, m.alertText(job, target)); !delivered(result) {
 					m.countAlert(job.event, "failed")
 					// The sender does not log every outcome, such as a maintainer who blocked the bot.
 					m.deps.Log.Log(context.Background(), slog.LevelInfo, "maintainer alert not delivered",

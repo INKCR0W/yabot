@@ -122,7 +122,7 @@ func TestRuntimePeriodicProbeExpiringDuringAdmissionReturnsTicket(t *testing.T) 
 		beforeStart: func(h *runtimeHarness) {
 			seedRemovedForSweep(h, id, h.now().Add(remaining).Unix())
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			now := d.Now
 			d.Now = func() time.Time {
 				if advanceOnAdmission.Load() && h.runtimeTickets() > 0 && advanceOnAdmission.CompareAndSwap(true, false) {
@@ -162,7 +162,7 @@ func TestRuntimePeriodicProbeExpiringWithoutTicketDoesNotBlockMemberUpdate(t *te
 		beforeStart: func(h *runtimeHarness) {
 			seedRemovedForSweep(h, id, h.now().Add(remaining).Unix())
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			now := d.Now
 			d.Now = func() time.Time {
 				sampled := now()
@@ -274,7 +274,7 @@ func TestRuntimeRestartClearsPurgedChatAfterPeriodicProbeRuns(t *testing.T) {
 		h := newRuntimeHarness(t, runtimeOptions{
 			storeDir: dir,
 			migrate:  true,
-			configure: func(d *Deps) {
+			configure: func(d *runtimeDeps) {
 				j = janitor.New(janitor.Deps{Metrics: d.Metrics, Log: d.Log})
 				d.Janitor = j
 				d.Purgers = []contract.ChatPurger{d.Settings}
@@ -368,7 +368,7 @@ func TestRuntimePeriodicProbeRestoresRemovedChatBeforePurge(t *testing.T) {
 					seedRemovedWithSettings(h, id, h.now().Add(time.Minute).Unix())
 					h.exec(`UPDATE chats SET owner_id = 81 WHERE chat_id = ?`, id)
 				},
-				configure: func(d *Deps) { d.Purgers = []contract.ChatPurger{d.Settings} },
+				configure: func(d *runtimeDeps) { d.Purgers = []contract.ChatPurger{d.Settings} },
 			})
 			before := h.snapshot(id)
 			probe := startRemovedPeriodicProbe(h, id)
@@ -403,7 +403,7 @@ func TestRuntimePeriodicProbeRecoveryAbortsNextPurgeBatch(t *testing.T) {
 			seedRemovedWithSettings(h, id, h.now().Add(time.Minute).Unix())
 			h.exec(`INSERT INTO settings_audit (id, chat_id, feature, diff, created_at) VALUES (1, ?, 'general', '{}', ?)`, id, h.now().Unix())
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			d.Purgers = []contract.ChatPurger{runtimePurger(func(ctx context.Context, chatID int64, valid func() bool) error {
 				if err := h.store.WriteWait(ctx, func(tx *sql.Tx) error {
 					if !valid() {

@@ -91,7 +91,7 @@ func TestAbandonProbeImmediatelyStartsQueuedTransition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			now, policy := lifecycleNow(), lifecyclePolicy()
 			state, request := chats.BeginProbe(lifecycleState(chats.Active), chats.StartProbe{
-				Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, LanguageCode: "en"},
+				Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, Language: "en"},
 			}, now, erasure.Mark{})
 			seq := state.MemberEpoch
 			queued := chats.Step(state, tc.update, now.Add(time.Second), policy)
@@ -105,13 +105,13 @@ func TestAbandonProbeImmediatelyStartsQueuedTransition(t *testing.T) {
 				t.Fatalf("abandonment did not settle just the active and queued Probe work: %+v", restart)
 			}
 			guide, guided := lifecycleEffect[chats.OnboardingMessage](restart)
-			if guided == tc.guide || guided && (guide.Language.Actor != "en" || !guide.NeedsInviteUsers) {
+			if guided == tc.guide || guided && (guide.Language != "en" || !guide.NeedsInviteUsers) {
 				t.Fatalf("abandonment guided the wrong membership: %+v", restart.Effects)
 			}
 			intent := lifecycleRequire[chats.StartProbe](t, restart)
 			wantIntent := chats.StartProbe{Trigger: chats.ProbeTransition}
 			if tc.guide {
-				wantIntent.Actions = chats.FollowUp{Onboarding: true, LanguageCode: tc.update.LanguageCode}
+				wantIntent.Actions = chats.FollowUp{Onboarding: true, Language: tc.update.Language}
 			}
 			if intent != wantIntent {
 				t.Fatalf("queued Probe intent = %+v, want %+v", intent, wantIntent)
@@ -127,7 +127,7 @@ func TestAbandonProbeImmediatelyStartsQueuedTransition(t *testing.T) {
 			finished := chats.Step(state, lifecycleProbe(replacement, admin, tc.update.New.Rights), restartAt, policy)
 			lifecycleForbid[chats.StartProbe](t, finished)
 			msg, sent := lifecycleEffect[chats.OnboardingMessage](finished)
-			if sent != tc.guide || sent && msg.Language.Actor != tc.update.LanguageCode {
+			if sent != tc.guide || sent && msg.Language != tc.update.Language {
 				t.Fatalf("replacement Probe sent an incorrect guide: %+v", finished.Effects)
 			}
 		})
@@ -152,7 +152,7 @@ func TestAbandonedProbeGuidesUsingOnlyCommittedFacts(t *testing.T) {
 			state.Record.Type = tc.chatType
 			state.GuardKnown = true
 			state.Record.GuardAssigned = true
-			intent := chats.StartProbe{Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, LanguageCode: "zh-CN"}}
+			intent := chats.StartProbe{Trigger: chats.ProbeTransition, Actions: chats.FollowUp{Onboarding: true, Language: "zh-CN"}}
 			state, request := chats.BeginProbe(state, intent, now, erasure.Mark{})
 			result := lifecycleProbe(request, models.ChatMemberTypeAdministrator, chats.InviteUsers)
 			result.Chat.JoinByRequest = true
@@ -163,7 +163,7 @@ func TestAbandonedProbeGuidesUsingOnlyCommittedFacts(t *testing.T) {
 			if guided != tc.guide {
 				t.Fatalf("abandonment guide = %v, want %v", guided, tc.guide)
 			}
-			if guided && (!message.GuardKnown || !message.GuardAssigned || !message.NeedsInviteUsers || message.JoinByRequest || message.Language.Actor != "zh-CN") {
+			if guided && (!message.GuardKnown || !message.GuardAssigned || !message.NeedsInviteUsers || message.JoinByRequest || message.Language != "zh-CN") {
 				t.Fatalf("abandonment guide did not use committed facts: %+v", message)
 			}
 			lifecycleForbid[chats.Persist](t, abandoned)

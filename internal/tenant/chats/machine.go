@@ -126,9 +126,9 @@ const (
 )
 
 type FollowUp struct {
-	Onboarding   bool
-	LanguageCode string
-	Idle         bool
+	Onboarding bool
+	Language   string
+	Idle       bool
 }
 
 type ProbeRequest struct {
@@ -184,11 +184,12 @@ const (
 type Event interface{ isEvent() }
 
 type MemberUpdate struct {
-	Order        dispatch.Order
-	Type         models.ChatType
-	Title        string
-	Old, New     Membership
-	LanguageCode string
+	Order    dispatch.Order
+	Type     models.ChatType
+	Title    string
+	Old, New Membership
+	// Language is the onboarding language chosen for the user who changed the membership.
+	Language string
 }
 
 type ProbeTriggered struct{ Trigger ProbeTrigger }
@@ -245,21 +246,16 @@ type StartProbe struct {
 	Actions FollowUp
 }
 
-// When rendered, text uses the explicit group language, then Actor, then English.
-type LanguageCandidates struct {
-	Actor string
-}
-
 // Use OnboardingMessage.GuardAssigned only when GuardKnown is true.
 type OnboardingMessage struct {
-	Language         LanguageCandidates
+	Language         string
 	GuardAssigned    bool
 	GuardKnown       bool
 	JoinByRequest    bool
 	NeedsInviteUsers bool
 }
 
-type DowngradeMessage struct{ Language LanguageCandidates }
+type DowngradeMessage struct{}
 
 type LeaveChat struct {
 	Source      LeaveSource

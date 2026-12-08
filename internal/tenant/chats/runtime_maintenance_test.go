@@ -127,7 +127,7 @@ func TestRuntimeIdleJanitorProbesBeforeLeave(t *testing.T) {
 					seedIdleChat(h, recent, oldTime+1, false)
 					seedIdleChat(h, everActive, oldTime, true)
 				},
-				configure: func(d *Deps) {
+				configure: func(d *runtimeDeps) {
 					outbound := d.Sender
 					d.Sender = purgeSenderFunc(func(req sender.Request) error {
 						if req.Method == "leaveChat" && tc.senderError != nil {
@@ -389,7 +389,7 @@ func TestRuntimeIdleSweepStopsSubmittingAfterCancellation(t *testing.T) {
 			seedIdleChat(h, first, idleAt, false)
 			seedIdleChat(h, second, idleAt, false)
 		},
-		configure: func(d *Deps) {
+		configure: func(d *runtimeDeps) {
 			actual := d.Dispatcher
 			d.Dispatcher = maintenanceDispatcher{Dispatcher: actual, submit: func(k dispatch.Key, task dispatch.Task) error {
 				err := actual.Submit(k, task)
@@ -477,7 +477,7 @@ func TestRuntimeEraseScrubsInFlightCommitAndRollback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const chatID, userID = -100431, 83
 			writes := make(chan struct{}, 2)
-			h := newRuntimeHarness(t, runtimeOptions{configure: func(d *Deps) {
+			h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) {
 				actual := d.Store
 				d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 					err := actual.Write(op, done)
@@ -563,7 +563,7 @@ func TestRuntimeEraseCanRetryAfterStoreSubmissionPanics(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const firstChat, userID = -200000, 79
 			var writes atomic.Int64
-			h := newRuntimeHarness(t, runtimeOptions{configure: func(d *Deps) {
+			h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) {
 				actual := d.Store
 				d.Store = maintenanceStore{Store: actual, write: func(op store.Op, done func(error)) error {
 					if writes.Add(1) == tc.panicWrite {

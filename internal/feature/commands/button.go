@@ -16,7 +16,7 @@ func (b buttonCommand) name() commandName {
 func (c *Commands) processButton(ctx context.Context, b buttonCommand, epoch uint64) string {
 	basis, allowed := c.authorize(ctx, b.chatID, b.userID, epoch)
 	if !allowed {
-		lang := i18n.Resolve(c.deps.Language(b.chatID), b.userLanguage)
+		lang := i18n.Resolve(c.deps.UserLanguage(b.userID), b.userLanguage)
 		c.answerButton(ctx, b, c.deps.Catalog.T(lang, feature+".button.denied", nil))
 		return "denied"
 	}
@@ -34,7 +34,7 @@ func (c *Commands) processButton(ctx context.Context, b buttonCommand, epoch uin
 	}
 	outcome := c.resultOutcome(ctx, b.chatID, b.name(), result)
 	if result != resultDenied {
-		lang := i18n.Resolve(c.deps.Language(b.chatID), b.userLanguage)
+		lang := i18n.Resolve(c.deps.UserLanguage(b.userID), b.userLanguage)
 		c.editButtonMessage(ctx, b, c.renderResult(lang, b.action, result, b.targetID), c.resultMarkup(lang, result, b.targetID, true))
 	}
 	return outcome

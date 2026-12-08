@@ -143,7 +143,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	view, err := chats.New(chats.Deps{
 		Store: db, Dispatcher: d, Router: router, Sender: outbound, Notifier: notifier, Banned: lists.Banned,
 		Janitor: jobs, Purgers: []contract.ChatPurger{registry, lateGuard, lists}, Catalog: catalog,
-		Settings: registry, Erasure: gate, Log: log, Metrics: set,
+		UserLanguage: preferences.Language, Erasure: gate, Log: log, Metrics: set,
 		BotID: a.me.ID, BotUsername: a.me.Username, AcceptNewChats: cfg.Tenant.AcceptNewChats,
 		RemovedRetention: cfg.Retention.RemovedChat.Std(), IdleLeaveAfter: cfg.Tenant.IdleLeaveAfter.Std(),
 		ProbePeriodic: cfg.Tenant.ProbePeriodic.Std(), ProbePeriodicRPS: cfg.Tenant.ProbePeriodicRPS,
@@ -189,7 +189,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	maintainers, err := maintainer.New(maintainer.Deps{
 		Maintainers: cfg.Maintainer.UserIDs, Store: db, Chats: view, Lists: lists, Settings: registry,
-		Sender: outbound, API: miniApp, Log: log, Metrics: set,
+		Sender: outbound, Catalog: catalog, UserLanguage: preferences.Language, API: miniApp, Log: log, Metrics: set,
 	})
 	if err != nil {
 		return nil, err
@@ -199,7 +199,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	g := cfg.Guard
 	joins, err := guard.New(guard.Deps{
 		API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound, Scheduler: tasks,
-		Chats: view, Reporter: view, Notifier: notifier, Language: view.Language, UserLanguage: preferences.Language,
+		Chats: view, Reporter: view, Notifier: notifier, UserLanguage: preferences.Language,
 		Settings: registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: a.skew, Now: time.Now,
 		Log: log, Metrics: set, Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL,
 		PresentBudget: g.PresentBudget.Std(), BacklogCutoff: g.BacklogCutoff.Std(),
@@ -215,7 +215,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if cfg.Telegram.Commands {
 		moderation, err := commands.New(commands.Deps{
 			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access, Lists: lists,
-			Settings: registry, Catalog: catalog, Language: view.Language, UserLanguage: preferences.Language, BotID: a.me.ID,
+			Settings: registry, Catalog: catalog, UserLanguage: preferences.Language, BotID: a.me.ID,
 			BotUsername: a.me.Username, PublicBaseURL: h.PublicBaseURL, Log: log, Metrics: set,
 		})
 		if err != nil {
@@ -251,7 +251,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	return []app.Component{
 		admin, db, d, tasks, authzCloser{access}, outbound,
-		lists, registry, view, maintainers, preferences, joins,
+		lists, registry, preferences, view, maintainers, joins,
 		jobs, server, poller,
 		newBotSetup(a.client.Bot, catalog, cfg.Telegram.Commands, h.PublicBaseURL, log),
 	}, nil

@@ -1,0 +1,3 @@
+[alerts]
+failing = "YaBot：{kind} 核验服务连续失败（{elapsed} 内失败 {failures} 次）。使用该服务的入群申请在恢复前无法完成核验。"
+recovered = "YaBot：{kind} 核验服务已恢复，核验重新通过。"

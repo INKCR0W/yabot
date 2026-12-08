@@ -1,11 +1,3 @@
-[general]
-title = "General"
-group = "General"
-language = "Chat language"
-auto = "Automatic"
-zh_hans = "Simplified Chinese"
-en = "English"
-
 [onboarding]
 intro = "<b>YaBot has joined this chat.</b> The chat owner can open settings below."
 guard_unknown = "Check which bot handles join requests in the chat settings."

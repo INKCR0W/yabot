@@ -92,7 +92,7 @@ func runPurgeRecoveryPhase(t *testing.T, dir string, interrupt bool) {
 				h.exec(`CREATE TABLE other_chat_data (chat_id INTEGER PRIMARY KEY)`)
 				h.exec(`INSERT INTO other_chat_data (chat_id) VALUES (?)`, id)
 			},
-			configure: func(d *Deps) {
+			configure: func(d *runtimeDeps) {
 				j = janitor.New(janitor.Deps{Metrics: d.Metrics, Log: d.Log})
 				d.Janitor = j
 				d.Purgers = []contract.ChatPurger{
@@ -328,9 +328,9 @@ func startPurgeIntentRunner(t *testing.T, dir string, id int64, seed bool, retry
 	}
 	h.chats, err = New(Deps{
 		Store: db, Dispatcher: dispatcher, Router: router, Sender: outbox, Janitor: j, Catalog: catalog,
-		Notifier: runtimeDiscardNotifier{},
-		Banned:   func(int64) bool { return false },
-		Settings: registry, Erasure: gate, Metrics: set, Purgers: []contract.ChatPurger{registry},
+		Notifier:     runtimeDiscardNotifier{},
+		Banned:       func(int64) bool { return false },
+		UserLanguage: func(int64) string { return "" }, Erasure: gate, Metrics: set, Purgers: []contract.ChatPurger{registry},
 		Now: h.now, BotID: runtimeBotID, BotUsername: "ExampleGuardBot", AcceptNewChats: true, PurgeLeaveEvery: retryEvery,
 	})
 	if err != nil {

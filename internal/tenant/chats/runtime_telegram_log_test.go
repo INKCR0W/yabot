@@ -97,7 +97,7 @@ func TestRuntimeSenderLogsOmitTelegramResponseBodies(t *testing.T) {
 	}
 	for _, method := range []string{"getChat", "getChatMember", "getChatAdministrators", "leaveChat", "sendMessage"} {
 		t.Run(method, func(t *testing.T) {
-			h := newRuntimeHarness(t, runtimeOptions{configure: func(d *Deps) { d.AcceptNewChats = method != "leaveChat" }})
+			h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) { d.AcceptNewChats = method != "leaveChat" }})
 			joinDeliveryChat(h, id, 1, models.ChatTypeSupergroup, true)
 			if method != "leaveChat" {
 				for _, stage := range probe {
