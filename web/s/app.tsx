@@ -6,6 +6,7 @@ import { uiLanguage } from "./language";
 import { starting } from "./my-chats";
 import { backDecision } from "./nav";
 import type { Page } from "./nav";
+import { ApplicationsPage } from "./pages/applications";
 import { ChatPage } from "./pages/chat";
 import { ClaimPage } from "./pages/claim";
 import { DonePage, ExpiredPage } from "./pages/common";
@@ -31,6 +32,8 @@ function PageView({ page }: { page: Page }) {
       return <FeaturePage chatID={page.chatID} spec={page.spec} />;
     case "lists":
       return <ListsPage chatID={page.chatID} list={page.list} />;
+    case "applications":
+      return <ApplicationsPage chatID={page.chatID} />;
     case "claim":
       return <ClaimPage chatID={page.chatID} />;
     case "purged":

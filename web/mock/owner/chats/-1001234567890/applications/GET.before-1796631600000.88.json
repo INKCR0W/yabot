@@ -1,0 +1,97 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [
+      {
+        "id": 6200457712,
+        "name": "陈七",
+        "username": "chen7",
+        "status": "declined",
+        "reason": "cooldown",
+        "requested_at": 1796519520000
+      },
+      {
+        "id": 5512340987,
+        "name": "",
+        "username": "",
+        "status": "declined",
+        "reason": "raid",
+        "requested_at": 1796519460000
+      },
+      {
+        "id": 5512340988,
+        "name": "",
+        "username": "",
+        "status": "queued",
+        "reason": "raid",
+        "requested_at": 1796519460000
+      },
+      {
+        "id": 80044512,
+        "name": "",
+        "username": "",
+        "status": "queued",
+        "reason": "degraded",
+        "requested_at": 1796517000000
+      },
+      {
+        "id": 6301178842,
+        "name": "Carol",
+        "username": "carol",
+        "status": "declined",
+        "reason": "verifier_error",
+        "requested_at": 1796515500000
+      },
+      {
+        "id": 6301178843,
+        "name": "Dave",
+        "username": "",
+        "status": "queued",
+        "reason": "client_failed",
+        "requested_at": 1796514000000
+      },
+      {
+        "id": 6301178844,
+        "name": "Erin",
+        "username": "",
+        "status": "queued",
+        "reason": "chat_limit",
+        "requested_at": 1796480100000
+      },
+      {
+        "id": 6301178845,
+        "name": "Frank",
+        "username": "",
+        "status": "failed",
+        "reason": "chat_closed",
+        "requested_at": 1796475600000
+      },
+      {
+        "id": 6301178846,
+        "name": "Grace",
+        "username": "",
+        "status": "failed",
+        "reason": "error",
+        "requested_at": 1796474700000
+      },
+      {
+        "id": 6301178847,
+        "name": "Heidi",
+        "username": "",
+        "status": "declined",
+        "reason": "new_reason",
+        "requested_at": 1796470200000
+      },
+      {
+        "id": 6301178848,
+        "name": "Ivan",
+        "username": "ivan",
+        "status": "approved",
+        "reason": "verified",
+        "requested_at": 1796464920000
+      }
+    ],
+    "next": "",
+    "retention_days": 30
+  }
+}

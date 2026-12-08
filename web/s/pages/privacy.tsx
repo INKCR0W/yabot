@@ -30,7 +30,7 @@ export const policy = {
     policyLink: "政策",
     unavailable: "暂时无法加载",
     categories: {
-      guard_history: { label: "入群验证记录", retention: "保存 30 天" },
+      guard_history: { label: "入群验证记录", retention: "每群可设，最长 30 天" },
       settings_audit: { label: "设置修改记录", retention: "保存 90 天" },
       chats_owner: { label: "群主身份", retention: "只要你仍是群主" },
       chat_lists: { label: "黑名单与命令白名单", retention: "直到被移除或本群数据被删除" },
@@ -54,7 +54,7 @@ export const policy = {
     policyLink: "Policy",
     unavailable: "Can't load right now",
     categories: {
-      guard_history: { label: "Join request verification records", retention: "Kept for 30 days" },
+      guard_history: { label: "Join request verification records", retention: "Set per group, up to 30 days" },
       settings_audit: { label: "Settings change records", retention: "Kept for 90 days" },
       chats_owner: { label: "Group owner identity", retention: "While you own the group" },
       chat_lists: { label: "Blacklists and command allowlists", retention: "Until removed or the group data is deleted" },

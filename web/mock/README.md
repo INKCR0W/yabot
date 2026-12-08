@@ -1,6 +1,6 @@
 Open `/v/?mock=unauthorized` or `/s/?mock=unauthorized` to select a scenario. Use `?mock=` to clear it.
 Store `GET /api/v1/me/chats` as `<scenario>/me/chats/GET.json` with `{"status":200,"body":{}}`, or use `<scenario>/_default.json` for unmatched API requests.
-For cursor pagination, store `GET /api/v1/chats/-1001234567890/blacklist?after=5130022871` as `<scenario>/chats/-1001234567890/blacklist/GET.after-5130022871.json`. Requests without that fixture use the route's ordinary `GET.json`.
+For cursor pagination, store `GET /api/v1/chats/-1001234567890/blacklist?after=5130022871` as `<scenario>/chats/-1001234567890/blacklist/GET.after-5130022871.json`. The `before` cursor works the same way, e.g. `GET.before-1796631600000.88.json`. Requests without that fixture use the route's ordinary `GET.json`.
 
 A fixture file may also hold an array of responses: consecutive requests to that route get them in order, and the last one repeats.
 The position is kept per dev-server process and resets when a page is loaded with `?mock=<scenario>` for that scenario, or when the dev server restarts.
@@ -15,7 +15,7 @@ Settings app scenarios (error scenarios hold one chat and only the routes needed
 
 | Scenario | Shows |
 |---|---|
-| `owner` | Three chats, maintainer entry, settings, privacy, purge 202, delete my data 200, saves 200; the chat list says no language is saved; saving the language always answers English, whatever was chosen, because fixtures cannot echo the request body, and the chat list loaded after it again says none is saved. In the first chat, the blacklist has two pages and the command allowlist has one. Preview and add `5512340987` (known) or `904411235` (404). Adding reloads the list; from its second load on, the first chat's command allowlist includes `5512340987`, other lists stay unchanged. |
+| `owner` | Three chats, maintainer entry, settings, privacy, purge 202, delete my data 200, saves 200; the chat list says no language is saved; saving the language always answers English, whatever was chosen, because fixtures cannot echo the request body, and the chat list loaded after it again says none is saved. In the first chat, the blacklist has two pages and the command allowlist has one. Preview and add `5512340987` (known) or `904411235` (404). Adding reloads the list; from its second load on, the first chat's command allowlist includes `5512340987`, other lists stay unchanged. The first chat's join request settings keep records for 30 days; its join request records have two pages covering every status and reason (one unknown reason, shown without text), dated 5–8 December 2026 (UTC+8), so only on 8 December do the first groups read 今天 and 昨天. The second chat has no join request records; the third has no fixture and shows the error page. |
 | `list-full` | 409 `limit_reached` when adding `5512340987` to the group blacklist; removing `77310045` returns 503, shown under its row |
 | `maintainer` | All groups, read-only settings (second group returns 404), global blacklist (preview `5512340987` or `@promo_group`; from its second load on the list includes `5512340987`; the first group has no title), alert settings, and announcement progress from empty through running to finished after sending |
 | `alerts-invalid` | 422 `channel_unavailable` when saving fault alerts |

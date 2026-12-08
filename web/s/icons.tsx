@@ -53,3 +53,7 @@ export function GroupIcon() {
     </Icon>
   );
 }
+
+export function ListIcon() {
+  return <Icon size={30}><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></Icon>;
+}

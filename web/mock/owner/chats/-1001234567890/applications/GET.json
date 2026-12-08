@@ -1,0 +1,105 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [
+      {
+        "id": 6013245871,
+        "name": "张三",
+        "username": "zhangsan",
+        "status": "verifying",
+        "reason": "",
+        "requested_at": 1796711520000
+      },
+      {
+        "id": 5120448831,
+        "name": "李四",
+        "username": "",
+        "status": "approved",
+        "reason": "verified",
+        "requested_at": 1796709900000
+      },
+      {
+        "id": 7782323845,
+        "name": "",
+        "username": "",
+        "status": "declined",
+        "reason": "blacklisted",
+        "requested_at": 1796709480000
+      },
+      {
+        "id": 6630012874,
+        "name": "王五",
+        "username": "wangwu",
+        "status": "declined",
+        "reason": "verify_failed",
+        "requested_at": 1796708400000
+      },
+      {
+        "id": 5904417765,
+        "name": "Alice",
+        "username": "",
+        "status": "declined",
+        "reason": "timeout",
+        "requested_at": 1796698920000
+      },
+      {
+        "id": 6127700453,
+        "name": "Bob",
+        "username": "bob_k",
+        "status": "queued",
+        "reason": "disabled",
+        "requested_at": 1796656620000
+      },
+      {
+        "id": 5338190246,
+        "name": "赵六",
+        "username": "",
+        "status": "missed",
+        "reason": "",
+        "requested_at": 1796655000000
+      },
+      {
+        "id": 5338190246,
+        "name": "赵六",
+        "username": "",
+        "status": "superseded",
+        "reason": "",
+        "requested_at": 1796654880000
+      },
+      {
+        "id": 6480021933,
+        "name": "钱八",
+        "username": "",
+        "status": "expired",
+        "reason": "",
+        "requested_at": 1796645400000
+      },
+      {
+        "id": 6802211457,
+        "name": "孙九",
+        "username": "sunjiu",
+        "status": "withdrawn",
+        "reason": "",
+        "requested_at": 1796639400000
+      },
+      {
+        "id": 7010336521,
+        "name": "周十",
+        "username": "",
+        "status": "failed",
+        "reason": "bot_lost_rights",
+        "requested_at": 1796634000000
+      },
+      {
+        "id": 5871204466,
+        "name": "吴一",
+        "username": "wu_yi",
+        "status": "declined",
+        "reason": "attempts_exhausted",
+        "requested_at": 1796631600000
+      }
+    ],
+    "next": "1796631600000.88",
+    "retention_days": 30
+  }
+}

@@ -625,6 +625,15 @@ button.settings-cell:active {
   color: var(--c-danger);
 }
 
+.settings-badge[data-tone="live"] {
+  background: color-mix(in srgb, var(--c-link) 12%, transparent);
+  color: var(--c-link);
+}
+
+.settings-badge[data-tone="muted"] {
+  color: var(--c-hint);
+}
+
 .settings-muted {
   color: var(--c-hint);
 }

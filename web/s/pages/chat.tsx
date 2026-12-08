@@ -2,6 +2,7 @@ import { useSignal } from "@preact/signals";
 import { useEffect, useMemo } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
+import { historyDays } from "../applications";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
 import type { SettingsResponse } from "../schema/types";
@@ -106,6 +107,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
 
   const { detail, settings } = state.data;
   const rightsOK = detail.state === "active";
+  const days = historyDays(settings);
   return (
     <>
       <PageTitle>{detail.title}</PageTitle>
@@ -130,7 +132,9 @@ export function ChatPage({ chatID }: { chatID: number }) {
           );
         })}
       </Section>
-      <Section header={text.lists}>
+      <Section header={text.recordsAndLists}>
+        <Cell title={text.applications} subtitle={days === undefined ? undefined : text.keptDays(days)} chevron
+          onClick={() => navigate({ type: "push", page: { kind: "applications", chatID } })} />
         <Cell title={text.blacklist} chevron
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "blacklist" } })} />
         <Cell title={text.operators} chevron

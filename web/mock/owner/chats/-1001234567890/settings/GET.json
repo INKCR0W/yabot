@@ -14,6 +14,10 @@
           {
             "id": "handling",
             "title": "申请处理"
+          },
+          {
+            "id": "history",
+            "title": "申请记录"
           }
         ],
         "fields": [
@@ -159,6 +163,36 @@
                 "label": "不处理申请"
               }
             ]
+          },
+          {
+            "key": "history_days",
+            "type": "enum",
+            "label": "申请记录保存时间",
+            "help": "超过这个时间的申请记录会自动删除；实际保存时间不超过部署者设置的上限。",
+            "group": "history",
+            "default": "30",
+            "options": [
+              {
+                "value": "1",
+                "label": "1 天"
+              },
+              {
+                "value": "3",
+                "label": "3 天"
+              },
+              {
+                "value": "7",
+                "label": "7 天"
+              },
+              {
+                "value": "14",
+                "label": "14 天"
+              },
+              {
+                "value": "30",
+                "label": "30 天"
+              }
+            ]
           }
         ],
         "values": {
@@ -171,7 +205,8 @@
           "on_client_fail": "queue",
           "retry_cooldown": 600,
           "raid_rate": 5,
-          "raid_policy": "challenge"
+          "raid_policy": "challenge",
+          "history_days": "30"
         },
         "etag": "\"5f1c2a9be0d34e77\""
       },

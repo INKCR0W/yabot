@@ -8,6 +8,7 @@ export type Page =
   | { kind: "chat"; chatID: number }
   | { kind: "feature"; chatID: number; spec: RenderedSpec }
   | { kind: "lists"; chatID: number; list: ListKind }
+  | { kind: "applications"; chatID: number }
   | { kind: "claim"; chatID: number }
   | { kind: "purged" }
   | { kind: "myData" }
