@@ -204,3 +204,16 @@ describe("delayed text", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+it("shows the given data at once, keeps it on a busy server and takes the next result", async () => {
+  const { calls, fetch } = pending();
+  const { load, refresh } = createLoad(fetch, undefined, { chats: [1] });
+  expect(calls).toHaveLength(1);
+  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+  calls[0]!(busy);
+  await settled();
+  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+  void refresh();
+  calls[1]!({ ok: true, status: 200, data: { chats: [1, 2] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1, 2] } }));
+});

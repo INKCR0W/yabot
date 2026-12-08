@@ -37,6 +37,9 @@ export function combineChat(detail: APIResult<ChatDetail>, settings: APIResult<S
 
 const checkingDelayMs = 500;
 
+// Coming back to a group shows what was last seen while it is checked again.
+const lastSeen = new Map<number, Loaded>();
+
 // The detail request waits for Telegram to confirm the group, so a slow load says why.
 function ChatLoading() {
   const text = settingsText();
@@ -66,9 +69,11 @@ export function ChatPage({ chatID }: { chatID: number }) {
       if (errorKind(failure) !== "forbidden") {
         return false;
       }
+      lastSeen.delete(chatID);
       navigate({ type: "claim", chatID });
       return true;
     },
+    lastSeen.get(chatID),
   );
 
   // The owner may have changed the bot setup in Telegram meanwhile; the old content stays until the new one arrives.
@@ -89,6 +94,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
     const result = await call("POST", chatPath(chatID, "/purge"), { confirm: title });
     purging.value = false;
     if (result.ok) {
+      lastSeen.delete(chatID);
       navigate({ type: "finish", page: { kind: "purged" } });
     } else if (errorKind(result) === "forbidden") {
       navigate({ type: "claim", chatID });
@@ -105,6 +111,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
     return <LoadError message={state.message} onRetry={reload} />;
   }
 
+  lastSeen.set(chatID, state.data);
   const { detail, settings } = state.data;
   const rightsOK = detail.state === "active";
   const days = historyDays(settings);
