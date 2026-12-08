@@ -49,6 +49,7 @@ raid = "入群申请正在激增"
 
 [notices]
 guard_unassigned = "<b>{title}</b> 收到了入群申请。YaBot 尚未被设为本群的入群审核机器人，这些申请没有经过验证。请在群设置中查看并完成指派。"
+guard_bypassed = "<b>{title}</b> 有入群申请没有交给 YaBot 验证（例如来自另行创建的邀请链接），已留给管理员审批。请到群的入群申请里处理。"
 guard_missed = "<b>{title}</b> 有些入群申请未能及时处理，原因可能是机器人重启或 Telegram 响应较慢。请查看入群申请列表，人工审核还在其中的申请。"
 raid_started_challenge = "<b>{title}</b> 的入群申请突然增多。YaBot 正按设置照常验证新申请。"
 raid_started_queue = "<b>{title}</b> 的入群申请突然增多。YaBot 正按设置将新申请交由管理员审核。"

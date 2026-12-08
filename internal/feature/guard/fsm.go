@@ -126,6 +126,7 @@ type metricEffect struct {
 	Result       Result
 	Level        slog.Level
 	Duration     time.Duration
+	Attrs        []any
 }
 
 const (

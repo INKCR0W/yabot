@@ -18,6 +18,7 @@ type application struct {
 	active                       *Session
 	recentOrder                  *dispatch.Order
 	declinedAt                   time.Time
+	viaLink, primaryLink         bool
 }
 
 type applicationQueries struct {
@@ -51,8 +52,10 @@ type applicationResult struct {
 // The caller releases any reserved slot on a missed or failed creation.
 func decideApplication(in application, q applicationQueries) applicationResult {
 	if in.queryID == "" {
+		unassigned := observe("unassigned", "", slog.LevelInfo)
+		unassigned.Metric.Attrs = []any{"via_link", in.viaLink, "primary_link", in.primaryLink}
 		return applicationResult{outcome: applicationUnassigned, effects: []effect{
-			observe("unassigned", "", slog.LevelInfo),
+			unassigned,
 			{Notice: &noticeEffect{Kind: noticeUnassigned}},
 		}}
 	}

@@ -14,15 +14,16 @@ import (
 )
 
 type eventWork struct {
-	source              Session
-	event               event
-	ack                 dispatch.Ack
-	chatState           chats.ChatState
-	claim               quotaClaim
-	retries, opFailures int
-	api                 *apiCall
-	ticket              *dispatch.Ticket
-	settings            Settings
+	source               Session
+	event                event
+	ack                  dispatch.Ack
+	chatState            chats.ChatState
+	claim                quotaClaim
+	retries, opFailures  int
+	api                  *apiCall
+	ticket               *dispatch.Ticket
+	settings             Settings
+	viaLink, primaryLink bool
 }
 
 func (w *eventWork) cancelReservation() {

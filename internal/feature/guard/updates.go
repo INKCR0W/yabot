@@ -20,7 +20,8 @@ func (g *Guard) handleApplication(_ context.Context, sh *dispatch.Shard, u *mode
 		ack.Done(dispatch.Permanent(errors.New("guard: invalid join request update")))
 		return
 	}
-	w := &eventWork{source: s, ack: ack}
+	w := &eventWork{source: s, ack: ack, viaLink: req.InviteLink != nil}
+	w.primaryLink = w.viaLink && req.InviteLink.IsPrimary
 	if !sh.Defer(keyOf(s.Chat, s.User), g.item(w)) {
 		g.observe(s, "mailbox_full", slog.LevelInfo)
 		w.answer(dispatch.ErrBusy)
@@ -30,7 +31,7 @@ func (g *Guard) handleApplication(_ context.Context, sh *dispatch.Shard, u *mode
 func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *eventWork, now time.Time) {
 	s := w.source
 	in := application{chat: s.Chat, user: s.User, queryID: s.QueryID, order: s.Order(), recvAt: s.RecvAt, now: now,
-		presentBudget: g.deps.PresentBudget, backlogCutoff: g.deps.BacklogCutoff}
+		presentBudget: g.deps.PresentBudget, backlogCutoff: g.deps.BacklogCutoff, viaLink: w.viaLink, primaryLink: w.primaryLink}
 	if s.QueryID != "" {
 		if current, ok := local.sessions[k]; ok {
 			in.active = &current.Session

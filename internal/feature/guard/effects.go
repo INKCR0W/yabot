@@ -48,7 +48,7 @@ func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWo
 		}
 	}
 	if log != nil {
-		g.log(source, "guard event", log.Level, "metric", log.Name, "reason", log.Reason)
+		g.log(source, "guard event", log.Level, append([]any{"metric", log.Name, "reason", log.Reason}, log.Attrs...)...)
 	}
 }
 
