@@ -113,7 +113,7 @@ openssl rand -base64 32
 
 Then edit two files (`nano .env`, `nano config.toml`):
 
-- `.env`: `YABOT_TELEGRAM_TOKEN`, `YABOT_TURNSTILE_SECRET`, and `YABOT_HMAC_KEY` (the string `openssl` printed above; keep a copy somewhere else, you need it to move or restore).
+- `.env`: `YABOT_TELEGRAM_TOKEN`, `YABOT_TURNSTILE_SECRET`, and `YABOT_HMAC_KEY` (the string `openssl` printed above; keep a copy somewhere else, you need it to move or restore). Log times follow the host time zone; to use another one, add a line such as `TZ=Asia/Shanghai` to `.env`.
 - `config.toml`: `http.public_base_url`, `turnstile.hostname`, `turnstile.site_key`, `maintainer.user_ids`.
 
 Start it one of two ways:

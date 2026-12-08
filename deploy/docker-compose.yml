@@ -9,6 +9,8 @@ services:
     volumes:
       - ./config.toml:/etc/yabot/config.toml:ro
       - ./data:/var/lib/yabot
+      # Log times follow the host time zone. Set TZ in .env to use another one.
+      - /etc/localtime:/etc/localtime:ro
     # Shutdown is sequential, with up to 10 seconds for each of 15 components.
     stop_grace_period: 150s
     read_only: true

@@ -113,7 +113,7 @@ openssl rand -base64 32
 
 然后改两个文件（`nano .env`、`nano config.toml`）：
 
-- `.env`：`YABOT_TELEGRAM_TOKEN`、`YABOT_TURNSTILE_SECRET`，以及 `YABOT_HMAC_KEY`（填上面 `openssl` 生成的那串，另外存一份，迁机和恢复时还要用）。
+- `.env`：`YABOT_TELEGRAM_TOKEN`、`YABOT_TURNSTILE_SECRET`，以及 `YABOT_HMAC_KEY`（填上面 `openssl` 生成的那串，另外存一份，迁机和恢复时还要用）。日志时间默认跟随本机时区，想用别的时区就在 `.env` 里加一行 `TZ=Asia/Shanghai` 这样的设置。
 - `config.toml`：`http.public_base_url`、`turnstile.hostname`、`turnstile.site_key`、`maintainer.user_ids`。
 
 启动有两种方式，选一种：
