@@ -102,6 +102,7 @@ ref=main
 base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
 curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
 curl -fsSL "$base/config.example.toml" -o config.toml
+chmod 0644 config.toml
 install -m 0600 /dev/null .env
 curl -fsSL "$base/env.example" >> .env
 
@@ -144,7 +145,7 @@ docker compose logs --tail=100 -f      # logs
 curl -i http://127.0.0.1:9090/healthz  # health
 ```
 
-A `config.toml` change takes effect on `restart`. `.env` is read only when the container is created, so after changing it run `up -d`.
+A `config.toml` change takes effect on `restart` as long as the file is edited in place (with `nano`, for example); if your editor replaces the file (`sed -i`, some panel editors), use `docker compose up -d --force-recreate`. `.env` is read only when the container is created, so after changing it run `up -d`.
 
 What startup looks like in the log:
 
@@ -290,6 +291,7 @@ git push origin v1.2.3
 To publish by hand, run this from the repository root:
 
 ```sh
+docker buildx create --use   # once, before the first manual release; needed for multi-arch builds
 docker login -u inkcrow
 docker buildx build -f deploy/Dockerfile \
   --platform linux/amd64,linux/arm64 \

@@ -102,6 +102,7 @@ ref=main
 base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
 curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
 curl -fsSL "$base/config.example.toml" -o config.toml
+chmod 0644 config.toml
 install -m 0600 /dev/null .env
 curl -fsSL "$base/env.example" >> .env
 
@@ -144,7 +145,7 @@ docker compose logs --tail=100 -f      # 看日志
 curl -i http://127.0.0.1:9090/healthz  # 健康状态
 ```
 
-`config.toml` 改完 `restart` 就生效；`.env` 只在创建容器时读取，改完要 `up -d`。
+`config.toml` 改完 `restart` 就生效（前提是原地编辑，比如 `nano`；用 `sed -i` 或面板在线编辑这类会替换文件的方式改的，要用 `docker compose up -d --force-recreate`）；`.env` 只在创建容器时读取，改完要 `up -d`。
 
 启动时日志的顺序：
 
@@ -290,6 +291,7 @@ git push origin v1.2.3
 需要手动发布时，在仓库根目录执行：
 
 ```sh
+docker buildx create --use   # 第一次手动发布时执行，多架构构建需要
 docker login -u inkcrow
 docker buildx build -f deploy/Dockerfile \
   --platform linux/amd64,linux/arm64 \

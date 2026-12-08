@@ -44,7 +44,7 @@ type Deps struct {
 		Purge(ctx context.Context, chatID, userID int64, epoch uint64) error
 		ClaimToken(userID, chatID int64) (chats.ClaimToken, error)
 		SetOwner(ctx context.Context, chatID, userID int64, token chats.ClaimToken) error
-		// ReportViewed must be non-blocking.
+		// ReportViewed only queues the check and must not wait for it.
 		ReportViewed(chatID int64)
 	}
 	Settings interface {
