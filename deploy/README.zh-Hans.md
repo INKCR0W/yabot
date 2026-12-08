@@ -20,7 +20,7 @@ YaBot 以 Docker 镜像 `inkcrow/yabot` 发布。服务器上一个目录就是�
 - [ ] 打开 Guard Mode、Allow Groups、Group Privacy。
 - [ ] Main Mini App 的 URL 设为 `https://yabot.example.com/s/`。
 - [ ] 默认管理员权限设为邀请用户和限制成员（`invite_users`、`restrict_members`）。YaBot 每次启动也会自动设一遍。
-- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。这个页面是内置的，写的是默认保留期：申请记录每群可设、最长 30 天，退群或迁移后的群数据 30 天，设置审计 90 天，备份 7 天，服务日志 30 天。改了 `retention.*`、`store.backup_keep`，异机备份留得比 7 天久，或者没按第 4 节把日志保留期设成 30 天，页面就不准了。
+- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。这个页面是内置的，写的是默认保留期：申请记录每群可设、最长 30 天，退群或迁移后的群数据 30 天，设置审计 90 天，备份 7 天，服务日志 30 天。改了 `retention.*`（`retention.guard_history` 除外，它只是每群设置的上限）、`store.backup_keep`，异机备份留得比 7 天久，或者没按第 4 节把日志保留期设成 30 天，页面就不准了。
 - [ ] Inline、Secretary、Bot-to-Bot、Threaded、Guest、Bot Management 保持关闭。
 - [ ] 清掉以前留下的命令菜单（见下）。
 

@@ -170,6 +170,10 @@ func (g *Guard) historySweeper() func(context.Context) (int, error) {
 				after = chat
 				continue
 			}
+			// The lookup may have waited for a read connection; give the writer back once the budget is spent.
+			if g.deps.Now().Sub(now) >= janitor.SweepBudget {
+				return total, janitor.ErrBacklog
+			}
 			limit := min(historySweepBatch, janitor.SweepRows-total)
 			var deleted int
 			if err := g.deps.Store.WriteWait(ctx, func(tx *sql.Tx) error {

@@ -85,6 +85,7 @@ type Deps struct {
 	MaxActivePerChat int
 	MaxActiveTotal   int
 	RaidWeight       float64
+	// HistoryRetention caps every chat's history; config keeps it between 24h and 720h.
 	HistoryRetention time.Duration
 
 	// VerifierResult, when set, runs on the verification goroutine and must return quickly.
