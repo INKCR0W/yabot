@@ -91,7 +91,6 @@ func run() int {
 	logger.Info("starting YaBot",
 		"version", version, "go_version", runtime.Version(), "gomemlimit_bytes", debug.SetMemoryLimit(-1),
 		"config_path", *configPath, "admin_listen", cfg.Admin.Listen, "http_listen", cfg.HTTP.Listen)
-	logger.Warn("Run only one instance per Telegram bot token. A second instance can cause getUpdates HTTP 409 conflicts and lost updates.")
 	me, status := checkTelegram(ctx, client, skew, logger)
 	if status != startupOK {
 		return exitCode(status)

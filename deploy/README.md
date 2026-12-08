@@ -24,7 +24,7 @@ Replace `yabot.example.com` with your own domain everywhere below.
 
 YaBot manages 4 command menus: `/start` in the `all_private_chats` scope and `/ban`, `/unban` in the `all_chat_administrators` scope, each in the default language (empty `language_code`) and `zh`. With `telegram.commands = true` it writes these 4; with `false` it deletes them.
 
-YaBot leaves every other scope and language alone. If this token had menus set elsewhere before, delete them yourself with the scope and language they were set with. The script below prompts for the token without echoing it, so the token stays out of shell history and process arguments. Replace the example chat and user IDs with the real ones and keep only the lines that match a leftover menu. Each successful call prints `"ok":true`.
+YaBot leaves every other scope and language alone. If this token had menus set elsewhere before, delete them yourself with the scope and language they were set with. The script below prompts for the token without echoing it, so the token stays out of shell history and process arguments. Following the examples, write one line per leftover menu with its scope (`default`, `chat`, `chat_administrators`, `chat_member`, another language, and so on) and chat ID. Each successful call prints `"ok":true`.
 
 ```bash
 (
@@ -37,10 +37,7 @@ YaBot leaves every other scope and language alone. If this token had menus set e
     printf '\n'
   }
   delete_commands '{"type":"default"}' ''
-  delete_commands '{"type":"chat","chat_id":-1001234567890}' ''
   delete_commands '{"type":"chat_administrators","chat_id":-1001234567890}' 'zh'
-  delete_commands '{"type":"chat_member","chat_id":-1001234567890,"user_id":123456789}' ''
-  delete_commands '{"type":"all_chat_administrators"}' 'en'
 )
 ```
 
@@ -98,6 +95,8 @@ YaBot leaves every other scope and language alone. If this token had menus set e
    sudo systemctl restart systemd-journald
    ```
 
+   Systems with rsyslog (Ubuntu, for example) also write these logs to `/var/log/syslog`; make sure its logrotate cycle keeps them no longer than 30 days.
+
 ## 4. Start and stop
 
 ```sh
@@ -110,8 +109,8 @@ sudo journalctl -u yabot -f
 
 What the log shows on start:
 
-- First `starting YaBot`, then `Telegram getMe succeeded`. If it says `supports_join_request_queries=false`, YaBot warns and starts anyway; check that Guard Mode is on in BotFather.
-- If getMe gets 401 or 404 (wrong token or wrong `telegram.api_server`), YaBot logs an error with the reason and exits; fix the config and start again. On temporary problems such as network errors, 5xx or 429 it logs `Telegram getMe failed; retrying` and tries again after a wait that starts at 1 second and doubles up to 1 minute, or longer if Telegram asks for a longer `retry_after`. It keeps waiting until getMe succeeds or the service is stopped, and does not exit.
+- First `starting YaBot`, then `Telegram getMe succeeded`. If it says `"supports_join_request_queries":false`, YaBot warns and starts anyway; check that Guard Mode is on in BotFather.
+- If getMe gets 401 or 404 (wrong token or wrong `telegram.api_server`), YaBot logs an error with the reason and exits; systemd keeps restarting it under the rules at the end of this section, so fix the config and run `sudo systemctl restart yabot`. Changes to `config.toml` or `yabot.env` take effect only after a restart. On temporary problems such as network errors, 5xx or 429 it logs `Telegram getMe failed; retrying` and tries again after a wait that starts at 1 second and doubles up to 1 minute, or longer if Telegram asks for a longer `retry_after`. It keeps waiting until getMe succeeds or the service is stopped, and does not exit.
 - Next it opens the database, runs migrations, and starts admin, store, dispatcher, scheduler, authz, sender, the tenant services, guard, janitor, HTTP, ingress and `bot_setup` in that order, each with a `component start finished` line. Before polling, ingress deletes any webhook without dropping pending updates.
 - `bot_setup` sets the command menus, the **Settings** button in private chats and the default administrator rights in the background, so the service handles join requests right away. A failed step logs `Telegram bot setting failed; will retry` with the step name and is retried automatically; when all are done it logs `Telegram bot settings applied`.
 
@@ -130,13 +129,13 @@ sudo systemctl restart yabot
 sudo journalctl -u yabot -b -n 100 --no-pager
 ```
 
-When the new version migrates the database, store takes a snapshot first and logs `store backup published` with its path. Snapshots are in `/var/lib/yabot/backup/`, named like `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 hex digits>.db`. Each migrated component logs `store component migrated`. If a previous upgrade failed halfway and you retry, you may see `reusing store backup before migration`, meaning the earlier snapshot is reused.
+When the new version migrates the database (including the empty database of a first install), store takes a snapshot first and logs `store backup published` with its path. Snapshots are in `/var/lib/yabot/backup/`, named like `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 hex digits>.db`. Each migrated component logs `store component migrated`. If a previous upgrade failed halfway and you retry, you may see `reusing store backup before migration`, meaning the earlier snapshot is reused.
 
-To roll back, stop the service and put the old binary back with `sudo install -o root -g root -m 0755 /usr/local/bin/yabot.previous /usr/local/bin/yabot`. If the new version changed the database schema, the old binary refuses to start; restore that pre-migration snapshot as in section 6 first, losing whatever was written after it. If the schema did not change, start on the current database. Pre-migration snapshots are deleted by the daily backup once they are `store.backup_keep` days old (7 by default), and several upgrades in a short time keep only the latest `store.backup_keep` of them. To go back further, take the snapshot from your off-host copies.
+To roll back, stop the service and put the old binary back with `sudo install -o root -g root -m 0755 /usr/local/bin/yabot.previous /usr/local/bin/yabot`. If the new version changed the database schema, the old binary refuses to start; restore that pre-migration snapshot as in section 6 first, losing whatever was written after it. If the schema did not change, start on the current database. Pre-migration snapshots are deleted by the daily backup once they are `store.backup_keep` days old (7 by default), and several upgrades in a short time keep only the latest `store.backup_keep` of them. Off-host copies are kept for 7 days too, so roll back within a week of the upgrade.
 
 ## 6. Backup and restore
 
-YaBot takes a snapshot with `VACUUM INTO` once a day; janitor checks every hour whether a recent snapshot exists. Snapshots are in `/var/lib/yabot/backup/`, named by UTC time like `yabot-YYYYMMDDThhmmss.sssZ.db`. Success logs `store backup published`. On a `janitor task failed` line with `task=backup`, read the error: either the snapshot was not made, or the new snapshot was written and only a later step (syncing the directory, deleting old snapshots) failed. Only a `store backup published` line confirms that a backup succeeded.
+YaBot takes a snapshot with `VACUUM INTO` once a day; janitor checks every hour whether a recent snapshot exists. Snapshots are in `/var/lib/yabot/backup/`, named by UTC time like `yabot-YYYYMMDDThhmmss.sssZ.db`. Success logs `store backup published`. On a `janitor task failed` line with `"task":"backup"`, read the error: either the snapshot was not made, or the new snapshot was written and only a later step (syncing the directory, deleting old snapshots) failed. Only a `store backup published` line confirms that a backup succeeded.
 
 Local snapshots are rotated by count: `store.backup_keep` = 7 by default, which is 7 days in normal operation. While the service is down or backups keep failing, old snapshots stay longer.
 
@@ -149,9 +148,10 @@ The example uses rclone: copy new snapshots, then delete remote ones older than 
 ```sh
 sudo tee /usr/local/sbin/yabot-offsite-backup >/dev/null <<'EOF'
 #!/bin/sh
-set -e
 rclone copy /var/lib/yabot/backup backup-remote:yabot --include 'yabot-*.db' --max-age 6d
-rclone delete backup-remote:yabot --include 'yabot-*.db' --min-age 6d
+copied=$?
+rclone delete backup-remote:yabot --include 'yabot-*.db' --min-age 6d || exit 1
+exit $copied
 EOF
 sudo chmod 0755 /usr/local/sbin/yabot-offsite-backup
 sudo /usr/local/sbin/yabot-offsite-backup
@@ -236,4 +236,4 @@ When moving hosts, run `sudo systemctl disable --now yabot` on the old one befor
 - **Turnstile reports a hostname mismatch**: the widget's domain, the domain in `http.public_base_url` and `turnstile.hostname` must match, and the site key and secret must come from the same real widget.
 - **No join requests after a restore or restart**: if `/healthz` is fine but the log keeps showing `retry deleting Telegram webhook`, ingress has not started polling yet; check the network to Telegram.
 - **The Mini App does not open**: check DNS, the certificate and the Main Mini App URL in BotFather. Open `https://yabot.example.com/s/` directly; if it fails, read the Caddy and YaBot logs.
-- **The bot gets no join requests, or requests do not open the verification page**: check that Guard Mode is on, the group's settings assign this bot as its join request guard, the test invite link requires approval, the bot is a group admin with invite and restrict rights, getMe reports `supports_join_request_queries=true`, and the log has no 409.
+- **The bot gets no join requests, or requests do not open the verification page**: check that Guard Mode is on, the group's settings assign this bot as its join request guard, the test invite link requires approval, the bot is a group admin with invite and restrict rights, getMe reports `"supports_join_request_queries":true`, and the log has no 409.

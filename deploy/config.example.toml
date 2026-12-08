@@ -27,7 +27,7 @@ level = "info"
 format = "json"
 
 [store]
-dir = "/var/lib/yabot"         # Holds the database, lock file, and backups.
+dir = "/var/lib/yabot"         # Holds the database, lock file, and backups. Must match the unit's StateDirectory.
 cache_kib = 8000
 checkpoint_interval = "500ms"
 write_queue = 4096

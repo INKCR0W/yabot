@@ -24,7 +24,7 @@
 
 YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`，`all_chat_administrators` 作用域里的 `/ban`、`/unban`，每个作用域各有默认语言（`language_code` 为空）和 `zh` 两份。`telegram.commands = true` 时写入这 4 份，`false` 时删掉这 4 份。
 
-其他作用域和语言的菜单 YaBot 不管。这个 token 以前在别处设过菜单的，要自己按原来的作用域和语言删掉。下面的脚本运行时会提示输入 token（输入不回显），token 不会留在 shell 历史和进程参数里。把示例里的群 ID、用户 ID 换成实际的，只留下和遗留菜单对得上的那几行。每次调用成功会打印 `"ok":true`。
+其他作用域和语言的菜单 YaBot 不管。这个 token 以前在别处设过菜单的，要自己按原来的作用域和语言删掉。下面的脚本运行时会提示输入 token（输入不回显），token 不会留在 shell 历史和进程参数里。照着示例，按遗留菜单的作用域（`default`、`chat`、`chat_administrators`、`chat_member`、其他语言等）和群 ID 写，每份菜单一行。每次调用成功会打印 `"ok":true`。
 
 ```bash
 (
@@ -37,10 +37,7 @@ YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`
     printf '\n'
   }
   delete_commands '{"type":"default"}' ''
-  delete_commands '{"type":"chat","chat_id":-1001234567890}' ''
   delete_commands '{"type":"chat_administrators","chat_id":-1001234567890}' 'zh'
-  delete_commands '{"type":"chat_member","chat_id":-1001234567890,"user_id":123456789}' ''
-  delete_commands '{"type":"all_chat_administrators"}' 'en'
 )
 ```
 
@@ -98,6 +95,8 @@ YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`
    sudo systemctl restart systemd-journald
    ```
 
+   装了 rsyslog 的系统（比如 Ubuntu）会把同样的日志写进 `/var/log/syslog`，要确认它的 logrotate 轮换周期也不超过 30 天。
+
 ## 4. 启动与停止
 
 ```sh
@@ -110,8 +109,8 @@ sudo journalctl -u yabot -f
 
 启动时日志的顺序：
 
-- 先是 `starting YaBot`，然后是 `Telegram getMe succeeded`。如果里面 `supports_join_request_queries=false`，YaBot 会告警但照常启动，这时去 BotFather 看 Guard Mode 有没有开。
-- getMe 碰到 401 或 404（token 错，或 `telegram.api_server` 错），会记一条带原因的错误并退出，改好配置再启动。碰到网络错误、5xx、429 这类临时问题，会记 `Telegram getMe failed; retrying` 然后等一会儿再试：从 1 秒开始翻倍，最多 1 分钟；Telegram 给了更长的 `retry_after` 就按它的来。一直等到成功或被停止，不会退出。
+- 先是 `starting YaBot`，然后是 `Telegram getMe succeeded`。如果里面 `"supports_join_request_queries":false`，YaBot 会告警但照常启动，这时去 BotFather 看 Guard Mode 有没有开。
+- getMe 碰到 401 或 404（token 错，或 `telegram.api_server` 错），会记一条带原因的错误并退出，systemd 会按本节末尾的规则不停重启它，改好配置后 `sudo systemctl restart yabot` 就行。改 `config.toml` 或 `yabot.env` 都要重启才生效。碰到网络错误、5xx、429 这类临时问题，会记 `Telegram getMe failed; retrying` 然后等一会儿再试：从 1 秒开始翻倍，最多 1 分钟；Telegram 给了更长的 `retry_after` 就按它的来。一直等到成功或被停止，不会退出。
 - 接着打开数据库、跑迁移，然后依次启动 admin、store、dispatcher、scheduler、authz、sender、租户服务、guard、janitor、HTTP、ingress 和 `bot_setup`，每个组件都有一条 `component start finished`。ingress 开始拉取前会删掉已有的 webhook，不会丢弃待处理的更新。
 - `bot_setup` 在后台设置命令菜单、私聊左下角的 **Settings** 按钮和默认管理员权限，不会耽误服务开始处理申请。哪一项失败会记 `Telegram bot setting failed; will retry`，指出是哪一步，之后自动重试；全部设好记 `Telegram bot settings applied`。
 
@@ -130,13 +129,13 @@ sudo systemctl restart yabot
 sudo journalctl -u yabot -b -n 100 --no-pager
 ```
 
-新版本要迁移数据库时，store 会先做一份快照再迁移，日志里是带文件路径的 `store backup published`，快照在 `/var/lib/yabot/backup/`，文件名形如 `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 位十六进制>.db`。每个迁移完的组件记一条 `store component migrated`。上次升级中途失败、这次重试时，可能看到 `reusing store backup before migration`，表示沿用了上次的快照。
+新版本要迁移数据库时（第一次安装时空库也算），store 会先做一份快照再迁移，日志里是带文件路径的 `store backup published`，快照在 `/var/lib/yabot/backup/`，文件名形如 `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 位十六进制>.db`。每个迁移完的组件记一条 `store component migrated`。上次升级中途失败、这次重试时，可能看到 `reusing store backup before migration`，表示沿用了上次的快照。
 
-回滚：停服，`sudo install -o root -g root -m 0755 /usr/local/bin/yabot.previous /usr/local/bin/yabot` 换回旧二进制。如果新版本改过数据库结构，旧二进制会拒绝启动，这时先按第 6 节恢复那份迁移前快照，再启动；快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。再往前回滚只能从异机备份里取。
+回滚：停服，`sudo install -o root -g root -m 0755 /usr/local/bin/yabot.previous /usr/local/bin/yabot` 换回旧二进制。如果新版本改过数据库结构，旧二进制会拒绝启动，这时先按第 6 节恢复那份迁移前快照，再启动；快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。异机备份也只留 7 天，所以回滚要在升级后一周内做。
 
 ## 6. 备份与恢复
 
-YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/var/lib/yabot/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。成功时记 `store backup published`。出现带 `task=backup` 的 `janitor task failed` 时看错误原因：可能是快照没做成，也可能是新快照已经生成、只是后面的步骤（同步目录、删旧快照）失败了。只有看到 `store backup published` 才算这次备份确认成功。
+YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/var/lib/yabot/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。成功时记 `store backup published`。出现带 `"task":"backup"` 的 `janitor task failed` 时看错误原因：可能是快照没做成，也可能是新快照已经生成、只是后面的步骤（同步目录、删旧快照）失败了。只有看到 `store backup published` 才算这次备份确认成功。
 
 本地快照按份数轮换，默认保留 `store.backup_keep` = 7 份，正常运行时就是 7 天。服务停着或备份连续失败时，旧快照会留得更久。
 
@@ -149,9 +148,10 @@ YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最
 ```sh
 sudo tee /usr/local/sbin/yabot-offsite-backup >/dev/null <<'EOF'
 #!/bin/sh
-set -e
 rclone copy /var/lib/yabot/backup backup-remote:yabot --include 'yabot-*.db' --max-age 6d
-rclone delete backup-remote:yabot --include 'yabot-*.db' --min-age 6d
+copied=$?
+rclone delete backup-remote:yabot --include 'yabot-*.db' --min-age 6d || exit 1
+exit $copied
 EOF
 sudo chmod 0755 /usr/local/sbin/yabot-offsite-backup
 sudo /usr/local/sbin/yabot-offsite-backup
@@ -236,4 +236,4 @@ curl -i http://127.0.0.1:9090/healthz
 - **Turnstile 提示 hostname 不符**：widget 的域名、`http.public_base_url` 里的域名、`turnstile.hostname` 三处要一致，site key 和 secret 要来自同一个正式 widget。
 - **恢复或重启后收不到申请**：`/healthz` 正常，但日志里一直是 `retry deleting Telegram webhook`，说明 ingress 还没开始拉取，检查到 Telegram 的网络。
 - **Mini App 打不开**：检查 DNS、证书和 BotFather 里的 Main Mini App URL。直接访问 `https://yabot.example.com/s/`，打不开就看 Caddy 和 YaBot 的日志。
-- **bot 收不到入群申请，或者申请没有弹出验证页**：确认 Guard Mode 已开、群设置里已把这个 bot 指派为入群审核 bot、测试用的邀请链接需要审批、bot 是群管理员且有邀请用户和限制成员的权限、getMe 返回 `supports_join_request_queries=true`、日志里没有 409。
+- **bot 收不到入群申请，或者申请没有弹出验证页**：确认 Guard Mode 已开、群设置里已把这个 bot 指派为入群审核 bot、测试用的邀请链接需要审批、bot 是群管理员且有邀请用户和限制成员的权限、getMe 返回 `"supports_join_request_queries":true`、日志里没有 409。
