@@ -49,7 +49,7 @@ raid = "Join requests are surging"
 
 [notices]
 guard_unassigned = "<b>{title}</b> received join requests without verification because YaBot is not assigned as the bot that handles them. Review the chat settings to assign YaBot."
-guard_bypassed = "<b>{title}</b> received join requests that were not handed to YaBot for verification, for example from a separately created invite link. They are left for administrators to approve. Please review them in the chat's join requests."
+guard_bypassed = "<b>{title}</b> received join requests that were not handed to YaBot for verification, possibly because the applicant's Telegram app is outdated. They are left for administrators to approve. Please review them in the chat's join requests."
 guard_missed = "YaBot could not handle some join requests for <b>{title}</b> in time. A restart or a slow Telegram response may have caused the delay. Please check the pending join requests and review any that remain."
 raid_started_challenge = "Join requests for <b>{title}</b> have surged. YaBot is verifying new requests as usual."
 raid_started_queue = "Join requests for <b>{title}</b> have surged. YaBot is sending new requests to administrators for review."

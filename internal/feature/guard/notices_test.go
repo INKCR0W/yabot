@@ -51,7 +51,7 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 			"统计 11 分钟：申请 21 条，通过 4 条，拒绝 2 条，转人工 3 条",
 		}},
 		{"assigned_group_only_rewords_the_unqueried_notice", chats.Active, models.ChatTypeSupergroup, 41, "", false, true, []string{
-			"separately created invite link", "Please check the pending join requests", "verifying new requests as usual",
+			"Telegram app is outdated", "Please check the pending join requests", "verifying new requests as usual",
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
 		{"active_group_unknown_owner", chats.Active, models.ChatTypeSupergroup, 0, "", false, false, nil},
@@ -218,14 +218,14 @@ func TestUnqueriedApplicationNoticeFollowsGuardAssignment(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("notices = %+v, want %+v", got, want)
 	}
-	if !strings.Contains(texts[0], "尚未被设为本群的入群审核机器人") || !strings.Contains(texts[2], "另行创建的邀请链接") {
+	if !strings.Contains(texts[0], "尚未被设为本群的入群审核机器人") || !strings.Contains(texts[2], "客户端版本较旧") {
 		t.Fatalf("notice texts = %q", texts)
 	}
 }
 
 func TestBypassedNoticeCopy(t *testing.T) {
 	for _, tc := range []struct{ language, want string }{
-		{"en", "for example from a separately created invite link"},
+		{"en", "possibly because the applicant's Telegram app is outdated"},
 		{"zh-Hans", "已留给管理员审批"},
 	} {
 		t.Run(tc.language, func(t *testing.T) {
