@@ -211,9 +211,22 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	lateGuard.guard = joins
 
+	summarizers := []contract.Summarizer{joins}
+	if cfg.Telegram.Commands {
+		moderation, err := commands.New(commands.Deps{
+			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access, Lists: lists,
+			Settings: registry, Catalog: catalog, Language: view.Language, UserLanguage: preferences.Language, BotID: a.me.ID,
+			BotUsername: a.me.Username, PublicBaseURL: h.PublicBaseURL, Log: log, Metrics: set,
+		})
+		if err != nil {
+			return nil, err
+		}
+		summarizers = append(summarizers, moderation)
+	}
+
 	owners, err := console.New(console.Deps{
 		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Sender: outbound, Erasure: gate,
-		Prefs: preferences, Summarizers: []contract.Summarizer{joins}, Applications: joins,
+		Prefs: preferences, Summarizers: summarizers, Applications: joins,
 		UserErasers: []contract.UserEraser{view, registry, joins, preferences},
 		// Stored data categories shown on the public privacy page.
 		Data:            []string{"guard_history", "settings_audit", "chats_owner", "chat_lists", "language_preference"},
@@ -224,16 +237,6 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		return nil, err
 	}
 	miniApp.Mount(owners)
-
-	if cfg.Telegram.Commands {
-		if _, err := commands.New(commands.Deps{
-			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access, Lists: lists,
-			Settings: registry, Catalog: catalog, Language: view.Language, UserLanguage: preferences.Language, BotID: a.me.ID,
-			BotUsername: a.me.Username, PublicBaseURL: h.PublicBaseURL, Log: log, Metrics: set,
-		}); err != nil {
-			return nil, err
-		}
-	}
 
 	poller, err := ingress.New(ingress.Deps{
 		Source: ingress.TelegramSource(a.client), Router: router, Store: db, Skew: a.skew, Fatal: a.fatal,

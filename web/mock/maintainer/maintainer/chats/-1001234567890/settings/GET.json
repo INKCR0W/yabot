@@ -20,7 +20,7 @@
           {
             "key": "enabled",
             "type": "bool",
-            "label": "要求验证",
+            "label": "启用入群验证",
             "help": "关闭后，入群申请交由管理员审核。只要 bot 有处理申请的权限，黑名单中的申请人仍会被拒绝。",
             "group": "verification",
             "default": true
@@ -186,6 +186,14 @@
         ],
         "fields": [
           {
+            "key": "enabled",
+            "type": "bool",
+            "label": "启用群管理命令",
+            "help": "关闭后，群里的 /ban、/unban 命令和这些命令消息上的按钮不会有任何反应。",
+            "group": "permissions",
+            "default": true
+          },
+          {
             "key": "access",
             "type": "enum",
             "label": "谁可以使用 /ban 和 /unban",
@@ -205,6 +213,7 @@
           }
         ],
         "values": {
+          "enabled": true,
           "access": "admins"
         },
         "etag": "\"0\""

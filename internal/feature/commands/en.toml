@@ -1,10 +1,15 @@
 [settings]
 title = "Moderation commands"
 permissions = "Permissions"
+enabled = "Enable moderation commands"
+enabled_help = "When off, /ban, /unban and the buttons on their messages in this group get no response."
 access = "Who can use /ban and /unban"
 access_help = "People on the command allowlist can use these commands regardless of this setting. If another bot also handles /ban, use /ban@YourBotUsername with this bot’s username."
 admins = "Group owner and admins with permission to ban"
 owner = "Group owner only"
+
+[summary]
+disabled = "Off"
 
 [start]
 welcome = "I can verify join requests and help you manage your groups’ blacklists. Open Settings to manage your groups."

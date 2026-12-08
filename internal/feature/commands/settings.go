@@ -16,7 +16,8 @@ const (
 )
 
 type commandSettings struct {
-	Access string `json:"access"`
+	Enabled bool   `json:"enabled"`
+	Access  string `json:"access"`
 }
 
 func registerSettings(r *settings.Registry) *settings.Handle[commandSettings] {
@@ -25,6 +26,10 @@ func registerSettings(r *settings.Registry) *settings.Handle[commandSettings] {
 		Feature: feature, Version: 1, PermGroup: feature, Title: prefix + "title",
 		Groups: []settings.GroupMeta{{ID: "permissions", Title: prefix + "permissions"}},
 		Fields: []settings.Field{{
+			Key: "enabled", Type: settings.FieldBool, Group: "permissions",
+			Label: prefix + "enabled", Help: prefix + "enabled_help",
+			Default: json.RawMessage(`true`),
+		}, {
 			Key: "access", Type: settings.FieldEnum, Group: "permissions",
 			Label: prefix + "access", Help: prefix + "access_help",
 			Default: json.RawMessage(`"admins"`),

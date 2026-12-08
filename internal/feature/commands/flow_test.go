@@ -498,6 +498,7 @@ type commandFlow struct {
 	router     *dispatch.Router
 	registry   *settings.Registry
 	metrics    *metrics.Set
+	commands   *commands.Commands
 }
 
 func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, deps commands.Deps) *commandFlow {
@@ -523,12 +524,12 @@ func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, d
 		deps.UserLanguage = func(int64) string { return "" }
 	}
 	deps.Now = time.Now
-	_, err = commands.New(deps)
+	c, err := commands.New(deps)
 	checkFlow(t, err)
 	registry.Freeze()
 	checkFlow(t, d.Start(t.Context()))
 	t.Cleanup(func() { stopFlow(t, d.Stop) })
-	return &commandFlow{t: t, dispatcher: d, router: router, registry: registry, metrics: set}
+	return &commandFlow{t: t, dispatcher: d, router: router, registry: registry, metrics: set, commands: c}
 }
 
 func (f *commandFlow) accept(chatID int64, messageID int, value string) {
@@ -549,15 +550,26 @@ func (f *commandFlow) acceptMessage(message *models.Message) {
 
 func (f *commandFlow) setAccess(access string) {
 	f.t.Helper()
+	f.setSetting("access", strconv.Quote(access))
+}
+
+func (f *commandFlow) setSetting(key, value string) {
+	f.t.Helper()
+	spec := f.commandSpec()
+	_, err := f.registry.Patch(f.t.Context(), spec.Feature, flowChat, settings.Actor{},
+		map[string]json.RawMessage{key: json.RawMessage(value)}, spec.ETag, func() bool { return true })
+	checkFlow(f.t, err)
+}
+
+func (f *commandFlow) commandSpec() settings.RenderedSpec {
+	f.t.Helper()
 	for _, spec := range f.registry.Render(flowChat, "en").Specs {
 		if spec.Feature == "commands" {
-			_, err := f.registry.Patch(f.t.Context(), spec.Feature, flowChat, settings.Actor{},
-				map[string]json.RawMessage{"access": json.RawMessage(strconv.Quote(access))}, spec.ETag, func() bool { return true })
-			checkFlow(f.t, err)
-			return
+			return spec
 		}
 	}
 	f.t.Fatal("commands settings are unavailable")
+	return settings.RenderedSpec{}
 }
 
 func (f *commandFlow) barrier() {

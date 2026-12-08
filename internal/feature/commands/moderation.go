@@ -59,7 +59,7 @@ func usableChat(snapshot chats.ChatSnapshot, epoch uint64) bool {
 
 func (c *Commands) stillAllowed(basis permission) bool {
 	snapshot, ok := c.deps.Chats.State(basis.chatID)
-	if !ok || !usableChat(snapshot, basis.epoch) {
+	if !ok || !usableChat(snapshot, basis.epoch) || !c.enabled(basis.chatID) {
 		return false
 	}
 	if basis.operator {

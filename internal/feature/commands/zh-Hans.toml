@@ -1,10 +1,15 @@
 [settings]
 title = "群管理命令"
 permissions = "使用权限"
+enabled = "启用群管理命令"
+enabled_help = "关闭后，群里的 /ban、/unban 命令和这些命令消息上的按钮不会有任何反应。"
 access = "谁可以使用 /ban 和 /unban"
 access_help = "命令白名单里的用户不受此设置限制。如果另一个机器人也响应 /ban，可用 /ban@本机器人的用户名 指定由我处理。"
 admins = "群主和有封禁权限的管理员"
 owner = "仅群主"
+
+[summary]
+disabled = "已关闭"
 
 [start]
 welcome = "我可以核验入群申请，也可以帮你管理群黑名单。点击下方按钮打开群设置。"

@@ -1,6 +1,6 @@
 [settings]
 title = "入群验证"
-enabled = "要求验证"
+enabled = "启用入群验证"
 enabled_help = "关闭后，入群申请交由管理员审核。只要 bot 有处理申请的权限，黑名单中的申请人仍会被拒绝。"
 verifier = "验证服务"
 verifier_help = "选择申请人完成入群验证时使用的服务。"

@@ -452,7 +452,7 @@ func (f *moderationFixture) Get(chatID int64) commandSettings {
 	if chatID != moderationChatID {
 		return commandSettings{}
 	}
-	return commandSettings{Access: f.access}
+	return commandSettings{Enabled: true, Access: f.access}
 }
 
 func (f *moderationFixture) Operator(chatID, userID int64) bool {

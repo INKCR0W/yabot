@@ -115,6 +115,8 @@ func New(d Deps) (*Commands, error) {
 	return c, nil
 }
 
+func (c *Commands) enabled(chatID int64) bool { return c.settings.Get(chatID).Enabled }
+
 func commandKey(chatID int64) dispatch.Key { return dispatch.Key{Space: SpaceCommand, A: chatID} }
 
 func (c *Commands) handleMessage(ctx context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
@@ -138,6 +140,10 @@ func (c *Commands) handleButton(ctx context.Context, sh *dispatch.Shard, u *mode
 }
 
 func (c *Commands) enqueue(ctx context.Context, sh *dispatch.Shard, chatID int64, name commandName, process func(context.Context, uint64) string) {
+	// Checked when the update arrives and again at dequeue, so a command sent while switched off never runs.
+	if !c.enabled(chatID) {
+		return
+	}
 	key := commandKey(chatID)
 	var epoch uint64
 	if name != startCommand {
@@ -148,6 +154,11 @@ func (c *Commands) enqueue(ctx context.Context, sh *dispatch.Shard, chatID int64
 	item := dispatch.Item{
 		Name: feature,
 		Run: func(ctx context.Context, sh *dispatch.Shard) {
+			// Items queued behind a running command see a later switch-off here.
+			// Private chats never have stored settings, so /start always passes.
+			if !c.enabled(chatID) {
+				return
+			}
 			if ctx.Err() != nil {
 				c.drop(ctx, chatID, name)
 				return

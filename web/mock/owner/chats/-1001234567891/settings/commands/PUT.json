@@ -3,6 +3,7 @@
   "body": {
     "etag": "\"9a7e30c4d1b25f68\"",
     "values": {
+      "enabled": true,
       "access": "admins"
     }
   }
