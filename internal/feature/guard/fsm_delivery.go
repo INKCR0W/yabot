@@ -78,7 +78,8 @@ func handleP0(s Session, r sender.Result, now time.Time, p policy) (Session, []e
 		return s, []effect{observe("p0_result", d.reason, slog.LevelInfo)}
 	}
 	s.P0Ambiguous = s.P0Ambiguous || r.Ambiguous
-	// The applicant blocked the bot or cannot be messaged; the request is left for administrators.
+	// The applicant cannot be messaged: an unambiguous failure closes as missed for administrators,
+	// an ambiguous one is treated as presented and waits for the deadline.
 	if s.Mode == ModePrivate && (d.kind == deliveryForbidden || d.kind == deliveryClosed && r.Outcome.Reason == telegram.ChatGone) {
 		d = delivery{kind: deliveryUnreachable, reason: "unreachable"}
 	}

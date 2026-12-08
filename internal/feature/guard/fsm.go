@@ -418,8 +418,8 @@ func persist(s Session) effect {
 	return effect{Persist: &persistEffect{Session: s}}
 }
 
-// send takes p0Method or answerMethod. A private session's first request becomes sendMessage and
-// its decision approve or decline; a private queue never gets here because it sends nothing.
+// send takes p0Method, answerMethod, or approveMethod/declineMethod on fallback. A private session's
+// first request becomes sendMessage and its decision approve or decline; a private queue never gets here.
 func send(s Session, method string) effect {
 	request := sendEffect{
 		Method: method, Class: sender.Decision,

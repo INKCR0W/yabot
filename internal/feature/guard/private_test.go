@@ -241,6 +241,7 @@ func TestPrivateApplicationOutcomes(t *testing.T) {
 		configure func(*Deps)
 		setting   [2]string
 		age       time.Duration
+		busy      bool
 		method    string
 		result    Result
 		reason    Reason
@@ -251,12 +252,14 @@ func TestPrivateApplicationOutcomes(t *testing.T) {
 		{name: "disabled verification leaves the request without sending anything", age: time.Second,
 			setting: [2]string{"enabled", "false"}, result: ResultQueued, reason: ReasonDisabled},
 		{name: "a request near the messaging window is missed", age: privateWindow, result: ResultMissed},
+		{name: "a busy write is missed", age: time.Second, busy: true, result: ResultMissed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPrivateRuntime(t, tc.configure)
 			if tc.setting[0] != "" {
 				patchRuntimeSettings(t, p.runtimeHarness, apiChat, tc.setting[0], tc.setting[1])
 			}
+			p.db.failFirst.Store(tc.busy)
 			receipt := p.apply(apiUser, 1, tc.age, "")
 			if tc.result != ResultMissed {
 				p.db.awaitCommit(t)
@@ -271,6 +274,9 @@ func TestPrivateApplicationOutcomes(t *testing.T) {
 			}
 			p.flush(keyOf(apiChat, apiUser))
 			assertFlowEmpty(t, p.sends)
+			if got := p.metrics.GetOrCreateCounter(metricLabel("yabot_guard_closed_total", "result", string(tc.result))).Get(); got != 1 {
+				t.Fatalf("closed %s = %d, want 1", tc.result, got)
+			}
 			if tc.result == ResultMissed {
 				assertFlowEmpty(t, p.db.commits)
 				if n := takeRuntime(t, p.notices); n.Kind != noticeBypassed {

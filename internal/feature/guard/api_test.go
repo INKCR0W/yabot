@@ -527,6 +527,24 @@ func TestGuardAPIStrictRequestBodies(t *testing.T) {
 	assertFlowEmpty(t, r.writes)
 }
 
+func TestGuardAPIStrictRequestBodiesWithoutJoinQuery(t *testing.T) {
+	r := newGuardAPITest(t)
+	for _, tc := range []struct{ name, endpoint, body string }{
+		{"numeric_ticket", "open", `{"ticket":5}`},
+		{"unknown_open_field", "open", `{"ticket":"t","extra":1}`},
+		{"missing_payload", "submit", `{"attempt":1,"ticket":"t"}`},
+		{"missing_attempt", "submit", `{"payload":{},"ticket":"t"}`},
+		{"invalid_phase", "report", `{"attempt":1,"code":"600010","phase":"retry","ticket":"t"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
+			defer cancel()
+			assertGuardError(t, r.guardRequestFor(ctx, tc.endpoint, 0, apiUser, "", r.clock.Now(), tc.body), 400, "bad_request")
+		})
+	}
+	assertFlowEmpty(t, r.writes)
+}
+
 func TestGuardAPIRejectsFullInboxAndMailbox(t *testing.T) {
 	const tickets = 2
 	k := keyOf(apiChat, apiUser)
