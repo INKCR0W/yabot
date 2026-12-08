@@ -955,6 +955,38 @@ func TestRuntimeRefreshForViewGivesUpOnStuckProbe(t *testing.T) {
 	}
 }
 
+func TestRuntimeRefreshForViewGivesUpOnBusyChat(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100721
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	unblock := blockMaintenanceWriter(t, h)
+	// The update holds the chat's key on the stalled write, so the page check is deferred.
+	receipt := h.update(runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeAdministrator, true))
+	if elapsed := h.refresh(id); elapsed < 2*time.Second {
+		t.Fatalf("page refresh of a busy chat returned after %v", elapsed)
+	}
+	if waiters := h.probeWaiters(id); waiters != 0 {
+		t.Fatalf("page refresh registered %d Probe waits before its event ran", waiters)
+	}
+	h.assertNoRequest()
+
+	unblock()
+	if err := receipt.Wait(runtimeWait); err != nil {
+		t.Fatal(err)
+	}
+	h.inspectProbeRequest(h.nextRequest("getChat"), id, `{"id":-100721,"type":"supergroup","title":"Initial title","guard_bot":{"id":44,"is_bot":true}}`)
+	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
+	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, `[{"status":"creator","user":{"id":81}}]`)
+	h.settleEffects(id)
+	if snap := h.snapshot(id); !snap.GuardAssigned {
+		t.Fatalf("deferred page check was not applied: %+v", snap)
+	}
+	if waiters := h.probeWaiters(id); waiters != 0 {
+		t.Fatalf("%d Probe waiters left after the Probe finished", waiters)
+	}
+	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="ok"}`, 1)
+}
+
 func TestRuntimeRefreshForViewIgnoresAbsentChats(t *testing.T) {
 	t.Parallel()
 	const removed, unknown int64 = -100717, -100720

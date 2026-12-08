@@ -20,7 +20,7 @@ func TestSetLanguageErrors(t *testing.T) {
 		status           int
 	}{
 		{"unsupported language", `{"language":"fr"}`, invalid, prefs.ErrInvalidLanguage, 422},
-		{"extra field", `{"language":"en","extra":false}`, invalid, nil, 422},
+		{"extra field", `{"language":"en","extra":"x"}`, invalid, nil, 422},
 		{"missing field", `{}`, invalid, nil, 422},
 		{"null language", `{"language":null}`, invalid, nil, 422},
 		{"wrong type", `{"language":7}`, invalid, nil, 422},

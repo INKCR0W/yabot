@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -146,6 +147,47 @@ func TestCanceledEraseWaitsForAcceptedWrite(t *testing.T) {
 		}
 		assertLanguage(t, preferences, 42, "")
 	})
+}
+
+func TestSetLanguageQueuedBeforeErasureIsRejected(t *testing.T) {
+	db := openStore(t, storeDir(t))
+	gate := erasure.New()
+	entered, release := make(chan struct{}), make(chan struct{})
+	preferences := startPrefs(t, &pausedFirstWrite{Store: db, entered: entered, release: release}, gate)
+
+	done := make(chan error, 1)
+	go func() { done <- preferences.SetLanguage(t.Context(), 42, "zh") }()
+	<-entered
+	end := gate.Begin(42)
+	if err := preferences.DeleteUser(t.Context(), 42); err != nil {
+		t.Fatal(err)
+	}
+	end()
+	close(release)
+
+	if err := <-done; !errors.Is(err, prefs.ErrErasing) {
+		t.Fatalf("SetLanguage = %v, want %v", err, prefs.ErrErasing)
+	}
+	assertLanguage(t, preferences, 42, "")
+	if got := persistedLanguage(t, db, 42); got != "" {
+		t.Errorf("persisted language = %q, want no row", got)
+	}
+}
+
+// pausedFirstWrite holds the first write before it reaches the queue.
+type pausedFirstWrite struct {
+	*store.Store
+	held    atomic.Bool
+	entered chan<- struct{}
+	release <-chan struct{}
+}
+
+func (p *pausedFirstWrite) Write(op store.Op, done func(error)) error {
+	if p.held.CompareAndSwap(false, true) {
+		close(p.entered)
+		<-p.release
+	}
+	return p.Store.Write(op, done)
 }
 
 type pausedCallback struct {
