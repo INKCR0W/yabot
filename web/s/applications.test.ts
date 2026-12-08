@@ -94,6 +94,16 @@ describe("statuses and reasons", () => {
       .toEqual({ title: "7782323845", subtitle: "14:32" });
     expect(applicationRow(entry(8, at(8, 14, 32), "declined", "unknown"), "en").subtitle).toBe("14:32");
   });
+
+  it("marks private chat entries after the time", () => {
+    const privateEntry: Application = { ...entry(9, at(8, 9, 5), "approved", "verified"), mode: "private" };
+    expect(applicationRow(privateEntry, "zh").subtitle).toBe("09:05 · 私信验证 · 验证通过");
+    expect(applicationRow(privateEntry, "en").subtitle).toBe("09:05 · Private chat · Verified");
+    expect(applicationRow({ ...entry(9, at(8, 9, 5), "verifying"), mode: "private" }, "en").subtitle)
+      .toBe("09:05 · Private chat");
+    expect(applicationRow({ ...entry(9, at(8, 9, 5), "approved", "verified"), mode: "query" }, "en").subtitle)
+      .toBe("09:05 · Verified");
+  });
 });
 
 describe("pages", () => {

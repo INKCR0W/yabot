@@ -70,13 +70,15 @@ export function run(deps: Deps): (event: Event) => void {
   return dispatch;
 }
 
-export function requestBody(call: Call): unknown {
+// ticket comes from the t query parameter of a link sent in a private chat.
+export function requestBody(call: Call, ticket: string | null): unknown {
+  const extra = ticket ? { ticket } : {};
   switch (call.route) {
     case "open":
-      return {};
+      return extra;
     case "submit":
-      return { attempt: call.attempt, payload: { token: call.token } };
+      return { attempt: call.attempt, payload: { token: call.token }, ...extra };
     case "report":
-      return { attempt: call.attempt, code: call.code, phase: call.phase };
+      return { attempt: call.attempt, code: call.code, phase: call.phase, ...extra };
   }
 }

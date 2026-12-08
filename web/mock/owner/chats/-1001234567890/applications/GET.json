@@ -8,6 +8,7 @@
         "username": "zhangsan",
         "status": "verifying",
         "reason": "",
+        "mode": "query",
         "requested_at": 1796711520000
       },
       {
@@ -16,6 +17,7 @@
         "username": "",
         "status": "approved",
         "reason": "verified",
+        "mode": "private",
         "requested_at": 1796709900000
       },
       {
@@ -24,6 +26,7 @@
         "username": "",
         "status": "declined",
         "reason": "blacklisted",
+        "mode": "query",
         "requested_at": 1796709480000
       },
       {
@@ -32,6 +35,7 @@
         "username": "wangwu",
         "status": "declined",
         "reason": "verify_failed",
+        "mode": "query",
         "requested_at": 1796708400000
       },
       {
@@ -40,6 +44,7 @@
         "username": "",
         "status": "declined",
         "reason": "timeout",
+        "mode": "private",
         "requested_at": 1796698920000
       },
       {
@@ -48,6 +53,7 @@
         "username": "bob_k",
         "status": "queued",
         "reason": "disabled",
+        "mode": "query",
         "requested_at": 1796656620000
       },
       {
@@ -56,6 +62,7 @@
         "username": "",
         "status": "missed",
         "reason": "",
+        "mode": "query",
         "requested_at": 1796655000000
       },
       {
@@ -64,6 +71,7 @@
         "username": "",
         "status": "superseded",
         "reason": "",
+        "mode": "query",
         "requested_at": 1796654880000
       },
       {
@@ -72,6 +80,7 @@
         "username": "",
         "status": "expired",
         "reason": "",
+        "mode": "query",
         "requested_at": 1796645400000
       },
       {
@@ -80,6 +89,7 @@
         "username": "sunjiu",
         "status": "withdrawn",
         "reason": "",
+        "mode": "query",
         "requested_at": 1796639400000
       },
       {
@@ -88,6 +98,7 @@
         "username": "",
         "status": "failed",
         "reason": "bot_lost_rights",
+        "mode": "query",
         "requested_at": 1796634000000
       },
       {
@@ -96,6 +107,7 @@
         "username": "wu_yi",
         "status": "declined",
         "reason": "attempts_exhausted",
+        "mode": "query",
         "requested_at": 1796631600000
       }
     ],

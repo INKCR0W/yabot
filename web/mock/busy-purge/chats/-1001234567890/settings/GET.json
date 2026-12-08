@@ -43,7 +43,7 @@
             "key": "timeout",
             "type": "duration",
             "label": "验证时限",
-            "help": "从 Telegram 成功为申请人拉起验证页面时开始计时，页面加载也算在内。",
+            "help": "从 Telegram 成功为申请人拉起验证页面（或私信发出验证链接）时开始计时，页面加载也算在内。",
             "group": "verification",
             "default": 300,
             "min": 60,

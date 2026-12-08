@@ -16,8 +16,9 @@ const view = createView(document.querySelector("main")!, {
   retry: () => dispatch({ type: "retry" }),
 });
 
+const ticket = new URLSearchParams(location.search).get("t");
 const dispatch = run({
-  send: (call) => request("POST", `/api/v1/guard/${call.route}`, requestBody(call)),
+  send: (call) => request("POST", `/api/v1/guard/${call.route}`, requestBody(call, ticket)),
   widget: createWidget({ box: view.widgetBox, language, theme: () => tg.colorScheme() }),
   show: view.show,
   close: () => tg.close(),

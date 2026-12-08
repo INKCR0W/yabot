@@ -106,7 +106,9 @@ it.each([
     body: { attempt: 1, code: "110100", phase: "challenge" },
   },
 ])("sends the $call.route body", ({ call, body }) => {
-  expect(requestBody(call)).toEqual(body);
+  expect(requestBody(call, null)).toEqual(body);
+  expect(requestBody(call, "")).toEqual(body);
+  expect(requestBody(call, "abc.def")).toEqual({ ...body, ticket: "abc.def" });
 });
 
 function stubTurnstile() {

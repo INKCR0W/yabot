@@ -8,6 +8,8 @@ export type Application = {
   username: string;
   status: string;
   reason: string;
+  // "query" when missing.
+  mode?: "query" | "private";
   // Unix milliseconds.
   requested_at: number;
 };
@@ -24,6 +26,7 @@ const copy = {
   zh: {
     today: "今天",
     yesterday: "昨天",
+    privateChat: "私信验证",
     statuses: {
       verifying: "验证中",
       approved: "已通过",
@@ -61,6 +64,7 @@ const copy = {
   en: {
     today: "Today",
     yesterday: "Yesterday",
+    privateChat: "Private chat",
     statuses: {
       verifying: "Verifying",
       approved: "Approved",
@@ -123,8 +127,8 @@ const pad = (value: number) => String(value).padStart(2, "0");
 export function applicationRow(entry: Application, lang: Language): { title: string; subtitle: string } {
   const date = new Date(entry.requested_at);
   const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  const reason = reasonText(entry, lang);
-  return { title: peerTitle(entry), subtitle: reason ? `${time} · ${reason}` : time };
+  const parts = [time, entry.mode === "private" ? copy[lang].privateChat : undefined, reasonText(entry, lang)];
+  return { title: peerTitle(entry), subtitle: parts.filter(Boolean).join(" · ") };
 }
 
 function dayKey(date: Date) {
