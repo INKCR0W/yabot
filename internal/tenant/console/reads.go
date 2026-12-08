@@ -114,6 +114,19 @@ func (c *Console) chatDetail(r *http.Request, chatID int64) (viewResponse, error
 	}, nil
 }
 
+// openChatDetail also asks chats to refresh facts that Telegram does not push.
+func (c *Console) openChatDetail(r *http.Request, chatID int64) (viewResponse, error) {
+	build, err := c.chatDetail(r, chatID)
+	if err != nil {
+		return nil, err
+	}
+	// The response is built only after the final authorization check.
+	return func(chat chats.ChatSnapshot) any {
+		c.deps.Chats.ReportViewed(chatID)
+		return build(chat)
+	}, nil
+}
+
 func botRights(rights chats.BotRights) map[string]bool {
 	return map[string]bool{
 		"manage_chat":      rights&chats.ManageChat != 0,

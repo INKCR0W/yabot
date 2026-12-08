@@ -100,8 +100,10 @@ type Policy struct {
 }
 
 const (
-	ProbeInterval   = 10 * time.Minute
-	MessageCooldown = 24 * time.Hour
+	ProbeInterval = 10 * time.Minute
+	// ViewedProbeInterval limits Probes requested by an owner opening the chat page.
+	ViewedProbeInterval = time.Minute
+	MessageCooldown     = 24 * time.Hour
 )
 
 type Membership struct {
@@ -120,6 +122,7 @@ const (
 	ProbePeriodic       ProbeTrigger = "periodic"
 	ProbePurge          ProbeTrigger = "purge"
 	ProbeIdle           ProbeTrigger = "idle"
+	ProbeViewed         ProbeTrigger = "viewed"
 )
 
 type FollowUp struct {

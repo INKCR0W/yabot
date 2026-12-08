@@ -44,6 +44,8 @@ type Deps struct {
 		Purge(ctx context.Context, chatID, userID int64, epoch uint64) error
 		ClaimToken(userID, chatID int64) (chats.ClaimToken, error)
 		SetOwner(ctx context.Context, chatID, userID int64, token chats.ClaimToken) error
+		// ReportViewed must be non-blocking.
+		ReportViewed(chatID int64)
 	}
 	Settings interface {
 		Render(chatID int64, lang string) settings.Schema
@@ -113,7 +115,7 @@ func (c *Console) Routes() []api.Route {
 	routes := []api.Route{
 		{Method: http.MethodGet, Path: "/me/chats", Handler: http.HandlerFunc(c.listChats)},
 		{Method: http.MethodPost, Path: "/chats/{id}/claim", Handler: http.HandlerFunc(c.claimChat)},
-		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.withView(c.chatDetail)},
+		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.withView(c.openChatDetail)},
 		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(c.chatSettings)},
 		{Method: http.MethodPut, Path: "/chats/{id}/settings/{feature}", Handler: http.HandlerFunc(c.patchSettings)},
 		{Method: http.MethodPost, Path: "/chats/{id}/purge", Handler: http.HandlerFunc(c.purgeChat)},

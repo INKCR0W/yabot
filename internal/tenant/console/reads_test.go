@@ -246,6 +246,42 @@ func TestDetailReauthorizesAfterSummary(t *testing.T) {
 	}
 }
 
+func TestOnlyAuthorizedDetailReportsView(t *testing.T) {
+	for _, test := range []struct {
+		name, path string
+		user       int64
+		revoke     bool
+		status     int
+		want       []int64
+	}{
+		{"owner opens details", detailPath, ownerID, false, http.StatusOK, []int64{-1001234567890}},
+		{"owner reads settings", settingsURL, ownerID, false, http.StatusOK, nil},
+		{"non-owner opens details", detailPath, otherUserID, false, http.StatusForbidden, nil},
+		{"owner opens onboarding chat", "/api/v1/chats/-7", ownerID, false, http.StatusForbidden, nil},
+		{"access lost while reading", detailPath, ownerID, true, http.StatusForbidden, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var view *viewedChats
+			f := newReadFixture(t, func(d *Deps) {
+				view = &viewedChats{fixtureChats: d.Chats.(fixtureChats)}
+				d.Chats = view
+				if test.revoke {
+					d.Summarizers = []contract.Summarizer{summarizeFunc(func(context.Context, int64, string) (contract.Summary, bool) {
+						view.fixtureChats[0].OwnerID = otherUserID
+						return contract.Summary{}, false
+					})}
+				}
+			})
+			if got := f.get(t, test.path, signedAuthorization(test.user, "en", f.now), "en").Code; got != test.status {
+				t.Fatalf("status = %d, want %d", got, test.status)
+			}
+			if !slices.Equal(view.viewed, test.want) {
+				t.Fatalf("reported views = %v, want %v", view.viewed, test.want)
+			}
+		})
+	}
+}
+
 func TestDetailUsesFinalAuthorizationSnapshot(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -725,6 +761,15 @@ func (fixtureChats) ClaimToken(int64, int64) (chats.ClaimToken, error) {
 func (fixtureChats) SetOwner(context.Context, int64, int64, chats.ClaimToken) error {
 	panic("unexpected owner write")
 }
+
+func (fixtureChats) ReportViewed(int64) {}
+
+type viewedChats struct {
+	fixtureChats
+	viewed []int64
+}
+
+func (v *viewedChats) ReportViewed(chatID int64) { v.viewed = append(v.viewed, chatID) }
 
 type unusedReporter struct{}
 

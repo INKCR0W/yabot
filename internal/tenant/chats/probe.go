@@ -59,6 +59,10 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 		if !canLeaveForPurge(s.next.Record.State, s.next.Record.PurgeRequested) {
 			return
 		}
+	case ProbeViewed:
+		if !s.next.Record.State.isPresent() {
+			return
+		}
 	case ProbeTransition, ProbeUnknown, ProbePermissionLost, ProbeOwnerStale:
 	default:
 		return
@@ -81,7 +85,11 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 		return
 	}
 
-	if trigger != ProbeTransition && within(s.now, probe.LastStarted, ProbeInterval) {
+	interval := ProbeInterval
+	if trigger == ProbeViewed {
+		interval = ViewedProbeInterval
+	}
+	if trigger != ProbeTransition && within(s.now, probe.LastStarted, interval) {
 		s.effects = append(s.effects, Metric{Kind: ProbeLimited, Trigger: trigger})
 		if actions.Idle {
 			probe.IdlePending = true

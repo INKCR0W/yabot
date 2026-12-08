@@ -765,3 +765,82 @@ func TestRuntimeErasureScrubsProbeReplayAfterWriteFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeViewedProbeRefreshesGuardAssignment(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100715
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	if h.snapshot(id).GuardAssigned {
+		t.Fatal("seeded chat already has the guard assigned")
+	}
+	h.chats.ReportViewed(id)
+	h.tick()
+	h.inspectProbeRequest(h.nextRequest("getChat"), id, `{"id":-100715,"type":"supergroup","title":"Initial title","guard_bot":{"id":44,"is_bot":true}}`)
+	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
+	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, `[{"status":"creator","user":{"id":81}}]`)
+	h.settleEffects(id)
+	h.assertNoRequest()
+	if snap := h.snapshot(id); !snap.GuardAssigned || snap.State != Active || snap.OwnerID != 81 {
+		t.Fatalf("unexpected snapshot after the viewed Probe: %+v", snap)
+	}
+	var stored bool
+	if err := h.store.Read().QueryRowContext(t.Context(), `SELECT guard_assigned FROM chats WHERE chat_id=?`, id).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !stored {
+		t.Fatal("guard assignment was not persisted")
+	}
+	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="ok"}`, 1)
+}
+
+func TestRuntimeViewedProbeUsesItsOwnRateLimit(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100716
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	view := func() {
+		h.chats.ReportViewed(id)
+		h.tick()
+		h.barrier(id)
+	}
+
+	view()
+	first := h.nextRequest("getChat")
+	view()
+	h.assertNoRequest()
+	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="in_flight"}`, 1)
+	first.Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+	h.settleEffects(id)
+
+	h.advance(ViewedProbeInterval - time.Nanosecond)
+	h.chats.ReportOwnerStale(id)
+	h.tick()
+	h.barrier(id)
+	h.assertNoRequest()
+	h.assertCounter(`yabot_chats_probe_total{trigger="report_owner_stale",outcome="rate_limited"}`, 1)
+	view()
+	h.assertNoRequest()
+	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="rate_limited"}`, 1)
+
+	h.advance(time.Nanosecond)
+	view()
+	if request := h.nextRequest("getChat"); request.ChatID != id {
+		t.Fatalf("viewed Probe targeted %d, want %d", request.ChatID, id)
+	}
+}
+
+func TestRuntimeViewedProbeIgnoresRemovedChat(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100717
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) {
+		h.seedActive(id, 1)
+		h.exec(`UPDATE chats SET state='removed',removed_reason='left',removed_at=?,purge_after=? WHERE chat_id=?`,
+			h.now().Unix(), h.now().Add(time.Hour).Unix(), id)
+	}})
+	h.chats.ReportViewed(id)
+	h.tick()
+	h.barrier(id)
+	h.assertNoRequest()
+	for _, outcome := range []string{"rate_limited", "in_flight"} {
+		h.assertCounter(fmt.Sprintf(`yabot_chats_probe_total{trigger="viewed",outcome=%q}`, outcome), 0)
+	}
+}
