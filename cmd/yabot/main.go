@@ -12,10 +12,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"syscall"
-	"time"
 
 	"github.com/VictoriaMetrics/metrics"
-	"github.com/go-telegram/bot"
 
 	"github.com/INKCR0W/yabot/internal/platform/app"
 	"github.com/INKCR0W/yabot/internal/platform/config"
@@ -75,7 +73,6 @@ func run() int {
 	set := metrics.NewSet()
 	health := obs.NewHealth()
 	runner := app.NewRunner(logger)
-	fatal := runner.Fatal()
 	skew := telegram.NewTimeSkew(logger, set)
 	client, err := telegram.New(telegram.Config{
 		Token:     cfg.Telegram.Token.Reveal(),
@@ -93,50 +90,36 @@ func run() int {
 
 	logger.Info("starting YaBot",
 		"version", version, "go_version", runtime.Version(), "gomemlimit_bytes", debug.SetMemoryLimit(-1),
-		"config_path", *configPath, "admin_listen", cfg.Admin.Listen)
+		"config_path", *configPath, "admin_listen", cfg.Admin.Listen, "http_listen", cfg.HTTP.Listen)
 	logger.Warn("Run only one instance per Telegram bot token. A second instance can cause getUpdates HTTP 409 conflicts and lost updates.")
-	if ok, interrupted := checkTelegram(ctx, client, skew, logger); !ok {
-		if interrupted {
-			return 0
-		}
-		return 1
+	me, status := checkTelegram(ctx, client, skew, logger)
+	if status != startupOK {
+		return exitCode(status)
 	}
 
-	admin := obs.NewAdmin(obs.AdminDeps{Listen: cfg.Admin.Listen, Metrics: set, Health: health, Log: logger, Fatal: fatal})
-	if err := runner.Run(ctx, admin); err != nil {
-		logger.Error("YaBot stopped with an error", "error", err)
+	components, err := assemble(ctx, assembly{
+		cfg: cfg, log: logger, metrics: set, health: health, fatal: runner.Fatal(), client: client, skew: skew, me: me,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			logger.Info("YaBot interrupted during startup", "error", err)
+			return 0
+		}
+		logger.Error("assemble YaBot", "error", err)
 		return 1
 	}
+	// The Runner logs every failure it returns: fatal reports and component start errors.
+	// Its other errors (a nil or duplicate component, a second Run) cannot happen with the fixed list above.
+	if err := runner.Run(ctx, components...); err != nil {
+		return 1
+	}
+	logger.Info("YaBot stopped")
 	return 0
 }
 
-func checkTelegram(parent context.Context, client *telegram.Client, skew *telegram.TimeSkew, logger *slog.Logger) (ok, interrupted bool) {
-	const timeout = 10 * time.Second
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-
-	me, err := client.GetMe(ctx)
-	if err != nil {
-		outcome := telegram.Classify(err)
-		if parent.Err() != nil {
-			logger.Info("YaBot interrupted during startup", "class", outcome.Class.String(), "error", err)
-			return false, true
-		}
-		message := "Telegram getMe failed"
-		switch {
-		case errors.Is(err, bot.ErrorUnauthorized):
-			message = "Telegram getMe failed: invalid bot token (401 Unauthorized)"
-		case errors.Is(err, bot.ErrorNotFound):
-			message = "Telegram getMe failed: malformed bot token or incorrect telegram.api_server (404 Not Found)"
-		}
-		logger.ErrorContext(ctx, message, "class", outcome.Class.String(), "error", err)
-		return false, false
+func exitCode(status startupStatus) int {
+	if status == startupFailed {
+		return 1
 	}
-
-	logger.InfoContext(ctx, "Telegram getMe succeeded", "bot_id", me.ID, "username", me.Username,
-		"supports_join_request_queries", me.SupportsJoinRequestQueries, "skew_seconds", skew.Skew().Seconds())
-	if !me.SupportsJoinRequestQueries {
-		logger.WarnContext(ctx, "Guard requires Telegram Bot API 10.1 join request queries. Enable Guard Mode in BotFather.")
-	}
-	return true, false
+	return 0
 }

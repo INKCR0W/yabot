@@ -1,0 +1,257 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/VictoriaMetrics/metrics"
+
+	"github.com/INKCR0W/yabot/internal/feature/commands"
+	"github.com/INKCR0W/yabot/internal/feature/guard"
+	"github.com/INKCR0W/yabot/internal/platform/app"
+	"github.com/INKCR0W/yabot/internal/platform/config"
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/httpx"
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/ingress"
+	"github.com/INKCR0W/yabot/internal/platform/janitor"
+	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/INKCR0W/yabot/internal/platform/miniapp/static"
+	"github.com/INKCR0W/yabot/internal/platform/obs"
+	"github.com/INKCR0W/yabot/internal/platform/scheduler"
+	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/authz"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/console"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/maintainer"
+	"github.com/INKCR0W/yabot/internal/tenant/notify"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/INKCR0W/yabot/internal/verifier"
+	"github.com/INKCR0W/yabot/internal/verifier/turnstile"
+)
+
+// storeStopTimeout matches the Runner's per-component stop limit.
+const storeStopTimeout = 10 * time.Second
+
+// assembly holds what every component is built from. cfg must come from config.Load,
+// because several modules rely on its cross-field validation instead of repeating it.
+type assembly struct {
+	cfg     config.Config
+	log     *slog.Logger
+	metrics *metrics.Set
+	health  *obs.Health
+	fatal   app.Fatal
+	client  *telegram.Client
+	skew    *telegram.TimeSkew
+	me      telegram.Me
+}
+
+// assemble opens and migrates the store and builds every component without starting any.
+// It returns the start order; the Runner stops them in reverse. On error the store is already closed.
+func assemble(ctx context.Context, a assembly) ([]app.Component, error) {
+	cfg := a.cfg
+	db, err := store.Open(ctx, store.Deps{
+		Dir: cfg.Store.Dir, CacheKiB: cfg.Store.CacheKiB, WriteQueue: cfg.Store.WriteQueue,
+		CheckpointInterval: cfg.Store.CheckpointInterval.Std(), BackupKeep: cfg.Store.BackupKeep,
+		Log: a.log, Metrics: a.metrics, Health: a.health, Fatal: a.fatal,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	components, err := a.build(ctx, db)
+	if err != nil {
+		stopStore(db, a.log)
+		return nil, err
+	}
+	return components, nil
+}
+
+func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, error) {
+	cfg, log, set := a.cfg, a.log, a.metrics
+	if err := db.Migrate(ctx, peerlist.Migrations(), settings.Migrations(), chats.Migrations(),
+		guard.Migrations(), maintainer.Migrations(), ingress.Migrations()); err != nil {
+		return nil, fmt.Errorf("migrate store: %w", err)
+	}
+	hmacKey, err := cfg.Security.HMACKeyBytes()
+	if err != nil {
+		return nil, err
+	}
+
+	catalog := i18n.New(i18n.Deps{Metrics: set, Log: log})
+	d, err := dispatch.New(dispatch.Deps{
+		Shards: cfg.Dispatch.Shards, Inbox: cfg.Dispatch.Inbox, TicketsPerShard: cfg.Dispatch.TicketsPerShard,
+		MailboxPerEntity: cfg.Dispatch.MailboxPerEntity, Log: log, Metrics: set,
+	})
+	if err != nil {
+		return nil, err
+	}
+	router := dispatch.NewRouter(d, dispatch.RouterDeps{Log: log, Metrics: set})
+	tasks, err := scheduler.New(scheduler.Deps{Dispatcher: d, Clock: scheduler.SystemClock(), Log: log, Metrics: set})
+	if err != nil {
+		return nil, err
+	}
+	s := cfg.Sender
+	outbound, err := sender.New(sender.Deps{
+		Bot: a.client.Bot, Log: log, Metrics: set, Workers: s.Workers,
+		ReservedDeadline: s.Reserved.Deadline, ReservedDecision: s.Reserved.Decision,
+		CapInteractive: s.Cap.Interactive, CapBackground: s.Cap.Background,
+		GlobalRPS: s.GlobalRPS, GlobalBurst: s.GlobalBurst,
+		ClassWeights: [4]int{s.ClassWeights.Deadline, s.ClassWeights.Decision, s.ClassWeights.Interactive, s.ClassWeights.Background},
+		ChatQueue:    s.ChatQueue, MaxRetries: s.MaxRetries,
+	})
+	if err != nil {
+		return nil, err
+	}
+	// A global pause reports "degraded: ..." and turns /healthz unhealthy until it ends.
+	a.health.Register(outbound.Name(), outbound.HealthCheck)
+	jobs := janitor.New(janitor.Deps{Log: log, Metrics: set})
+	jobs.Register("backup", janitor.BackupCheckEvery, janitor.BackupTask(db, cfg.Store.BackupKeep, nil))
+	deadLetters := ingress.DeadLetterSweeper(cfg.Retention.DeadLetter.Std(), time.Now)
+	jobs.Register("dead_letter", time.Hour, func(ctx context.Context) (int, error) {
+		return janitor.Sweep(ctx, db, deadLetters)
+	})
+
+	gate := erasure.New()
+	registry, err := settings.New(settings.Deps{
+		Store: db, Catalog: catalog, Janitor: jobs, Erasure: gate,
+		AuditRetention: cfg.Retention.SettingsAudit.Std(), Metrics: set, Log: log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	lists, err := peerlist.New(peerlist.Deps{Store: db})
+	if err != nil {
+		return nil, err
+	}
+	notifier, err := notify.New(notify.Deps{Sender: outbound, Log: log, Metrics: set})
+	if err != nil {
+		return nil, err
+	}
+	lateGuard := &guardPurger{}
+	view, err := chats.New(chats.Deps{
+		Store: db, Dispatcher: d, Router: router, Sender: outbound, Notifier: notifier, Banned: lists.Banned,
+		Janitor: jobs, Purgers: []contract.ChatPurger{registry, lateGuard, lists}, Catalog: catalog,
+		Settings: registry, Erasure: gate, Log: log, Metrics: set,
+		BotID: a.me.ID, BotUsername: a.me.Username, AcceptNewChats: cfg.Tenant.AcceptNewChats,
+		RemovedRetention: cfg.Retention.RemovedChat.Std(), IdleLeaveAfter: cfg.Tenant.IdleLeaveAfter.Std(),
+		ProbePeriodic: cfg.Tenant.ProbePeriodic.Std(), ProbePeriodicRPS: cfg.Tenant.ProbePeriodicRPS,
+	})
+	if err != nil {
+		return nil, err
+	}
+	access, err := authz.New(authz.Deps{Chats: view, Reporter: view, Sender: outbound, Log: log, Metrics: set})
+	if err != nil {
+		return nil, err
+	}
+
+	h := cfg.HTTP
+	server := httpx.New(httpx.Deps{
+		Listen: h.Listen, TrustedProxyHeader: h.TrustedProxyHeader, MaxInflight: h.MaxInflight,
+		IPRPS: h.IPRPS, IPBurst: h.IPBurst, Metrics: set, Log: log, Fatal: a.fatal,
+	})
+	miniApp, err := api.New(api.Deps{
+		Server: server, BotToken: cfg.Telegram.Token.Reveal(), MaxAge: cfg.Security.InitDataMaxAge.Std(),
+		UserRPS: h.UserRPS, UserBurst: h.UserBurst, Catalog: catalog, Metrics: set, Log: log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	pages, err := static.New(static.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	pages.Register(server)
+
+	verifiers := new(verifier.Registry)
+	t := cfg.Turnstile
+	check, err := turnstile.New(turnstile.Deps{
+		SiteKey: t.SiteKey, Secret: t.Secret.Reveal(), Hostname: t.Hostname, HMACKey: hmacKey,
+		Timeout: t.Timeout.Std(), Concurrency: t.Concurrency, Catalog: catalog, Log: log, Metrics: set,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := verifiers.Register(check); err != nil {
+		return nil, err
+	}
+	maintainers, err := maintainer.New(maintainer.Deps{
+		Maintainers: cfg.Maintainer.UserIDs, Store: db, Chats: view, Lists: lists, Settings: registry,
+		Sender: outbound, API: miniApp, Log: log, Metrics: set,
+	})
+	if err != nil {
+		return nil, err
+	}
+	miniApp.Mount(maintainers)
+
+	g := cfg.Guard
+	joins, err := guard.New(guard.Deps{
+		API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound, Scheduler: tasks,
+		Chats: view, Reporter: view, Notifier: notifier, Language: view.Language, Settings: registry,
+		Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: a.skew, Now: time.Now, Log: log, Metrics: set,
+		Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL,
+		PresentBudget: g.PresentBudget.Std(), BacklogCutoff: g.BacklogCutoff.Std(),
+		MaxActivePerChat: g.MaxActivePerChat, MaxActiveTotal: g.MaxActiveTotal, RaidWeight: cfg.Sender.RaidWeight,
+		HistoryRetention: cfg.Retention.GuardHistory.Std(), VerifierResult: maintainers.VerifierResult,
+	})
+	if err != nil {
+		return nil, err
+	}
+	lateGuard.guard = joins
+
+	owners, err := console.New(console.Deps{
+		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Sender: outbound, Erasure: gate,
+		Summarizers: []contract.Summarizer{joins}, UserErasers: []contract.UserEraser{view, registry, joins},
+		// Stored data categories shown on the public privacy page.
+		Data:            []string{"guard_history", "settings_audit", "chats_owner", "chat_lists"},
+		VerifierPrivacy: verifierPrivacy(verifiers), Maintainer: maintainers.IsMaintainer,
+		Log: log, Metrics: set,
+	})
+	if err != nil {
+		return nil, err
+	}
+	miniApp.Mount(owners)
+
+	if cfg.Telegram.Commands {
+		if _, err := commands.New(commands.Deps{
+			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access, Lists: lists,
+			Settings: registry, Catalog: catalog, Language: view.Language, BotID: a.me.ID,
+			BotUsername: a.me.Username, PublicBaseURL: h.PublicBaseURL, Log: log, Metrics: set,
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	poller, err := ingress.New(ingress.Deps{
+		Source: ingress.TelegramSource(a.client), Router: router, Store: db, Skew: a.skew, Fatal: a.fatal,
+		PollTimeout: cfg.Telegram.PollTimeout.Std(), SettleTimeout: cfg.Telegram.SettleTimeout.Std(),
+		TransientBudget: cfg.Telegram.TransientBudget.Std(), PoisonThreshold: cfg.Telegram.PoisonThreshold,
+		Log: log, Metrics: set,
+	})
+	if err != nil {
+		return nil, err
+	}
+	admin := obs.NewAdmin(obs.AdminDeps{Listen: cfg.Admin.Listen, Metrics: set, Health: a.health, Log: log, Fatal: a.fatal})
+
+	return []app.Component{
+		admin, db, d, tasks, authzCloser{access}, outbound,
+		lists, registry, view, maintainers, joins,
+		jobs, server, poller,
+		newBotSetup(a.client.Bot, catalog, cfg.Telegram.Commands, h.PublicBaseURL, log),
+	}, nil
+}
+
+// stopStore closes a store whose components could not be built.
+func stopStore(db *store.Store, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), storeStopTimeout)
+	defer cancel()
+	if err := db.Stop(ctx); err != nil {
+		log.Error("close store", "error", err)
+	}
+}
