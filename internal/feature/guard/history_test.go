@@ -361,12 +361,13 @@ func TestHistorySweepCutoffBoundary(t *testing.T) {
 	cutoff := now.Add(-30 * day)
 	seedHistory(t, db, apiChat, 1, ResultApproved, "", cutoff, cutoff)
 	seedHistory(t, db, apiChat, 2, ResultApproved, "", cutoff.Add(-time.Millisecond), cutoff.Add(-time.Millisecond))
+	seedHistory(t, db, apiChat, 4, ResultApproved, "", cutoff.Add(-time.Millisecond), cutoff)
 	writeGuardOp(t, db, upsertOp(historySession(apiChat, 3, now.Add(-40*day), "")))
 	if got := sweepHistory(t, sweep); got != 1 {
 		t.Fatalf("sweep deleted %d rows, want 1", got)
 	}
-	if got := historyUsers(t, db, apiChat); !slices.Equal(got, []int64{1}) {
-		t.Errorf("kept users %v, want the row at the cutoff", got)
+	if got := historyUsers(t, db, apiChat); !slices.Equal(got, []int64{1, 4}) {
+		t.Errorf("kept users %v, want the rows received or closed at the cutoff", got)
 	}
 	var sessions int
 	if err := db.Read().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM guard_sessions WHERE chat_id = ?`, apiChat).Scan(&sessions); err != nil || sessions != 1 {

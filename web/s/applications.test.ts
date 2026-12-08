@@ -84,6 +84,7 @@ describe("statuses and reasons", () => {
     expect(reasonText({ status: "approved", reason: "" }, "zh")).toBeUndefined();
     expect(reasonText({ status: "missed", reason: "" }, "zh")).toBe("来不及处理");
     expect(reasonText({ status: "superseded", reason: "" }, "zh")).toBe("又申请了一次");
+    expect(reasonText({ status: "missed", reason: "raid" }, "zh")).toBe("申请激增");
   });
 
   it("formats the row with the name, the time and the reason", () => {

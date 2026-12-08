@@ -170,7 +170,7 @@ func (g *Guard) historySweeper() func(context.Context) (int, error) {
 				after = chat
 				continue
 			}
-			// The lookup may have waited for a read connection; give the writer back once the budget is spent.
+			// The lookup may have waited for a read connection; stop before submitting a delete once the budget is spent.
 			if g.deps.Now().Sub(now) >= janitor.SweepBudget {
 				return total, janitor.ErrBacklog
 			}
