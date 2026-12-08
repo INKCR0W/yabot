@@ -275,33 +275,41 @@ func TestClaimRechecksViewAfterSummary(t *testing.T) {
 	}
 }
 
-func TestEditRejectsOldChatAfterMigration(t *testing.T) {
+func TestWritesConflictOnOldChatAfterMigration(t *testing.T) {
 	const migratedChatID int64 = -1001234567891
-	var checks atomic.Int64
-	f, chatService, db, settleReports := newStoredConsoleFixture(t, func(*http.Request) (*http.Response, error) {
-		checks.Add(1)
-		body := fmt.Sprintf(`{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, migratedChatID)
-		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(body))}, nil
-	}, nil)
-	edit := func() *httptest.ResponseRecorder {
-		return f.write(t, http.MethodPut, settingsURL+"/general", `{"language":"en"}`, `"0"`, signedAuthorization(ownerID, "en", f.now))
-	}
-	assertResponse(t, edit(), http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
-	settleReports()
-	chat, exists := chatService.State(fixtureChatID)
-	if !exists || chat.State != chats.Removed || chat.RemovedReason != chats.RemovedMigrated || chat.MigratedTo != migratedChatID {
-		t.Fatalf("chat after migration = %+v, present=%t", chat, exists)
-	}
-	var state chats.ChatState
-	var reason chats.RemovedReason
-	var target int64
-	err := db.Read().QueryRowContext(t.Context(), `SELECT state, removed_reason, migrated_to FROM chats WHERE chat_id = ?`, fixtureChatID).Scan(&state, &reason, &target)
-	if err != nil || state != chats.Removed || reason != chats.RemovedMigrated || target != migratedChatID {
-		t.Fatalf("stored chat state = %q, reason = %q, migration target = %d, err = %v", state, reason, target, err)
-	}
-	assertResponse(t, edit(), http.StatusForbidden, errorJSON("forbidden", "Access denied."))
-	if got := checks.Load(); got != 1 {
-		t.Errorf("getChatMember calls = %d, want 1", got)
+	conflict := errorJSON("conflict", "The content has changed. Refresh and try again.")
+	for _, tc := range []struct{ name, method, url, body, ifMatch string }{
+		{"settings edit", http.MethodPut, settingsURL + "/general", `{"language":"en"}`, `"0"`},
+		{"purge", http.MethodPost, detailPath + "/purge", `{"confirm":"Main room"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var checks atomic.Int64
+			f, chatService, db, settleReports := newStoredConsoleFixture(t, func(*http.Request) (*http.Response, error) {
+				checks.Add(1)
+				body := fmt.Sprintf(`{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, migratedChatID)
+				return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(body))}, nil
+			}, nil)
+			write := func() *httptest.ResponseRecorder {
+				return f.write(t, tc.method, tc.url, tc.body, tc.ifMatch, signedAuthorization(ownerID, "en", f.now))
+			}
+			assertResponse(t, write(), http.StatusConflict, conflict)
+			settleReports()
+			chat, exists := chatService.State(fixtureChatID)
+			if !exists || chat.State != chats.Removed || chat.RemovedReason != chats.RemovedMigrated || chat.MigratedTo != migratedChatID || chat.PurgeRequested {
+				t.Fatalf("chat after migration = %+v, present=%t", chat, exists)
+			}
+			var state chats.ChatState
+			var reason chats.RemovedReason
+			var target int64
+			err := db.Read().QueryRowContext(t.Context(), `SELECT state, removed_reason, migrated_to FROM chats WHERE chat_id = ?`, fixtureChatID).Scan(&state, &reason, &target)
+			if err != nil || state != chats.Removed || reason != chats.RemovedMigrated || target != migratedChatID {
+				t.Fatalf("stored chat state = %q, reason = %q, migration target = %d, err = %v", state, reason, target, err)
+			}
+			assertResponse(t, write(), http.StatusForbidden, errorJSON("forbidden", "Access denied."))
+			if got := checks.Load(); got != 1 {
+				t.Errorf("getChatMember calls = %d, want 1", got)
+			}
+		})
 	}
 }
 

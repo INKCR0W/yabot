@@ -12,6 +12,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
 )
 
 const memberCheckTimeout = 5 * time.Second
@@ -85,6 +86,7 @@ func (z *Authz) checkChatMember(ctx context.Context, userID, chatID int64, kind 
 }
 
 func (z *Authz) finishChatMemberCheck(ctx context.Context, chatID int64, kind checkKind, data chatMemberData, result sender.Result) chatMemberCheck {
+	migrated := false
 	if result.Dropped == 0 {
 		switch result.Outcome.Class {
 		case telegram.OK:
@@ -98,11 +100,16 @@ func (z *Authz) finishChatMemberCheck(ctx context.Context, chatID int64, kind ch
 		case telegram.Migrated:
 			if result.Outcome.MigrateTo != 0 {
 				z.deps.Reporter.ReportMigrated(chatID, result.Outcome.MigrateTo)
+				migrated = true
 			}
 		}
 	}
 	outcome, level := confirmationFailure(result)
 	z.observeCheckFailure(ctx, chatID, kind, outcome, level)
+	if migrated {
+		// Migration is permanent, so a retry cannot succeed.
+		return chatMemberCheck{err: chats.ErrMembershipChanged}
+	}
 	return chatMemberCheck{err: ErrUnavailable}
 }
 

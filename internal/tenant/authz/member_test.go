@@ -237,7 +237,7 @@ func TestMemberReportsMigration(t *testing.T) {
 				}
 				request.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: migratedChatID}})
 				if !tt.deadline {
-					checkMember(t, done, authz.Member{}, authz.ErrUnavailable)
+					checkMember(t, done, authz.Member{}, chats.ErrMembershipChanged)
 				}
 				f.assertMigration(t, migrationReport{chatID, migratedChatID})
 				assertMemberCounter(t, f.metrics, "migrated", 1)

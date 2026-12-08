@@ -239,10 +239,12 @@ func TestSharedEditReportsMigrationOnce(t *testing.T) {
 				}
 				request.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: migratedChatID}})
 				if !tt.cancelWaiters {
-					checkEdit(t, first, false, authz.ErrUnavailable)
-					checkEdit(t, second, false, authz.ErrUnavailable)
+					checkEdit(t, first, false, chats.ErrMembershipChanged)
+					checkEdit(t, second, false, chats.ErrMembershipChanged)
+					assertCounter(t, f.metrics, `yabot_authz_decisions_total{op="edit",outcome="migrated"}`, 2)
 				}
 				f.assertMigration(t, migrationReport{chatID, migratedChatID})
+				assertCounter(t, f.metrics, `yabot_authz_owner_checks_total{outcome="migrated"}`, 1)
 			})
 		})
 	}
@@ -269,7 +271,7 @@ func TestConfirmOwnerReportsMigrationOnce(t *testing.T) {
 				}
 				request.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: migratedChatID}})
 				if !tt.cancel {
-					checkConfirmation(t, check, confirmation{err: authz.ErrUnavailable})
+					checkConfirmation(t, check, confirmation{err: chats.ErrMembershipChanged})
 				}
 				f.assertMigration(t, migrationReport{chatID, migratedChatID})
 			})

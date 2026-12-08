@@ -162,6 +162,8 @@ func (z *Authz) observeDecision(ctx context.Context, userID, chatID int64, op Op
 		outcome = "bot_not_admin"
 	case ErrUnavailable:
 		outcome = "unavailable"
+	case chats.ErrMembershipChanged:
+		outcome = "migrated"
 	default:
 		outcome = "canceled"
 	}
