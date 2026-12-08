@@ -1,0 +1,43 @@
+[Unit]
+Description=YaBot
+Wants=network-online.target
+After=network-online.target
+# Let the restart delay govern crash loops without a start-rate cutoff.
+StartLimitIntervalSec=0
+
+[Service]
+User=yabot
+StateDirectory=yabot
+StateDirectoryMode=0700
+# The system manager reads this file. Keep it owned by root with mode 0600.
+EnvironmentFile=/etc/yabot/yabot.env
+ExecStart=/usr/local/bin/yabot -config /etc/yabot/config.toml
+
+Restart=always
+RestartSec=1
+# systemd versions before 254 ignore the next two settings.
+RestartSteps=5
+RestartMaxDelaySec=1min
+LimitNOFILE=65536
+
+# Components stop in reverse start order, up to 10 seconds each. A forced kill loses no
+# join request, so this only bounds an unusually slow stop.
+TimeoutStopSec=150s
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
