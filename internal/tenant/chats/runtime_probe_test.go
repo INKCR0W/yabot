@@ -811,7 +811,7 @@ func TestRuntimeViewedProbeUsesItsOwnRateLimit(t *testing.T) {
 	first.Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
 	h.settleEffects(id)
 
-	h.advance(ViewedProbeInterval - time.Nanosecond)
+	h.advance(time.Minute - time.Nanosecond)
 	h.chats.ReportOwnerStale(id)
 	h.tick()
 	h.barrier(id)
