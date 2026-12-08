@@ -1,8 +1,8 @@
 import { computed, signal } from "@preact/signals";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialForm, saveRequest } from "./patch";
 import type { APIResult } from "../shared/api";
-import { call, createLoad, dirty, draft, expired } from "./store";
+import { call, createDelayedText, createLoad, dirty, draft, expired } from "./store";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -91,4 +91,25 @@ it("ignores a late result from an earlier load", async () => {
   calls[0]!(busy);
   await settled();
   expect(load.value).toEqual({ status: "ready", data: { chats: [2] } });
+});
+
+describe("delayed text", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("shows the first text, then the later text after the delay", () => {
+    const { text } = createDelayedText("Loading", "Checking", 500);
+    expect(text.value).toBe("Loading");
+    vi.advanceTimersByTime(499);
+    expect(text.value).toBe("Loading");
+    vi.advanceTimersByTime(1);
+    expect(text.value).toBe("Checking");
+  });
+
+  it("clears its timer on dispose", () => {
+    const { dispose } = createDelayedText("Loading", "Checking", 500);
+    expect(vi.getTimerCount()).toBe(1);
+    dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

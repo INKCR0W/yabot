@@ -1,9 +1,10 @@
 import { useSignal } from "@preact/signals";
+import { useEffect, useMemo } from "preact/hooks";
 import { tg } from "../../shared/tg";
-import { Cell, Section, Skeleton } from "../components";
+import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
 import type { SettingsResponse } from "../schema/types";
-import { call, chatPath, useLoad, useNavigate } from "../store";
+import { call, chatPath, createDelayedText, useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError, PageTitle } from "./common";
 
@@ -19,6 +20,21 @@ type Loaded = { detail: ChatDetail; settings: SettingsResponse };
 
 function Badge({ ok, children }: { ok: boolean; children: string }) {
   return <span class="settings-badge" data-tone={ok ? "ok" : "warn"}>{children}</span>;
+}
+
+const checkingDelayMs = 500;
+
+// The detail request waits for Telegram to confirm the group, so a slow load says why.
+function ChatLoading() {
+  const text = settingsText();
+  const label = useMemo(() => createDelayedText(text.loading, text.checkingChat, checkingDelayMs), []);
+  useEffect(() => label.dispose, []);
+  return (
+    <div class="settings-loading" role="status">
+      <span class="settings-spinner" aria-hidden="true" />
+      <p class="settings-loading-text">{label.text.value}</p>
+    </div>
+  );
 }
 
 export function ChatPage({ chatID }: { chatID: number }) {
@@ -68,7 +84,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
 
   const state = load.value;
   if (state.status === "loading") {
-    return <Skeleton rows={4} />;
+    return <ChatLoading />;
   }
   if (state.status === "error") {
     return <LoadError message={state.message} onRetry={reload} />;

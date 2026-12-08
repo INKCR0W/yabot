@@ -86,6 +86,15 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T> | undefined>) {
   return { load, reload };
 }
 
+// Shows first, then later once delayMs has passed; dispose stops the switch.
+export function createDelayedText(first: string, later: string, delayMs: number) {
+  const text = signal(first);
+  const timer = setTimeout(() => {
+    text.value = later;
+  }, delayMs);
+  return { text, dispose: () => clearTimeout(timer) };
+}
+
 // A new key starts a new load, so a late result for the old key cannot reach it.
 export function useLoad<T>(fetch: () => Promise<APIResult<T> | undefined>, key: unknown) {
   return useMemo(() => createLoad(fetch), [key]);
