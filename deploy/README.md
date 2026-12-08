@@ -10,7 +10,7 @@ YaBot ships as the Docker image `inkcrow/yabot`. On the server, one directory is
 - [ ] You have a web server that can do HTTPS reverse proxying, such as OpenResty in 1Panel, Nginx in aaPanel (BT), or a plain Nginx (section 3).
 - [ ] BotFather is set up as in section 2.
 - [ ] A production Turnstile widget exists in Cloudflare with your domain as its hostname. `http.public_base_url`, `turnstile.hostname` and the widget must use the same domain. Cloudflare's public test keys fail the backend's binding check, so use the site key and secret of a real widget.
-- [ ] DNS points to the server, and inbound TCP 80 and 443 are open. If the domain is on Cloudflare, set the record to DNS only (grey cloud). With the proxy on, every client IP YaBot sees is a Cloudflare node, and per-IP rate limiting lumps many users into one bucket. After installing, open `https://yabot.example.com/s/` and check that the page loads with a valid certificate.
+- [ ] DNS points to the server, and inbound TCP 80 and 443 are open. If the domain is on Cloudflare, DNS only (grey cloud) is the simplest. To use the proxy (orange cloud), set up the real client IP as in section 3; otherwise every client IP YaBot sees is a Cloudflare node, and per-IP rate limiting lumps many users into one bucket. After installing, open `https://yabot.example.com/s/` and check that the page loads with a valid certificate.
 - [ ] Off-site backup sync is set up (section 7): today's snapshot actually reached the other machine, and you have done one restore drill on another machine.
 - [ ] Maintainer Telegram user IDs are in `maintainer.user_ids`. Each maintainer has to send the bot `/start` in a private chat once, or the bot cannot message them. To use a status channel, first make the bot a channel admin (post messages and invite users), then set the channel under "Fault alerts" in the Mini App.
 - [ ] One bot token runs exactly one instance, test machines included (section 9).
@@ -69,6 +69,25 @@ Don't add gzip or rewrite `Content-Security-Policy`; YaBot handles compression a
 - **aaPanel (BT)**: Website → Add site (enter the domain, no database or FTP), then add an entry under the site's "Reverse proxy" with target URL `http://127.0.0.1:8080`. Under "SSL", request a Let's Encrypt certificate and force HTTPS.
 
 Afterwards open the config the panel generated and check that the `X-Forwarded-For` line is there (either `$proxy_add_x_forwarded_for` or `$remote_addr` is fine).
+
+### With the Cloudflare proxy (orange cloud)
+
+With the proxy on, the server is reached by Cloudflare nodes, so Nginx has to restore the client IP from `CF-Connecting-IP` first. Add all of Cloudflare's IP ranges in the site's server block (go by https://www.cloudflare.com/ips/ and follow it when it changes), and set the proxy's `X-Forwarded-For` to `$remote_addr`:
+
+```nginx
+set_real_ip_from 173.245.48.0/20;   # one line per Cloudflare range, IPv4 and IPv6
+set_real_ip_from 2400:cb00::/32;
+real_ip_header CF-Connecting-IP;
+
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Because only Cloudflare's ranges are trusted, someone connecting to the server directly can't forge the header. Ideally also restrict ports 80 and 443 to those ranges in the firewall. For the certificate you can use a Cloudflare origin certificate (the private key is shown only once, at creation, so save it then) with SSL/TLS mode set to Full (strict), or have the panel get a Let's Encrypt certificate through DNS validation with a Cloudflare API token.
 
 ## 4. First deployment
 

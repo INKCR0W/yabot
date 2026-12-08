@@ -10,7 +10,7 @@ YaBot 以 Docker 镜像 `inkcrow/yabot` 发布。服务器上一个目录就是�
 - [ ] 有一个能做 HTTPS 反向代理的 Web 服务器，比如 1Panel 的 OpenResty、宝塔的 Nginx，或者自己装的 Nginx（第 3 节）。
 - [ ] 按第 2 节配好 BotFather。
 - [ ] 在 Cloudflare 建一个正式的 Turnstile widget，hostname 填你的域名。`http.public_base_url`、`turnstile.hostname` 和 widget 必须是同一个域名。Cloudflare 的公开测试 key 过不了后端的绑定核对，只能用正式 widget 的 site key 和 secret。
-- [ ] DNS 指向服务器，入站开放 TCP 80 和 443。域名托管在 Cloudflare 的话，这条记录要设成 DNS only（灰云）：开了代理，YaBot 看到的客户端 IP 全是 Cloudflare 节点，按 IP 限流会把很多用户算进同一个桶。装好后打开 `https://yabot.example.com/s/`，确认页面能出来、证书有效。
+- [ ] DNS 指向服务器，入站开放 TCP 80 和 443。域名托管在 Cloudflare 的话，用灰云（DNS only）直连最简单；要开橙云，必须按第 3 节配好真实 IP，否则 YaBot 看到的客户端 IP 全是 Cloudflare 节点，按 IP 限流会把很多用户算进同一个桶。装好后打开 `https://yabot.example.com/s/`，确认页面能出来、证书有效。
 - [ ] 配好备份的异机同步（第 7 节），确认每天的快照确实传到了异机，并在另一台机器上做一次恢复演练。
 - [ ] 把维护者的 Telegram 用户 ID 写进 `maintainer.user_ids`。维护者要先私聊 bot 发一次 `/start`，否则 bot 没法给他发私信。要用状态频道的话，先把 bot 设成频道管理员（给发消息和邀请用户的权限），再到 Mini App 的「故障推送」里填频道。
 - [ ] 同一个 bot token 只能跑一个实例，测试机也算（第 9 节）。
@@ -69,6 +69,25 @@ location / {
 - **宝塔**：网站 → 添加站点（填域名，不建数据库和 FTP），然后在站点设置的「反向代理」里加一条，目标 URL 填 `http://127.0.0.1:8080`；在「SSL」里申请 Let's Encrypt 证书并开启强制 HTTPS。
 
 建好后打开面板生成的配置看一眼，确认有 `X-Forwarded-For` 那一行（值是 `$proxy_add_x_forwarded_for` 或 `$remote_addr` 都可以）。
+
+### 开 Cloudflare 橙云时
+
+橙云下连到服务器的是 Cloudflare 节点，要让 Nginx 先从 `CF-Connecting-IP` 还原出用户 IP。在网站配置的 server 块里加上 Cloudflare 的全部 IP 段（以 https://www.cloudflare.com/ips/ 为准，它变了要跟着改），再把反代的 `X-Forwarded-For` 改成 `$remote_addr`：
+
+```nginx
+set_real_ip_from 173.245.48.0/20;   # 每个 Cloudflare IP 段一行，IPv4 和 IPv6 都要
+set_real_ip_from 2400:cb00::/32;
+real_ip_header CF-Connecting-IP;
+
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+只信 Cloudflare 的 IP 段，绕过 CDN 直连服务器的人就伪造不了这个头。最好再在防火墙上把 80、443 只对这些 IP 段开放。证书可以用 Cloudflare 的源服务器证书（私钥只在创建时显示一次，当场存好），SSL/TLS 模式设成「完全（严格）」；也可以在面板里用 Cloudflare API Token 走 DNS 验证申请 Let's Encrypt。
 
 ## 4. 首次部署
 
