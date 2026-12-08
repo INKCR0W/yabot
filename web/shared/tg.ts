@@ -109,6 +109,26 @@ export const tg = {
   setBackgroundColor(color: string) {
     supported("6.1")?.setBackgroundColor(color);
   },
+  // Calls the listener when the user comes back to the Mini App. Clients without the activated
+  // event fall back to the page becoming visible; only one source is used, so one return calls it once.
+  onActivated(listener: () => void) {
+    const app = supported("8.0");
+    if (app) {
+      app.onEvent("activated", listener);
+      return () => app.offEvent("activated", listener);
+    }
+    const doc = globalThis.document;
+    if (!doc) {
+      return () => {};
+    }
+    const onVisible = () => {
+      if (doc.visibilityState === "visible") {
+        listener();
+      }
+    };
+    doc.addEventListener("visibilitychange", onVisible);
+    return () => doc.removeEventListener("visibilitychange", onVisible);
+  },
   disableVerticalSwipes() {
     supported("7.7")?.disableVerticalSwipes();
   },

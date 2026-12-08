@@ -1,7 +1,9 @@
 import { useSignalEffect } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import { tg } from "../shared/tg";
+import { Skeleton } from "./components";
 import { uiLanguage } from "./language";
+import { starting } from "./my-chats";
 import { backDecision } from "./nav";
 import type { Page } from "./nav";
 import { ChatPage } from "./pages/chat";
@@ -109,6 +111,9 @@ export function App() {
   void uiLanguage.value;
   if (expired.value) {
     return <main class="app"><ExpiredPage /></main>;
+  }
+  if (starting.value) {
+    return <main class="app"><Skeleton rows={3} /></main>;
   }
   const top = pages[pages.length - 1]!;
   return (

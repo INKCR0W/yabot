@@ -4,6 +4,7 @@ import { installDevTelegram } from "../shared/dev-telegram";
 import { tg } from "../shared/tg";
 import { App } from "./app";
 import { syncDocumentLanguage } from "../shared/lang";
+import { startMyChats } from "./my-chats";
 import { initialPages } from "./nav";
 import { resetStack } from "./store";
 import "./styles.css";
@@ -12,7 +13,12 @@ if (import.meta.env.DEV) {
   installDevTelegram();
 }
 syncDocumentLanguage();
-resetStack(initialPages(location.pathname, tg.startParam()));
+const pages = initialPages(location.pathname, tg.startParam());
+// The privacy page is public and may open outside Telegram.
+if (pages[0]?.kind === "home") {
+  startMyChats();
+}
+resetStack(pages);
 const root = document.getElementById("app");
 if (root) {
   render(<App />, root);

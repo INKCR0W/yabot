@@ -66,14 +66,16 @@ export type Load<T> =
   | { status: "ready"; data: T };
 
 // Starts loading at once. A fetch that resolves to undefined has handled the failure itself;
-// only the newest reload may set the state.
+// only the newest load may set the state. refresh keeps the current state on screen until its result arrives.
 export function createLoad<T>(fetch: () => Promise<APIResult<T> | undefined>) {
   const load = signal<Load<T>>({ status: "loading" });
   let latest = 0;
 
-  async function reload() {
+  async function run(showLoading: boolean) {
     const id = ++latest;
-    load.value = { status: "loading" };
+    if (showLoading) {
+      load.value = { status: "loading" };
+    }
     const result = await fetch();
     if (result && id === latest) {
       load.value = result.ok
@@ -82,8 +84,10 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T> | undefined>) {
     }
   }
 
+  const reload = () => run(true);
+  const refresh = () => run(false);
   void reload();
-  return { load, reload };
+  return { load, reload, refresh };
 }
 
 // Shows first, then later once delayMs has passed; dispose stops the switch.

@@ -43,7 +43,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
   const purging = useSignal(false);
   const purgeError = useSignal("");
 
-  const { load, reload } = useLoad<Loaded>(async () => {
+  const { load, reload, refresh } = useLoad<Loaded>(async () => {
     const [detail, settings] = await Promise.all([
       call<ChatDetail>("GET", chatPath(chatID)),
       call<SettingsResponse>("GET", chatPath(chatID, "/settings")),
@@ -58,6 +58,13 @@ export function ChatPage({ chatID }: { chatID: number }) {
     }
     return failure;
   }, chatID);
+
+  // The owner may have changed the bot setup in Telegram meanwhile; the old content stays until the new one arrives.
+  useEffect(() => tg.onActivated(() => {
+    if (load.value.status !== "loading") {
+      void refresh();
+    }
+  }), [chatID]);
 
   async function purge(title: string) {
     const confirmed = await tg.showPopup({

@@ -93,6 +93,27 @@ it("ignores a late result from an earlier load", async () => {
   expect(load.value).toEqual({ status: "ready", data: { chats: [2] } });
 });
 
+it("keeps the current data while refreshing and replaces it with the new result", async () => {
+  const { calls, fetch } = pending();
+  const { load, refresh } = createLoad(fetch);
+  calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
+  void refresh();
+  expect(calls).toHaveLength(2);
+  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+  calls[1]!({ ok: true, status: 200, data: { chats: [1, 2] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1, 2] } }));
+});
+
+it("shows the error when a refresh fails", async () => {
+  const { calls, fetch } = pending();
+  const { load, refresh } = createLoad(fetch);
+  calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
+  void refresh();
+  calls[1]!(busy);
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "error", message: busy.message, httpStatus: 503 }));
+});
+
 describe("delayed text", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
