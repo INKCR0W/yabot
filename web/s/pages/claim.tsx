@@ -1,6 +1,8 @@
 import { useSignal } from "@preact/signals";
+import { useEffect } from "preact/hooks";
 import { Banner, FullPage } from "../components";
 import { LockIcon } from "../icons";
+import { forgetChat } from "../last-seen";
 import { useMainButton } from "../main-button";
 import { call, chatPath, useNavigate } from "../store";
 import { settingsText } from "../text";
@@ -10,6 +12,7 @@ export function ClaimPage({ chatID }: { chatID: number }) {
   const navigate = useNavigate();
   const claiming = useSignal(false);
   const error = useSignal("");
+  useEffect(() => forgetChat(chatID), [chatID]);
 
   async function claim() {
     if (claiming.value) {

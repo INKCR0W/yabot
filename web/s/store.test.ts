@@ -207,13 +207,25 @@ describe("delayed text", () => {
 
 it("shows the given data at once, keeps it on a busy server and takes the next result", async () => {
   const { calls, fetch } = pending();
-  const { load, refresh } = createLoad(fetch, undefined, { chats: [1] });
+  const { load, checked, refresh } = createLoad(fetch, undefined, { chats: [1] });
   expect(calls).toHaveLength(1);
   expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+  expect(checked.value).toBe(false);
   calls[0]!(busy);
   await settled();
   expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+  expect(checked.value).toBe(true);
   void refresh();
   calls[1]!({ ok: true, status: 200, data: { chats: [1, 2] } });
   await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1, 2] } }));
+});
+
+it("is checked from the start without shown data and not by a result it dropped", async () => {
+  expect(createLoad(pending().fetch).checked.value).toBe(true);
+  const { calls, fetch } = pending();
+  const { checked, dispose } = createLoad(fetch, undefined, { chats: [1] });
+  dispose();
+  calls[0]!({ ok: true, status: 200, data: { chats: [2] } });
+  await settled();
+  expect(checked.value).toBe(false);
 });

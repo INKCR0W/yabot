@@ -69,9 +69,11 @@ export type Failure = Extract<APIResult<never>, { ok: false }>;
 
 // Starts loading at once; only the newest load may act on its result, and none after dispose. A failure for which handled returns true
 // was taken care of by the page and leaves the state as it is. refresh keeps the current state on screen until its result arrives,
-// and keeps loaded data when the refresh fails on the network or a server error. With shown data the first load is a refresh.
+// and keeps loaded data when the refresh fails on the network or a server error. The first load is a refresh, so shown data
+// stays up until it returns and survives a network or server failure; checked turns true once a result has been taken.
 export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (failure: Failure) => boolean, shown?: T) {
   const load = signal<Load<T>>(shown === undefined ? { status: "loading" } : { status: "ready", data: shown });
+  const checked = signal(shown === undefined);
   let latest = 0;
 
   async function run(showLoading: boolean) {
@@ -83,7 +85,8 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (fai
     if (id !== latest || (!result.ok && handled?.(result))) {
       return;
     }
-    if (!showLoading && !result.ok && load.value.status === "ready" && (result.status === 0 || result.status >= 500)) {
+    checked.value = true;
+    if (!result.ok && load.value.status === "ready" && (result.status === 0 || result.status >= 500)) {
       return;
     }
     load.value = result.ok
@@ -96,8 +99,8 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (fai
   const dispose = () => {
     latest++;
   };
-  void (shown === undefined ? reload() : refresh());
-  return { load, reload, refresh, dispose };
+  void refresh();
+  return { load, checked, reload, refresh, dispose };
 }
 
 // Shows first, then later once delayMs has passed; dispose stops the switch.
