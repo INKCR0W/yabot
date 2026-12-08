@@ -1,5 +1,6 @@
+import { language, syncDocumentLanguage } from "../shared/lang";
 import { tg } from "../shared/tg";
-import type { Copy } from "./copy";
+import { copies, type Copy } from "./copy";
 import { mainAction, type State } from "./machine";
 
 type Actions = { close(): void; retry(): void };
@@ -105,7 +106,7 @@ function body(state: State, copy: Copy): HTMLElement[] {
   }
 }
 
-export function createView(root: HTMLElement, copy: Copy, actions: Actions) {
+export function createView(root: HTMLElement, actions: Actions) {
   const content = element("div", "center");
   content.setAttribute("aria-live", "polite");
   // The countdown sits outside the live region so it is not announced every second.
@@ -113,7 +114,7 @@ export function createView(root: HTMLElement, copy: Copy, actions: Actions) {
   const widgetBox = element("div");
   const placeholder = element("div", "skel-box");
   const tray = element("div", "tray");
-  const footnote = element("div", "footnote", copy.footnote);
+  const footnote = element("div", "footnote");
   const card = element("div", "card");
   tray.append(placeholder, widgetBox);
   card.append(content, countdown, tray, footnote);
@@ -135,7 +136,8 @@ export function createView(root: HTMLElement, copy: Copy, actions: Actions) {
     current = state;
     const action = mainAction(state);
     const { session } = state;
-    const key = JSON.stringify([state.screen, session?.title, session?.attempt, state.result, state.isClientFail, state.error, action]);
+    const lang = language();
+    const key = JSON.stringify([lang, state.screen, session?.title, session?.attempt, state.result, state.isClientFail, state.error, action]);
     if (key === shownKey) {
       // Only the countdown changes between renders of the same page; rebuilding would replay its animations.
       const timer = countdown.querySelector(".timer");
@@ -145,6 +147,10 @@ export function createView(root: HTMLElement, copy: Copy, actions: Actions) {
       return;
     }
     shownKey = key;
+
+    const copy = copies[lang];
+    syncDocumentLanguage();
+    footnote.textContent = copy.footnote;
 
     const nodes = body(state, copy);
     if (action === "retry") {

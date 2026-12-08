@@ -15,7 +15,7 @@ Settings app scenarios (error scenarios hold one chat and only the routes needed
 
 | Scenario | Shows |
 |---|---|
-| `owner` | Three chats, maintainer entry, settings, privacy, purge 202, delete my data 200, saves 200. In the first chat, the blacklist has two pages and the command allowlist has one. Preview and add `5512340987` (known) or `904411235` (404). Adding reloads the list; from its second load on, the first chat's command allowlist includes `5512340987`, other lists stay unchanged. |
+| `owner` | Three chats, maintainer entry, settings, privacy, purge 202, delete my data 200, saves 200; saving the language always answers English, and from its second load on the chat list says English is saved. In the first chat, the blacklist has two pages and the command allowlist has one. Preview and add `5512340987` (known) or `904411235` (404). Adding reloads the list; from its second load on, the first chat's command allowlist includes `5512340987`, other lists stay unchanged. |
 | `list-full` | 409 `limit_reached` when adding `5512340987` to the group blacklist; removing `77310045` returns 503, shown under its row |
 | `maintainer` | All groups, read-only settings (second group returns 404), global blacklist (preview `5512340987` or `@promo_group`; from its second load on the list includes `5512340987`; the first group has no title), alert settings, and announcement progress from empty through running to finished after sending |
 | `alerts-invalid` | 422 `channel_unavailable` when saving fault alerts |

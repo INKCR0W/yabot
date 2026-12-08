@@ -1,3 +1,4 @@
+import type { LanguageChoice } from "./language";
 import type { RenderedSpec } from "./schema/types";
 
 export type ListKind = "blacklist" | "operators";
@@ -10,6 +11,7 @@ export type Page =
   | { kind: "claim"; chatID: number }
   | { kind: "purged" }
   | { kind: "myData" }
+  | { kind: "language"; current: LanguageChoice }
   | { kind: "deleted" }
   | { kind: "privacy" }
   | { kind: "maintainer" }

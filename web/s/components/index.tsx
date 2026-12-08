@@ -34,10 +34,12 @@ type CellProps = {
   ellipsis?: boolean;
   tone?: "link" | "danger";
   disabled?: boolean;
+  // Marks the selected item in a list of choices for screen readers.
+  current?: boolean;
   onClick?: () => void;
 };
 
-export function Cell({ class: className, leading, title, subtitle, value, chevron, ellipsis, tone, disabled, onClick }: CellProps) {
+export function Cell({ class: className, leading, title, subtitle, value, chevron, ellipsis, tone, disabled, current, onClick }: CellProps) {
   const classes = className ? `settings-cell ${className}` : "settings-cell";
   const contents = (
     <>
@@ -54,7 +56,7 @@ export function Cell({ class: className, leading, title, subtitle, value, chevro
   );
 
   if (onClick) {
-    return <button class={classes} type="button" disabled={disabled} onClick={onClick}>{contents}</button>;
+    return <button class={classes} type="button" disabled={disabled} aria-current={current || undefined} onClick={onClick}>{contents}</button>;
   }
   return <div class={classes}>{contents}</div>;
 }

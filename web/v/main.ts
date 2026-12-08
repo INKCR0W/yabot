@@ -5,24 +5,20 @@ import { installDevTelegram } from "../shared/dev-telegram";
 import { language } from "../shared/lang";
 import { tg } from "../shared/tg";
 import { requestBody, run } from "./app";
-import { copies } from "./copy";
 import { createWidget } from "./turnstile";
 import { createView } from "./view";
 
 if (import.meta.env.DEV) {
   installDevTelegram();
 }
-const lang = language();
-document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-
-const view = createView(document.querySelector("main")!, copies[lang], {
+const view = createView(document.querySelector("main")!, {
   close: () => tg.close(),
   retry: () => dispatch({ type: "retry" }),
 });
 
 const dispatch = run({
   send: (call) => request("POST", `/api/v1/guard/${call.route}`, requestBody(call)),
-  widget: createWidget({ box: view.widgetBox, language: lang, theme: () => tg.colorScheme() }),
+  widget: createWidget({ box: view.widgetBox, language, theme: () => tg.colorScheme() }),
   show: view.show,
   close: () => tg.close(),
 });

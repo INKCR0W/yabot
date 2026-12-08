@@ -50,7 +50,7 @@ export function loadTurnstile(): Promise<Turnstile> {
 
 type WidgetOptions = {
   box: HTMLElement;
-  language: "zh" | "en";
+  language: () => "zh" | "en";
   theme: () => "light" | "dark";
   load?: () => Promise<Turnstile>;
 };
@@ -77,7 +77,7 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
         action: site.action,
         cData: site.cdata,
         theme: theme(),
-        language: language === "zh" ? "zh-cn" : "en",
+        language: language() === "zh" ? "zh-cn" : "en",
         size: "flexible",
         // Failures are counted by the page, so Turnstile must not retry on its own.
         retry: "never",

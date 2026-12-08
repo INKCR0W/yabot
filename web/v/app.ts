@@ -1,4 +1,5 @@
 import type { APIResult } from "../shared/api";
+import { setLanguagePreference } from "../shared/lang";
 import { start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
 
 export type WidgetEvent = Extract<Event, { type: "token" | "widget-ready" | "widget-failed" }>;
@@ -26,6 +27,10 @@ export function run(deps: Deps): (event: Event) => void {
     switch (effect.type) {
       case "call":
         void deps.send(effect.call).then((response) => {
+          // Switch before the state is shown, so the page and a first widget use the saved language.
+          if (effect.call.route === "open" && response.ok) {
+            setLanguagePreference((response.data as { language?: unknown } | null)?.language);
+          }
           dispatch({ type: "response", call: effect.call, response, nowMs: Date.now() });
         });
         return;

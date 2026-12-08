@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { APIResult } from "../shared/api";
+import { language, setLanguagePreference } from "../shared/lang";
 import { requestBody, run, type Deps, type WidgetEvent } from "./app";
 import type { Call, State } from "./machine";
 import { createWidget, loadTurnstile, type Turnstile } from "./turnstile";
@@ -128,7 +129,7 @@ function runWithTurnstile(responses: Parameters<typeof setup>[0], load: () => Pr
       calls.push(call);
       return responses[call.route]!.shift()!;
     },
-    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load }),
+    widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load }),
     show: (state) => states.push(state),
     close: vi.fn(),
   });
@@ -190,7 +191,7 @@ it("drops a render still waiting for the script once the result is shown", async
 it("renders once for requests queued while the script loads", async () => {
   const { turnstile, calls: renders } = stubTurnstile();
   let loaded: (value: Turnstile) => void = () => {};
-  const widget = createWidget({ box: {} as HTMLElement, language: "en", theme: () => "dark", load: () => new Promise((resolve) => { loaded = resolve; }) });
+  const widget = createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "dark", load: () => new Promise((resolve) => { loaded = resolve; }) });
   widget.render({ ...site, cdata: "first" }, () => {});
   widget.render({ ...site, cdata: "second" }, () => {});
   loaded(turnstile);
@@ -230,7 +231,7 @@ it("sends one report when Turnstile fails while the timeout report is in flight"
         ? Promise.resolve(ok({ ...presented, remaining_sec: 60 }))
         : new Promise((resolve) => { settle = resolve; });
     },
-    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load: async () => turnstile }),
+    widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
     show: () => {},
     close: vi.fn(),
   });
@@ -256,7 +257,7 @@ it("does not render a widget whose script arrives while the report is in flight"
     },
     widget: createWidget({
       box: {} as HTMLElement,
-      language: "en",
+      language: () => "en",
       theme: () => "light",
       load: () => new Promise((resolve) => { loaded = resolve; }),
     }),
@@ -279,7 +280,7 @@ it("ignores a widget failure while the expiry re-open is in flight", async () =>
       calls.push(call);
       return calls.length === 1 ? Promise.resolve(ok({ ...presented, remaining_sec: 2 })) : new Promise(() => {});
     },
-    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load: async () => turnstile }),
+    widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
     show: () => {},
     close: vi.fn(),
   });
@@ -364,7 +365,7 @@ it("loads a real second script when the first loads without Turnstile", async ()
         calls.push(call);
         return ok({ ...presented, remaining_sec: 60 });
       },
-      widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light" }),
+      widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light" }),
       show: () => {},
       close: vi.fn(),
     });
@@ -404,7 +405,7 @@ it("does not reset the widget for a late error while the report is in flight", a
     send: (call) => call.route === "open"
       ? Promise.resolve(ok({ ...presented, remaining_sec: 60 }))
       : new Promise(() => {}),
-    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load: async () => turnstile }),
+    widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
     show: () => {},
     close: vi.fn(),
   });
@@ -467,7 +468,7 @@ it("ignores a late error while the submit is in flight and still closes after pr
         ? Promise.resolve(ok({ ...presented, remaining_sec: 60 }))
         : new Promise((resolve) => { settle = resolve; });
     },
-    widget: createWidget({ box: {} as HTMLElement, language: "en", theme: () => "light", load: async () => turnstile }),
+    widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
     show: () => {},
     close,
   });
@@ -482,4 +483,42 @@ it("ignores a late error while the submit is in flight and still closes after pr
   expect(calls).toEqual([{ route: "open" }, { route: "submit", attempt: 1, token: "t1" }]);
   expect(turnstile.reset).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledOnce();
+});
+
+describe("saved language", () => {
+  beforeEach(() => vi.stubGlobal("navigator", { language: "en-US" }));
+  afterEach(() => {
+    setLanguagePreference("");
+    vi.unstubAllGlobals();
+  });
+
+  function openWith(savedLanguage: string) {
+    const { turnstile, calls: renders } = stubTurnstile();
+    const shown: [State["screen"], string][] = [];
+    run({
+      send: async (call) => call.route === "open"
+        ? ok({ ...presented, remaining_sec: 60, language: savedLanguage })
+        : ok({ result: "retry", attempt: 2 }),
+      widget: createWidget({ box: {} as HTMLElement, language, theme: () => "light", load: async () => turnstile }),
+      show: (state) => shown.push([state.screen, language()]),
+      close: vi.fn(),
+    });
+    return { renders, shown };
+  }
+
+  it("switches the page and the widget to the saved language once open returns", async () => {
+    const app = openWith("zh");
+    expect(app.shown).toEqual([["loading", "en"]]);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.shown.at(-1)).toEqual(["challenge", "zh"]);
+    expect(app.renders[0]![1].language).toBe("zh-cn");
+  });
+
+  it("keeps the Telegram language when no language is saved", async () => {
+    const app = openWith("");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.shown.at(-1)).toEqual(["challenge", "en"]);
+    expect(app.renders[0]![1].language).toBe("en");
+  });
 });

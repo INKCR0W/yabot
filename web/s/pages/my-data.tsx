@@ -1,7 +1,8 @@
 import { useSignal } from "@preact/signals";
 import { tg } from "../../shared/tg";
 import { Banner, Cell, Section } from "../components";
-import { call, useNavigate } from "../store";
+import { deleteMyData } from "../language";
+import { useNavigate } from "../store";
 import { settingsText } from "../text";
 import { PageTitle } from "./common";
 
@@ -11,7 +12,7 @@ export function MyDataPage() {
   const deleting = useSignal(false);
   const banner = useSignal("");
 
-  async function deleteMyData() {
+  async function confirmDelete() {
     const confirmed = await tg.showPopup({
       title: text.deleteMyDataTitle,
       message: text.deleteMyDataMessage,
@@ -23,7 +24,7 @@ export function MyDataPage() {
     }
     deleting.value = true;
     banner.value = "";
-    const result = await call("POST", "/api/v1/me/delete", { confirm: true });
+    const result = await deleteMyData();
     deleting.value = false;
     if (result.ok) {
       navigate({ type: "finish", page: { kind: "deleted" } });
@@ -40,7 +41,7 @@ export function MyDataPage() {
         <Cell title={text.viewPrivacy} tone="link" chevron onClick={() => navigate({ type: "push", page: { kind: "privacy" } })} />
       </Section>
       <Section footer={text.myDataFooter}>
-        <Cell title={text.deleteMyData} tone="danger" disabled={deleting.value} onClick={() => void deleteMyData()} />
+        <Cell title={text.deleteMyData} tone="danger" disabled={deleting.value} onClick={() => void confirmDelete()} />
       </Section>
     </>
   );

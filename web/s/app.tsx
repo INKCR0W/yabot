@@ -1,6 +1,7 @@
 import { useSignalEffect } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import { tg } from "../shared/tg";
+import { uiLanguage } from "./language";
 import { backDecision } from "./nav";
 import type { Page } from "./nav";
 import { ChatPage } from "./pages/chat";
@@ -8,6 +9,7 @@ import { ClaimPage } from "./pages/claim";
 import { DonePage, ExpiredPage } from "./pages/common";
 import { FeaturePage } from "./pages/feature";
 import { HomePage } from "./pages/home";
+import { LanguagePage } from "./pages/language";
 import { GlobalBlacklistPage, ListsPage } from "./pages/lists";
 import { AlertsPage, MaintainerChatsPage, MaintainerChatSettingsPage, MaintainerPage } from "./pages/maintainer";
 import { AnnouncementsPage } from "./pages/announcements";
@@ -33,6 +35,8 @@ function PageView({ page }: { page: Page }) {
       return <DonePage title={text.purgedTitle} message={text.purgedMessage} />;
     case "myData":
       return <MyDataPage />;
+    case "language":
+      return <LanguagePage current={page.current} />;
     case "deleted":
       return <DonePage title={text.deletedTitle} />;
     case "privacy":
@@ -101,6 +105,8 @@ export function App() {
     window.scrollTo(0, 0);
   }, [pages]);
 
+  // Reading the language here renders every page again when it changes.
+  void uiLanguage.value;
   if (expired.value) {
     return <main class="app"><ExpiredPage /></main>;
   }
