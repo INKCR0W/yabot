@@ -1,7 +1,10 @@
 /*
  * Turnstile's flexible size needs at least 300px. Below 352px the card margin, tray border and tray
  * padding add up to 10px per side (320px leaves 300px). From 352px the card adds 12px margin and 8px
- * padding: 12 + 8 + 1 + 5 = 26px per side, which still leaves 300px at 352px.
+ * padding: 12 + 8 + 1 + 5 = 26px per side, which still leaves 300px at 352px. The tray padding grows to
+ * 8px from 380px (29px per side) and 12px from 400px, where the card border and padding make it 42px;
+ * both keep 300px with a 15px scrollbar. Narrower than 367px, a classic scrollbar (only in narrow
+ * desktop windows) can leave Turnstile under 300px; accepted.
  */
 /* Keeps the card margin inside the full-height page instead of adding a scrollbar. */
 .app.verify {
@@ -51,6 +54,12 @@
   }
 }
 
+@media (min-width: 380px) {
+  .verify .tray {
+    padding: 8px;
+  }
+}
+
 @media (min-width: 400px) {
   .verify .card {
     margin-inline: 12px;
@@ -63,7 +72,7 @@
   }
 
   .verify .tray {
-    padding: 8px;
+    padding: 12px;
   }
 }
 
