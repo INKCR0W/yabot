@@ -10,6 +10,7 @@
         "guard_assigned": true
       }
     ],
-    "maintainer": false
+    "maintainer": false,
+    "language": ""
   }
 }

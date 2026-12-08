@@ -17,14 +17,16 @@
           "action": "guard",
           "cdata": "mockcdata"
         }
-      }
+      },
+      "language": ""
     }
   },
   {
     "status": 200,
     "body": {
       "state": "closed",
-      "result": "expired"
+      "result": "expired",
+      "language": ""
     }
   }
 ]
