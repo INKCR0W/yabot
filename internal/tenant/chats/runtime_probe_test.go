@@ -766,7 +766,7 @@ func TestRuntimeErasureScrubsProbeReplayAfterWriteFailure(t *testing.T) {
 	}
 }
 
-func TestRuntimeViewedProbeRefreshesGuardAssignment(t *testing.T) {
+func TestRuntimeViewedProbeRefreshesGuardAssignmentBothWays(t *testing.T) {
 	t.Parallel()
 	const id int64 = -100715
 	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
@@ -791,6 +791,25 @@ func TestRuntimeViewedProbeRefreshesGuardAssignment(t *testing.T) {
 		t.Fatal("guard assignment was not persisted")
 	}
 	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="ok"}`, 1)
+
+	// Unassigning sends no update either, so the next view must clear the flag.
+	h.advance(time.Minute)
+	h.chats.ReportViewed(id)
+	h.tick()
+	h.inspectProbeRequest(h.nextRequest("getChat"), id, `{"id":-100715,"type":"supergroup","title":"Initial title"}`)
+	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
+	h.inspectProbeRequest(h.nextRequest("getChatAdministrators"), id, `[{"status":"creator","user":{"id":81}}]`)
+	h.settleEffects(id)
+	h.assertNoRequest()
+	if snap := h.snapshot(id); snap.GuardAssigned {
+		t.Fatalf("guard still assigned after the viewed Probe saw none: %+v", snap)
+	}
+	if err := h.store.Read().QueryRowContext(t.Context(), `SELECT guard_assigned FROM chats WHERE chat_id=?`, id).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored {
+		t.Fatal("guard unassignment was not persisted")
+	}
 }
 
 func TestRuntimeViewedProbeUsesItsOwnRateLimit(t *testing.T) {

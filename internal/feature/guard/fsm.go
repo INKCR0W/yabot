@@ -354,7 +354,8 @@ func decide(s Session, decision Decision, reason Reason, now time.Time) (Session
 	return s, []effect{persist(s), send(s, answerMethod)}
 }
 
-// decideShown commits a non-approval the user is watching and sends the answer after declineDisplayDelay.
+// decideShown persists a non-approval the user is watching and schedules its answer declineDisplayDelay later,
+// because Telegram closes the Mini App as soon as the request is answered.
 func decideShown(s Session, decision Decision, reason Reason, now time.Time) (Session, []effect) {
 	s = deciding(s, decision, reason, now)
 	return s, []effect{persist(s), {ScheduleAt: &scheduleAtEffect{

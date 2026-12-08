@@ -106,7 +106,7 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 	}
 }
 
-func TestRuntimeDelayedDecisionIsNotSentAfterTheChatIsRemoved(t *testing.T) {
+func TestRuntimeDelayedDecisionIsNotSentAfterReconciliationClosesIt(t *testing.T) {
 	view := &reconcileView{states: map[int64]chats.ChatState{apiChat: chats.Active}}
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
 		d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
