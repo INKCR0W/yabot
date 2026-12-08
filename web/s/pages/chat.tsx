@@ -60,11 +60,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
   }, chatID);
 
   // The owner may have changed the bot setup in Telegram meanwhile; the old content stays until the new one arrives.
-  useEffect(() => tg.onActivated(() => {
-    if (load.value.status !== "loading") {
-      void refresh();
-    }
-  }), [chatID]);
+  useEffect(() => tg.onActivated(() => void refresh()), [chatID]);
 
   async function purge(title: string) {
     const confirmed = await tg.showPopup({

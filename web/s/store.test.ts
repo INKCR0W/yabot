@@ -105,13 +105,40 @@ it("keeps the current data while refreshing and replaces it with the new result"
   await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1, 2] } }));
 });
 
-it("shows the error when a refresh fails", async () => {
+it.each([
+  ["a busy server", busy],
+  ["a network failure", { ok: false, status: 0, code: "network", message: "Could not connect." }],
+] as const)("keeps the loaded data when a refresh fails on %s", async (_name, failure) => {
   const { calls, fetch } = pending();
   const { load, refresh } = createLoad(fetch);
   calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
   void refresh();
-  calls[1]!(busy);
-  await vi.waitFor(() => expect(load.value).toEqual({ status: "error", message: busy.message, httpStatus: 503 }));
+  calls[1]!(failure);
+  await settled();
+  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+});
+
+it("shows the error when a refresh finds the chat gone", async () => {
+  const { calls, fetch } = pending();
+  const { load, refresh } = createLoad(fetch);
+  calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
+  void refresh();
+  calls[1]!({ ok: false, status: 404, code: "not_found", message: "Not found." });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "error", message: "Not found.", httpStatus: 404 }));
+});
+
+it("lets a refresh during the first load replace its result", async () => {
+  const { calls, fetch } = pending();
+  const { load, refresh } = createLoad(fetch);
+  void refresh();
+  expect(load.value).toEqual({ status: "loading" });
+  calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
+  await settled();
+  expect(load.value).toEqual({ status: "loading" });
+  calls[1]!({ ok: true, status: 200, data: { chats: [1, 2] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1, 2] } }));
 });
 
 describe("delayed text", () => {

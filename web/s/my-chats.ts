@@ -17,10 +17,13 @@ let startup: Promise<APIResult<MyChats>> | undefined;
 export const starting = signal(false);
 
 // Applies the saved language once at startup, whatever page the app opens on.
-export function startMyChats() {
+// The result is kept for the home page only when home is the first page shown;
+// otherwise the user may change their chats before reaching it.
+export function startMyChats(keepForHome: boolean) {
   starting.value = true;
-  startup = loadMyChats();
-  void startup.then(() => {
+  const result = loadMyChats();
+  startup = keepForHome ? result : undefined;
+  void result.then(() => {
     starting.value = false;
   });
 }

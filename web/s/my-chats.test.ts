@@ -21,20 +21,27 @@ function respond(...responses: { status: number; body: unknown }[]) {
   return fetchMock;
 }
 
-it("applies the saved language before any page asks for the chat list", async () => {
+it("applies the saved language before the app stops waiting", async () => {
   respond({ status: 200, body: { ...chats, language: "en" } });
-  startMyChats();
+  startMyChats(false);
   expect(starting.value).toBe(true);
+  const seen: string[] = [];
+  const unsubscribe = starting.subscribe(value => {
+    if (!value) {
+      seen.push(uiLanguage.value);
+    }
+  });
   await vi.waitFor(() => expect(starting.value).toBe(false));
-  expect(uiLanguage.value).toBe("en");
+  unsubscribe();
+  expect(seen).toEqual(["en"]);
 });
 
-it("hands the startup result to the first page and loads again afterwards", async () => {
+it("hands the startup result to the home page when it is the first page and loads again afterwards", async () => {
   const fetchMock = respond(
     { status: 200, body: { ...chats, maintainer: true } },
     { status: 200, body: chats },
   );
-  startMyChats();
+  startMyChats(true);
   const first = await takeMyChats();
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(first).toMatchObject({ ok: true, data: { maintainer: true } });
@@ -44,9 +51,23 @@ it("hands the startup result to the first page and loads again afterwards", asyn
   expect(second).toMatchObject({ ok: true, data: { maintainer: false } });
 });
 
+it("loads the home page again when the app opened on a deeper page", async () => {
+  const fetchMock = respond(
+    { status: 200, body: { ...chats, language: "en", maintainer: true } },
+    { status: 200, body: { ...chats, language: "en" } },
+  );
+  startMyChats(false);
+  await vi.waitFor(() => expect(starting.value).toBe(false));
+  expect(uiLanguage.value).toBe("en");
+
+  const home = await takeMyChats();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(home).toMatchObject({ ok: true, data: { maintainer: false } });
+});
+
 it("lets the app go on in the Telegram language when the startup request fails", async () => {
   respond({ status: 503, body: { error: { code: "busy", message: "The server is busy. Try again later." } } });
-  startMyChats();
+  startMyChats(true);
   await vi.waitFor(() => expect(starting.value).toBe(false));
   expect(uiLanguage.value).toBe("zh");
   expect(expired.value).toBe(false);

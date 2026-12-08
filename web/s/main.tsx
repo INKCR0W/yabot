@@ -16,7 +16,7 @@ syncDocumentLanguage();
 const pages = initialPages(location.pathname, tg.startParam());
 // The privacy page is public and may open outside Telegram.
 if (pages[0]?.kind === "home") {
-  startMyChats();
+  startMyChats(pages.length === 1);
 }
 resetStack(pages);
 const root = document.getElementById("app");

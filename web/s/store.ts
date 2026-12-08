@@ -66,7 +66,8 @@ export type Load<T> =
   | { status: "ready"; data: T };
 
 // Starts loading at once. A fetch that resolves to undefined has handled the failure itself;
-// only the newest load may set the state. refresh keeps the current state on screen until its result arrives.
+// only the newest load may set the state. refresh keeps the current state on screen until its result arrives,
+// and keeps loaded data when the refresh fails on the network or a server error.
 export function createLoad<T>(fetch: () => Promise<APIResult<T> | undefined>) {
   const load = signal<Load<T>>({ status: "loading" });
   let latest = 0;
@@ -77,11 +78,15 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T> | undefined>) {
       load.value = { status: "loading" };
     }
     const result = await fetch();
-    if (result && id === latest) {
-      load.value = result.ok
-        ? { status: "ready", data: result.data }
-        : { status: "error", message: result.message, httpStatus: result.status };
+    if (!result || id !== latest) {
+      return;
     }
+    if (!showLoading && !result.ok && load.value.status === "ready" && (result.status === 0 || result.status >= 500)) {
+      return;
+    }
+    load.value = result.ok
+      ? { status: "ready", data: result.data }
+      : { status: "error", message: result.message, httpStatus: result.status };
   }
 
   const reload = () => run(true);
