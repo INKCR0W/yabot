@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -164,7 +165,7 @@ func TestHistoryQueriesUseChatIndex(t *testing.T) {
 		{closedApplicationsSQL, []any{apiChat, 1, 1, 51}},
 		{nextHistoryChatSQL, []any{apiChat}},
 		{expireHistorySQL, []any{apiChat, 1, 1, 100}},
-		{`SELECT id FROM guard_history WHERE chat_id = ? LIMIT ?`, []any{apiChat, 500}},
+		{purgeChatHistorySQL, []any{apiChat, 500}},
 	} {
 		rows, err := db.Read().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
 		if err != nil {
@@ -285,6 +286,91 @@ func TestHistorySweepPerChat(t *testing.T) {
 	}
 	if got := historyUsers(t, db, chatB); len(got) != 0 {
 		t.Errorf("chat %d keeps users %v after shortening retention", chatB, got)
+	}
+}
+
+func newSweepRuntime(t *testing.T, now func(func() time.Time) func() time.Time) (*runtimeHarness, *store.Store, func(context.Context) (int, error)) {
+	t.Helper()
+	jobs := make(historyJanitor)
+	r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+		d.HistoryRetention = 30 * day
+		d.Janitor = jobs
+		if now != nil {
+			d.Now = now(d.Now)
+		}
+	})
+	return r, db.Store, jobs["guard_history"].run
+}
+
+func TestHistorySweepResumesAcrossRuns(t *testing.T) {
+	var calls atomic.Int64
+	// Every clock reading advances 2ms, so one run looks at two chats before the budget runs out.
+	r, db, sweep := newSweepRuntime(t, func(now func() time.Time) func() time.Time {
+		return func() time.Time { return now().Add(time.Duration(calls.Add(1)) * 2 * time.Millisecond) }
+	})
+	now := r.clock.Now()
+	const first, chats = -1000, 10
+	for i := range int64(chats - 1) {
+		seedHistory(t, db, first+i, 1, ResultApproved, "", now.Add(-day), now.Add(-day))
+	}
+	last := int64(first + chats - 1)
+	seedHistory(t, db, last, 2, ResultApproved, "", now.Add(-31*day), now.Add(-31*day))
+
+	runs := 0
+	for ; runs < 50; runs++ {
+		n, err := sweep(t.Context())
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, janitor.ErrBacklog) {
+			t.Fatal(err)
+		}
+		if runs == 0 && n != 0 {
+			t.Fatalf("first run deleted %d rows, want 0", n)
+		}
+	}
+	if runs < 2 || runs == 50 {
+		t.Fatalf("sweep finished after %d backlogged runs, want a few", runs)
+	}
+	if got := historyUsers(t, db, last); len(got) != 0 {
+		t.Errorf("last chat keeps users %v, want none", got)
+	}
+}
+
+func TestHistorySweepRowLimit(t *testing.T) {
+	r, db, sweep := newSweepRuntime(t, nil)
+	now := r.clock.Now()
+	for _, chat := range []int64{-501, -502} {
+		for user := range int64(150) {
+			seedHistory(t, db, chat, user+1, ResultApproved, "", now.Add(-31*day), now.Add(-31*day))
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
+	defer cancel()
+	if n, err := sweep(ctx); n != janitor.SweepRows || !errors.Is(err, janitor.ErrBacklog) {
+		t.Fatalf("first run = %d, %v, want %d rows and ErrBacklog", n, err, janitor.SweepRows)
+	}
+	if got := sweepHistory(t, sweep); got != 100 {
+		t.Fatalf("later runs deleted %d rows, want 100", got)
+	}
+}
+
+func TestHistorySweepCutoffBoundary(t *testing.T) {
+	r, db, sweep := newSweepRuntime(t, nil)
+	now := r.clock.Now()
+	cutoff := now.Add(-30 * day)
+	seedHistory(t, db, apiChat, 1, ResultApproved, "", cutoff, cutoff)
+	seedHistory(t, db, apiChat, 2, ResultApproved, "", cutoff.Add(-time.Millisecond), cutoff.Add(-time.Millisecond))
+	writeGuardOp(t, db, upsertOp(historySession(apiChat, 3, now.Add(-40*day), "")))
+	if got := sweepHistory(t, sweep); got != 1 {
+		t.Fatalf("sweep deleted %d rows, want 1", got)
+	}
+	if got := historyUsers(t, db, apiChat); !slices.Equal(got, []int64{1}) {
+		t.Errorf("kept users %v, want the row at the cutoff", got)
+	}
+	var sessions int
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM guard_sessions WHERE chat_id = ?`, apiChat).Scan(&sessions); err != nil || sessions != 1 {
+		t.Errorf("active sessions = %d (%v), want 1", sessions, err)
 	}
 }
 

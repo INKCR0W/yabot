@@ -121,7 +121,11 @@ func readRecentHistory(ctx context.Context, db *sql.DB, since time.Time, visit f
 FROM guard_history WHERE closed_at > ? ORDER BY closed_at`, scanRecentHistory, visit, since.UnixMilli())
 }
 
-func readRows[T any](ctx context.Context, db *sql.DB, name, query string, scan func(*sql.Rows) (T, error), visit func(T) error, args ...any) (err error) {
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func readRows[T any](ctx context.Context, db querier, name, query string, scan func(*sql.Rows) (T, error), visit func(T) error, args ...any) (err error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("query %s: %w", name, err)
@@ -222,15 +226,17 @@ func deleteUserBatch(userID int64, cutoff time.Time, deleted *int) store.Op {
 	}
 }
 
+const purgeChatHistorySQL = `DELETE FROM guard_history WHERE id IN (
+    SELECT id FROM guard_history WHERE chat_id = ? LIMIT ?
+)`
+
 // deleteChatBatch deletes up to 500 rows across both tables. Read deleted after a successful commit.
 func deleteChatBatch(chatID int64, deleted *int) store.Op {
 	return func(tx *sql.Tx) error {
 		var err error
 		*deleted, err = deleteBatch(tx, `DELETE FROM guard_sessions WHERE rowid IN (
     SELECT rowid FROM guard_sessions WHERE chat_id = ? LIMIT ?
-)`, `DELETE FROM guard_history WHERE id IN (
-    SELECT id FROM guard_history WHERE chat_id = ? LIMIT ?
-)`, chatID)
+)`, purgeChatHistorySQL, chatID)
 		return err
 	}
 }

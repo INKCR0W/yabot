@@ -36,6 +36,7 @@ type ChatPurger interface {
 type ApplicationLog interface {
 	// Applications returns active applications first (only when before is empty), then closed ones
 	// newest first by receive time; next is empty when there are no more.
+	// limit must be positive and bounds only the closed ones; the first page also holds every active one.
 	Applications(ctx context.Context, chatID int64, before string, limit int) (entries []Application, next string, err error)
 	// RetentionDays is the chat's effective history retention.
 	RetentionDays(chatID int64) int

@@ -30,27 +30,34 @@ WHERE chat_id > ? ORDER BY chat_id, recv_at LIMIT 1`
 
 // Applications reads committed rows only.
 func (g *Guard) Applications(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error) {
-	db := g.deps.Store.Read()
-	var entries []contract.Application
 	at, id := int64(math.MaxInt64), int64(math.MaxInt64)
+	if before != "" {
+		var ok bool
+		if at, id, ok = parseHistoryCursor(before); !ok {
+			return nil, "", contract.ErrInvalidCursor
+		}
+	}
+	// One transaction keeps an application that closes mid-read from appearing both active and closed.
+	tx, err := g.deps.Store.Read().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("begin guard application read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var entries []contract.Application
 	if before == "" {
-		err := readRows(ctx, db, "guard applications", activeApplicationsSQL, scanActiveApplication, func(a contract.Application) error {
+		err := readRows(ctx, tx, "guard applications", activeApplicationsSQL, scanActiveApplication, func(a contract.Application) error {
 			entries = append(entries, a)
 			return nil
 		}, chatID)
 		if err != nil {
 			return nil, "", err
 		}
-	} else {
-		var ok bool
-		if at, id, ok = parseHistoryCursor(before); !ok {
-			return nil, "", contract.ErrInvalidCursor
-		}
 	}
 
 	var last historyCursor
 	closed := 0
-	err := readRows(ctx, db, "guard history", closedApplicationsSQL, scanClosedApplication, func(row closedApplication) error {
+	err = readRows(ctx, tx, "guard history", closedApplicationsSQL, scanClosedApplication, func(row closedApplication) error {
 		if closed++; closed > limit {
 			return nil
 		}
@@ -69,12 +76,8 @@ func (g *Guard) Applications(ctx context.Context, chatID int64, before string, l
 
 // RetentionDays is the chat's history setting capped by the configured retention.
 func (g *Guard) RetentionDays(chatID int64) int {
-	limit := int(g.deps.HistoryRetention / (24 * time.Hour))
-	days, err := strconv.Atoi(g.settings.Get(chatID).HistoryDays)
-	if err != nil || days <= 0 {
-		return limit
-	}
-	return min(days, limit)
+	days, _ := strconv.Atoi(g.settings.Get(chatID).HistoryDays)
+	return min(days, int(g.deps.HistoryRetention/(24*time.Hour)))
 }
 
 type historyCursor struct{ at, id int64 }
@@ -139,16 +142,17 @@ const historySweepBatch = 100
 
 // historySweeper deletes expired history chat by chat within the janitor limits.
 // The returned function keeps its position across runs; the janitor never runs one task concurrently.
+// The time budget is measured with Deps.Now.
 func (g *Guard) historySweeper() func(context.Context) (int, error) {
 	after := int64(math.MinInt64)
 	return func(ctx context.Context) (int, error) {
-		start, now := time.Now(), g.deps.Now()
+		now := g.deps.Now()
 		total := 0
 		for {
 			if err := ctx.Err(); err != nil {
 				return total, err
 			}
-			if total >= janitor.SweepRows || time.Since(start) >= janitor.SweepBudget {
+			if total >= janitor.SweepRows || g.deps.Now().Sub(now) >= janitor.SweepBudget {
 				return total, janitor.ErrBacklog
 			}
 			var chat, oldest int64

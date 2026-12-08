@@ -25,7 +25,12 @@ func (a fixtureApplications) Applications(ctx context.Context, chatID int64, bef
 	return a.read(ctx, chatID, before, limit)
 }
 
-func (a fixtureApplications) RetentionDays(int64) int { return a.days }
+func (a fixtureApplications) RetentionDays(chatID int64) int {
+	if chatID != fixtureChatID {
+		return 0
+	}
+	return a.days
+}
 
 func TestApplicationsRouteAuthorization(t *testing.T) {
 	read := false

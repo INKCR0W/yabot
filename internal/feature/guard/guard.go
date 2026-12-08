@@ -108,8 +108,8 @@ func New(d Deps) (*Guard, error) {
 		d.Notifier == nil || d.Language == nil || d.UserLanguage == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
 		return nil, errors.New("guard: missing required dependency")
 	}
-	if d.HistoryRetention < 24*time.Hour {
-		return nil, errors.New("guard: history retention must be at least one day")
+	if d.HistoryRetention <= 0 {
+		return nil, errors.New("guard: history retention must be positive")
 	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
