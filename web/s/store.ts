@@ -65,10 +65,12 @@ export type Load<T> =
   | { status: "error"; message: string; httpStatus: number }
   | { status: "ready"; data: T };
 
-// Starts loading at once. A fetch that resolves to undefined has handled the failure itself;
-// only the newest load may set the state. refresh keeps the current state on screen until its result arrives,
+export type Failure = Extract<APIResult<never>, { ok: false }>;
+
+// Starts loading at once; only the newest load may act on its result. A failure for which handled returns true
+// was taken care of by the page and leaves the state as it is. refresh keeps the current state on screen until its result arrives,
 // and keeps loaded data when the refresh fails on the network or a server error.
-export function createLoad<T>(fetch: () => Promise<APIResult<T> | undefined>) {
+export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (failure: Failure) => boolean) {
   const load = signal<Load<T>>({ status: "loading" });
   let latest = 0;
 
@@ -78,7 +80,7 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T> | undefined>) {
       load.value = { status: "loading" };
     }
     const result = await fetch();
-    if (!result || id !== latest) {
+    if (id !== latest || (!result.ok && handled?.(result))) {
       return;
     }
     if (!showLoading && !result.ok && load.value.status === "ready" && (result.status === 0 || result.status >= 500)) {
@@ -105,6 +107,6 @@ export function createDelayedText(first: string, later: string, delayMs: number)
 }
 
 // A new key starts a new load, so a late result for the old key cannot reach it.
-export function useLoad<T>(fetch: () => Promise<APIResult<T> | undefined>, key: unknown) {
-  return useMemo(() => createLoad(fetch), [key]);
+export function useLoad<T>(fetch: () => Promise<APIResult<T>>, key: unknown, handled?: (failure: Failure) => boolean) {
+  return useMemo(() => createLoad(fetch, handled), [key]);
 }

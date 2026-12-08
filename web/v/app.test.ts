@@ -513,6 +513,11 @@ describe("saved language", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(app.shown.at(-1)).toEqual(["challenge", "zh"]);
     expect(app.renders[0]![1].language).toBe("zh-cn");
+
+    app.renders[0]![1].callback("t1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.shown.at(-1)).toEqual(["challenge", "zh"]);
+    expect(language()).toBe("zh");
   });
 
   it("keeps the Telegram language when no language is saved", async () => {

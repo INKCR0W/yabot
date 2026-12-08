@@ -1,5 +1,6 @@
 import { useSignal } from "@preact/signals";
 import { useEffect, useMemo } from "preact/hooks";
+import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
@@ -20,6 +21,15 @@ type Loaded = { detail: ChatDetail; settings: SettingsResponse };
 
 function Badge({ ok, children }: { ok: boolean; children: string }) {
   return <span class="settings-badge" data-tone={ok ? "ok" : "warn"}>{children}</span>;
+}
+
+// Lost access on either request wins over a temporary failure of the other.
+export function combineChat(detail: APIResult<ChatDetail>, settings: APIResult<SettingsResponse>): APIResult<Loaded> {
+  if (detail.ok && settings.ok) {
+    return { ok: true, status: 200, data: { detail: detail.data, settings: settings.data } };
+  }
+  const failures = [detail, settings].flatMap(result => result.ok ? [] : [result]);
+  return failures.find(failure => errorKind(failure) === "forbidden") ?? failures[0]!;
 }
 
 const checkingDelayMs = 500;
@@ -43,21 +53,20 @@ export function ChatPage({ chatID }: { chatID: number }) {
   const purging = useSignal(false);
   const purgeError = useSignal("");
 
-  const { load, reload, refresh } = useLoad<Loaded>(async () => {
-    const [detail, settings] = await Promise.all([
+  const { load, reload, refresh } = useLoad<Loaded>(
+    async () => combineChat(...await Promise.all([
       call<ChatDetail>("GET", chatPath(chatID)),
       call<SettingsResponse>("GET", chatPath(chatID, "/settings")),
-    ]);
-    if (detail.ok && settings.ok) {
-      return { ok: true, status: 200, data: { detail: detail.data, settings: settings.data } };
-    }
-    const failure = !detail.ok ? detail : !settings.ok ? settings : undefined;
-    if (failure && errorKind(failure) === "forbidden") {
+    ])),
+    chatID,
+    failure => {
+      if (errorKind(failure) !== "forbidden") {
+        return false;
+      }
       navigate({ type: "claim", chatID });
-      return undefined;
-    }
-    return failure;
-  }, chatID);
+      return true;
+    },
+  );
 
   // The owner may have changed the bot setup in Telegram meanwhile; the old content stays until the new one arrives.
   useEffect(() => tg.onActivated(() => void refresh()), [chatID]);

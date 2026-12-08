@@ -28,7 +28,7 @@ export function startMyChats(keepForHome: boolean) {
   });
 }
 
-// The first call returns the startup result; later calls load again.
+// Returns the startup result once if it was kept for the home page; otherwise loads again.
 export function takeMyChats() {
   const result = startup ?? loadMyChats();
   startup = undefined;

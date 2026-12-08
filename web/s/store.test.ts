@@ -46,13 +46,14 @@ it("reads unsaved changes from the registered draft at once", () => {
 type Chats = { chats: number[] };
 
 function pending() {
-  const calls: ((result: APIResult<Chats> | undefined) => void)[] = [];
-  const fetch = () => new Promise<APIResult<Chats> | undefined>(resolve => calls.push(resolve));
+  const calls: ((result: APIResult<Chats>) => void)[] = [];
+  const fetch = () => new Promise<APIResult<Chats>>(resolve => calls.push(resolve));
   return { calls, fetch };
 }
 
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 const busy = { ok: false, status: 503, code: "busy", message: "The server is busy. Try again later." } as const;
+const network = { ok: false, status: 0, code: "network", message: "Could not connect." } as const;
 
 it("loads at once and shows the data", async () => {
   const { calls, fetch } = pending();
@@ -74,12 +75,28 @@ it("keeps the backend message of a failed load and loads again on retry", async 
   await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [] } }));
 });
 
-it("stays loading when the fetch handled the failure", async () => {
+const forbidden = { ok: false, status: 403, code: "forbidden", message: "Access denied." } as const;
+
+it("leaves a failure the page handled to the page", async () => {
   const { calls, fetch } = pending();
-  const { load } = createLoad(fetch);
-  calls[0]!(undefined);
-  await settled();
+  const handled = vi.fn(() => true);
+  const { load } = createLoad(fetch, handled);
+  calls[0]!(forbidden);
+  await vi.waitFor(() => expect(handled).toHaveBeenCalledExactlyOnceWith(forbidden));
   expect(load.value).toEqual({ status: "loading" });
+});
+
+it("does not pass a late failure from an earlier load to the page", async () => {
+  const { calls, fetch } = pending();
+  const handled = vi.fn(() => true);
+  const { load, refresh } = createLoad(fetch, handled);
+  void refresh();
+  calls[1]!({ ok: true, status: 200, data: { chats: [1] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
+  calls[0]!(forbidden);
+  await settled();
+  expect(handled).not.toHaveBeenCalled();
+  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
 });
 
 it("ignores a late result from an earlier load", async () => {
@@ -107,7 +124,8 @@ it("keeps the current data while refreshing and replaces it with the new result"
 
 it.each([
   ["a busy server", busy],
-  ["a network failure", { ok: false, status: 0, code: "network", message: "Could not connect." }],
+  ["a server error", { ok: false, status: 500, code: "internal", message: "Something went wrong." }],
+  ["a network failure", network],
 ] as const)("keeps the loaded data when a refresh fails on %s", async (_name, failure) => {
   const { calls, fetch } = pending();
   const { load, refresh } = createLoad(fetch);
@@ -139,6 +157,18 @@ it("lets a refresh during the first load replace its result", async () => {
   expect(load.value).toEqual({ status: "loading" });
   calls[1]!({ ok: true, status: 200, data: { chats: [1, 2] } });
   await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1, 2] } }));
+});
+
+it.each([
+  ["a busy server", busy],
+  ["a network failure", network],
+] as const)("shows the error when a refresh replacing the first load fails on %s", async (_name, failure) => {
+  const { calls, fetch } = pending();
+  const { load, refresh } = createLoad(fetch);
+  void refresh();
+  calls[1]!(failure);
+  await vi.waitFor(() =>
+    expect(load.value).toEqual({ status: "error", message: failure.message, httpStatus: failure.status }));
 });
 
 describe("delayed text", () => {

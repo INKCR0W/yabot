@@ -191,10 +191,10 @@ func (s *shardState) wakeProbeWaiters(chatID int64, inFlight ProbeRequest) {
 	}
 }
 
-// probeDone returns nil when the chat is not present or runs no Probe.
+// probeDone returns nil when the chat is unknown or runs no Probe.
 func (s *shardState) probeDone(chatID int64) <-chan struct{} {
 	entity := s.records[chatID]
-	if entity == nil || !entity.state.Record.State.isPresent() || entity.state.Probe.InFlight.Trigger == "" {
+	if entity == nil || entity.state.Probe.InFlight.Trigger == "" {
 		return nil
 	}
 	wait, ok := s.probeWaits[chatID]
