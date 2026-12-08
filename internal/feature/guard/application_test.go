@@ -446,7 +446,7 @@ func TestApplicationOverloadPreservesOldSession(t *testing.T) {
 				t.Fatalf("expected creation with supersession: %+v", proposal)
 			}
 
-			got := missedApplication(req.chat, tc.chat, tc.reason)
+			got := missedApplication(req.chat, ModeQuery, tc.chat, tc.reason)
 			if got.outcome != applicationMissed || *req.active != active {
 				t.Fatalf("unexpected busy outcome: %+v", got)
 			}

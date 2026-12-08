@@ -49,4 +49,6 @@ type Application struct {
 	// Reason is the guard reason, or chat_closed, bot_lost_rights or error when Status is failed; it may be empty.
 	Reason      string
 	RequestedAt time.Time
+	// Mode is the channel the application was handled through: query or private. Status holds the outcome.
+	Mode string
 }

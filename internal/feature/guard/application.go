@@ -12,6 +12,8 @@ import (
 type application struct {
 	chat, user                   int64
 	queryID                      string
+	mode                         Mode
+	userChatID                   int64
 	order                        dispatch.Order
 	recvAt, now                  time.Time
 	presentBudget, backlogCutoff time.Duration
@@ -31,8 +33,15 @@ type applicationQueries struct {
 	// reserveChat atomically takes one verification slot for the chat, which the caller releases if no session is created.
 	reserveChat   func() bool
 	reserveGlobal func() bool
-	wouldMiss     func(time.Time) bool
+	// wouldMiss predicts whether the first request misses the deadline.
+	wouldMiss func(time.Time) bool
 }
+
+// Private messages must go out within Telegram's five-minute window for messaging an applicant.
+const (
+	privateWindow = 270 * time.Second
+	privateBudget = 240 * time.Second
+)
 
 type applicationOutcome uint8
 
@@ -79,11 +88,20 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	age := q.age()
 	const telegramPresentWindow = 9 * time.Second
 	presentBy := in.recvAt.Add(min(in.presentBudget, telegramPresentWindow-age))
+	cutoff := in.backlogCutoff
+	if in.mode == ModePrivate {
+		presentBy, cutoff = in.recvAt.Add(min(privateBudget, privateWindow-age)), privateWindow
+	}
 	switch {
-	case age >= in.backlogCutoff:
-		return missedApplication(in.chat, chat, "backlog")
+	case age >= cutoff:
+		return missedApplication(in.chat, in.mode, chat, "backlog")
 	case in.now.After(presentBy):
-		return missedApplication(in.chat, chat, "present_by")
+		return missedApplication(in.chat, in.mode, chat, "present_by")
+	case chat == chats.Removed && in.mode == ModePrivate:
+		// Queuing a private application needs no request.
+		return applicationResult{outcome: applicationDirectQueue, effects: []effect{
+			{Report: &reportEffect{Kind: reportUnknown, Chat: in.chat}},
+		}}
 	case chat == chats.Removed:
 		// The executor admits the direct send, which has no session write.
 		return applicationResult{outcome: applicationDirectQueue, effects: []effect{
@@ -114,57 +132,66 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	case raiding && settings.RaidPolicy == "decline":
 		decision, reason = DecisionDecline, ReasonRaid
 	case raiding && settings.RaidPolicy == "ignore":
-		return missedApplication(in.chat, chat, "raid")
+		return missedApplication(in.chat, in.mode, chat, "raid")
 	case !q.reserveChat():
 		switch settings.RaidPolicy {
 		case "ignore":
-			return missedApplication(in.chat, chat, "chat_limit")
+			return missedApplication(in.chat, in.mode, chat, "chat_limit")
 		case "decline":
 			decision, reason = DecisionDecline, ReasonChatLimit
 		default:
 			decision, reason = DecisionQueue, ReasonChatLimit
 		}
 	}
+	// A private decision is sent without a deadline, and a private queue sends nothing.
+	timed := in.mode == ModeQuery || decision == ""
 	switch {
 	case !q.reserveGlobal():
-		return missedApplication(in.chat, chat, "global_limit")
-	case q.wouldMiss(presentBy):
-		return missedApplication(in.chat, chat, "would_miss")
+		return missedApplication(in.chat, in.mode, chat, "global_limit")
+	case timed && q.wouldMiss(presentBy):
+		return missedApplication(in.chat, in.mode, chat, "would_miss")
 	}
 
 	s := Session{
-		Chat: in.chat, User: in.user, QueryID: in.queryID,
+		Chat: in.chat, User: in.user, QueryID: in.queryID, Mode: in.mode, UserChatID: in.userChatID,
 		ReqDate: in.order.Date, UpdateID: in.order.ID, RecvAt: in.recvAt,
 		PresentBy: presentBy, State: StatePresenting, Seq: 1,
 	}
-	method := p0Method
-	if decision != "" {
+	var effects []effect
+	switch {
+	case decision == "":
+		effects = []effect{send(s, p0Method)}
+	case in.mode == ModePrivate && decision == DecisionQueue:
+		s.State, s.Result = StateClosed, ResultQueued
+		s.Decision, s.Reason, s.DecidingSince = decision, reason, in.now.Round(0)
+	default:
 		s.State, s.Decision, s.Reason, s.DecidingSince = StateDeciding, decision, reason, in.now.Round(0)
-		method = answerMethod
+		effects = []effect{send(s, answerMethod)}
 	}
-	write := persistEffect{Session: s}
-	effects := appendUnknownChatReport([]effect{{Persist: &write}}, chat, in.chat)
+	write := persistEffect{Session: s, At: in.now}
+	created := appendUnknownChatReport([]effect{{Persist: &write}}, chat, in.chat)
+	if s.State == StateClosed {
+		created = append(created, effect{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: s.Result}})
+	}
 	if active.State != "" {
 		active.State, active.Result, active.Inflight = StateClosed, ResultSuperseded, false
 		active.Seq++
-		write.Superseded, write.At = active, in.now
-		effects = append(effects, effect{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: active.Result}})
+		write.Superseded = active
+		created = append(created, effect{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: active.Result}})
 	}
-	return applicationResult{
-		outcome: applicationCreate,
-		effects: append(effects, send(s, method)),
-	}
+	return applicationResult{outcome: applicationCreate, effects: append(created, effects...)}
 }
 
 // For a busy write, use the chat state observed during the original decision.
-func missedApplication(chatID int64, chat chats.ChatState, reason string) applicationResult {
+func missedApplication(chatID int64, mode Mode, chat chats.ChatState, reason string) applicationResult {
 	effects := []effect{
 		{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: ResultMissed}},
 		observe("missed", reason, slog.LevelInfo),
 	}
 	effects = appendUnknownChatReport(effects, chat, chatID)
+	// Ignoring requests during a raid is the owner's own choice, so it is not reported.
 	if reason != "raid" && reason != "chat_limit" {
-		effects = append(effects, effect{Notice: &noticeEffect{Kind: noticeMissed}})
+		effects = append(effects, effect{Notice: &noticeEffect{Kind: missedNotice(mode)}})
 	}
 	return applicationResult{outcome: applicationMissed, effects: effects}
 }

@@ -144,6 +144,62 @@ func TestSessionsRoundTripAndUpsert(t *testing.T) {
 	}
 }
 
+func TestPrivateModeMigrationKeepsExistingRowsAsQuery(t *testing.T) {
+	dir := guardTestStoreDir(t)
+	at := time.UnixMilli(1712345678123).UTC()
+	s := Session{Chat: -10020, User: 17, QueryID: "before upgrade", State: StatePresented, Opened: true, ReqDate: 1712345678,
+		UpdateID: 3, RecvAt: at, PresentBy: at, Deadline: at.Add(time.Minute), Seq: 2}
+
+	ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
+	defer cancel()
+	old, err := store.Open(ctx, store.Deps{
+		Dir: dir, CacheKiB: 8000, WriteQueue: 8, CheckpointInterval: time.Hour,
+		BackupKeep: 1, Metrics: metrics.NewSet(), Health: obs.NewHealth(),
+		Fatal: func(component string, err error) { t.Errorf("unexpected fatal error in %s: %v", component, err) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Migrate(ctx, Migrations()[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	execGuardSQL(t, old, `INSERT INTO guard_sessions (chat_id, user_id, query_id, state, attempts, opened, req_date, update_id,
+recv_at, present_by, deadline, decision, reason, deciding_since, p0_ambiguous, seq)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.Chat, s.User, s.QueryID, s.State, s.Attempts, s.Opened, s.ReqDate,
+		s.UpdateID, storedTime(s.RecvAt), storedTime(s.PresentBy), storedTime(s.Deadline), s.Decision, s.Reason,
+		storedTime(s.DecidingSince), s.P0Ambiguous, s.Seq)
+	execGuardSQL(t, old, `INSERT INTO guard_history (chat_id, user_id, query_hash, req_date, update_id, result, reason,
+recv_at, closed_at) VALUES (?, ?, X'00', ?, ?, ?, ?, ?, ?)`, s.Chat, 18, s.ReqDate, s.UpdateID, ResultDeclined,
+		ReasonBlacklisted, at.UnixMilli(), at.UnixMilli())
+	if err := old.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	db := openGuardTestStore(t, dir)
+	if got := readGuardSessions(t, db); !slices.Equal(got, []Session{s}) || got[0].Mode != ModeQuery || got[0].UserChatID != 0 {
+		t.Fatalf("sessions after upgrade = %+v, want %+v", got, s)
+	}
+	var mode string
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT mode FROM guard_history`).Scan(&mode); err != nil || mode != "query" {
+		t.Fatalf("history mode after upgrade = %q, %v", mode, err)
+	}
+	for name, query := range map[string]string{
+		"session": `UPDATE guard_sessions SET mode = 'group'`,
+		"history": `UPDATE guard_history SET mode = 'group'`,
+	} {
+		err := db.WriteWait(ctx, func(tx *sql.Tx) error {
+			_, err := tx.Exec(query)
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "CHECK") {
+			t.Fatalf("%s with an unknown mode: %v, want a CHECK failure", name, err)
+		}
+	}
+}
+
 func TestCloseOpDeletesActiveRowAndRecordsHistory(t *testing.T) {
 	db := newGuardTestStore(t)
 	at := time.UnixMilli(1712345678123).UTC()

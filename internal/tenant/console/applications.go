@@ -17,6 +17,7 @@ type applicationEntry struct {
 	Status      string `json:"status"`
 	Reason      string `json:"reason"`
 	RequestedAt int64  `json:"requested_at"`
+	Mode        string `json:"mode"`
 }
 
 type applicationPage struct {
@@ -44,7 +45,7 @@ func (c *Console) readApplications(r *http.Request, chatID int64) (viewResponse,
 	for i, entry := range entries {
 		page.Entries = append(page.Entries, applicationEntry{
 			ID: entry.UserID, Name: names[i].Name, Username: names[i].Username,
-			Status: entry.Status, Reason: entry.Reason, RequestedAt: entry.RequestedAt.UnixMilli(),
+			Status: entry.Status, Reason: entry.Reason, RequestedAt: entry.RequestedAt.UnixMilli(), Mode: entry.Mode,
 		})
 	}
 	return func(chats.ChatSnapshot) any { return page }, nil

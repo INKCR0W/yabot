@@ -170,7 +170,7 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 	g, err := guard.New(guard.Deps{API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound,
 		Scheduler: tasks, Chats: view, Reporter: view, Notifier: notifier, UserLanguage: func(int64) string { return "" },
 		Settings: h.registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: skew, Now: time.Now, Log: logger,
-		Metrics: h.metrics, Blacklisted: h.lists.Blacklisted, PublicBaseURL: e2eBaseURL,
+		Metrics: h.metrics, Blacklisted: h.lists.Blacklisted, PublicBaseURL: e2eBaseURL, HMACKey: make([]byte, 32),
 		PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second, MaxActivePerChat: 20, MaxActiveTotal: 20,
 		RaidWeight: .25, HistoryRetention: 30 * 24 * time.Hour, VerifierResult: alerts.VerifierResult})
 	checkFlow(t, err)

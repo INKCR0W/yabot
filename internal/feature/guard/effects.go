@@ -19,7 +19,7 @@ func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWo
 		case e.Reply != nil:
 			g.reply(sh, k, work, *e.Reply)
 		case e.Send != nil:
-			g.send(sh, k, source, *e.Send, direct)
+			g.send(sh, k, source, *e.Send, direct, work.lang)
 		case e.ScheduleAt != nil:
 			timer := *e.ScheduleAt
 			ev := event{Kind: timer.Kind, QueryID: timer.QueryID, Seq: timer.Seq, For: timer.At}
@@ -52,7 +52,8 @@ func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWo
 	}
 }
 
-func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendEffect, direct bool) {
+// lang is the applicant's Telegram language for a private verification message, if known.
+func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendEffect, direct bool, lang string) {
 	complete := func(sh *dispatch.Shard, result sender.Result) {
 		if direct {
 			reason := result.Outcome.Class.String()
@@ -64,13 +65,23 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 		}
 		kind := eventFallbackResult
 		switch s.Method {
-		case p0Method:
+		case p0Method, privateP0Method:
 			kind = eventP0Result
 		case answerMethod:
 			kind = eventAnswerResult
 		}
 		ev := event{Kind: kind, QueryID: s.QueryID, Seq: s.Seq, SendResult: result}
 		sh.DeferInternal(k, g.item(&eventWork{source: source, event: ev}))
+	}
+	// A private decision names only the chat and user, so each attempt is checked against the latest
+	// application here; the sender must not repeat it on its own.
+	checked := s.Order != (dispatch.Order{})
+	if checked {
+		if later, ok := g.shards.Get(sh).recent.get(k, g.deps.Now()); ok && later.Order.After(s.Order) {
+			ev := event{Kind: eventAnswerResult, QueryID: s.QueryID, Seq: s.Seq, Superseded: true}
+			sh.DeferInternal(k, g.item(&eventWork{source: source, event: ev}))
+			return
+		}
 	}
 	ticket, ok := sh.Admit()
 	if !ok {
@@ -83,8 +94,12 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 			ticket.Cancel()
 		}
 	}()
-	err := g.deps.Sender.Enqueue(sender.Request{Class: s.Class, ChatID: s.Chat, Method: s.Method, Deadline: s.Deadline,
-		Do: g.botCall(s), Done: func(result sender.Result) {
+	target := s.Chat
+	if s.Method == privateP0Method {
+		target = s.UserChatID
+	}
+	err := g.deps.Sender.Enqueue(sender.Request{Class: s.Class, ChatID: target, Method: s.Method, Deadline: s.Deadline, NoRetry: checked,
+		Do: g.botCall(s, lang), Done: func(result sender.Result) {
 			ticket.Complete(func(_ context.Context, sh *dispatch.Shard) { complete(sh, result) })
 		},
 	})
@@ -112,7 +127,14 @@ func syntheticDelivery(err error) sender.Result {
 	return r
 }
 
-func (g *Guard) botCall(s sendEffect) func(context.Context, *bot.Bot) error {
+func (g *Guard) botCall(s sendEffect, lang string) func(context.Context, *bot.Bot) error {
+	if s.Method == privateP0Method {
+		message := g.privateMessage(s, lang)
+		return func(ctx context.Context, b *bot.Bot) error {
+			_, err := b.SendMessage(ctx, message)
+			return err
+		}
+	}
 	return func(ctx context.Context, b *bot.Bot) error {
 		var err error
 		switch s.Method {

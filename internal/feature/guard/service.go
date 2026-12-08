@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -24,6 +25,8 @@ type eventWork struct {
 	ticket               *dispatch.Ticket
 	settings             Settings
 	viaLink, primaryLink bool
+	lang                 string // Applicant's Telegram language, known only while handling the update.
+	userChatID           int64  // Private chat from the update; a session keeps it only in private mode.
 }
 
 func (w *eventWork) cancelReservation() {
@@ -177,6 +180,14 @@ func (g *Guard) apply(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *
 
 func (w persistEffect) op() store.Op {
 	switch {
+	case w.Session.State == StateClosed && w.Superseded.State == StateClosed:
+		// A private application queued on arrival closes at once and still replaces the older session.
+		return func(tx *sql.Tx) error {
+			if err := insertHistory(tx, w.Superseded, ResultSuperseded, w.At); err != nil {
+				return err
+			}
+			return closeOp(w.Session, w.Session.Result, w.At)(tx)
+		}
 	case w.Session.State == StateClosed:
 		return closeOp(w.Session, w.Session.Result, w.At)
 	case w.Superseded.State == StateClosed:
@@ -207,7 +218,10 @@ func (g *Guard) finishWrite(sh *dispatch.Shard, k dispatch.Key, p *pendingWrite,
 	}
 	if !p.write.BestEffort {
 		g.install(local, k, p.next, p.write, now)
-		p.work.claim = quotaClaim{}
+		// An active session keeps the claim; one closed on arrival returns it.
+		if p.next.State != StateClosed {
+			p.work.claim = quotaClaim{}
+		}
 	}
 	sh.Release(k)
 	released = true
@@ -235,7 +249,7 @@ func (g *Guard) writeFailed(sh *dispatch.Shard, k dispatch.Key, local *shardStat
 				reason = "write_busy"
 			}
 			s := w.source
-			r := missedApplication(s.Chat, w.chatState, reason)
+			r := missedApplication(s.Chat, s.Mode, w.chatState, reason)
 			g.finishApplication(sh, k, local, w, r, now)
 			return false
 		}

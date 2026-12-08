@@ -19,18 +19,24 @@ var schemaSQL string
 const historyIndexSQL = `CREATE INDEX guard_history_chat_recv ON guard_history (chat_id, recv_at, id);
 DROP INDEX guard_history_chat_id;`
 
+// The applicant's private chat is kept only while the session is active.
+const privateModeSQL = `ALTER TABLE guard_sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'query' CHECK (mode IN ('query', 'private'));
+ALTER TABLE guard_sessions ADD COLUMN user_chat_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE guard_history ADD COLUMN mode TEXT NOT NULL DEFAULT 'query' CHECK (mode IN ('query', 'private'));`
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: "guard", Version: 1, SQL: schemaSQL},
 		{Component: "guard", Version: 2, SQL: historyIndexSQL},
+		{Component: "guard", Version: 3, SQL: privateModeSQL},
 	}
 }
 
 const sessionColumns = `chat_id, user_id, query_id, state, attempts, opened, req_date, update_id,
-recv_at, present_by, deadline, decision, reason, deciding_since, p0_ambiguous, seq`
+recv_at, present_by, deadline, decision, reason, deciding_since, p0_ambiguous, seq, mode, user_chat_id`
 
 const upsertSession = `INSERT INTO guard_sessions (` + sessionColumns + `)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (chat_id, user_id) DO UPDATE SET
     query_id = excluded.query_id,
     state = excluded.state,
@@ -45,7 +51,9 @@ ON CONFLICT (chat_id, user_id) DO UPDATE SET
     reason = excluded.reason,
     deciding_since = excluded.deciding_since,
     p0_ambiguous = excluded.p0_ambiguous,
-    seq = excluded.seq`
+    seq = excluded.seq,
+    mode = excluded.mode,
+    user_chat_id = excluded.user_chat_id`
 
 func upsertOp(s Session) store.Op {
 	return func(tx *sql.Tx) error { return writeSession(tx, s) }
@@ -73,16 +81,16 @@ func supersedeOp(old, next Session, closedAt time.Time) store.Op {
 func writeSession(tx *sql.Tx, s Session) error {
 	_, err := tx.Exec(upsertSession, s.Chat, s.User, s.QueryID, s.State, s.Attempts, s.Opened, s.ReqDate, s.UpdateID,
 		storedTime(s.RecvAt), storedTime(s.PresentBy), storedTime(s.Deadline), s.Decision, s.Reason,
-		storedTime(s.DecidingSince), s.P0Ambiguous, s.Seq)
+		storedTime(s.DecidingSince), s.P0Ambiguous, s.Seq, s.Mode, s.UserChatID)
 	return err
 }
 
 func insertHistory(tx *sql.Tx, s Session, result Result, closedAt time.Time) error {
 	hash := hashQuery(s.QueryID)
 	_, err := tx.Exec(`INSERT INTO guard_history
-    (chat_id, user_id, query_hash, req_date, update_id, result, reason, recv_at, deadline, deciding_since, closed_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.Chat, s.User, hash[:], s.ReqDate, s.UpdateID, result, s.Reason,
-		storedTime(s.RecvAt), storedTime(s.Deadline), storedTime(s.DecidingSince), storedTime(closedAt))
+    (chat_id, user_id, query_hash, req_date, update_id, result, reason, recv_at, deadline, deciding_since, closed_at, mode)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.Chat, s.User, hash[:], s.ReqDate, s.UpdateID, result, s.Reason,
+		storedTime(s.RecvAt), storedTime(s.Deadline), storedTime(s.DecidingSince), storedTime(closedAt), s.Mode)
 	return err
 }
 
@@ -157,7 +165,7 @@ func scanSession(rows *sql.Rows) (Session, error) {
 	var s Session
 	var recvAt, presentBy, deadline, decidingSince sql.NullInt64
 	if err := rows.Scan(&s.Chat, &s.User, &s.QueryID, &s.State, &s.Attempts, &s.Opened, &s.ReqDate, &s.UpdateID,
-		&recvAt, &presentBy, &deadline, &s.Decision, &s.Reason, &decidingSince, &s.P0Ambiguous, &s.Seq); err != nil {
+		&recvAt, &presentBy, &deadline, &s.Decision, &s.Reason, &decidingSince, &s.P0Ambiguous, &s.Seq, &s.Mode, &s.UserChatID); err != nil {
 		// Scan errors can expose stored values.
 		return Session{}, fmt.Errorf("decode guard session for chat %d user %d", s.Chat, s.User)
 	}

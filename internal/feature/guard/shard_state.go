@@ -49,11 +49,17 @@ func (g *Guard) install(s *shardState, k dispatch.Key, next Session, write persi
 	old, active := s.sessions[k]
 	switch {
 	case next.State == StateClosed:
+		if active && old.QueryID != next.QueryID {
+			// The application closed on arrival and replaced the active session.
+			g.closed(&old, write.Superseded)
+		}
 		g.closed(&old, next)
 		delete(s.sessions, k)
 		s.unindexIfEmpty(k)
-		g.quota.release(k.A, quotaClaim{total: true, chat: usesChatSlot(old.Session)})
-		g.metrics.addActive(-1)
+		if active {
+			g.quota.release(k.A, quotaClaim{total: true, chat: usesChatSlot(old.Session)})
+			g.metrics.addActive(-1)
+		}
 		s.recent.record(k, next, now, write.At)
 	case next.State != "":
 		if !active || old.QueryID != next.QueryID {

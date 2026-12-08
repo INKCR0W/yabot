@@ -28,9 +28,6 @@ func (g *Guard) sendNotice(chatID int64, kind string, args i18n.Args) {
 	if !cfg.Enabled {
 		return
 	}
-	if kind == noticeUnassigned && chat.GuardAssigned {
-		kind = noticeBypassed
-	}
 	key := "guard.notices." + kind
 	var cooldown time.Duration
 	switch kind {

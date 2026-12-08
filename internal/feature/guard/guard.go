@@ -73,11 +73,13 @@ type Deps struct {
 	Skew interface {
 		Age(time.Time, int64) time.Duration
 	}
-	Now              func() time.Time
-	Log              *slog.Logger
-	Metrics          *metrics.Set
-	Blacklisted      func(chatID, userID int64) bool
-	PublicBaseURL    string
+	Now           func() time.Time
+	Log           *slog.Logger
+	Metrics       *metrics.Set
+	Blacklisted   func(chatID, userID int64) bool
+	PublicBaseURL string
+	// HMACKey signs private verification links; it must be 32 bytes.
+	HMACKey          []byte
 	PresentBudget    time.Duration
 	BacklogCutoff    time.Duration
 	MaxActivePerChat int
@@ -106,6 +108,9 @@ func New(d Deps) (*Guard, error) {
 		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
 		d.Notifier == nil || d.UserLanguage == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
 		return nil, errors.New("guard: missing required dependency")
+	}
+	if len(d.HMACKey) != 32 {
+		return nil, errors.New("guard: HMAC key must be 32 bytes")
 	}
 	if d.HistoryRetention <= 0 {
 		return nil, errors.New("guard: history retention must be positive")

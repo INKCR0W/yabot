@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/verifier"
 )
@@ -42,6 +43,9 @@ type event struct {
 	CheckOutcome  verifier.Outcome
 	VerifierError bool
 	ChatRemoved   bool // Chat state at recovery.
+	// Superseded replaces the result of a private decision the executor did not send because a later
+	// application from the same user is known; Telegram would apply the decision to that one.
+	Superseded bool
 }
 
 // effect has exactly one payload. Execute Persist first and run the remaining effects only
@@ -72,9 +76,11 @@ type sendEffect struct {
 	Class      sender.Class
 	Deadline   time.Time
 	Chat, User int64
+	UserChatID int64
 	QueryID    string
 	Seq        uint32
 	Decision   Decision
+	Order      dispatch.Order // Set for private decisions, which name only the chat and user.
 }
 
 type scheduleAtEffect struct {
@@ -131,6 +137,7 @@ type metricEffect struct {
 
 const (
 	p0Method            = "sendChatJoinRequestWebApp"
+	privateP0Method     = "sendMessage"
 	answerMethod        = "answerChatJoinRequestQuery"
 	approveMethod       = "approveChatJoinRequest"
 	declineMethod       = "declineChatJoinRequest"
@@ -176,7 +183,7 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 		return handleCheck(s, ev, now, p)
 	case ev.Kind == eventExpire && s.State == StatePresented:
 		return expire(s, now, p)
-	case ev.Kind == eventResend && s.State == StateDeciding && !s.Deadline.IsZero():
+	case ev.Kind == eventResend && s.State == StateDeciding && !s.presentWindow():
 		s.Seq++
 		return s, []effect{send(s, answerMethod)}
 	case ev.Kind == eventChatRemoved && validStoredState(s.State):
@@ -337,7 +344,7 @@ func recoverSession(s Session, removed bool, now time.Time, p policy) (Session, 
 		}
 		return s, []effect{send(s, p0Method)}
 	case s.State == StateDeciding:
-		if s.Deadline.IsZero() && now.After(s.PresentBy) {
+		if s.presentWindow() && now.After(s.PresentBy) {
 			s, effects := closeSession(s, ResultMissed, now)
 			return s, append(effects, observe("missed", "present_by", slog.LevelInfo))
 		}
@@ -351,6 +358,9 @@ func recoverSession(s Session, removed bool, now time.Time, p policy) (Session, 
 }
 
 func decide(s Session, decision Decision, reason Reason, now time.Time) (Session, []effect) {
+	if s.Mode == ModePrivate && decision == DecisionQueue {
+		return queuePrivately(s, reason, now)
+	}
 	s = deciding(s, decision, reason, now)
 	return s, []effect{persist(s), send(s, answerMethod)}
 }
@@ -358,10 +368,20 @@ func decide(s Session, decision Decision, reason Reason, now time.Time) (Session
 // decideShown persists a non-approval the user is watching and schedules its answer declineDisplayDelay later,
 // because Telegram closes the Mini App as soon as the request is answered.
 func decideShown(s Session, decision Decision, reason Reason, now time.Time) (Session, []effect) {
+	if s.Mode == ModePrivate && decision == DecisionQueue {
+		return queuePrivately(s, reason, now)
+	}
 	s = deciding(s, decision, reason, now)
 	return s, []effect{persist(s), {ScheduleAt: &scheduleAtEffect{
 		Kind: eventResend, At: now.Add(declineDisplayDelay), QueryID: s.QueryID, Seq: s.Seq,
 	}}}
+}
+
+// queuePrivately closes a private session as queued: there is no query to answer, so the request
+// simply stays with the administrators.
+func queuePrivately(s Session, reason Reason, now time.Time) (Session, []effect) {
+	s.Decision, s.Reason, s.DecidingSince = DecisionQueue, reason, now.Round(0)
+	return closeSession(s, ResultQueued, now)
 }
 
 func deciding(s Session, decision Decision, reason Reason, now time.Time) Session {
@@ -385,7 +405,7 @@ func closeSession(s Session, result Result, now time.Time) (Session, []effect) {
 		{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: result, Level: slog.LevelInfo}},
 	}
 	if result == ResultMissed {
-		effects = append(effects, effect{Notice: &noticeEffect{Kind: noticeMissed}})
+		effects = append(effects, effect{Notice: &noticeEffect{Kind: missedNotice(s.Mode)}})
 	}
 	return s, effects
 }
@@ -398,15 +418,35 @@ func persist(s Session) effect {
 	return effect{Persist: &persistEffect{Session: s}}
 }
 
+// send takes p0Method or answerMethod. A private session's first request becomes sendMessage and
+// its decision approve or decline; a private queue never gets here because it sends nothing.
 func send(s Session, method string) effect {
 	request := sendEffect{
 		Method: method, Class: sender.Decision,
-		Chat: s.Chat, User: s.User, QueryID: s.QueryID, Seq: s.Seq, Decision: s.Decision,
+		Chat: s.Chat, User: s.User, UserChatID: s.UserChatID, QueryID: s.QueryID, Seq: s.Seq, Decision: s.Decision,
 	}
-	if method == p0Method || s.Deadline.IsZero() {
+	if method == p0Method || s.presentWindow() {
 		request.Class, request.Deadline = sender.Deadline, s.PresentBy
 	}
+	if s.Mode == ModePrivate {
+		switch {
+		case method == p0Method:
+			request.Method = privateP0Method
+		case s.Decision == DecisionApprove:
+			request.Method, request.Order = approveMethod, s.Order()
+		case s.Decision == DecisionDecline:
+			request.Method, request.Order = declineMethod, s.Order()
+		}
+	}
 	return effect{Send: &request}
+}
+
+// missedNotice tells the owner about a missed private application as one YaBot could not take over.
+func missedNotice(m Mode) string {
+	if m == ModePrivate {
+		return noticeBypassed
+	}
+	return noticeMissed
 }
 
 func pendingResult(d Decision) string {

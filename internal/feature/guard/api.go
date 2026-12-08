@@ -34,15 +34,22 @@ func (g *Guard) mountAPI() {
 	})
 }
 
+type openRequest struct {
+	// Ticket names a private session when initData carries no join request query.
+	Ticket string `json:"ticket"`
+}
+
 type submitBody struct {
 	Attempt *int            `json:"attempt"`
 	Payload json.RawMessage `json:"payload"`
+	Ticket  string          `json:"ticket"`
 }
 
 type reportBody struct {
 	Attempt *int   `json:"attempt"`
 	Code    string `json:"code"`
 	Phase   string `json:"phase"`
+	Ticket  string `json:"ticket"`
 }
 
 type apiCall struct {
@@ -85,7 +92,36 @@ type challengeBody struct {
 func (g *Guard) apiHandler(kind eventKind) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := api.IdentityFrom(r.Context())
+		call := &apiCall{authDate: id.AuthDate, response: make(chan apiResponse, 1)}
+		var ticket string
+		var attempt *int
+		var payload json.RawMessage
+		valid := true
+		switch kind {
+		case eventOpen:
+			var body *openRequest
+			valid = api.DecodeJSON(r, &body) == nil && body != nil
+			if valid {
+				ticket = body.Ticket
+			}
+		case eventReport:
+			b := &call.report
+			valid = api.DecodeJSON(r, b) == nil && b.Attempt != nil && validReportCode(b.Code) && (b.Phase == "load" || b.Phase == "challenge")
+			ticket, attempt = b.Ticket, b.Attempt
+		case eventSubmit:
+			var b submitBody
+			valid = api.DecodeJSON(r, &b) == nil && b.Attempt != nil && len(b.Payload) > 0 && len(b.Payload) <= payloadLimit
+			ticket, attempt, payload = b.Ticket, b.Attempt, b.Payload
+		}
+		if !valid {
+			g.writeAPI(w, r, apiResponse{status: http.StatusBadRequest, code: api.CodeBadRequest})
+			return
+		}
+
 		s := Session{Chat: id.ChatID, User: id.UserID, QueryID: id.JoinQueryID}
+		if s.QueryID == "" && ticket != "" {
+			s.Chat, s.QueryID, _ = g.openTicket(ticket, s.User)
+		}
 		switch {
 		case s.Chat == 0 || s.QueryID == "":
 			g.observe(s, "not_found", slog.LevelInfo)
@@ -97,35 +133,17 @@ func (g *Guard) apiHandler(kind eventKind) http.Handler {
 			return
 		}
 
-		call := &apiCall{authDate: id.AuthDate, response: make(chan apiResponse, 1)}
 		work := &eventWork{source: s, event: event{Kind: kind, QueryID: s.QueryID}, api: call}
+		if attempt != nil {
+			work.event.Attempt = *attempt
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), apiWait)
 		defer cancel()
-		switch kind {
-		case eventOpen:
-			var body *struct{}
-			if api.DecodeJSON(r, &body) != nil || body == nil {
-				g.writeAPI(w, r, apiResponse{status: http.StatusBadRequest, code: api.CodeBadRequest})
-				return
-			}
-			g.dispatchAPI(work)
-		case eventReport:
-			b := &call.report
-			if api.DecodeJSON(r, b) != nil || b.Attempt == nil || !validReportCode(b.Code) || (b.Phase != "load" && b.Phase != "challenge") {
-				g.writeAPI(w, r, apiResponse{status: http.StatusBadRequest, code: api.CodeBadRequest})
-				return
-			}
-			work.event.Attempt = *b.Attempt
-			g.dispatchAPI(work)
-		case eventSubmit:
-			var b submitBody
-			if api.DecodeJSON(r, &b) != nil || b.Attempt == nil || len(b.Payload) == 0 || len(b.Payload) > payloadLimit {
-				g.writeAPI(w, r, apiResponse{status: http.StatusBadRequest, code: api.CodeBadRequest})
-				return
-			}
-			work.event.Attempt = *b.Attempt
+		if kind == eventSubmit {
 			call.grant = make(chan checkGrant, 1)
-			go g.submit(context.WithoutCancel(r.Context()), work, b.Payload)
+			go g.submit(context.WithoutCancel(r.Context()), work, payload)
+		} else {
+			g.dispatchAPI(work)
 		}
 		select {
 		case response := <-call.response:

@@ -43,15 +43,17 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 		copy     []string
 	}{
 		{"active_group_defaults_to_english", chats.Active, models.ChatTypeSupergroup, 41, "", false, false, []string{
-			"Review the chat settings", "Please check the pending join requests", "verifying new requests as usual",
+			"Review the chat settings", "could not verify the applicants in a private chat either",
+			"Please check the pending join requests", "verifying new requests as usual",
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
 		{"active_channel_uses_owner_language", chats.Active, models.ChatTypeChannel, 41, "zh-CN", false, false, []string{
-			"请在群设置中查看并完成指派", "请查看入群申请列表", "照常验证新申请",
+			"请在群设置中查看并完成指派", "私信申请人也没有成功", "请查看入群申请列表", "照常验证新申请",
 			"统计 11 分钟：申请 21 条，通过 4 条，拒绝 2 条，转人工 3 条",
 		}},
-		{"assigned_group_only_rewords_the_unqueried_notice", chats.Active, models.ChatTypeSupergroup, 41, "", false, true, []string{
-			"Telegram app is outdated", "Please check the pending join requests", "verifying new requests as usual",
+		{"assigned_group_keeps_each_kind", chats.Active, models.ChatTypeSupergroup, 41, "", false, true, []string{
+			"Review the chat settings", "could not verify the applicants in a private chat either",
+			"Please check the pending join requests", "verifying new requests as usual",
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
 		{"active_group_unknown_owner", chats.Active, models.ChatTypeSupergroup, 0, "", false, false, nil},
@@ -81,7 +83,7 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 			if tc.disabled {
 				patchRuntimeSettings(t, r, chatID, "enabled", "false")
 			}
-			kinds := []string{"guard_unassigned", "guard_missed", "raid_started", "raid_summary"}
+			kinds := []string{"guard_unassigned", "guard_bypassed", "guard_missed", "raid_started", "raid_summary"}
 			for _, kind := range kinds[:len(kinds)-1] {
 				r.g.sendNotice(chatID, kind, nil)
 			}
@@ -99,10 +101,7 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 			if len(sent) != len(kinds) {
 				t.Fatalf("sent %d notices, want %d", len(sent), len(kinds))
 			}
-			cooldowns := []time.Duration{24 * time.Hour, time.Hour, 0, 0}
-			if tc.assigned {
-				kinds[0] = "guard_bypassed"
-			}
+			cooldowns := []time.Duration{24 * time.Hour, 24 * time.Hour, time.Hour, 0, 0}
 			for i, n := range sent {
 				if n.ChatID != chatID || n.OwnerID != tc.owner || n.Channel != (tc.chatType == models.ChatTypeChannel) ||
 					n.Kind != kinds[i] || n.Cooldown != cooldowns[i] || len(n.Buttons) != 0 {
@@ -168,7 +167,7 @@ func (s *countingSender) Enqueue(r sender.Request) error {
 	return nil
 }
 
-func TestUnqueriedApplicationNoticeFollowsGuardAssignment(t *testing.T) {
+func TestUnqueriedApplicationNotifiesOnlyUnassignedChats(t *testing.T) {
 	const chatID = -100122
 	type delivery struct {
 		kind     string
@@ -196,37 +195,45 @@ func TestUnqueriedApplicationNoticeFollowsGuardAssignment(t *testing.T) {
 		texts = append(texts, n.Text)
 	})
 	updateID := int64(0)
-	apply := func(assigned bool) {
+	apply := func(user int64) {
 		t.Helper()
-		view.assigned.Store(assigned)
 		updateID++
-		assertApplicationsAck(t, r.accept(chatID, 21, updateID, ""))
+		assertApplicationsAck(t, r.accept(chatID, user, updateID, ""))
 	}
-	apply(false)
-	apply(false)
-	apply(true)
-	apply(true)
-	apply(false)
+	apply(21)
+	apply(21)
 	r.clock.Advance(24 * time.Hour)
-	apply(true)
-	apply(false)
-	want := []delivery{
-		{"guard_unassigned", true}, {"guard_unassigned", false},
-		{"guard_bypassed", true}, {"guard_bypassed", false}, {"guard_unassigned", false},
-		{"guard_bypassed", true}, {"guard_unassigned", true},
-	}
+	apply(21)
+	want := []delivery{{"guard_unassigned", true}, {"guard_unassigned", false}, {"guard_unassigned", true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("notices = %+v, want %+v", got, want)
 	}
-	if !strings.Contains(texts[0], "尚未被设为本群的入群审核机器人") || !strings.Contains(texts[2], "客户端版本较旧") {
+	if !strings.Contains(texts[0], "尚未被设为本群的入群审核机器人") {
 		t.Fatalf("notice texts = %q", texts)
+	}
+	assertFlowEmpty(t, r.writes)
+
+	// An assigned chat verifies the applicant privately instead of notifying the owner.
+	view.assigned.Store(true)
+	updateID++
+	receipt := r.accept(chatID, 22, updateID, "")
+	created := r.write()
+	created.done(nil)
+	assertApplicationsAck(t, receipt)
+	request := r.send()
+	request.Done(runtimeShutdownResult())
+	if request.Method != privateP0Method {
+		t.Fatalf("assigned chat sent %s, want a private message", request.Method)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("assigned chat notified the owner: %+v", got[len(want):])
 	}
 }
 
 func TestBypassedNoticeCopy(t *testing.T) {
 	for _, tc := range []struct{ language, want string }{
-		{"en", "possibly because the applicant's Telegram app is outdated"},
-		{"zh-Hans", "已留给管理员审批"},
+		{"en", "could not verify the applicants in a private chat either"},
+		{"zh-Hans", "私信申请人也没有成功，已留给管理员审批"},
 	} {
 		t.Run(tc.language, func(t *testing.T) {
 			var sent []notify.Notice
@@ -237,7 +244,7 @@ func TestBypassedNoticeCopy(t *testing.T) {
 				d.Notifier = noticeSink(func(n notify.Notice) { sent = append(sent, n) })
 				d.UserLanguage = func(int64) string { return tc.language }
 			})
-			r.g.sendNotice(-100122, noticeUnassigned, nil)
+			r.g.sendNotice(-100122, noticeBypassed, nil)
 			if len(sent) != 1 || sent[0].Kind != "guard_bypassed" || !strings.Contains(sent[0].Text, "<b>team</b>") ||
 				!strings.Contains(sent[0].Text, tc.want) {
 				t.Fatalf("sent = %+v, want a bypassed notice containing %q", sent, tc.want)

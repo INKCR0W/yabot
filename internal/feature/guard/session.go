@@ -2,6 +2,8 @@ package guard
 
 import (
 	"crypto/sha256"
+	"database/sql/driver"
+	"errors"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
@@ -57,9 +59,48 @@ const (
 	ReasonCooldown          Reason = "cooldown"
 )
 
+// Mode is how the applicant is reached: Telegram's join request query, or a private message
+// for requests that arrive without one.
+type Mode uint8
+
+const (
+	ModeQuery Mode = iota
+	ModePrivate
+)
+
+func (m Mode) String() string {
+	if m == ModePrivate {
+		return "private"
+	}
+	return "query"
+}
+
+func (m Mode) Value() (driver.Value, error) { return m.String(), nil }
+
+func (m *Mode) Scan(src any) error {
+	var text string
+	switch v := src.(type) {
+	case string:
+		text = v
+	case []byte:
+		text = string(v)
+	}
+	switch text {
+	case "query":
+		*m = ModeQuery
+	case "private":
+		*m = ModePrivate
+	default:
+		return errors.New("invalid guard mode")
+	}
+	return nil
+}
+
 type Session struct {
 	Chat, User    int64
-	QueryID       string
+	QueryID       string // Generated with privateQueryPrefix for private sessions.
+	Mode          Mode
+	UserChatID    int64 // Private chat with the applicant; only private sessions use it.
 	State         State
 	Result        Result // Set only after closure.
 	Attempts      uint8  // Used attempts. The current API attempt is Attempts + 1.
@@ -75,6 +116,12 @@ type Session struct {
 	DecidingSince time.Time
 	P0Ambiguous   bool
 	Seq           uint32
+}
+
+// presentWindow reports whether the session's decision must reach Telegram before PresentBy:
+// a decision made before a query session was presented.
+func (s Session) presentWindow() bool {
+	return s.Mode == ModeQuery && s.Deadline.IsZero()
 }
 
 func (s Session) Order() dispatch.Order {

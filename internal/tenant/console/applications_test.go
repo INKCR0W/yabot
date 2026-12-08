@@ -73,17 +73,17 @@ func TestApplicationsShowLiveNames(t *testing.T) {
 		d.Applications = fixtureApplications{days: 7, read: func(_ context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error) {
 			gotChat, gotBefore, gotLimit = chatID, before, limit
 			return []contract.Application{
-				{UserID: 1, Status: "verifying", RequestedAt: requested},
-				{UserID: 2, Status: "failed", Reason: "chat_closed", RequestedAt: requested.Add(-time.Second)},
-				{UserID: 3, Status: "declined", Reason: "verify_failed", RequestedAt: requested.Add(-time.Minute)},
+				{UserID: 1, Status: "verifying", RequestedAt: requested, Mode: "private"},
+				{UserID: 2, Status: "failed", Reason: "chat_closed", RequestedAt: requested.Add(-time.Second), Mode: "query"},
+				{UserID: 3, Status: "declined", Reason: "verify_failed", RequestedAt: requested.Add(-time.Minute), Mode: "query"},
 			}, "1699999940123.9", nil
 		}}
 	})
 	response := f.get(t, detailPath+"/applications?before=1700000000999.12", signedAuthorization(ownerID, "en", f.now), "en")
 	assertResponse(t, response, http.StatusOK, `{"entries":[
-		{"id":1,"name":"Ann Lee","username":"ann","status":"verifying","reason":"","requested_at":1700000000123},
-		{"id":2,"name":"","username":"","status":"failed","reason":"chat_closed","requested_at":1699999999123},
-		{"id":3,"name":"Bo","username":"","status":"declined","reason":"verify_failed","requested_at":1699999940123}
+		{"id":1,"name":"Ann Lee","username":"ann","status":"verifying","reason":"","requested_at":1700000000123,"mode":"private"},
+		{"id":2,"name":"","username":"","status":"failed","reason":"chat_closed","requested_at":1699999999123,"mode":"query"},
+		{"id":3,"name":"Bo","username":"","status":"declined","reason":"verify_failed","requested_at":1699999940123,"mode":"query"}
 	],"next":"1699999940123.9","retention_days":7}`)
 	if gotChat != fixtureChatID || gotBefore != "1700000000999.12" || gotLimit != 50 {
 		t.Errorf("Applications(%d, %q, %d), want the fixture chat, the cursor and 50", gotChat, gotBefore, gotLimit)

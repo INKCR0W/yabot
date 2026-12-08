@@ -14,13 +14,14 @@ import (
 
 func (g *Guard) handleApplication(_ context.Context, sh *dispatch.Shard, u *models.Update, recvAt time.Time, ack dispatch.Ack) {
 	req := u.ChatJoinRequest
-	s := Session{Chat: req.Chat.ID, User: req.From.ID, QueryID: req.QueryID, UpdateID: u.ID, ReqDate: int64(req.Date), RecvAt: recvAt}
+	s := Session{Chat: req.Chat.ID, User: req.From.ID, QueryID: req.QueryID,
+		UpdateID: u.ID, ReqDate: int64(req.Date), RecvAt: recvAt}
 	if _, ok := dispatch.OrderOf(u); !ok || s.Chat == 0 || s.User <= 0 || s.UpdateID <= 0 || s.ReqDate <= 0 {
 		g.observe(s, "invalid_update", slog.LevelError)
 		ack.Done(dispatch.Permanent(errors.New("guard: invalid join request update")))
 		return
 	}
-	w := &eventWork{source: s, ack: ack, viaLink: req.InviteLink != nil}
+	w := &eventWork{source: s, ack: ack, viaLink: req.InviteLink != nil, lang: req.From.LanguageCode, userChatID: req.UserChatID}
 	w.primaryLink = w.viaLink && req.InviteLink.IsPrimary
 	if !sh.Defer(keyOf(s.Chat, s.User), g.item(w)) {
 		g.observe(s, "mailbox_full", slog.LevelInfo)
@@ -29,9 +30,17 @@ func (g *Guard) handleApplication(_ context.Context, sh *dispatch.Shard, u *mode
 }
 
 func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *eventWork, now time.Time) {
+	if w.source.QueryID == "" {
+		// Without a query YaBot can only message the applicant, and only where it is the assigned join request bot.
+		if chat, ok := g.deps.Chats.State(w.source.Chat); ok && chat.GuardAssigned {
+			w.source.Mode, w.source.QueryID, w.source.UserChatID = ModePrivate, newPrivateQueryID(), w.userChatID
+			g.observe(w.source, "private_application", slog.LevelInfo, "via_link", w.viaLink, "primary_link", w.primaryLink)
+		}
+	}
 	s := w.source
-	in := application{chat: s.Chat, user: s.User, queryID: s.QueryID, order: s.Order(), recvAt: s.RecvAt, now: now,
-		presentBudget: g.deps.PresentBudget, backlogCutoff: g.deps.BacklogCutoff, viaLink: w.viaLink, primaryLink: w.primaryLink}
+	in := application{chat: s.Chat, user: s.User, queryID: s.QueryID, mode: s.Mode, userChatID: s.UserChatID,
+		order: s.Order(), recvAt: s.RecvAt, now: now, presentBudget: g.deps.PresentBudget, backlogCutoff: g.deps.BacklogCutoff,
+		viaLink: w.viaLink, primaryLink: w.primaryLink}
 	if s.QueryID != "" {
 		if current, ok := local.sessions[k]; ok {
 			in.active = &current.Session
@@ -72,7 +81,13 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 			w.claim.total = g.quota.takeTotal()
 			return w.claim.total
 		},
-		wouldMiss: func(by time.Time) bool { return g.deps.Sender.WouldMiss(sender.Deadline, s.Chat, by) },
+		wouldMiss: func(by time.Time) bool {
+			target := s.Chat
+			if s.Mode == ModePrivate {
+				target = s.UserChatID
+			}
+			return g.deps.Sender.WouldMiss(sender.Deadline, target, by)
+		},
 	})
 	g.sendRaidSummary(raidEnded)
 	if raidStarted {
@@ -102,7 +117,7 @@ func (g *Guard) chatSettings(chat int64, state chats.ChatState) Settings {
 }
 
 func (g *Guard) finishApplication(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *eventWork, r applicationResult, now time.Time) {
-	if r.outcome == applicationMissed || r.outcome == applicationDirectQueue {
+	if r.outcome == applicationMissed || r.outcome == applicationDirectQueue || r.outcome == applicationUnassigned {
 		local.recent.advance(k, w.source.Order(), w.source.RecvAt, now)
 	}
 	g.executeEffects(sh, k, w, r.effects, r.outcome == applicationDirectQueue)

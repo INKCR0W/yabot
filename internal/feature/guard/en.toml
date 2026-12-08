@@ -5,7 +5,7 @@ enabled_help = "When verification is off, join requests go to administrators for
 verifier = "Verification provider"
 verifier_help = "Choose the service applicants use to verify their join requests."
 timeout = "Time limit"
-timeout_help = "The time limit starts when Telegram launches the verification page for the applicant, so page loading counts toward it."
+timeout_help = "The time limit starts when Telegram launches the verification page for the applicant (or when YaBot sends them a verification link in private chat), so page loading counts toward it."
 max_attempts = "Maximum attempts"
 max_attempts_help = "Set how many verification attempts each join request gets."
 on_fail = "When verification fails"
@@ -47,9 +47,13 @@ disabled = "Disabled"
 verifying = "Applicants in verification ({count})"
 raid = "Join requests are surging"
 
+[private]
+message = "You requested to join <b>{title}</b>.\nTap the button below within {minutes} min to verify. You'll be approved automatically once you pass."
+button = "Verify"
+
 [notices]
 guard_unassigned = "<b>{title}</b> received join requests without verification because YaBot is not assigned as the bot that handles them. Review the chat settings to assign YaBot."
-guard_bypassed = "<b>{title}</b> received join requests that were not handed to YaBot for verification, possibly because the applicant's Telegram app is outdated. They are left for administrators to approve. Please review them in the chat's join requests."
+guard_bypassed = "<b>{title}</b> received join requests that were not handed to YaBot for verification, and YaBot could not verify the applicants in a private chat either. They are left for administrators to approve. Please review them in the chat's join requests."
 guard_missed = "YaBot could not handle some join requests for <b>{title}</b> in time. A restart or a slow Telegram response may have caused the delay. Please check the pending join requests and review any that remain."
 raid_started_challenge = "Join requests for <b>{title}</b> have surged. YaBot is verifying new requests as usual."
 raid_started_queue = "Join requests for <b>{title}</b> have surged. YaBot is sending new requests to administrators for review."

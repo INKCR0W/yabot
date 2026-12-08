@@ -19,6 +19,7 @@ const (
 	deliveryQueryExpired
 	deliveryClosed
 	deliveryForbidden
+	deliveryUnreachable
 	deliveryUnexpected
 )
 
@@ -77,6 +78,10 @@ func handleP0(s Session, r sender.Result, now time.Time, p policy) (Session, []e
 		return s, []effect{observe("p0_result", d.reason, slog.LevelInfo)}
 	}
 	s.P0Ambiguous = s.P0Ambiguous || r.Ambiguous
+	// The applicant blocked the bot or cannot be messaged; the request is left for administrators.
+	if s.Mode == ModePrivate && (d.kind == deliveryForbidden || d.kind == deliveryClosed && r.Outcome.Reason == telegram.ChatGone) {
+		d = delivery{kind: deliveryUnreachable, reason: "unreachable"}
+	}
 	switch d.kind {
 	case deliveryOK:
 		s = present(s, now, p)
@@ -104,6 +109,9 @@ func handleP0(s Session, r sender.Result, now time.Time, p policy) (Session, []e
 }
 
 func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
+	if ev.Superseded {
+		return closeSession(s, ResultSuperseded, now)
+	}
 	r := ev.SendResult
 	d := classifyDelivery(r)
 	switch d.kind {
@@ -116,7 +124,7 @@ func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
 	}
 
 	switch {
-	case s.Deadline.IsZero() && (d.kind == deliveryRetry || d.kind == deliveryBusy || d.kind == deliveryExpired || d.kind == deliveryQueryExpired):
+	case s.presentWindow() && (d.kind == deliveryRetry || d.kind == deliveryBusy || d.kind == deliveryExpired || d.kind == deliveryQueryExpired):
 		s, effects := closeSession(s, ResultMissed, now)
 		return s, append(effects, observe("missed", d.reason, slog.LevelInfo))
 	case d.kind == deliveryQueryExpired:
@@ -129,7 +137,7 @@ func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
 			}
 		}
 		return closeSession(s, ResultExpired, now)
-	case !s.Deadline.IsZero() && (d.kind == deliveryRetry || d.kind == deliveryBusy):
+	case !s.presentWindow() && (d.kind == deliveryRetry || d.kind == deliveryBusy):
 		retryAt := now.Add(decisionRetryDelay)
 		if d.kind == deliveryRetry && !retryAt.Round(0).Before(s.DecidingSince.Add(decisionRetryWindow)) {
 			s, effects := closeSession(s, ResultError, now)

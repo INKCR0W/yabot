@@ -17,9 +17,9 @@ import (
 const statusVerifying = "verifying"
 
 const (
-	activeApplicationsSQL = `SELECT user_id, recv_at FROM guard_sessions
+	activeApplicationsSQL = `SELECT user_id, recv_at, mode FROM guard_sessions
 WHERE chat_id = ? ORDER BY recv_at DESC, user_id DESC`
-	closedApplicationsSQL = `SELECT id, user_id, result, reason, recv_at FROM guard_history
+	closedApplicationsSQL = `SELECT id, user_id, result, reason, recv_at, mode FROM guard_history
 WHERE chat_id = ? AND (recv_at, id) < (?, ?) ORDER BY recv_at DESC, id DESC LIMIT ?`
 	nextHistoryChatSQL = `SELECT chat_id, recv_at FROM guard_history
 WHERE chat_id > ? ORDER BY chat_id, recv_at LIMIT 1`
@@ -108,10 +108,11 @@ type closedApplication struct {
 func scanActiveApplication(rows *sql.Rows) (contract.Application, error) {
 	var a contract.Application
 	var recvAt int64
-	if err := rows.Scan(&a.UserID, &recvAt); err != nil {
+	var mode Mode
+	if err := rows.Scan(&a.UserID, &recvAt, &mode); err != nil {
 		return contract.Application{}, errors.New("decode guard session for application list")
 	}
-	a.Status, a.RequestedAt = statusVerifying, time.UnixMilli(recvAt).UTC()
+	a.Status, a.RequestedAt, a.Mode = statusVerifying, time.UnixMilli(recvAt).UTC(), mode.String()
 	return a, nil
 }
 
@@ -119,11 +120,12 @@ func scanClosedApplication(rows *sql.Rows) (closedApplication, error) {
 	var row closedApplication
 	var result Result
 	var reason Reason
-	if err := rows.Scan(&row.cursor.id, &row.UserID, &result, &reason, &row.cursor.at); err != nil {
+	var mode Mode
+	if err := rows.Scan(&row.cursor.id, &row.UserID, &result, &reason, &row.cursor.at, &mode); err != nil {
 		return closedApplication{}, fmt.Errorf("decode guard history %d for application list", row.cursor.id)
 	}
 	row.Status, row.Reason = applicationStatus(result, reason)
-	row.RequestedAt = time.UnixMilli(row.cursor.at).UTC()
+	row.RequestedAt, row.Mode = time.UnixMilli(row.cursor.at).UTC(), mode.String()
 	return row, nil
 }
 
