@@ -384,6 +384,7 @@ func TestPrivacyClearsCooldownFromNewerRecentEntry(t *testing.T) {
 	p0 := privacyApply(t, r, 1, apiQuery)
 	p0.Done(flowResult(telegram.OK, telegram.ReasonNone))
 	submit := requestSubmit(r, t.Context(), apiQuery, submitFirst)
+	passDisplayDelay(t, r)
 	answer := r.send()
 
 	arm()

@@ -61,6 +61,7 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 			report := r.startGuardRequest("report", apiQuery, apiReportBody)
 			r.write().done(nil)
 			assertGuardJSON(t, takeRuntime(t, report), http.StatusOK, `{"result":"queued"}`)
+			passDisplayDelay(t, r)
 			answer := r.send()
 			r.flush(k)
 			logs.Reset()
@@ -102,6 +103,39 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 				t.Errorf("closure count = %d, want one", got)
 			}
 		})
+	}
+}
+
+func TestRuntimeDelayedDecisionIsNotSentAfterTheChatIsRemoved(t *testing.T) {
+	view := &reconcileView{states: map[int64]chats.ChatState{apiChat: chats.Active}}
+	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+		d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
+		d.Chats = view
+	})
+	k := keyOf(apiChat, apiUser)
+	receipt := r.accept(apiChat, apiUser, 1, apiQuery)
+	r.write().done(nil)
+	assertApplicationsAck(t, receipt)
+	r.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
+	r.write().done(nil)
+	report := r.startGuardRequest("report", apiQuery, apiReportBody)
+	r.write().done(nil)
+	assertGuardJSON(t, takeRuntime(t, report), http.StatusOK, `{"result":"declined"}`)
+	r.flush(k)
+	assertFlowEmpty(t, r.sends)
+
+	view.set(apiChat, chats.Removed)
+	r.advance(0)
+	r.write().done(nil)
+	r.flush(k)
+	stale := r.metrics.GetOrCreateCounter("yabot_guard_stale_event_total")
+	before := stale.Get()
+	r.advance(3 * time.Second)
+	takeRuntime(t, r.timers)
+	r.flush(k)
+	assertNoRuntimeEffects(t, r)
+	if got := stale.Get(); got != before+1 {
+		t.Fatalf("stale events = %d, want the display timer ignored once", got-before)
 	}
 }
 
@@ -448,6 +482,9 @@ func TestRuntimeAppliesEachOutcomeSetting(t *testing.T) {
 				case "on_client_fail":
 					r.startGuardRequest("report", apiQuery, apiReportBody)
 				}
+				if trigger != "on_timeout" {
+					passDisplayDelay(t, r)
+				}
 				answer := r.send()
 				want := DecisionDecline
 				if trigger == queued {
@@ -491,6 +528,22 @@ func advanceFlowTimer(t *testing.T, r *runtimeHarness, at time.Time) {
 		t.Fatalf("timer at %v: %v", at, err)
 	}
 	r.advance(at.Sub(r.clock.Now()))
+}
+
+// passDisplayDelay lets a non-approval the user caused reach Telegram: nothing is sent until 3 seconds pass.
+func passDisplayDelay(t *testing.T, r *runtimeHarness) {
+	t.Helper()
+	at := r.clock.Now().Add(3 * time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
+	defer cancel()
+	if err := r.clock.WaitForTimer(ctx, at); err != nil {
+		t.Fatalf("display timer at %v: %v", at, err)
+	}
+	assertFlowEmpty(t, r.sends)
+	r.advance(at.Sub(r.clock.Now()))
+	if fired := takeRuntime(t, r.timers); !fired.Equal(at) {
+		t.Fatalf("timer fired for %v, want display timer at %v", fired, at)
+	}
 }
 
 func assertFlowEmpty[T any](t *testing.T, queued <-chan T) {

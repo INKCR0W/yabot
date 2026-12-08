@@ -207,6 +207,21 @@ func TestRecoverCountsSessionsAboveQuotaUntilTheyClose(t *testing.T) {
 	}
 }
 
+func TestRecoverSendsAUserCausedDecisionWithoutTheDisplayDelay(t *testing.T) {
+	const chat = -525
+	db := newGuardTestStore(t)
+	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Store = db })
+	now := r.clock.Now()
+	s := recoverySession(now, chat, 1, 1)
+	s.State, s.Decision, s.Reason, s.DecidingSince = StateDeciding, DecisionDecline, ReasonClientFailed, now
+	writeRecoverySessions(t, db, s)
+	startGuardForTest(t, r)
+	answer := r.send()
+	assertFlowRequest(t, answer, answerMethod, sender.Decision, chat, time.Time{},
+		map[string][]string{"chat_join_request_query_id": {s.QueryID}, "result": {"decline"}})
+	answer.Done(sender.Result{Dropped: sender.Shutdown})
+}
+
 func TestRecoverPreDecisionUsesOnlyGlobalQuota(t *testing.T) {
 	const chat, otherChat = -523, -524
 	db := newGuardTestStore(t)

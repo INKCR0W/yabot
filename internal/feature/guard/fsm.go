@@ -26,7 +26,7 @@ const (
 	eventReport
 	eventCheckResult
 	eventExpire
-	eventResend
+	eventResend // Sends the answer for the current decision round, first or again.
 	eventChatRemoved
 	eventRecover
 	eventAbandon
@@ -135,6 +135,9 @@ const (
 	declineMethod       = "declineChatJoinRequest"
 	decisionRetryDelay  = 30 * time.Second
 	decisionRetryWindow = time.Hour
+	// Telegram closes the verification page as soon as it gets the answer, so a user-caused
+	// non-approval waits this long to let the page show the result.
+	declineDisplayDelay = 3 * time.Second
 )
 
 // step expects an API or asynchronous event to carry its query identity. Recovery,
@@ -220,7 +223,7 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 		s = present(s, now, p)
 	}
 	if kind == replyReport {
-		next, effects := decide(s, p.OnClientFail, ReasonClientFailed, now)
+		next, effects := decideShown(s, p.OnClientFail, ReasonClientFailed, now)
 		effects = append(effects, effect{Reply: &replyEffect{Kind: replyReport, Status: http.StatusOK, Result: pendingResult(next.Decision)}})
 		if wasPresenting {
 			effects = append(effects, presentLatency(s, now))
@@ -278,20 +281,20 @@ func handleCheck(s Session, ev event, now time.Time, p policy) (Session, []effec
 		s, effects = decide(s, DecisionApprove, ReasonVerified, now)
 		return s, append(effects, effect{Reply: &replyEffect{Kind: replyAwaitApproval, Seq: ev.Seq}})
 	case verifier.Fail:
-		s, effects = decide(s, p.OnFail, ReasonVerifyFailed, now)
+		s, effects = decideShown(s, p.OnFail, ReasonVerifyFailed, now)
 	case verifier.Retry:
 		s.Attempts++
 		switch {
 		case !now.Before(s.Deadline):
-			s, effects = expire(s, now, p)
-			if s.State == StateClosed {
-				return s, effects
+			if unopenedAmbiguous(s) {
+				return expire(s, now, p)
 			}
+			s, effects = decideShown(s, p.OnTimeout, ReasonTimeout, now)
 		case int(s.Attempts) >= p.MaxAttempts:
 			if ev.VerifierError {
-				s, effects = decide(s, p.OnClientFail, ReasonVerifierError, now)
+				s, effects = decideShown(s, p.OnClientFail, ReasonVerifierError, now)
 			} else {
-				s, effects = decide(s, p.OnFail, ReasonAttemptsExhausted, now)
+				s, effects = decideShown(s, p.OnFail, ReasonAttemptsExhausted, now)
 			}
 		default:
 			s.State, s.Inflight = StatePresented, false
@@ -309,11 +312,15 @@ func handleCheck(s Session, ev event, now time.Time, p policy) (Session, []effec
 }
 
 func expire(s Session, now time.Time, p policy) (Session, []effect) {
-	if s.P0Ambiguous && !s.Opened {
+	if unopenedAmbiguous(s) {
 		s, effects := closeSession(s, ResultMissed, now)
 		return s, append(effects, observe("missed", "p0_unopened", slog.LevelInfo))
 	}
 	return decide(s, p.OnTimeout, ReasonTimeout, now)
+}
+
+func unopenedAmbiguous(s Session) bool {
+	return s.P0Ambiguous && !s.Opened
 }
 
 func recoverSession(s Session, removed bool, now time.Time, p policy) (Session, []effect) {
@@ -343,10 +350,23 @@ func recoverSession(s Session, removed bool, now time.Time, p policy) (Session, 
 }
 
 func decide(s Session, decision Decision, reason Reason, now time.Time) (Session, []effect) {
+	s = deciding(s, decision, reason, now)
+	return s, []effect{persist(s), send(s, answerMethod)}
+}
+
+// decideShown commits a non-approval the user is watching and sends the answer after declineDisplayDelay.
+func decideShown(s Session, decision Decision, reason Reason, now time.Time) (Session, []effect) {
+	s = deciding(s, decision, reason, now)
+	return s, []effect{persist(s), {ScheduleAt: &scheduleAtEffect{
+		Kind: eventResend, At: now.Add(declineDisplayDelay), QueryID: s.QueryID, Seq: s.Seq,
+	}}}
+}
+
+func deciding(s Session, decision Decision, reason Reason, now time.Time) Session {
 	s.State, s.Inflight = StateDeciding, false
 	s.Decision, s.Reason, s.DecidingSince = decision, reason, now.Round(0)
 	s.Seq++
-	return s, []effect{persist(s), send(s, answerMethod)}
+	return s
 }
 
 func present(s Session, now time.Time, p policy) Session {

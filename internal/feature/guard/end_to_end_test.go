@@ -76,10 +76,23 @@ func TestGuardEndToEnd(t *testing.T) {
 					assertGuardJSON(t, takeRuntime(t, response), http.StatusOK, `{"result":"retry","attempt":2}`)
 					response = r.submit(`{"attempt":2,"payload":{"token":"next-token"}}`, "next-token")
 				}
-				r.answer(apiQuery, tc.answer)
+				if tc.result == ResultApproved {
+					r.answer(apiQuery, tc.answer)
+				}
 				assertGuardJSON(t, takeRuntime(t, response), http.StatusOK, fmt.Sprintf(`{"result":%q}`, tc.result))
+				closedAt := at
+				if tc.result != ResultApproved {
+					// The verification page shows the result before Telegram receives the answer and closes it.
+					synctest.Wait()
+					assertFlowEmpty(t, r.botCalls)
+					r.clock.Advance(3 * time.Second)
+					closedAt = r.clock.Now()
+					r.answer(apiQuery, tc.answer)
+				}
 				synctest.Wait()
-				want := []historyRow{e2eHistory(apiQuery, 1, at, tc.result, tc.reason)}
+				first := e2eHistory(apiQuery, 1, at, tc.result, tc.reason)
+				first.ClosedAt = closedAt.UTC()
+				want := []historyRow{first}
 				if tc.reason == ReasonVerifyFailed {
 					const nextQuery = "second-application"
 					r.clock.Advance(time.Second)

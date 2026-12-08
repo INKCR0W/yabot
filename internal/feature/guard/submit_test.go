@@ -347,6 +347,9 @@ func TestSubmitReportsVerifierResultBeforeCommit(t *testing.T) {
 				if tc.result == "retry" {
 					body = `{"result":"retry","attempt":2}`
 				} else {
+					if tc.outcome == verifier.Fail {
+						passDisplayDelay(t, r)
+					}
 					r.send().Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
 					r.write().done(nil)
 				}
@@ -384,6 +387,7 @@ func TestSubmitLastAttemptUsesTheFailurePolicyForTheCheckResult(t *testing.T) {
 			first := requestSubmit(r, t.Context(), submitQuery, submitFirst)
 			r.write().done(nil)
 			assertGuardJSON(t, takeRuntime(t, first), http.StatusOK, `{"result":"`+tc.result+`"}`)
+			passDisplayDelay(t, r)
 			answer := r.send()
 			if answer.Method != answerMethod {
 				t.Fatalf("completed check sent %q, want answer", answer.Method)

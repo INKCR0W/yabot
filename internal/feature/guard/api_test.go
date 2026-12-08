@@ -624,13 +624,15 @@ func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T)
 				assertFlowEmpty(t, retry)
 				assertFlowEmpty(t, r.sends)
 				written.done(nil)
+				assertGuardJSON(t, takeRuntime(t, retry), 200, fmt.Sprintf(`{"result":%q}`, tc.result))
+				assertGuardJSON(t, r.guardRoundTrip("open", apiQuery, r.clock.Now(), "{}"), 200,
+					openJSON(StateDeciding, strconv.Quote(tc.result), "Snapshot title", 300, 1, 3, ""))
+				assertGuardJSON(t, r.guardRoundTrip("report", apiQuery, r.clock.Now(), body), 200, fmt.Sprintf(`{"result":%q}`, tc.result))
+				passDisplayDelay(t, r)
 				decision := r.send()
 				defer decision.Done(runtimeShutdownResult())
 				assertFlowRequest(t, decision, answerMethod, sender.Decision, apiChat, time.Time{},
 					map[string][]string{"chat_join_request_query_id": {apiQuery}, "result": {tc.decision}})
-				assertGuardJSON(t, takeRuntime(t, retry), 200, fmt.Sprintf(`{"result":%q}`, tc.result))
-				assertGuardJSON(t, r.guardRoundTrip("open", apiQuery, r.clock.Now(), "{}"), 200,
-					openJSON(StateDeciding, strconv.Quote(tc.result), "Snapshot title", 300, 1, 3, ""))
 				counter := r.metrics.GetOrCreateCounter(`yabot_turnstile_client_errors_total{code="` + tc.category + `"}`)
 				if counter.Get() == 0 {
 					t.Fatalf("client errors with category %q were not counted", tc.category)

@@ -41,6 +41,7 @@ type modelRecord struct {
 	bestEffort bool
 	method     string
 	timer      eventKind
+	shown      bool
 	reply      replyKind
 	status     int
 	report     reportKind
@@ -132,7 +133,7 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 	case view.State == StateVerifying && e.Kind == eventCheckResult:
 		rec.checked(view)
 	case view.State == StatePresented && e.Kind == eventExpire:
-		rec.timeout(view)
+		rec.timeout(view, false)
 	default:
 		rec.invalid()
 	}
@@ -181,7 +182,7 @@ func (r *modelRecord) api(view Session) {
 		return
 	}
 	r.timer = 0
-	r.decide(r.input.policy.OnClientFail, ReasonClientFailed)
+	r.decideShown(r.input.policy.OnClientFail, ReasonClientFailed)
 }
 
 func (r *modelRecord) show() {
@@ -205,11 +206,23 @@ func (r *modelRecord) decide(decision Decision, reason Reason) {
 	r.method = "answerChatJoinRequestQuery"
 }
 
-func (r *modelRecord) timeout(view Session) {
-	if view.P0Ambiguous && !view.Opened {
+// decideShown records a decision the user is watching; its answer waits for the display timer.
+func (r *modelRecord) decideShown(decision Decision, reason Reason) {
+	r.decide(decision, reason)
+	r.method = ""
+	r.timer = eventResend
+	r.shown = true
+}
+
+// timeout decides by the timeout policy; shown is set when a late check result reaches a watching user.
+func (r *modelRecord) timeout(view Session, shown bool) {
+	switch {
+	case view.P0Ambiguous && !view.Opened:
 		r.close(ResultMissed)
 		r.missed = "p0_unopened"
-	} else {
+	case shown:
+		r.decideShown(r.input.policy.OnTimeout, ReasonTimeout)
+	default:
 		r.decide(r.input.policy.OnTimeout, ReasonTimeout)
 	}
 }
@@ -251,21 +264,21 @@ func (r *modelRecord) checked(view Session) {
 		r.decide(DecisionApprove, ReasonVerified)
 		r.reply = replyAwaitApproval
 	case verifier.Fail:
-		r.decide(policy.OnFail, ReasonVerifyFailed)
+		r.decideShown(policy.OnFail, ReasonVerifyFailed)
 		r.reply = replyCheck
 		r.status = http.StatusOK
 	case verifier.Retry:
 		r.useAttempt = true
 		switch {
 		case !r.input.at.Before(view.Deadline):
-			r.timeout(view)
+			r.timeout(view, true)
 		case int(view.Attempts)+1 < policy.MaxAttempts:
 			r.state = StatePresented
 			r.save = true
 		case r.input.event.VerifierError:
-			r.decide(policy.OnClientFail, ReasonVerifierError)
+			r.decideShown(policy.OnClientFail, ReasonVerifierError)
 		default:
-			r.decide(policy.OnFail, ReasonAttemptsExhausted)
+			r.decideShown(policy.OnFail, ReasonAttemptsExhausted)
 		}
 		if r.result == "" {
 			r.reply = replyCheck
@@ -482,8 +495,12 @@ func modelEffects(before, after Session, rec modelRecord) []effect {
 			Kind: eventExpire, At: after.Deadline, QueryID: after.QueryID,
 		}})
 	case eventResend:
+		delay := 30 * time.Second
+		if rec.shown {
+			delay = 3 * time.Second
+		}
 		effects = append(effects, effect{ScheduleAt: &scheduleAtEffect{
-			Kind: eventResend, At: rec.input.at.Add(30 * time.Second), QueryID: after.QueryID, Seq: after.Seq,
+			Kind: eventResend, At: rec.input.at.Add(delay), QueryID: after.QueryID, Seq: after.Seq,
 		}})
 	}
 	latency := effect{Metric: &metricEffect{

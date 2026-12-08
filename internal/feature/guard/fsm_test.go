@@ -495,14 +495,79 @@ func TestStepExpiryAfterSuccessfulP0Retry(t *testing.T) {
 
 func requireStepDecision(t *testing.T, before, after Session, now time.Time, decision Decision, reason Reason, effects stepEffects) {
 	t.Helper()
+	requireStepDeciding(t, before, after, now, decision, reason, effects)
+	if effects.schedule != nil {
+		t.Fatalf("decision effects = %+v, want recorded decision without another timer", effects)
+	}
+	requireStepSend(t, effects.send, after, "answerChatJoinRequestQuery", sender.Decision, time.Time{})
+}
+
+// requireStepShownDecision expects the answer to wait for the display delay, then go out for the same round.
+func requireStepShownDecision(t *testing.T, before, after Session, now time.Time, p policy, decision Decision, reason Reason, effects stepEffects) {
+	t.Helper()
+	requireStepDeciding(t, before, after, now, decision, reason, effects)
+	timer := effects.schedule
+	if effects.send != nil || timer == nil || timer.QueryID != after.QueryID || timer.Seq != after.Seq ||
+		!timer.At.Equal(now.Add(3*time.Second)) {
+		t.Fatalf("decision effects = %+v, want no send and a timer 3s later", effects)
+	}
+	due := event{Kind: timer.Kind, QueryID: timer.QueryID, Seq: timer.Seq, For: timer.At}
+	sent, out := step(after, due, timer.At, p)
+	observed := inspectStepEffects(t, out)
+	if sent.State != StateDeciding || sent.Decision != decision || observed.persist != nil || observed.schedule != nil {
+		t.Fatalf("display timer produced %+v, %+v, want the stored decision sent", sent, observed)
+	}
+	requireStepSend(t, observed.send, sent, "answerChatJoinRequestQuery", sender.Decision, time.Time{})
+}
+
+func requireStepDeciding(t *testing.T, before, after Session, now time.Time, decision Decision, reason Reason, effects stepEffects) {
+	t.Helper()
 	if after.State != StateDeciding || after.Decision != decision || after.Reason != reason || after.Seq != before.Seq+1 ||
 		after.Inflight || !after.DecidingSince.Equal(now) {
 		t.Fatalf("deciding session = %+v, want %q for %q at %v", after, decision, reason, now)
 	}
-	if effects.persist == nil || effects.persist.Session != after || effects.schedule != nil {
-		t.Fatalf("decision effects = %+v, want recorded decision without another timer", effects)
+	if effects.persist == nil || effects.persist.Session != after {
+		t.Fatalf("decision effects = %+v, want the decision recorded", effects)
 	}
-	requireStepSend(t, effects.send, after, "answerChatJoinRequestQuery", sender.Decision, time.Time{})
+}
+
+func TestStepDisplayTimerDoesNotSendAfterTheSessionMoves(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind eventKind
+	}{
+		{"chat_removed", eventChatRemoved},
+		{"abandoned", eventAbandon},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, now, p := stepTestSession(StatePresented)
+			s.Deadline = now.Add(time.Minute)
+			decided, effects := step(s, stepTestEvent(eventReport, s), now, p)
+			timer := inspectStepEffects(t, effects).schedule
+			if decided.State != StateDeciding || timer == nil {
+				t.Fatalf("report produced %+v, %+v, want a decision waiting on a timer", decided, effects)
+			}
+			closed, _ := step(decided, event{Kind: tc.kind}, now.Add(time.Second), p)
+			if closed.State != StateClosed {
+				t.Fatalf("%s left session %+v open", tc.name, closed)
+			}
+			due := event{Kind: timer.Kind, QueryID: timer.QueryID, Seq: timer.Seq, For: timer.At}
+			got, effects := step(closed, due, timer.At, p)
+			requireStepIgnored(t, closed, got, inspectStepEffects(t, effects))
+		})
+	}
+}
+
+func TestStepRecoverySendsAUserCausedDecisionAtOnce(t *testing.T) {
+	s, now, p := stepTestSession(StatePresented)
+	s.Deadline = now.Add(time.Minute)
+	decided, _ := step(s, stepTestEvent(eventReport, s), now, p)
+	got, effects := step(decided, event{Kind: eventRecover}, now.Add(time.Second), p)
+	observed := inspectStepEffects(t, effects)
+	if got.State != StateDeciding || observed.persist != nil || observed.schedule != nil {
+		t.Fatalf("recovery produced %+v, %+v, want the stored decision sent", got, observed)
+	}
+	requireStepSend(t, observed.send, got, "answerChatJoinRequestQuery", sender.Decision, time.Time{})
 }
 
 func TestStepInflightExpiryWaitsForCurrentCheck(t *testing.T) {
@@ -513,10 +578,11 @@ func TestStepInflightExpiryWaitsForCurrentCheck(t *testing.T) {
 		decide  Decision
 		reply   replyKind
 		result  string
+		shown   bool
 	}{
-		{"pass_after_deadline", verifier.Pass, ReasonVerified, DecisionApprove, replyAwaitApproval, ""},
-		{"fail_after_deadline", verifier.Fail, ReasonVerifyFailed, DecisionDecline, replyCheck, "declined"},
-		{"retry_checks_deadline_before_attempt_limit", verifier.Retry, ReasonTimeout, DecisionQueue, replyCheck, "queued"},
+		{"pass_after_deadline", verifier.Pass, ReasonVerified, DecisionApprove, replyAwaitApproval, "", false},
+		{"fail_after_deadline", verifier.Fail, ReasonVerifyFailed, DecisionDecline, replyCheck, "declined", true},
+		{"retry_checks_deadline_before_attempt_limit", verifier.Retry, ReasonTimeout, DecisionQueue, replyCheck, "queued", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, now, p := stepTestSession(StateVerifying)
@@ -533,7 +599,11 @@ func TestStepInflightExpiryWaitsForCurrentCheck(t *testing.T) {
 			ev.CheckOutcome = tc.outcome
 			next, effects := step(got, ev, now, p)
 			observed = inspectStepEffects(t, effects)
-			requireStepDecision(t, got, next, now, tc.decide, tc.reason, observed)
+			if tc.shown {
+				requireStepShownDecision(t, got, next, now, p, tc.decide, tc.reason, observed)
+			} else {
+				requireStepDecision(t, got, next, now, tc.decide, tc.reason, observed)
+			}
 			if next.Deadline != s.Deadline {
 				t.Fatalf("check changed deadline: %v", next.Deadline)
 			}
@@ -565,7 +635,7 @@ func TestStepAttemptLimitUsesCurrentFailurePolicy(t *testing.T) {
 					if serviceError {
 						decision, reason = onClientFail, ReasonVerifierError
 					}
-					requireStepDecision(t, s, got, now, decision, reason, observed)
+					requireStepShownDecision(t, s, got, now, p, decision, reason, observed)
 					wantReply := map[Decision]string{DecisionDecline: "declined", DecisionQueue: "queued"}[decision]
 					if observed.reply == nil || observed.reply.Kind != replyCheck || observed.reply.Result != wantReply || got.Attempts != 2 {
 						t.Fatalf("exhausted check = %+v, reply = %+v, want %s", got, observed.reply, wantReply)
@@ -668,7 +738,7 @@ func TestStepPresentingAPIRequestsProvePresentationOnlyAfterIdentityAndAttemptCh
 				}
 				requireStepGrant(t, observed.reply, got)
 			case eventReport:
-				requireStepDecision(t, s, got, now, tc.onClient, ReasonClientFailed, observed)
+				requireStepShownDecision(t, s, got, now, p, tc.onClient, ReasonClientFailed, observed)
 				if observed.reply.Kind != replyReport || observed.reply.Result != tc.result {
 					t.Fatalf("report reply = %+v, want %q", observed.reply, tc.result)
 				}
