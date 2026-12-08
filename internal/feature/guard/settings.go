@@ -21,6 +21,7 @@ type Settings struct {
 	RetryCooldown settings.Seconds `json:"retry_cooldown"`
 	RaidRate      int              `json:"raid_rate"`
 	RaidPolicy    string           `json:"raid_policy"`
+	HistoryDays   string           `json:"history_days"`
 }
 
 // registerSettings requires at least one verifier kind and runs before the registry is frozen.
@@ -29,6 +30,7 @@ func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Se
 		prefix       = "guard.settings."
 		verification = "verification"
 		handling     = "handling"
+		history      = "history"
 		turnstile    = "turnstile"
 	)
 	defaultKind := kinds[0]
@@ -48,11 +50,16 @@ func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Se
 
 	decline := settings.Option{Value: string(DecisionDecline), Label: prefix + "options.decline"}
 	queue := settings.Option{Value: string(DecisionQueue), Label: prefix + "options.queue"}
+	var historyDays []settings.Option
+	for _, days := range []string{"1", "3", "7", "14", "30"} {
+		historyDays = append(historyDays, settings.Option{Value: days, Label: prefix + "options.days_" + days})
+	}
 	return settings.Register[Settings](r, settings.Spec{
 		Feature: "guard", Version: 1, PermGroup: "guard", Title: prefix + "title",
 		Groups: []settings.GroupMeta{
 			{ID: verification, Title: prefix + "groups.verification"},
 			{ID: handling, Title: prefix + "groups.handling"},
+			{ID: history, Title: prefix + "groups.history"},
 		},
 		Fields: []settings.Field{
 			{
@@ -100,6 +107,10 @@ func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Se
 					decline,
 					{Value: "ignore", Label: prefix + "options.ignore"},
 				},
+			},
+			{
+				Key: "history_days", Type: settings.FieldEnum, Group: history, Label: prefix + "history_days", Help: prefix + "history_days_help",
+				Default: json.RawMessage(`"30"`), Options: historyDays,
 			},
 		},
 	}), nil

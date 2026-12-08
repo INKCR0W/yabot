@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"testing"
 	"time"
 
@@ -150,53 +149,6 @@ BEGIN SELECT RAISE(FAIL, 'cannot delete history'); END`)
 				}
 			}
 		})
-	}
-}
-
-func TestDeleteExpiredHistory(t *testing.T) {
-	db := newGuardTestStore(t)
-	cutoff := time.Unix(1_700_000_000, 0).UTC()
-	session := Session{Chat: -31, User: 11, State: StatePresenting, RecvAt: cutoff.Add(-time.Hour), PresentBy: cutoff.Add(-time.Hour)}
-	before := cutoff.Add(-time.Millisecond)
-	after := cutoff.Add(time.Millisecond)
-	for _, closedAt := range []time.Time{before, before, cutoff, after} {
-		writeGuardOp(t, db, closeOp(session, ResultExpired, closedAt))
-	}
-	writeGuardOp(t, db, upsertOp(session))
-
-	sweep := deleteExpiredHistory(cutoff)
-	for _, batch := range []struct {
-		limit, deleted int
-		remaining      []time.Time
-	}{
-		{0, 0, []time.Time{before, before, cutoff, after}},
-		{1, 1, []time.Time{before, cutoff, after}},
-		{5, 1, []time.Time{cutoff, after}},
-		{5, 0, []time.Time{cutoff, after}},
-	} {
-		var deleted int
-		writeGuardOp(t, db, func(tx *sql.Tx) error {
-			var err error
-			deleted, err = sweep(tx, batch.limit)
-			return err
-		})
-		if deleted != batch.deleted {
-			t.Fatalf("with limit %d deleted %d rows, want %d", batch.limit, deleted, batch.deleted)
-		}
-		var remaining []time.Time
-		err := readRecentHistory(t.Context(), db.Read(), before.Add(-time.Second), func(row historyRow) error {
-			remaining = append(remaining, row.ClosedAt)
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(remaining, batch.remaining) {
-			t.Fatalf("with limit %d remaining closure times = %v, want %v", batch.limit, remaining, batch.remaining)
-		}
-	}
-	if got := guardPrivacyKeys(t, db.Read(), privacySessionKeys); !maps.Equal(got, map[[2]int64]int{{-31, 11}: 1}) {
-		t.Errorf("active sessions after retention cleanup = %v, want the existing session", got)
 	}
 }
 

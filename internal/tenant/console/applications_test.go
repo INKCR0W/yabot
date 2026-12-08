@@ -1,0 +1,127 @@
+package console
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
+)
+
+type fixtureApplications struct {
+	read func(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error)
+	days int
+}
+
+func (a fixtureApplications) Applications(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error) {
+	if a.read == nil {
+		return nil, "", nil
+	}
+	return a.read(ctx, chatID, before, limit)
+}
+
+func (a fixtureApplications) RetentionDays(int64) int { return a.days }
+
+func TestApplicationsRouteAuthorization(t *testing.T) {
+	read := false
+	f := newReadFixture(t, func(d *Deps) {
+		d.Applications = fixtureApplications{read: func(context.Context, int64, string, int) ([]contract.Application, string, error) {
+			read = true
+			return nil, "", nil
+		}}
+	})
+	for _, tc := range []struct {
+		name, chatPath, code, message string
+		userID                        int64
+		status                        int
+	}{
+		{"anonymous", detailPath, "unauthorized", "Authentication failed.", 0, http.StatusUnauthorized},
+		{"non-owner", detailPath, "forbidden", "Access denied.", otherUserID, http.StatusForbidden},
+		{"bot not administrator", "/api/v1/chats/-7", "bot_not_admin", "The bot must be a chat administrator.", ownerID, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var authorization string
+			if tc.userID != 0 {
+				authorization = signedAuthorization(tc.userID, "en", f.now)
+			}
+			assertResponse(t, f.get(t, tc.chatPath+"/applications", authorization, "en"), tc.status, errorJSON(tc.code, tc.message))
+		})
+	}
+	if read || f.telegramCalls.Load() != 0 {
+		t.Errorf("denied requests read applications (%t) or called Telegram %d times", read, f.telegramCalls.Load())
+	}
+}
+
+func TestApplicationsShowLiveNames(t *testing.T) {
+	requested := time.UnixMilli(1_700_000_000_123)
+	var gotChat int64
+	var gotBefore string
+	var gotLimit int
+	f := newConsoleFixture(t, fixtureOptions{transport: memberNameTransport(t, map[string]memberReply{
+		"1": annMember, "2": telegramDown, "3": leftMember,
+	})}, func(d *Deps) {
+		d.Applications = fixtureApplications{days: 7, read: func(_ context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error) {
+			gotChat, gotBefore, gotLimit = chatID, before, limit
+			return []contract.Application{
+				{UserID: 1, Status: "verifying", RequestedAt: requested},
+				{UserID: 2, Status: "failed", Reason: "chat_closed", RequestedAt: requested.Add(-time.Second)},
+				{UserID: 3, Status: "declined", Reason: "verify_failed", RequestedAt: requested.Add(-time.Minute)},
+			}, "1699999940123.9", nil
+		}}
+	})
+	response := f.get(t, detailPath+"/applications?before=1700000000999.12", signedAuthorization(ownerID, "en", f.now), "en")
+	assertResponse(t, response, http.StatusOK, `{"entries":[
+		{"id":1,"name":"Ann Lee","username":"ann","status":"verifying","reason":"","requested_at":1700000000123},
+		{"id":2,"name":"","username":"","status":"failed","reason":"chat_closed","requested_at":1699999999123},
+		{"id":3,"name":"Bo","username":"","status":"declined","reason":"verify_failed","requested_at":1699999940123}
+	],"next":"1699999940123.9","retention_days":7}`)
+	if gotChat != fixtureChatID || gotBefore != "1700000000999.12" || gotLimit != 50 {
+		t.Errorf("Applications(%d, %q, %d), want the fixture chat, the cursor and 50", gotChat, gotBefore, gotLimit)
+	}
+	if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "ann") {
+		t.Errorf("logs contain an applicant name: %s", logs)
+	}
+}
+
+func TestApplicationsEmptyPage(t *testing.T) {
+	f := newReadFixture(t, func(d *Deps) { d.Applications = fixtureApplications{days: 30} })
+	response := f.get(t, detailPath+"/applications", signedAuthorization(ownerID, "en", f.now), "en")
+	assertResponse(t, response, http.StatusOK, `{"entries":[],"next":"","retention_days":30}`)
+}
+
+func TestApplicationsErrors(t *testing.T) {
+	const privateText = "private database error"
+	for _, tc := range []struct {
+		name, query, level string
+		err                error
+		status             int
+		body               string
+	}{
+		{"invalid cursor", "?before=x", "INFO", contract.ErrInvalidCursor, http.StatusBadRequest, errorJSON("bad_request", "Invalid request.")},
+		{"invalid query", "?before=%zz", "INFO", nil, http.StatusBadRequest, errorJSON("bad_request", "Invalid request.")},
+		{"busy", "", "INFO", store.ErrBusy, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later.")},
+		{"unexpected", "", "ERROR", errors.New(privateText), http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later.")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReadFixture(t, func(d *Deps) {
+				d.Applications = fixtureApplications{read: func(context.Context, int64, string, int) ([]contract.Application, string, error) {
+					return nil, "", tc.err
+				}}
+			})
+			response := f.get(t, detailPath+"/applications"+tc.query, signedAuthorization(ownerID, "en", f.now), "en")
+			assertResponse(t, response, tc.status, tc.body)
+			record := f.assertBusinessLogs(t, "console request failed")[0]
+			if got := string(record["level"]); got != strconv.Quote(tc.level) {
+				t.Errorf("log level = %s, want %s", got, tc.level)
+			}
+			if strings.Contains(f.logs.String(), privateText) {
+				t.Error("log contains private error text")
+			}
+		})
+	}
+}

@@ -14,7 +14,6 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
-	"github.com/INKCR0W/yabot/internal/platform/janitor"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
@@ -109,8 +108,8 @@ func New(d Deps) (*Guard, error) {
 		d.Notifier == nil || d.Language == nil || d.UserLanguage == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
 		return nil, errors.New("guard: missing required dependency")
 	}
-	if d.HistoryRetention <= 0 {
-		return nil, errors.New("guard: history retention must be positive")
+	if d.HistoryRetention < 24*time.Hour {
+		return nil, errors.New("guard: history retention must be at least one day")
 	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
@@ -150,9 +149,7 @@ func New(d Deps) (*Guard, error) {
 		Handle: g.handleApplication,
 	})
 	g.mountAPI()
-	d.Janitor.Register("guard_history", time.Hour, func(ctx context.Context) (int, error) {
-		return janitor.Sweep(ctx, d.Store, deleteExpiredHistory(d.Now().Add(-d.HistoryRetention)))
-	})
+	d.Janitor.Register("guard_history", time.Hour, g.historySweeper())
 	return g, nil
 }
 

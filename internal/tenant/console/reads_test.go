@@ -663,12 +663,13 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	registry := fixtureSettings(t, catalog, options.settingsStore, gate)
 	deps := Deps{
 		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate, Lists: struct{ peerLists }{},
-		Sender:      outbound,
-		Prefs:       testLanguagePreferences{},
-		Maintainer:  func(int64) bool { return false },
-		UserErasers: []contract.UserEraser{registry},
-		Data:        []string{"guard_history", "settings_audit", "chats_owner"},
-		Log:         log, Metrics: f.metrics, Now: clock,
+		Sender:       outbound,
+		Prefs:        testLanguagePreferences{},
+		Maintainer:   func(int64) bool { return false },
+		UserErasers:  []contract.UserEraser{registry},
+		Applications: fixtureApplications{},
+		Data:         []string{"guard_history", "settings_audit", "chats_owner"},
+		Log:          log, Metrics: f.metrics, Now: clock,
 	}
 	if configure != nil {
 		configure(&deps)

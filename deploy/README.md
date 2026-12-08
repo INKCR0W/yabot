@@ -20,7 +20,7 @@ YaBot ships as the Docker image `inkcrow/yabot`. On the server, one directory is
 - [ ] Turn on Guard Mode, Allow Groups and Group Privacy.
 - [ ] Set the Main Mini App URL to `https://yabot.example.com/s/`.
 - [ ] Set default admin rights to invite users and restrict members (`invite_users`, `restrict_members`). YaBot also sets this on every start.
-- [ ] Set the privacy policy link to `https://yabot.example.com/s/privacy`. The page is built in and states the default retention: verification history and group data after leaving or migrating 30 days, settings audit 90 days, backups 7 days, service logs 30 days. If you change `retention.*` or `store.backup_keep`, keep off-site backups longer than 7 days, or skip the 30-day log retention in section 4, the page is no longer accurate.
+- [ ] Set the privacy policy link to `https://yabot.example.com/s/privacy`. The page is built in and states the default retention: application history set per group up to 30 days, group data after leaving or migrating 30 days, settings audit 90 days, backups 7 days, service logs 30 days. If you change `retention.*` or `store.backup_keep`, keep off-site backups longer than 7 days, or skip the 30-day log retention in section 4, the page is no longer accurate.
 - [ ] Leave Inline, Secretary, Bot-to-Bot, Threaded, Guest and Bot Management off.
 - [ ] Remove leftover command menus (below).
 

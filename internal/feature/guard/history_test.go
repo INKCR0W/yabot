@@ -1,0 +1,317 @@
+package guard
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/janitor"
+	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/settings"
+)
+
+const day = 24 * time.Hour
+
+func newHistoryRuntime(t *testing.T, retention time.Duration) (*runtimeHarness, *store.Store) {
+	t.Helper()
+	r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.HistoryRetention = retention })
+	return r, db.Store
+}
+
+func historySession(chat, user int64, recvAt time.Time, reason Reason) Session {
+	return Session{Chat: chat, User: user, QueryID: fmt.Sprintf("q%d", user), State: StateVerifying,
+		RecvAt: recvAt, PresentBy: recvAt, Reason: reason}
+}
+
+func seedHistory(t *testing.T, db *store.Store, chat, user int64, result Result, reason Reason, recvAt, closedAt time.Time) {
+	t.Helper()
+	writeGuardOp(t, db, closeOp(historySession(chat, user, recvAt, reason), result, closedAt))
+}
+
+func historyUsers(t *testing.T, db *store.Store, chat int64) []int64 {
+	t.Helper()
+	rows, err := db.Read().QueryContext(t.Context(), `SELECT user_id FROM guard_history WHERE chat_id = ? ORDER BY user_id`, chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var users []int64
+	for rows.Next() {
+		var user int64
+		if err := rows.Scan(&user); err != nil {
+			t.Fatal(err)
+		}
+		users = append(users, user)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return users
+}
+
+func formatApplications(entries []contract.Application) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, fmt.Sprintf("%d %s %s %d", e.UserID, e.Status, e.Reason, e.RequestedAt.UnixMilli()))
+	}
+	return out
+}
+
+func TestApplicationsPaging(t *testing.T) {
+	r, db := newHistoryRuntime(t, 30*day)
+	const other = apiChat - 1
+	now := r.clock.Now()
+	at := func(d time.Duration) time.Time { return now.Add(-d) }
+	ms := func(d time.Duration) int64 { return at(d).UnixMilli() }
+
+	writeGuardOp(t, db, upsertOp(historySession(apiChat, 1, at(2*time.Minute), "")))
+	writeGuardOp(t, db, upsertOp(historySession(apiChat, 2, at(time.Minute), ReasonDegraded)))
+	writeGuardOp(t, db, upsertOp(historySession(other, 3, at(time.Minute), "")))
+	seedHistory(t, db, apiChat, 10, ResultApproved, ReasonVerified, at(10*time.Minute), now)
+	seedHistory(t, db, apiChat, 11, ResultDeclined, ReasonVerifyFailed, at(20*time.Minute), now)
+	seedHistory(t, db, apiChat, 12, ResultChatClosed, ReasonTimeout, at(20*time.Minute), now)
+	seedHistory(t, db, other, 15, ResultApproved, ReasonVerified, at(15*time.Minute), now)
+	seedHistory(t, db, apiChat, 13, ResultBotLostRights, "", at(30*time.Minute), now)
+	seedHistory(t, db, apiChat, 14, ResultMissed, "", at(40*time.Minute), now)
+
+	page := func(before string, limit int) ([]string, string) {
+		t.Helper()
+		entries, next, err := r.g.Applications(t.Context(), apiChat, before, limit)
+		if err != nil {
+			t.Fatalf("Applications(%q, %d) = %v", before, limit, err)
+		}
+		return formatApplications(entries), next
+	}
+	first, next := page("", 2)
+	want := []string{
+		fmt.Sprintf("2 verifying  %d", ms(time.Minute)),
+		fmt.Sprintf("1 verifying  %d", ms(2*time.Minute)),
+		fmt.Sprintf("10 approved verified %d", ms(10*time.Minute)),
+		// Equal receive times fall back to the newer row first.
+		fmt.Sprintf("12 failed chat_closed %d", ms(20*time.Minute)),
+	}
+	if !slices.Equal(first, want) {
+		t.Fatalf("first page = %q, want %q", first, want)
+	}
+	second, last := page(next, 2)
+	want = []string{
+		fmt.Sprintf("11 declined verify_failed %d", ms(20*time.Minute)),
+		fmt.Sprintf("13 failed bot_lost_rights %d", ms(30*time.Minute)),
+	}
+	if !slices.Equal(second, want) || last == "" {
+		t.Fatalf("second page = %q, next %q, want %q", second, last, want)
+	}
+	third, end := page(last, 2)
+	if want := []string{fmt.Sprintf("14 missed  %d", ms(40*time.Minute))}; !slices.Equal(third, want) || end != "" {
+		t.Fatalf("third page = %q, next %q, want %q and no next", third, end, want)
+	}
+	// A page that ends exactly at the last row reports no next page.
+	if exact, end := page(next, 3); len(exact) != 3 || end != "" {
+		t.Fatalf("exact page = %q, next %q, want three rows and no next", exact, end)
+	}
+}
+
+func TestApplicationsCursorErrors(t *testing.T) {
+	r, _ := newHistoryRuntime(t, 30*day)
+	for _, before := range []string{"x", "1", "1.", ".1", "1.0", "-1.5", "01.5", "+1.5", "1.05", "1.5.6", "1.5 ", "1_000.5", "9223372036854775808.1"} {
+		if _, _, err := r.g.Applications(t.Context(), apiChat, before, 50); !errors.Is(err, contract.ErrInvalidCursor) {
+			t.Errorf("cursor %q returned %v, want ErrInvalidCursor", before, err)
+		}
+	}
+	if entries, next, err := r.g.Applications(t.Context(), apiChat, "0.1", 50); err != nil || len(entries) != 0 || next != "" {
+		t.Errorf("smallest cursor returned %v, %q, %v", entries, next, err)
+	}
+}
+
+func TestApplicationStatus(t *testing.T) {
+	for _, tc := range []struct {
+		result             Result
+		reason             Reason
+		status, wantReason string
+	}{
+		{ResultApproved, ReasonVerified, "approved", "verified"},
+		{ResultDeclined, ReasonCooldown, "declined", "cooldown"},
+		{ResultQueued, ReasonRaid, "queued", "raid"},
+		{ResultMissed, "", "missed", ""},
+		{ResultSuperseded, "", "superseded", ""},
+		{ResultExpired, ReasonTimeout, "expired", "timeout"},
+		{ResultWithdrawn, "", "withdrawn", ""},
+		{ResultChatClosed, ReasonTimeout, "failed", "chat_closed"},
+		{ResultBotLostRights, "", "failed", "bot_lost_rights"},
+		{ResultError, ReasonVerifierError, "failed", "error"},
+		{"unknown", ReasonVerified, "failed", "error"},
+	} {
+		if status, reason := applicationStatus(tc.result, tc.reason); status != tc.status || reason != tc.wantReason {
+			t.Errorf("applicationStatus(%q, %q) = %q, %q, want %q, %q", tc.result, tc.reason, status, reason, tc.status, tc.wantReason)
+		}
+	}
+}
+
+func TestHistoryQueriesUseChatIndex(t *testing.T) {
+	_, db := newHistoryRuntime(t, 30*day)
+	for _, tc := range []struct {
+		query string
+		args  []any
+	}{
+		{closedApplicationsSQL, []any{apiChat, 1, 1, 51}},
+		{nextHistoryChatSQL, []any{apiChat}},
+		{expireHistorySQL, []any{apiChat, 1, 1, 100}},
+		{`SELECT id FROM guard_history WHERE chat_id = ? LIMIT ?`, []any{apiChat, 500}},
+	} {
+		rows, err := db.Read().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+		joined := strings.Join(plan, "; ")
+		if !strings.Contains(joined, "guard_history_chat_recv") || strings.Contains(joined, "TEMP B-TREE") {
+			t.Errorf("plan for %q = %s, want the chat index without sorting", tc.query, joined)
+		}
+	}
+	var dropped int
+	if err := db.Read().QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'guard_history_chat_id'`).Scan(&dropped); err != nil || dropped != 0 {
+		t.Errorf("old chat index count = %d (%v), want 0", dropped, err)
+	}
+}
+
+func patchHistoryDays(t *testing.T, r *runtimeHarness, chat int64, days string) {
+	t.Helper()
+	registry := r.g.deps.Settings
+	etag := registry.Render(chat, i18n.En).Specs[0].ETag
+	ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
+	defer cancel()
+	if _, err := registry.Patch(ctx, "guard", chat, settings.Actor{}, map[string]json.RawMessage{
+		"history_days": json.RawMessage(`"` + days + `"`),
+	}, etag, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sweepHistory(t *testing.T, sweep func(context.Context) (int, error)) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
+	defer cancel()
+	total := 0
+	for {
+		n, err := sweep(ctx)
+		total += n
+		if !errors.Is(err, janitor.ErrBacklog) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			return total
+		}
+	}
+}
+
+type historyJanitor map[string]struct {
+	every time.Duration
+	run   func(context.Context) (int, error)
+}
+
+func (j historyJanitor) Register(name string, every time.Duration, run func(context.Context) (int, error)) {
+	j[name] = struct {
+		every time.Duration
+		run   func(context.Context) (int, error)
+	}{every, run}
+}
+
+func TestHistorySweepPerChat(t *testing.T) {
+	jobs := make(historyJanitor)
+	r, privacyDB := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+		d.HistoryRetention = 30 * day
+		d.Janitor = jobs
+	})
+	db := privacyDB.Store
+	task, ok := jobs["guard_history"]
+	if !ok || task.every != time.Hour {
+		t.Fatalf("guard_history task = %v (registered %t), want an hourly task", task.every, ok)
+	}
+	const chatA, chatB, chatC = -301, -302, -303
+	patchHistoryDays(t, r, chatA, "1")
+	patchHistoryDays(t, r, chatC, "7")
+	now := r.clock.Now()
+	seed := func(chat, user int64, recvAge, closedAge time.Duration) {
+		seedHistory(t, db, chat, user, ResultApproved, ReasonVerified, now.Add(-recvAge), now.Add(-closedAge))
+	}
+	seed(chatA, 1, 2*day, 2*day)
+	seed(chatA, 2, 12*time.Hour, 12*time.Hour)
+	seed(chatB, 3, 31*day, 31*day)
+	seed(chatB, 4, 29*day, 29*day)
+	seed(chatC, 5, 8*day, 8*day)
+	seed(chatC, 6, 6*day, 6*day)
+	// Received before the cutoff but closed after it.
+	seed(chatC, 7, 7*day+time.Second, 7*day-time.Second)
+	for user := int64(100); user < 350; user++ {
+		seed(chatA, user, 3*day, 3*day)
+	}
+
+	sweep := task.run
+	if got := sweepHistory(t, sweep); got != 253 {
+		t.Fatalf("sweep deleted %d rows, want 253", got)
+	}
+	for chat, want := range map[int64][]int64{chatA: {2}, chatB: {4}, chatC: {6, 7}} {
+		if got := historyUsers(t, db, chat); !slices.Equal(got, want) {
+			t.Errorf("chat %d keeps users %v, want %v", chat, got, want)
+		}
+	}
+	if got := r.g.RetentionDays(chatB); got != 30 {
+		t.Errorf("default retention = %d days, want 30", got)
+	}
+
+	patchHistoryDays(t, r, chatB, "3")
+	if got := sweepHistory(t, sweep); got != 1 {
+		t.Fatalf("sweep after shortening deleted %d rows, want 1", got)
+	}
+	if got := historyUsers(t, db, chatB); len(got) != 0 {
+		t.Errorf("chat %d keeps users %v after shortening retention", chatB, got)
+	}
+}
+
+func TestHistoryRetentionFollowsCap(t *testing.T) {
+	for _, tc := range []struct {
+		retention time.Duration
+		days      int
+	}{
+		{36 * time.Hour, 1},
+		{7 * day, 7},
+		{96 * time.Hour, 4},
+		{400 * time.Hour, 16},
+		{30 * day, 30},
+	} {
+		t.Run(tc.retention.String(), func(t *testing.T) {
+			r, db := newHistoryRuntime(t, tc.retention)
+			if got := r.g.RetentionDays(apiChat); got != tc.days {
+				t.Fatalf("RetentionDays = %d, want %d", got, tc.days)
+			}
+			now := r.clock.Now()
+			cutoff := time.Duration(tc.days) * day
+			seedHistory(t, db, apiChat, 1, ResultApproved, "", now.Add(-cutoff-time.Minute), now.Add(-cutoff-time.Minute))
+			seedHistory(t, db, apiChat, 2, ResultApproved, "", now.Add(-cutoff+time.Minute), now.Add(-cutoff+time.Minute))
+			sweepHistory(t, r.g.historySweeper())
+			if got := historyUsers(t, db, apiChat); !slices.Equal(got, []int64{2}) {
+				t.Errorf("kept users %v, want [2]", got)
+			}
+		})
+	}
+}

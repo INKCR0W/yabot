@@ -56,7 +56,7 @@ func classifyError(err error) errorResponse {
 		return errorResponse{http.StatusNotFound, api.CodeNotFound, slog.LevelInfo}
 	case errors.Is(err, settings.ErrInvalid), errors.Is(err, prefs.ErrInvalidLanguage):
 		return errorResponse{http.StatusUnprocessableEntity, api.CodeInvalid, slog.LevelInfo}
-	case errors.Is(err, errBadRequest):
+	case errors.Is(err, errBadRequest), errors.Is(err, contract.ErrInvalidCursor):
 		return errorResponse{http.StatusBadRequest, api.CodeBadRequest, slog.LevelInfo}
 	case errors.Is(err, errRateLimited):
 		return errorResponse{http.StatusTooManyRequests, api.CodeRateLimited, slog.LevelInfo}

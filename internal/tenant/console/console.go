@@ -62,8 +62,10 @@ type Deps struct {
 	// Erasure must be shared with the modules that write user identities.
 	Erasure     *erasure.Gate
 	Summarizers []contract.Summarizer
-	UserErasers []contract.UserEraser
-	Data        []string
+	// Applications may be called concurrently.
+	Applications contract.ApplicationLog
+	UserErasers  []contract.UserEraser
+	Data         []string
 	// VerifierPrivacy is optional and may be called concurrently.
 	VerifierPrivacy func(lang string) []VerifierPrivacy
 	// Maintainer is the maintainer service's IsMaintainer; it may be called concurrently.
@@ -86,8 +88,8 @@ type Console struct {
 // New requires at least one user eraser. The caller mounts the result on the shared Mini App API before the server starts.
 func New(deps Deps) (*Console, error) {
 	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil || deps.Lists == nil ||
-		deps.Sender == nil || deps.Prefs == nil || deps.Erasure == nil || deps.Maintainer == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("console: API, authz, chats, settings, lists, sender, preferences, erasure gate, maintainer, logger and metrics are required")
+		deps.Sender == nil || deps.Prefs == nil || deps.Erasure == nil || deps.Maintainer == nil || deps.Applications == nil || deps.Log == nil || deps.Metrics == nil {
+		return nil, errors.New("console: API, authz, chats, settings, lists, sender, preferences, erasure gate, maintainer, applications, logger and metrics are required")
 	}
 	if len(deps.UserErasers) == 0 {
 		return nil, errors.New("console: at least one user eraser is required")
@@ -127,6 +129,7 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/privacy", Handler: http.HandlerFunc(c.privacy), Public: true},
 		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
 		{Method: http.MethodGet, Path: "/chats/{id}/peers/{user_id}", Handler: c.withView(c.previewPeer)},
+		{Method: http.MethodGet, Path: "/chats/{id}/applications", Handler: c.withView(c.readApplications)},
 	}
 	for _, kind := range [...]peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
 		path := "/chats/{id}/" + string(kind)

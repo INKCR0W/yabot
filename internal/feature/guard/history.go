@@ -1,0 +1,184 @@
+package guard
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/janitor"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
+)
+
+const statusVerifying = "verifying"
+
+const (
+	activeApplicationsSQL = `SELECT user_id, recv_at FROM guard_sessions
+WHERE chat_id = ? ORDER BY recv_at DESC, user_id DESC`
+	closedApplicationsSQL = `SELECT id, user_id, result, reason, recv_at FROM guard_history
+WHERE chat_id = ? AND (recv_at, id) < (?, ?) ORDER BY recv_at DESC, id DESC LIMIT ?`
+	nextHistoryChatSQL = `SELECT chat_id, recv_at FROM guard_history
+WHERE chat_id > ? ORDER BY chat_id, recv_at LIMIT 1`
+	expireHistorySQL = `DELETE FROM guard_history WHERE id IN (
+    SELECT id FROM guard_history WHERE chat_id = ? AND recv_at < ? AND closed_at < ? LIMIT ?
+)`
+)
+
+// Applications reads committed rows only.
+func (g *Guard) Applications(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error) {
+	db := g.deps.Store.Read()
+	var entries []contract.Application
+	at, id := int64(math.MaxInt64), int64(math.MaxInt64)
+	if before == "" {
+		err := readRows(ctx, db, "guard applications", activeApplicationsSQL, scanActiveApplication, func(a contract.Application) error {
+			entries = append(entries, a)
+			return nil
+		}, chatID)
+		if err != nil {
+			return nil, "", err
+		}
+	} else {
+		var ok bool
+		if at, id, ok = parseHistoryCursor(before); !ok {
+			return nil, "", contract.ErrInvalidCursor
+		}
+	}
+
+	var last historyCursor
+	closed := 0
+	err := readRows(ctx, db, "guard history", closedApplicationsSQL, scanClosedApplication, func(row closedApplication) error {
+		if closed++; closed > limit {
+			return nil
+		}
+		entries = append(entries, row.Application)
+		last = row.cursor
+		return nil
+	}, chatID, at, id, limit+1)
+	if err != nil {
+		return nil, "", err
+	}
+	if closed <= limit {
+		return entries, "", nil
+	}
+	return entries, last.String(), nil
+}
+
+// RetentionDays is the chat's history setting capped by the configured retention.
+func (g *Guard) RetentionDays(chatID int64) int {
+	limit := int(g.deps.HistoryRetention / (24 * time.Hour))
+	days, err := strconv.Atoi(g.settings.Get(chatID).HistoryDays)
+	if err != nil || days <= 0 {
+		return limit
+	}
+	return min(days, limit)
+}
+
+type historyCursor struct{ at, id int64 }
+
+func (c historyCursor) String() string {
+	return strconv.FormatInt(c.at, 10) + "." + strconv.FormatInt(c.id, 10)
+}
+
+// parseHistoryCursor accepts only the canonical form produced by historyCursor.
+func parseHistoryCursor(s string) (at, id int64, ok bool) {
+	head, tail, found := strings.Cut(s, ".")
+	if !found {
+		return 0, 0, false
+	}
+	at, errAt := strconv.ParseInt(head, 10, 64)
+	id, errID := strconv.ParseInt(tail, 10, 64)
+	if errAt != nil || errID != nil || at < 0 || id <= 0 || (historyCursor{at, id}).String() != s {
+		return 0, 0, false
+	}
+	return at, id, true
+}
+
+type closedApplication struct {
+	contract.Application
+	cursor historyCursor
+}
+
+func scanActiveApplication(rows *sql.Rows) (contract.Application, error) {
+	var a contract.Application
+	var recvAt int64
+	if err := rows.Scan(&a.UserID, &recvAt); err != nil {
+		return contract.Application{}, errors.New("decode guard session for application list")
+	}
+	a.Status, a.RequestedAt = statusVerifying, time.UnixMilli(recvAt).UTC()
+	return a, nil
+}
+
+func scanClosedApplication(rows *sql.Rows) (closedApplication, error) {
+	var row closedApplication
+	var result Result
+	var reason Reason
+	if err := rows.Scan(&row.cursor.id, &row.UserID, &result, &reason, &row.cursor.at); err != nil {
+		return closedApplication{}, fmt.Errorf("decode guard history %d for application list", row.cursor.id)
+	}
+	row.Status, row.Reason = applicationStatus(result, reason)
+	row.RequestedAt = time.UnixMilli(row.cursor.at).UTC()
+	return row, nil
+}
+
+// applicationStatus reports failures as "failed" with the result as reason; unknown results count as errors.
+func applicationStatus(result Result, reason Reason) (status, why string) {
+	switch result {
+	case ResultApproved, ResultDeclined, ResultQueued, ResultMissed, ResultSuperseded, ResultExpired, ResultWithdrawn:
+		return string(result), string(reason)
+	case ResultChatClosed, ResultBotLostRights:
+		return "failed", string(result)
+	}
+	return "failed", string(ResultError)
+}
+
+const historySweepBatch = 100
+
+// historySweeper deletes expired history chat by chat within the janitor limits.
+// The returned function keeps its position across runs; the janitor never runs one task concurrently.
+func (g *Guard) historySweeper() func(context.Context) (int, error) {
+	after := int64(math.MinInt64)
+	return func(ctx context.Context) (int, error) {
+		start, now := time.Now(), g.deps.Now()
+		total := 0
+		for {
+			if err := ctx.Err(); err != nil {
+				return total, err
+			}
+			if total >= janitor.SweepRows || time.Since(start) >= janitor.SweepBudget {
+				return total, janitor.ErrBacklog
+			}
+			var chat, oldest int64
+			err := g.deps.Store.Read().QueryRowContext(ctx, nextHistoryChatSQL, after).Scan(&chat, &oldest)
+			if errors.Is(err, sql.ErrNoRows) {
+				after = math.MinInt64
+				return total, nil
+			}
+			if err != nil {
+				return total, fmt.Errorf("find next chat in guard history: %w", err)
+			}
+			cutoff := now.Add(-time.Duration(g.RetentionDays(chat)) * 24 * time.Hour).UnixMilli()
+			// Closure never precedes receipt, so a newer oldest receipt means nothing has expired.
+			if oldest >= cutoff {
+				after = chat
+				continue
+			}
+			limit := min(historySweepBatch, janitor.SweepRows-total)
+			var deleted int
+			if err := g.deps.Store.WriteWait(ctx, func(tx *sql.Tx) error {
+				var err error
+				deleted, err = affectedRows(tx.Exec(expireHistorySQL, chat, cutoff, cutoff, limit))
+				return err
+			}); err != nil {
+				return total, err
+			}
+			total += deleted
+			if deleted < limit {
+				after = chat
+			}
+		}
+	}
+}

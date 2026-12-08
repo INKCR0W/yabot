@@ -3,9 +3,13 @@ package contract
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var ErrAborted = errors.New("chat purge aborted")
+
+// ErrInvalidCursor reports a malformed ApplicationLog cursor.
+var ErrInvalidCursor = errors.New("invalid application cursor")
 
 type Summarizer interface {
 	Summary(ctx context.Context, chatID int64, lang string) (Summary, bool)
@@ -27,4 +31,21 @@ type ChatPurger interface {
 	// Calls valid before each batch and aborts if it is false, with errors.Is(err, ErrAborted) reporting true.
 	// A nil return means the deletions have committed.
 	PurgeChat(ctx context.Context, chatID int64, valid func() bool) error
+}
+
+type ApplicationLog interface {
+	// Applications returns active applications first (only when before is empty), then closed ones
+	// newest first by receive time; next is empty when there are no more.
+	Applications(ctx context.Context, chatID int64, before string, limit int) (entries []Application, next string, err error)
+	// RetentionDays is the chat's effective history retention.
+	RetentionDays(chatID int64) int
+}
+
+type Application struct {
+	UserID int64
+	// Status is verifying, approved, declined, queued, missed, superseded, expired, withdrawn or failed.
+	Status string
+	// Reason is the guard reason, or chat_closed, bot_lost_rights or error when Status is failed; it may be empty.
+	Reason      string
+	RequestedAt time.Time
 }

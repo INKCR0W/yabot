@@ -15,8 +15,15 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
+// The history index serves per-chat paging and retention; PurgeChat uses its chat_id prefix.
+const historyIndexSQL = `CREATE INDEX guard_history_chat_recv ON guard_history (chat_id, recv_at, id);
+DROP INDEX guard_history_chat_id;`
+
 func Migrations() []store.Migration {
-	return []store.Migration{{Component: "guard", Version: 1, SQL: schemaSQL}}
+	return []store.Migration{
+		{Component: "guard", Version: 1, SQL: schemaSQL},
+		{Component: "guard", Version: 2, SQL: historyIndexSQL},
+	}
 }
 
 const sessionColumns = `chat_id, user_id, query_id, state, attempts, opened, req_date, update_id,
@@ -235,15 +242,6 @@ func deleteBatch(tx *sql.Tx, sessionsSQL, historySQL string, args ...any) (int, 
 	}
 	history, err := affectedRows(tx.Exec(historySQL, append(args, privacyBatchRows-sessions)...))
 	return sessions + history, err
-}
-
-// deleteExpiredHistory deletes up to limit rows closed strictly before cutoff. The caller owns the transaction.
-func deleteExpiredHistory(cutoff time.Time) func(tx *sql.Tx, limit int) (int, error) {
-	return func(tx *sql.Tx, limit int) (int, error) {
-		return affectedRows(tx.Exec(`DELETE FROM guard_history WHERE id IN (
-    SELECT id FROM guard_history WHERE closed_at < ? ORDER BY closed_at LIMIT ?
-)`, cutoff.UnixMilli(), limit))
-	}
 }
 
 func affectedRows(result sql.Result, err error) (int, error) {

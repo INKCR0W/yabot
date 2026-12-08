@@ -26,7 +26,7 @@ func TestGuardSettingsRender(t *testing.T) {
 	want := Settings{
 		Enabled: true, Verifier: "turnstile", Timeout: 300, MaxAttempts: 3,
 		OnFail: "decline", OnTimeout: "decline", OnClientFail: "decline",
-		RetryCooldown: 600, RaidRate: 5, RaidPolicy: "challenge",
+		RetryCooldown: 600, RaidRate: 5, RaidPolicy: "challenge", HistoryDays: "30",
 	}
 	if got := handle.Get(-42); got != want {
 		t.Errorf("settings defaults = %+v, want %+v", got, want)
@@ -50,6 +50,7 @@ func TestGuardSettingsRender(t *testing.T) {
 		{key: "retry_cooldown", typ: settings.FieldDuration, value: `600`, min: 0, max: 3600, step: 300},
 		{key: "raid_rate", typ: settings.FieldInt, value: `5`, min: 1, max: 50},
 		{key: "raid_policy", typ: settings.FieldEnum, value: `"challenge"`, options: []string{"challenge", "queue", "decline", "ignore"}},
+		{key: "history_days", typ: settings.FieldEnum, value: `"30"`, options: []string{"1", "3", "7", "14", "30"}},
 	}
 	for _, locale := range []struct{ lang, title, customVerifier string }{
 		{i18n.En, "Join request verification", "Custom verifier"},

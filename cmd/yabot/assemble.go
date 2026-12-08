@@ -213,7 +213,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	owners, err := console.New(console.Deps{
 		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Sender: outbound, Erasure: gate,
-		Prefs: preferences, Summarizers: []contract.Summarizer{joins},
+		Prefs: preferences, Summarizers: []contract.Summarizer{joins}, Applications: joins,
 		UserErasers: []contract.UserEraser{view, registry, joins, preferences},
 		// Stored data categories shown on the public privacy page.
 		Data:            []string{"guard_history", "settings_audit", "chats_owner", "chat_lists", "language_preference"},

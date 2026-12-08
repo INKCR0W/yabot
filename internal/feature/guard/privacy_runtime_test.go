@@ -2,7 +2,6 @@ package guard
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"sync"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
-	"github.com/INKCR0W/yabot/internal/platform/janitor"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
@@ -418,51 +416,4 @@ func TestPrivacyClearsCooldownFromNewerRecentEntry(t *testing.T) {
 		t.Fatalf("newer closed result was erased: %d %s", got.Code, got.Body.String())
 	}
 	privacyApply(t, r, 3, "fresh").Done(runtimeShutdownResult())
-}
-
-type privacyHistoryTask struct {
-	name  string
-	every time.Duration
-	sweep func(context.Context) (int, error)
-}
-
-func (j *privacyHistoryTask) Register(name string, every time.Duration, sweep func(context.Context) (int, error)) {
-	j.name, j.every, j.sweep = name, every, sweep
-}
-
-func TestPrivacyJanitorSweepsExpiredHistory(t *testing.T) {
-	var task privacyHistoryTask
-	r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) {
-		d.Janitor, d.HistoryRetention = &task, 2*time.Hour
-	})
-	if task.name != "guard_history" || task.every != time.Hour || task.sweep == nil {
-		t.Fatalf("unexpected history task registration: %s, %v", task.name, task.every)
-	}
-	r.advance(time.Hour)
-	cutoff := r.clock.Now().Add(-2 * time.Hour)
-	session := Session{Chat: apiChat, User: apiUser, State: StatePresenting, RecvAt: cutoff.Add(-time.Hour), PresentBy: cutoff}
-	for _, closedAt := range []time.Time{cutoff.Add(-time.Millisecond), cutoff, cutoff.Add(time.Millisecond)} {
-		writeGuardOp(t, db.Store, closeOp(session, ResultExpired, closedAt))
-	}
-	writeGuardOp(t, db.Store, upsertOp(session))
-	ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
-	defer cancel()
-	var total int
-	for {
-		n, err := task.sweep(ctx)
-		total += n
-		if !errors.Is(err, janitor.ErrBacklog) {
-			if err != nil {
-				t.Fatal(err)
-			}
-			break
-		}
-	}
-	rows := readGuardRecentHistory(t, db.Store, cutoff.Add(-time.Second))
-	if total != 1 || len(rows) != 2 || !rows[0].ClosedAt.Equal(cutoff) || !rows[1].ClosedAt.Equal(cutoff.Add(time.Millisecond)) {
-		t.Fatalf("sweep deleted %d rows and retained %+v", total, rows)
-	}
-	if got := readGuardSessions(t, db.Store); len(got) != 1 {
-		t.Fatalf("sessions after sweep = %+v", got)
-	}
 }

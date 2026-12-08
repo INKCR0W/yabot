@@ -20,10 +20,13 @@ raid_rate = "Join request flood threshold"
 raid_rate_help = "A flood starts when the average number of join requests per second over the last 10 seconds exceeds this threshold."
 raid_policy = "During a flood of join requests"
 raid_policy_help = "Choose how to handle new requests during a flood. This setting also applies when the group reaches its verification limit, where \"Verify as usual\" sends requests for manual review."
+history_days = "Keep application history for"
+history_days_help = "Join request records older than this are deleted automatically. Records are never kept longer than the limit set by whoever runs this bot."
 
 [settings.groups]
 verification = "Verification"
 handling = "Request handling"
+history = "Application history"
 
 [settings.options]
 turnstile = "Cloudflare Turnstile"
@@ -32,6 +35,11 @@ decline = "Decline the request"
 queue = "Send for manual review"
 challenge = "Verify as usual"
 ignore = "Ignore the request"
+days_1 = "1 day"
+days_3 = "3 days"
+days_7 = "7 days"
+days_14 = "14 days"
+days_30 = "30 days"
 
 [summary]
 enabled = "Enabled"

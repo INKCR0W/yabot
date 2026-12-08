@@ -394,10 +394,14 @@ func TestValidateCrossChecks(t *testing.T) {
 		}, ""},
 		{"guard equal budget and cutoff", func(c *Config) { c.Guard.PresentBudget = c.Guard.BacklogCutoff }, "guard.present_budget: must be < guard.backlog_cutoff"},
 		{"guard cutoff exactly 10 seconds", func(c *Config) { c.Guard.BacklogCutoff = Duration(10 * time.Second) }, "guard.backlog_cutoff: must be < 10s"},
-		{"history retention exactly one hour", func(c *Config) { c.Retention.GuardHistory = Duration(time.Hour) }, ""},
-		{"history retention below one hour", func(c *Config) {
-			c.Retention.GuardHistory = Duration(time.Hour - time.Nanosecond)
-		}, "retention.guard_history: must be >= 1h"},
+		{"history retention exactly one day", func(c *Config) { c.Retention.GuardHistory = Duration(24 * time.Hour) }, ""},
+		{"history retention below one day", func(c *Config) {
+			c.Retention.GuardHistory = Duration(24*time.Hour - time.Nanosecond)
+		}, "retention.guard_history: must be between 24h and 720h"},
+		{"history retention exactly thirty days", func(c *Config) { c.Retention.GuardHistory = Duration(720 * time.Hour) }, ""},
+		{"history retention above thirty days", func(c *Config) {
+			c.Retention.GuardHistory = Duration(720*time.Hour + time.Nanosecond)
+		}, "retention.guard_history: must be between 24h and 720h"},
 		{"workers exactly at throughput minimum", func(c *Config) {
 			c.Sender.GlobalRPS = 40
 			c.Sender.Workers = 18
