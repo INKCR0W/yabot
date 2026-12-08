@@ -197,7 +197,7 @@ func TestCloseDeadlineWhileLoggerIsBlocked(t *testing.T) {
 		checkEdit(t, startEdit(z, t.Context(), userID, chatID, ""), false, authz.ErrForbidden)
 		receive(t, logging)
 		checkEdit(t, startEdit(z, t.Context(), userID, chatID, ""), false, authz.ErrForbidden)
-		baseline := runtime.NumGoroutine()
+		baseline := authzGoroutines()
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
@@ -216,7 +216,7 @@ func TestCloseDeadlineWhileLoggerIsBlocked(t *testing.T) {
 		if got := written.Load(); got != 1 {
 			t.Errorf("logger entered %d times while blocked, want 1", got)
 		}
-		if additional := runtime.NumGoroutine() - baseline; additional > 1 {
+		if additional := authzGoroutines() - baseline; additional > 1 {
 			t.Errorf("%d additional goroutines while logger was blocked after Close, want at most 1", additional)
 		}
 
@@ -228,4 +228,25 @@ func TestCloseDeadlineWhileLoggerIsBlocked(t *testing.T) {
 			t.Errorf("logger entries after draining = %d, want 2", got)
 		}
 	})
+}
+
+// authzGoroutines counts goroutines running authz code, so goroutines the runtime or
+// earlier tests start or finish meanwhile do not change the result.
+func authzGoroutines() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	count := 0
+	for _, stack := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(stack, "/internal/tenant/authz.") {
+			count++
+		}
+	}
+	return count
 }
