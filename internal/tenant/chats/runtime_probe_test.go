@@ -837,6 +837,8 @@ func TestRuntimeRefreshForViewReturnsGuardAssignmentBothWays(t *testing.T) {
 	if !stored {
 		t.Fatal("guard assignment was not persisted")
 	}
+	// Waiters wake when the snapshot is published; the outcome metric follows in the same shard turn.
+	h.barrier(id)
 	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="ok"}`, 1)
 
 	// Unassigning sends no update either, so the next view must clear the flag.
@@ -915,6 +917,7 @@ func TestRuntimeRefreshForViewJoinsProbeInFlight(t *testing.T) {
 	if snap := h.snapshot(id); !snap.GuardAssigned {
 		t.Fatalf("page refresh returned before the running Probe was visible: %+v", snap)
 	}
+	h.barrier(id)
 	h.assertNoRequest()
 	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="ok"}`, 0)
 	h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="ok"}`, 1)
