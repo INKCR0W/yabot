@@ -20,8 +20,8 @@ RestartSteps=5
 RestartMaxDelaySec=1min
 LimitNOFILE=65536
 
-# Components stop in reverse start order, up to 10 seconds each. A forced kill loses no
-# join request, so this only bounds an unusually slow stop.
+# Components stop in reverse start order, up to 10 seconds each. Committed state survives a
+# forced kill, so this only bounds an unusually slow stop.
 TimeoutStopSec=150s
 
 NoNewPrivileges=yes

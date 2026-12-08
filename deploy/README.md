@@ -18,13 +18,13 @@ Replace `yabot.example.com` with your own domain everywhere below.
 - [ ] Turn on Guard Mode, Allow Groups and Group Privacy.
 - [ ] Set the Main Mini App URL to `https://yabot.example.com/s/`.
 - [ ] Set the default administrator rights to inviting users and restricting members (`invite_users`, `restrict_members`). YaBot also sets them on every start.
-- [ ] Set the privacy policy link to `https://yabot.example.com/s/privacy`. The page is built in and states the default retention: 30 days for verification history and for data of chats the bot left or that migrated, 90 days for the settings audit, 7 days for backups. If you change `retention.*` or `store.backup_keep`, or keep off-host backups longer than 7 days, the page is no longer accurate.
+- [ ] Set the privacy policy link to `https://yabot.example.com/s/privacy`. The page is built in and states the default retention: 30 days for verification history and for data of chats the bot left or that migrated, 90 days for the settings audit, 7 days for backups. If you change `retention.*` or `store.backup_keep`, keep off-host backups longer than 7 days, or skip the 30-day log retention in section 3, the page is no longer accurate.
 - [ ] Keep Inline, Secretary, Bot-to-Bot, Threaded, Guest and Bot Management off.
 - [ ] Remove command menus left over from earlier use (below).
 
 YaBot manages 4 command menus: `/start` in the `all_private_chats` scope and `/ban`, `/unban` in the `all_chat_administrators` scope, each in the default language (empty `language_code`) and `zh`. With `telegram.commands = true` it writes these 4; with `false` it deletes them.
 
-YaBot leaves every other scope and language alone. If this token had menus set elsewhere before, delete them yourself with the scope and language they were set with. The script below prompts for the token without echoing it, so the token stays out of shell history and process arguments. Following the examples, write one line per leftover menu with its scope (`default`, `chat`, `chat_administrators`, `chat_member`, another language, and so on) and chat ID. Each successful call prints `"ok":true`.
+YaBot leaves every other scope and language alone. If this token had menus set elsewhere before, delete them yourself with the scope and language they were set with. The script below prompts for the token without echoing it, so the token stays out of shell history and process arguments. Following the examples, write one line per leftover menu with its scope (`default`, `chat`, `chat_administrators`, `chat_member`, another language, and so on) and chat ID (plus the user ID for `chat_member`). Success prints `"ok":true`; a failure prints Telegram's reason. Each successful call prints `"ok":true`.
 
 ```bash
 (
@@ -33,11 +33,12 @@ YaBot leaves every other scope and language alone. If this token had menus set e
   printf '\n'
   delete_commands() {
     printf 'url = "https://api.telegram.org/bot%s/deleteMyCommands"\n' "$BOT_TOKEN" |
-      curl -fsS --config - --data-urlencode "scope=$1" --data-urlencode "language_code=$2"
+      curl -sS --config - --data-urlencode "scope=$1" --data-urlencode "language_code=$2"
     printf '\n'
   }
   delete_commands '{"type":"default"}' ''
   delete_commands '{"type":"chat_administrators","chat_id":-1001234567890}' 'zh'
+  delete_commands '{"type":"chat_member","chat_id":-1001234567890,"user_id":123456789}' ''
 )
 ```
 
@@ -114,7 +115,7 @@ What the log shows on start:
 - Next it opens the database, runs migrations, and starts admin, store, dispatcher, scheduler, authz, sender, the tenant services, guard, janitor, HTTP, ingress and `bot_setup` in that order, each with a `component start finished` line. Before polling, ingress deletes any webhook without dropping pending updates.
 - `bot_setup` sets the command menus, the **Settings** button in private chats and the default administrator rights in the background, so the service handles join requests right away. A failed step logs `Telegram bot setting failed; will retry` with the step name and is retried automatically; when all are done it logs `Telegram bot settings applied`.
 
-On stop (`systemctl stop` or `restart` sends SIGTERM), components stop in reverse order, each given up to 10 seconds, and the log ends with `YaBot stopped`. Join requests already received are neither lost nor approved twice across a restart: committed state is restored from SQLite at start, and Telegram redelivers updates that were not yet confirmed. A request that arrives while the service is down and is older than the 9-second handling window by the time polling resumes is recorded as missed (`result="missed"`) and left for group admins to approve by hand.
+On stop (`systemctl stop` or `restart` sends SIGTERM), components stop in reverse order, each given up to 10 seconds, and the log ends with `YaBot stopped`. A restart never approves a request twice: committed state is restored from SQLite at start, and Telegram redelivers updates that were not yet confirmed. Any request older than the 9-second handling window by the time polling resumes, whether it was unfinished before the stop or arrived during it, is recorded as missed (`result="missed"`) and left for group admins to approve by hand; requests that already got their verification page are restored from the database and are not subject to this window.
 
 If the process crashes, systemd restarts it: the first wait is 1 second and grows to 1 minute (systemd 254 and later; older versions always wait 1 second). When a start fails, use the `journalctl` commands above to find the first error of that run.
 

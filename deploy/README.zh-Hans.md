@@ -18,13 +18,13 @@
 - [ ] 打开 Guard Mode、Allow Groups、Group Privacy。
 - [ ] Main Mini App 的 URL 设为 `https://yabot.example.com/s/`。
 - [ ] 默认管理员权限设为邀请用户和限制成员（`invite_users`、`restrict_members`）。YaBot 每次启动也会自动设一遍。
-- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。这个页面是内置的，写的是默认保留期：验证历史、退群或迁移后的群数据 30 天，设置审计 90 天，备份 7 天。改了 `retention.*`、`store.backup_keep`，或者异机备份留得比 7 天久，页面就不准了。
+- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。这个页面是内置的，写的是默认保留期：验证历史、退群或迁移后的群数据 30 天，设置审计 90 天，备份 7 天。改了 `retention.*`、`store.backup_keep`，异机备份留得比 7 天久，或者没按第 3 节把日志保留期设成 30 天，页面就不准了。
 - [ ] Inline、Secretary、Bot-to-Bot、Threaded、Guest、Bot Management 保持关闭。
 - [ ] 清掉以前留下的命令菜单（见下）。
 
 YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`，`all_chat_administrators` 作用域里的 `/ban`、`/unban`，每个作用域各有默认语言（`language_code` 为空）和 `zh` 两份。`telegram.commands = true` 时写入这 4 份，`false` 时删掉这 4 份。
 
-其他作用域和语言的菜单 YaBot 不管。这个 token 以前在别处设过菜单的，要自己按原来的作用域和语言删掉。下面的脚本运行时会提示输入 token（输入不回显），token 不会留在 shell 历史和进程参数里。照着示例，按遗留菜单的作用域（`default`、`chat`、`chat_administrators`、`chat_member`、其他语言等）和群 ID 写，每份菜单一行。每次调用成功会打印 `"ok":true`。
+其他作用域和语言的菜单 YaBot 不管。这个 token 以前在别处设过菜单的，要自己按原来的作用域和语言删掉。下面的脚本运行时会提示输入 token（输入不回显），token 不会留在 shell 历史和进程参数里。照着示例，按遗留菜单的作用域（`default`、`chat`、`chat_administrators`、`chat_member`、其他语言等）和群 ID 写（`chat_member` 还要用户 ID），每份菜单一行。成功打印 `"ok":true`，失败会打印 Telegram 给的原因。每次调用成功会打印 `"ok":true`。
 
 ```bash
 (
@@ -33,11 +33,12 @@ YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`
   printf '\n'
   delete_commands() {
     printf 'url = "https://api.telegram.org/bot%s/deleteMyCommands"\n' "$BOT_TOKEN" |
-      curl -fsS --config - --data-urlencode "scope=$1" --data-urlencode "language_code=$2"
+      curl -sS --config - --data-urlencode "scope=$1" --data-urlencode "language_code=$2"
     printf '\n'
   }
   delete_commands '{"type":"default"}' ''
   delete_commands '{"type":"chat_administrators","chat_id":-1001234567890}' 'zh'
+  delete_commands '{"type":"chat_member","chat_id":-1001234567890,"user_id":123456789}' ''
 )
 ```
 
@@ -87,7 +88,7 @@ YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`
    sudo systemctl enable --now yabot
    ```
 
-5. 日志里带 user_id 和 chat_id，删除接口清不掉 journald 里的日志。建议把 journald 的保留期设成 30 天：
+5. 日志里带 user_id 和 chat_id，删除接口清不掉 journald 里的日志。把 journald 的保留期设成 30 天，隐私页写的就是 30 天：
 
    ```sh
    sudo install -d /etc/systemd/journald.conf.d
@@ -114,7 +115,7 @@ sudo journalctl -u yabot -f
 - 接着打开数据库、跑迁移，然后依次启动 admin、store、dispatcher、scheduler、authz、sender、租户服务、guard、janitor、HTTP、ingress 和 `bot_setup`，每个组件都有一条 `component start finished`。ingress 开始拉取前会删掉已有的 webhook，不会丢弃待处理的更新。
 - `bot_setup` 在后台设置命令菜单、私聊左下角的 **Settings** 按钮和默认管理员权限，不会耽误服务开始处理申请。哪一项失败会记 `Telegram bot setting failed; will retry`，指出是哪一步，之后自动重试；全部设好记 `Telegram bot settings applied`。
 
-停止时（`systemctl stop` 或 `restart` 发 SIGTERM），组件按启动的逆序停下，每个最多等 10 秒，最后记 `YaBot stopped`。已经收到的入群申请不会因为重启丢失，也不会被重复审批：已经落库的状态启动时从 SQLite 恢复，还没确认的更新 Telegram 会重新投递。服务停着的那段时间里新来的申请，如果等恢复拉取时已经超过 9 秒的处理窗口，会记为错过（`result="missed"`），留给群管理员手工审批。
+停止时（`systemctl stop` 或 `restart` 发 SIGTERM），组件按启动的逆序停下，每个最多等 10 秒，最后记 `YaBot stopped`。重启不会重复审批：已经落库的状态启动时从 SQLite 恢复，还没确认的更新 Telegram 会重新投递。但不论是停机前没处理完的，还是停机期间新来的申请，等恢复拉取时如果已经超过 9 秒的处理窗口，都会记为错过（`result="missed"`），留给群管理员手工审批；已经弹出过验证页的申请会从库里恢复，不受这个窗口限制。
 
 进程崩溃后 systemd 会自动拉起：第一次等 1 秒，之后逐步拉长到 1 分钟（systemd 254 起；更旧的版本一直是 1 秒）。启动失败时，用上面的 `journalctl` 找当次启动的第一条错误。
 
