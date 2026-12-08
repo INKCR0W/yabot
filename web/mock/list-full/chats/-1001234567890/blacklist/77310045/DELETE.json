@@ -3,7 +3,7 @@
   "body": {
     "error": {
       "code": "busy",
-      "message": "服务器繁忙。"
+      "message": "服务器繁忙，请稍后重试。"
     }
   }
 }

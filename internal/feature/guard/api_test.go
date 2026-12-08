@@ -161,8 +161,8 @@ func assertGuardError(t *testing.T, response *httptest.ResponseRecorder, status 
 		"bad_request":  "Invalid request.",
 		"unauthorized": "Authentication failed.",
 		"not_found":    "Not found.",
-		"conflict":     "The request conflicts with the current state.",
-		"busy":         "The server is busy.",
+		"conflict":     "The content has changed. Refresh and try again.",
+		"busy":         "The server is busy. Try again later.",
 		"internal":     "Internal server error.",
 	}
 	assertGuardJSON(t, response, status, fmt.Sprintf(`{"error":{"code":%q,"message":%q}}`, code, messages[code]))

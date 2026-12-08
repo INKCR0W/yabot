@@ -325,9 +325,9 @@ func TestWithHTTPXLocalizesMiddlewareErrors(t *testing.T) {
 		name, language, identityLanguage string
 		rateLimited, busy, internal      string
 	}{
-		{"Chinese first", "zh-CN;q=0.1,en;q=1", "en", "请求过于频繁。", "服务器繁忙。", "服务器内部错误。"},
-		{"English first", "en-US;q=0.1,zh-CN;q=1", "zh", "Too many requests.", "The server is busy.", "Internal server error."},
-		{"no language header", "", "zh", "Too many requests.", "The server is busy.", "Internal server error."},
+		{"Chinese first", "zh-CN;q=0.1,en;q=1", "en", "请求过于频繁。", "服务器繁忙，请稍后重试。", "服务器内部错误。"},
+		{"English first", "en-US;q=0.1,zh-CN;q=1", "zh", "Too many requests.", "The server is busy. Try again later.", "Internal server error."},
+		{"no language header", "", "zh", "Too many requests.", "The server is busy. Try again later.", "Internal server error."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, _, set, _ := testDeps()

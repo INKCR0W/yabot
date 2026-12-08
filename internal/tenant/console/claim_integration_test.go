@@ -84,7 +84,7 @@ func TestClaimRejectsConfirmationStartedBeforeErasure(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("claim did not return", ctx.Err())
 	}
-	assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+	assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 	assertClaimOwner(t, chatService, db, ownerID)
 	if got := f.metrics.GetOrCreateCounter(`yabot_console_claim_total{outcome="set_owner_failed"}`).Get(); got != 1 {
 		t.Errorf("failed submission metric = %d, want 1", got)
@@ -187,7 +187,7 @@ func TestClaimRechecksOwnerAfterLiveConfirmation(t *testing.T) {
 			finishCheck()
 			f.await(t, claimDone, "in-flight claim response")
 			if test.wantStatus == http.StatusServiceUnavailable {
-				assertResponse(t, claimed, test.wantStatus, errorJSON("busy", "The server is busy."))
+				assertResponse(t, claimed, test.wantStatus, errorJSON("busy", "The server is busy. Try again later."))
 			} else if claimed.Code != test.wantStatus {
 				t.Errorf("in-flight claim = %d %s, want %d", claimed.Code, claimed.Body, test.wantStatus)
 			}
@@ -286,7 +286,7 @@ func TestEditRejectsOldChatAfterMigration(t *testing.T) {
 	edit := func() *httptest.ResponseRecorder {
 		return f.write(t, http.MethodPut, settingsURL+"/general", `{"language":"en"}`, `"0"`, signedAuthorization(ownerID, "en", f.now))
 	}
-	assertResponse(t, edit(), http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+	assertResponse(t, edit(), http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 	settleReports()
 	chat, exists := chatService.State(fixtureChatID)
 	if !exists || chat.State != chats.Removed || chat.RemovedReason != chats.RemovedMigrated || chat.MigratedTo != migratedChatID {

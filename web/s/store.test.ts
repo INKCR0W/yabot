@@ -24,7 +24,7 @@ it("shows the reopen page after a 401", async () => {
 it.each([
   [200, { chats: [] }],
   [403, { error: { code: "forbidden", message: "Access denied." } }],
-  [503, { error: { code: "busy", message: "The server is busy." } }],
+  [503, { error: { code: "busy", message: "The server is busy. Try again later." } }],
 ])("keeps the app after a %i", async (status, body) => {
   respond(status, body);
   await call("GET", "/api/v1/me/chats");
@@ -52,7 +52,7 @@ function pending() {
 }
 
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
-const busy = { ok: false, status: 503, code: "busy", message: "The server is busy." } as const;
+const busy = { ok: false, status: 503, code: "busy", message: "The server is busy. Try again later." } as const;
 
 it("loads at once and shows the data", async () => {
   const { calls, fetch } = pending();

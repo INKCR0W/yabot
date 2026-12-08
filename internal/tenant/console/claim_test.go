@@ -166,7 +166,7 @@ func TestClaimCommitLimitStartsAfterCreatorCheckAndSurvivesFailedWrite(t *testin
 	assertResponse(t, f.claim(t, ownerID, claimURL), http.StatusForbidden, errorJSON("forbidden", "Access denied."))
 	status = "creator"
 	view.setOwnerError = chats.ErrBusy
-	assertResponse(t, f.claim(t, otherUserID, claimURL), http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+	assertResponse(t, f.claim(t, otherUserID, claimURL), http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 	view.setOwnerError = nil
 	assertResponse(t, f.claim(t, 85, claimURL), http.StatusTooManyRequests, errorJSON("rate_limited", "Too many requests."))
 	status = "member"
@@ -202,9 +202,9 @@ func TestClaimFailureLeavesOwnerUnchanged(t *testing.T) {
 		{name: "recorded owner is not creator", memberStatus: "member", outcome: "not_creator", wantStatus: http.StatusForbidden,
 			wantResponse: errorJSON("forbidden", "Access denied."), wantQueries: 1},
 		{name: "Telegram unavailable", transportError: errors.New("Telegram unreachable"), outcome: "confirmation_failed", wantStatus: http.StatusServiceUnavailable,
-			wantResponse: errorJSON("busy", "The server is busy."), wantQueries: 1},
+			wantResponse: errorJSON("busy", "The server is busy. Try again later."), wantQueries: 1},
 		{name: "token unavailable", tokenError: chats.ErrBusy, outcome: "token_failed", wantStatus: http.StatusServiceUnavailable,
-			wantResponse: errorJSON("busy", "The server is busy.")},
+			wantResponse: errorJSON("busy", "The server is busy. Try again later.")},
 		{name: "owner write forbidden", memberStatus: "creator", writeError: chats.ErrForbidden, outcome: "set_owner_failed", wantStatus: http.StatusForbidden,
 			wantResponse: errorJSON("forbidden", "Access denied."), wantQueries: 1, writes: 1},
 	} {

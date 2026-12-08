@@ -118,7 +118,7 @@ func TestChatPeerPreview(t *testing.T) {
 		{"left the chat", "3", leftMember, `{"id":3,"name":"Bo","username":""}`, http.StatusOK},
 		{"unknown user", "4", missingMember, errorJSON("not_found", "Not found."), http.StatusNotFound},
 		{"deactivated account", "5", deactivated, errorJSON("not_found", "Not found."), http.StatusNotFound},
-		{"Telegram unavailable", "2", telegramDown, errorJSON("busy", "The server is busy."), http.StatusServiceUnavailable},
+		{"Telegram unavailable", "2", telegramDown, errorJSON("busy", "The server is busy. Try again later."), http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newConsoleFixture(t, fixtureOptions{transport: memberNameTransport(t, map[string]memberReply{tc.userID: tc.reply})}, nil)

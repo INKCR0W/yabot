@@ -39,7 +39,7 @@ func TestPatchSettingsFailures(t *testing.T) {
 	}{
 		{
 			name: "etag conflict", path: patchURL, ifMatch: `"stale"`, body: `{"enabled":false}`,
-			userID: ownerID, status: 409, patchCalls: 1, want: errorJSON("conflict", "请求与当前状态冲突。"),
+			userID: ownerID, status: 409, patchCalls: 1, want: errorJSON("conflict", "内容已有变化，请刷新后重试。"),
 		},
 		{
 			name: "localized field failures", path: patchURL, ifMatch: defaultETag,
@@ -94,7 +94,7 @@ func TestPatchSettingsFailures(t *testing.T) {
 		},
 		{
 			name: "live check unavailable", path: patchURL, ifMatch: defaultETag, body: `{"enabled":false}`,
-			userID: ownerID, status: 503, want: errorJSON("busy", "服务器繁忙。"),
+			userID: ownerID, status: 503, want: errorJSON("busy", "服务器繁忙，请稍后重试。"),
 			transport: func(*http.Request) (*http.Response, error) {
 				return nil, errors.New("Telegram unreachable")
 			},
@@ -314,11 +314,11 @@ func TestPurgeConfirmationAndResults(t *testing.T) {
 		{"non-owner with different title", `{"confirm":"Main Room"}`, errorJSON("forbidden", "Access denied."), 403, otherUserID, fixtureChatID, nil, false},
 		{"unknown chat", `{"confirm":"Any room"}`, errorJSON("forbidden", "Access denied."), 403, ownerID, missingChatID, nil, false},
 		{"purge accepted", `{"confirm":"Main room"}`, `{"ok":true}`, 202, ownerID, fixtureChatID, nil, true},
-		{"membership changed", `{"confirm":"Main room"}`, errorJSON("conflict", "The request conflicts with the current state."), 409, ownerID, fixtureChatID, chats.ErrMembershipChanged, true},
+		{"membership changed", `{"confirm":"Main room"}`, errorJSON("conflict", "The content has changed. Refresh and try again."), 409, ownerID, fixtureChatID, chats.ErrMembershipChanged, true},
 		{"owner changed", `{"confirm":"Main room"}`, errorJSON("forbidden", "Access denied."), 403, ownerID, fixtureChatID, chats.ErrForbidden, true},
-		{"queue busy", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID, chats.ErrBusy, true},
-		{"request timed out", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID, context.DeadlineExceeded, true},
-		{"request canceled", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy."), 503, ownerID, fixtureChatID, context.Canceled, true},
+		{"queue busy", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy. Try again later."), 503, ownerID, fixtureChatID, chats.ErrBusy, true},
+		{"request timed out", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy. Try again later."), 503, ownerID, fixtureChatID, context.DeadlineExceeded, true},
+		{"request canceled", `{"confirm":"Main room"}`, errorJSON("busy", "The server is busy. Try again later."), 503, ownerID, fixtureChatID, context.Canceled, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			authorized, purged := 0, 0
@@ -365,7 +365,7 @@ func TestPurgeReturnsConflictWhenChatDisappearsDuringAuthorization(t *testing.T)
 		}}
 	})
 	w := f.write(t, http.MethodPost, detailPath+"/purge", `{"confirm":"Main room"}`, "", signedAuthorization(ownerID, "en", f.now))
-	assertResponse(t, w, http.StatusConflict, errorJSON("conflict", "The request conflicts with the current state."))
+	assertResponse(t, w, http.StatusConflict, errorJSON("conflict", "The content has changed. Refresh and try again."))
 	if got := f.telegramCalls.Load(); got != 1 {
 		t.Errorf("Telegram calls = %d, want one live confirmation", got)
 	}
@@ -443,7 +443,7 @@ func TestDeleteUserStopsAndRetriesErasersInOrder(t *testing.T) {
 			w = f.write(t, http.MethodPost, deleteURL, `{"confirm":true}`, "", authorization)
 			wantCalls := []int{0, 1, 2}
 			if tc.failure != nil {
-				assertResponse(t, w, 503, errorJSON("busy", "The server is busy."))
+				assertResponse(t, w, 503, errorJSON("busy", "The server is busy. Try again later."))
 				if !slices.Equal(calls, []int{0, 1}) {
 					t.Fatalf("eraser calls after failure = %v, want [0 1]", calls)
 				}

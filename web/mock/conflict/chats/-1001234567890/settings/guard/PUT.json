@@ -3,7 +3,7 @@
   "body": {
     "error": {
       "code": "conflict",
-      "message": "请求与当前状态冲突。"
+      "message": "内容已有变化，请刷新后重试。"
     }
   }
 }

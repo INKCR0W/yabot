@@ -108,7 +108,7 @@ func TestDeleteUserBlocksClaimsAndMasksSettingsBetweenErasers(t *testing.T) {
 
 			claimed, claimDone := f.startRequest(t, ownerID, http.MethodPost, detailPath+"/claim", `{}`, "")
 			f.await(t, claimDone, "claim response between erasers")
-			assertResponse(t, claimed, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+			assertResponse(t, claimed, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 			if got := telegramCalls.Load(); got != 0 {
 				t.Fatalf("claim called Telegram %d times during erasure", got)
 			}
@@ -235,7 +235,7 @@ func TestDeleteUserFailureAllowsLaterPublicSettingsSave(t *testing.T) {
 	}, confirmPublicOwner)
 	deleted, deleteDone := f.startRequest(t, ownerID, http.MethodPost, deleteURL, `{"confirm":true}`, "")
 	f.await(t, deleteDone, "failed user erasure response")
-	assertResponse(t, deleted, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+	assertResponse(t, deleted, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 
 	saved, saveDone := f.startRequest(t, ownerID, http.MethodPut, settingsURL+"/general", `{"language":"en"}`, persistedGeneralETag)
 	f.await(t, saveDone, "save response after failed user erasure")
@@ -277,7 +277,7 @@ func TestOverlappingDeleteUserFailureKeepsSettingsAnonymous(t *testing.T) {
 			f.await(t, entered, "first deletion to enter the first eraser")
 			failed, failedDone := f.startRequest(t, ownerID, http.MethodPost, deleteURL, `{"confirm":true}`, "")
 			f.await(t, failedDone, "overlapping deletion to fail")
-			assertResponse(t, failed, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+			assertResponse(t, failed, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 			if got := calls.Load(); got != 2 {
 				t.Fatalf("first eraser calls = %d, want 2", got)
 			}

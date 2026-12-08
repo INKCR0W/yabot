@@ -198,7 +198,7 @@ func testPurgeHTTPTimeoutIncludesLiveAuthorizationAndAllowsReplay(t *testing.T) 
 	synctest.Wait()
 	select {
 	case <-done:
-		assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+		assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 	default:
 		t.Fatal("purge did not return 503 after the 12s request budget elapsed")
 	}
@@ -482,8 +482,8 @@ func TestPurgeRejectsChangesDuringLiveAuthorization(t *testing.T) {
 		wantStatus int
 		wantBody   string
 	}{
-		{"bot rejoins renamed chat", true, false, ownerID, renamedRoom, http.StatusConflict, errorJSON("conflict", "The request conflicts with the current state.")},
-		{"bot rejoins without an owner", true, false, 0, "Main room", http.StatusConflict, errorJSON("conflict", "The request conflicts with the current state.")},
+		{"bot rejoins renamed chat", true, false, ownerID, renamedRoom, http.StatusConflict, errorJSON("conflict", "The content has changed. Refresh and try again.")},
+		{"bot rejoins without an owner", true, false, 0, "Main room", http.StatusConflict, errorJSON("conflict", "The content has changed. Refresh and try again.")},
 		{"probe commits new owner and title", false, true, otherUserID, renamedRoom, http.StatusForbidden, errorJSON("forbidden", "Access denied.")},
 		{"new owner claims", false, false, otherUserID, "Main room", http.StatusForbidden, errorJSON("forbidden", "Access denied.")},
 	} {
@@ -764,7 +764,7 @@ func TestSecondPurgeConflictsAfterJanitorClearsChatDuringLiveAuthorization(t *te
 
 	finishCheck()
 	f.await(t, secondDone, "second purge response")
-	assertResponse(t, second, http.StatusConflict, errorJSON("conflict", "The request conflicts with the current state."))
+	assertResponse(t, second, http.StatusConflict, errorJSON("conflict", "The content has changed. Refresh and try again."))
 	if got := leaves.Load(); got != 1 {
 		t.Errorf("leaveChat calls across both purges = %d, want 1 for the first purge", got)
 	}

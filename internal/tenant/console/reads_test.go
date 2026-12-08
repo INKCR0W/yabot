@@ -352,7 +352,7 @@ func TestReadAuthorizationRejectionObservability(t *testing.T) {
 		},
 		{
 			name: "authorization unavailable", path: settingsURL, userID: ownerID, status: 503,
-			code: "busy", message: "The server is busy.",
+			code: "busy", message: "The server is busy. Try again later.",
 			configure: func(d *Deps) {
 				d.Authz = rejectedViews{Authz: d.Authz.(*authz.Authz), err: fmt.Errorf("check owner: %w", authz.ErrUnavailable)}
 			},
@@ -377,7 +377,7 @@ func TestBusyResponseAndObservability(t *testing.T) {
 		d.Authz = rejectedViews{Authz: d.Authz.(*authz.Authz), err: &store.OpError{Err: errors.New(privateText)}}
 	})
 	response := f.get(t, detailPath, signedAuthorization(ownerID, "zh-Hans", f.now), "en")
-	assertResponse(t, response, 503, errorJSON("busy", "服务器繁忙。"))
+	assertResponse(t, response, 503, errorJSON("busy", "服务器繁忙，请稍后重试。"))
 	const name = `yabot_console_errors_total{code="busy",level="error"}`
 	if got := f.metrics.GetOrCreateCounter(name).Get(); got != 1 {
 		t.Errorf("%s = %d, want 1", name, got)

@@ -118,7 +118,7 @@ func TestUnexpectedErrorsLogSafeDiagnostics(t *testing.T) {
 				d.Authz = rejectedViews{Authz: d.Authz.(*authz.Authz), err: wrapped}
 			})
 			response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
-			assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+			assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 			record := f.assertBusinessLogs(t, "console request failed")[0]
 			if got, want := string(record["error_type"]), strconv.Quote(fmt.Sprintf("%T", wrapped)); got != want {
 				t.Errorf("error_type = %s, want %s", got, want)

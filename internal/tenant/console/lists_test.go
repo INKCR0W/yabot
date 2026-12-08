@@ -126,7 +126,7 @@ func TestChatListReadFailure(t *testing.T) {
 				}}
 			})
 			response := f.get(t, detailPath+"/blacklist", signedAuthorization(ownerID, "en", f.now), "en")
-			assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+			assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 			record := f.assertBusinessLogs(t, "console request failed")[0]
 			if got := string(record["level"]); got != strconv.Quote(tc.level) {
 				t.Errorf("list read failure log level = %s, want %s", got, tc.level)
@@ -152,7 +152,7 @@ func TestChatListViewDoesNotRequireLiveOwnershipCheck(t *testing.T) {
 		assertResponse(t, f.get(t, path, authorization, "en"), http.StatusOK, `{"entries":[],"next":null}`)
 		for _, method := range []string{http.MethodPut, http.MethodDelete} {
 			response := f.write(t, method, path+"/123", "", "", authorization)
-			assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy."))
+			assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 		}
 	}
 	if calls := f.telegramCalls.Load(); calls != 4 {
