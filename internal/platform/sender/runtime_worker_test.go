@@ -151,7 +151,7 @@ func TestRuntimeAttemptOutcomes(t *testing.T) {
 		{name: "permission", errors: []error{permission}, want: telegram.Outcome{Class: telegram.Permission}},
 		{name: "migrated", errors: []error{migrated}, want: telegram.Outcome{Class: telegram.Migrated, MigrateTo: -123}},
 		{name: "fatal", errors: []error{fatal}, want: telegram.Outcome{Class: telegram.Fatal}},
-		{name: "rate limited", errors: []error{limit, limit, limit}, want: telegram.Outcome{Class: telegram.Retry, RetryAfter: time.Second}},
+		{name: "rate limited", errors: []error{limit, limit, limit}, want: telegram.Outcome{Class: telegram.Retry, RateLimited: true, RetryAfter: time.Second}},
 		{name: "429 then success", errors: []error{limit, nil}, want: telegram.Outcome{Class: telegram.OK}},
 		{name: "timeout then success", errors: []error{context.DeadlineExceeded, nil}, want: telegram.Outcome{Class: telegram.OK}, ambiguous: true, retryLogs: 1},
 		{name: "timeout then 429 then success", errors: []error{context.DeadlineExceeded, limit, nil}, want: telegram.Outcome{Class: telegram.OK}, ambiguous: true, retryLogs: 1},

@@ -257,7 +257,7 @@ func (r apiResponse) apiError(method string, seconds uint64, token string) error
 		}
 		if seconds > math.MaxInt {
 			// Keep the duration when the library's int field cannot hold the seconds.
-			return &Error{Outcome: Outcome{Class: Retry, RetryAfter: retryAfterDuration(seconds)}, Err: err}
+			return &Error{Outcome: Outcome{Class: Retry, RateLimited: true, RetryAfter: retryAfterDuration(seconds)}, Err: err}
 		}
 		return err
 	default:

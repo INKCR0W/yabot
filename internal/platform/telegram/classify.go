@@ -91,10 +91,12 @@ func (r Reason) String() string {
 }
 
 type Outcome struct {
-	Class      Class
-	Reason     Reason
-	RetryAfter time.Duration
-	MigrateTo  int64
+	Class  Class
+	Reason Reason
+	// RateLimited marks a 429 response, including one with a zero RetryAfter.
+	RateLimited bool
+	RetryAfter  time.Duration
+	MigrateTo   int64
 }
 
 type Error struct {
@@ -128,7 +130,7 @@ func Classify(err error) Outcome {
 	}
 	var rateLimited *bot.TooManyRequestsError
 	if errors.As(err, &rateLimited) {
-		return Outcome{Class: Retry, RetryAfter: retryAfterDuration(uint64(max(0, rateLimited.RetryAfter)))}
+		return Outcome{Class: Retry, RateLimited: true, RetryAfter: retryAfterDuration(uint64(max(0, rateLimited.RetryAfter)))}
 	}
 	var migrated *bot.MigrateError
 	if errors.As(err, &migrated) {

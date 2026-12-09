@@ -51,7 +51,7 @@ func TestRuntimeNoRetryDeliversRetryResultWhileLogWriterIsBlocked(t *testing.T) 
 					t.Fatal("log writer was not called")
 				}
 				want := Result{
-					Outcome: telegram.Outcome{Class: telegram.Retry, RetryAfter: tc.retryAfter},
+					Outcome: telegram.Outcome{Class: telegram.Retry, RateLimited: !tc.ambiguous, RetryAfter: tc.retryAfter},
 					Err:     tc.err, Attempts: 1, Ambiguous: tc.ambiguous,
 				}
 				select {
@@ -90,7 +90,7 @@ func TestRuntimeNoRetry429PreservesChatPause(t *testing.T) {
 		started := time.Now()
 		gateRuntimeEnqueue(t, s, first)
 		synctest.Wait()
-		want := Result{Outcome: telegram.Outcome{Class: telegram.Retry, RetryAfter: retryAfter}, Err: limit, Attempts: 1}
+		want := Result{Outcome: telegram.Outcome{Class: telegram.Retry, RateLimited: true, RetryAfter: retryAfter}, Err: limit, Attempts: 1}
 		if got := gateRuntimeResult(t, firstDone); got != want {
 			t.Fatalf("first result = %+v, want %+v", got, want)
 		}

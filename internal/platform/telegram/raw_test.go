@@ -98,7 +98,7 @@ func TestGetUpdatesErrorParity(t *testing.T) {
 		{403, `"description":"generic forbidden"`, Outcome{Class: Forbidden}, bot.ErrorForbidden},
 		{404, `"description":"unknown resource"`, Outcome{Class: Fatal}, bot.ErrorNotFound},
 		{409, `"description":"terminated by another getUpdates request"`, Outcome{Class: Conflict}, bot.ErrorConflict},
-		{429, `"description":"Too Many Requests","parameters":{"retry_after":12}`, Outcome{Class: Retry, RetryAfter: 12 * time.Second}, nil},
+		{429, `"description":"Too Many Requests","parameters":{"retry_after":12}`, Outcome{Class: Retry, RateLimited: true, RetryAfter: 12 * time.Second}, nil},
 		{500, `"description":"Internal Server Error"`, Outcome{Class: Retry}, nil},
 		{500, `"description":"CHAT_ADMIN_REQUIRED"`, Outcome{Class: Permission}, nil},
 		{502, `"description":"Bad Gateway"`, Outcome{Class: Retry}, nil},
@@ -209,7 +209,7 @@ func TestGetUpdatesFallsBackToHTTPStatus(t *testing.T) {
 		{403, "proxy denied access: chat not found", Outcome{Class: Forbidden}, bot.ErrorForbidden},
 		{404, "route not found", Outcome{Class: Fatal}, bot.ErrorNotFound},
 		{409, "upstream conflict", Outcome{Class: Conflict}, bot.ErrorConflict},
-		{429, "rate limit exceeded", Outcome{Class: Retry, RetryAfter: time.Second}, nil},
+		{429, "rate limit exceeded", Outcome{Class: Retry, RateLimited: true, RetryAfter: time.Second}, nil},
 		{401, `{"ok":false,"error_code":401,"description":123}`, Outcome{Class: Unauthorized}, bot.ErrorUnauthorized},
 		{409, `{"error":"another worker owns this route"}`, Outcome{Class: Conflict}, bot.ErrorConflict},
 		{403, `{"ok":true,"result":[]}`, Outcome{Class: Forbidden}, bot.ErrorForbidden},
@@ -255,7 +255,7 @@ func TestGetUpdatesPreservesHTTPStatusWhenBodyIsTruncated(t *testing.T) {
 		{http.StatusNotFound, Outcome{Class: Fatal}, bot.ErrorNotFound},
 		{http.StatusConflict, Outcome{Class: Conflict}, bot.ErrorConflict},
 		{http.StatusTeapot, Outcome{Class: Fatal}, nil},
-		{http.StatusTooManyRequests, Outcome{Class: Retry, RetryAfter: time.Second}, nil},
+		{http.StatusTooManyRequests, Outcome{Class: Retry, RateLimited: true, RetryAfter: time.Second}, nil},
 		{http.StatusBadGateway, Outcome{Class: Retry}, nil},
 	} {
 		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
@@ -348,7 +348,7 @@ func TestRateLimitResponse(t *testing.T) {
 				if tc.truncated && !errors.Is(err, io.ErrUnexpectedEOF) {
 					t.Errorf("error = %v, want unexpected EOF", err)
 				}
-				want := Outcome{Class: Retry, RetryAfter: tc.want}
+				want := Outcome{Class: Retry, RateLimited: true, RetryAfter: tc.want}
 				if got := Classify(err); got != want {
 					t.Errorf("Classify(%v) = %+v, want %+v", err, got, want)
 				}

@@ -44,7 +44,7 @@ func TestRuntimeSenderLogsTelegramAPIDescriptions(t *testing.T) {
 			outcome: telegram.Outcome{Class: telegram.Fatal}, want: "Not Found: method unavailable"},
 		{name: "too many requests", status: http.StatusTooManyRequests,
 			body:    `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 2","parameters":{"retry_after":2}}`,
-			outcome: telegram.Outcome{Class: telegram.Retry, RetryAfter: 2 * time.Second}, want: "Too Many Requests: retry after 2"},
+			outcome: telegram.Outcome{Class: telegram.Retry, RateLimited: true, RetryAfter: 2 * time.Second}, want: "Too Many Requests: retry after 2"},
 		{name: "migration", status: http.StatusBadRequest,
 			body:    `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":-100716}}`,
 			outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: -100716}, want: "Bad Request: group chat was upgraded to a supergroup chat"},

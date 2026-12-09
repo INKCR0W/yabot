@@ -87,7 +87,7 @@ type Result struct {
 	Outcome  telegram.Outcome
 	Err      error
 	Attempts int
-	// Ambiguous reports whether any attempt was classified as Retry with zero RetryAfter.
+	// Ambiguous reports whether any attempt ended in Retry without a 429.
 	Ambiguous bool
 	// Sender results with a nonzero Dropped have Outcome.Class set to telegram.Retry.
 	Dropped DropReason

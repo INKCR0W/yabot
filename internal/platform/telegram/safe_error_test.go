@@ -32,7 +32,9 @@ func TestSafeErrorKeepsKnownAPIDescriptions(t *testing.T) {
 		{"not found", 404, "Not Found: method unavailable", nil,
 			"Not Found: method unavailable", Outcome{Class: Fatal}},
 		{"rate limited", 429, "API rate limit", map[string]int64{"retry_after": 2},
-			"API rate limit", Outcome{Class: Retry, RetryAfter: 2 * time.Second}},
+			"API rate limit", Outcome{Class: Retry, RateLimited: true, RetryAfter: 2 * time.Second}},
+		{"rate limited without delay", 429, "API rate limit", map[string]int64{"retry_after": 0},
+			"API rate limit", Outcome{Class: Retry, RateLimited: true}},
 		{"migrated", 400, "API chat migration", map[string]int64{"migrate_to_chat_id": -123},
 			"API chat migration", Outcome{Class: Migrated, MigrateTo: -123}},
 	} {
@@ -51,7 +53,13 @@ func TestSafeErrorKeepsWrappedRateLimitFromHTTPClient(t *testing.T) {
 	})
 	client := newMemoryTestClient(t, transport)
 	_, err := client.Bot.GetChatMember(t.Context(), &bot.GetChatMemberParams{ChatID: -123, UserID: 456})
-	assertSafeError(t, SafeError(err, testToken), "Rate limit for ***", Outcome{Class: Retry, RetryAfter: 2 * time.Second})
+	assertSafeError(t, SafeError(err, testToken), "Rate limit for ***", Outcome{Class: Retry, RateLimited: true, RetryAfter: 2 * time.Second})
+}
+
+func TestSafeErrorKeepsRateLimitWithoutKnownDescription(t *testing.T) {
+	err := &bot.TooManyRequestsError{Message: "private response fragment"}
+	assertSafeError(t, SafeError(err, testToken),
+		"telegram request failed (retry, *bot.TooManyRequestsError)", Outcome{Class: Retry, RateLimited: true})
 }
 
 func TestSafeErrorOmitsUnknownErrorText(t *testing.T) {

@@ -55,16 +55,18 @@ type modelRuntimeStart struct {
 	scope methodClass
 }
 
-type modelRuntimePause struct {
+// A modelRuntimeResponse pauses only when it is a 429 with a positive duration.
+type modelRuntimeResponse struct {
 	modelRuntimeStart
+	limited  bool
 	duration time.Duration
 }
 
 type modelRuntimeTrace struct {
-	mu     sync.Mutex
-	active [Background + 1]int
-	starts []modelRuntimeStart
-	pauses []modelRuntimePause
+	mu        sync.Mutex
+	active    [Background + 1]int
+	starts    []modelRuntimeStart
+	responses []modelRuntimeResponse
 }
 
 func TestSenderRuntimeRandomized(t *testing.T) {
@@ -150,7 +152,7 @@ func TestSenderRuntimeRandomized(t *testing.T) {
 		defer trace.mu.Unlock()
 		checkModelRuntimeResults(t, tickets, trace)
 		checkModelRuntimeShutdown(t, trace.starts, start.Add(stopAfter), start.Add(stopAfter+stopBudget))
-		checkModelRuntimePauses(t, trace.starts, trace.pauses)
+		checkModelRuntimePauses(t, trace.starts, trace.responses)
 		checkModelRuntimeRate(t, deps, charged)
 	})
 }
@@ -173,7 +175,7 @@ func newModelRuntimePlan(rng *rand.Rand) modelRuntimePlan {
 	if plan.class == Deadline || plan.class == Interactive || rng.IntN(2) == 0 {
 		plan.budget = time.Duration(1+rng.IntN(5800)) * time.Millisecond
 	}
-	retryAfter := [...]int{1, 2, 2, 3, 31}
+	retryAfter := [...]int{0, 1, 2, 2, 3, 31}
 	for i := range plan.attempts {
 		plan.attempts[i] = modelRuntimeAttempt{
 			delay:      time.Duration(rng.IntN(40)) * time.Millisecond,
@@ -206,15 +208,14 @@ func (trace *modelRuntimeTrace) request(t *testing.T, deps Deps, plan modelRunti
 				defer trace.mu.Unlock()
 				trace.active[plan.class]--
 				outcome := telegram.Classify(err)
-				if outcome.Class == telegram.Retry {
-					if outcome.RetryAfter == 0 {
-						ticket.ambiguous = true
-					} else {
-						trace.pauses = append(trace.pauses, modelRuntimePause{
-							modelRuntimeStart{time.Now(), plan.class, plan.chat, plan.method.scope}, outcome.RetryAfter,
-						})
-					}
+				var rateLimited *bot.TooManyRequestsError
+				limited := errors.As(err, &rateLimited)
+				if outcome.Class == telegram.Retry && !limited {
+					ticket.ambiguous = true
 				}
+				trace.responses = append(trace.responses, modelRuntimeResponse{
+					modelRuntimeStart{time.Now(), plan.class, plan.chat, plan.method.scope}, limited, outcome.RetryAfter,
+				})
 			}()
 			checkModelRuntimeConcurrency(t, deps, active)
 			if !deadline.IsZero() && !at.Before(deadline) {
@@ -301,7 +302,12 @@ func checkModelRuntimeShutdown(t *testing.T, starts []modelRuntimeStart, stoppin
 }
 
 func checkModelRuntimeResults(t *testing.T, tickets [][]modelRuntimeTicket, trace *modelRuntimeTrace) {
-	var accepted, rejected, attempts, shutdowns int
+	var accepted, rejected, attempts, shutdowns, limited int
+	for _, response := range trace.responses {
+		if response.limited {
+			limited++
+		}
+	}
 	for i, batch := range tickets {
 		for j, ticket := range batch {
 			if err := ticket.admission; err != nil {
@@ -331,29 +337,47 @@ func checkModelRuntimeResults(t *testing.T, tickets [][]modelRuntimeTicket, trac
 			}
 		}
 	}
-	if accepted < 1000 || rejected == 0 || len(trace.pauses) == 0 || shutdowns == 0 {
+	if accepted < 1000 || rejected == 0 || limited == 0 || shutdowns == 0 {
 		t.Errorf("incomplete workload: accepted=%d, rejected=%d, attempts=%d, 429s=%d, shutdowns=%d",
-			accepted, rejected, attempts, len(trace.pauses), shutdowns)
+			accepted, rejected, attempts, limited, shutdowns)
 	}
 	if trace.active != [Background + 1]int{} {
 		t.Errorf("requests still active after Stop: %v", trace.active)
 	}
 	t.Logf("accepted=%d, rejected=%d, attempts=%d, 429s=%d, shutdowns=%d",
-		accepted, rejected, attempts, len(trace.pauses), shutdowns)
+		accepted, rejected, attempts, limited, shutdowns)
 }
 
-func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses []modelRuntimePause) {
+func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses []modelRuntimeResponse) {
 	slices.SortStableFunc(starts, func(a, b modelRuntimeStart) int { return a.at.Compare(b.at) })
-	slices.SortStableFunc(responses, func(a, b modelRuntimePause) int { return a.at.Compare(b.at) })
+	// Responses at the same instant may be recorded in either order; counting
+	// other responses first and zero-delay 429s last predicts the fewest pauses,
+	// so the check never demands a pause the sender may legitimately skip.
+	rank := func(response modelRuntimeResponse) int {
+		switch {
+		case !response.limited:
+			return 0
+		case response.duration > 0:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(responses, func(a, b modelRuntimeResponse) int {
+		return cmp.Or(a.at.Compare(b.at), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.duration, b.duration))
+	})
 	chatUntil := make(map[int64]time.Time)
 	var methodUntil [methodClassCount]time.Time
-	var history [methodClassCount][]modelRuntimePause
+	var history [methodClassCount][]modelRuntimeResponse
 	var globalUntil time.Time
 	for _, start := range starts {
-		// Calls and 429 responses at the same virtual instant may have started in either order.
+		// Calls and responses at the same virtual instant may have started in either order.
 		for len(responses) > 0 && responses[0].at.Before(start.at) {
 			response := responses[0]
 			responses = responses[1:]
+			history[response.scope] = append(history[response.scope], response)
+			if response.duration == 0 {
+				continue
+			}
 			until := response.at.Add(response.duration)
 			if response.duration > 30*time.Second && globalUntil.Before(until) {
 				globalUntil = until
@@ -362,17 +386,28 @@ func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses
 				if chatUntil[response.chat].Before(until) {
 					chatUntil[response.chat] = until
 				}
-				scopeHistory := append(history[response.scope], response)
-				history[response.scope] = scopeHistory
+				// The window surely counts responses under 9.9 seconds old and may
+				// count those under 10. Counting only the latter's other responses
+				// predicts the fewest pauses.
 				distinct := make(map[int64]struct{})
 				longest := time.Duration(0)
-				for _, event := range scopeHistory {
-					if response.at.Sub(event.at) < 10*time.Second {
+				var results, limited int
+				for _, event := range history[response.scope] {
+					age := response.at.Sub(event.at)
+					if age >= 10*time.Second || age >= 9900*time.Millisecond && event.limited {
+						continue
+					}
+					results++
+					if !event.limited {
+						continue
+					}
+					limited++
+					if event.chat != 0 {
 						distinct[event.chat] = struct{}{}
 						longest = max(longest, event.duration)
 					}
 				}
-				if len(distinct) < 3 {
+				if len(distinct) < 3 || limited*2 <= results {
 					continue
 				}
 				until = response.at.Add(longest)

@@ -24,7 +24,7 @@ func TestClassifyTelegramResponses(t *testing.T) {
 		parameters  map[string]int64
 		want        Outcome
 	}{
-		{"rate limit", 429, "Too Many Requests: retry after 12", map[string]int64{"retry_after": 12}, Outcome{Class: Retry, RetryAfter: 12 * time.Second}},
+		{"rate limit", 429, "Too Many Requests: retry after 12", map[string]int64{"retry_after": 12}, Outcome{Class: Retry, RateLimited: true, RetryAfter: 12 * time.Second}},
 		{"migration", 400, "Bad Request: group chat was upgraded to a supergroup chat", map[string]int64{"migrate_to_chat_id": -1001234567890}, Outcome{Class: Migrated, MigrateTo: -1001234567890}},
 		{"migration before description", 400, "Bad Request: chat is deactivated", map[string]int64{"migrate_to_chat_id": -1001234567890}, Outcome{Class: Migrated, MigrateTo: -1001234567890}},
 		{"deleted group", 403, "Forbidden: the group chat was deleted", nil, Outcome{Class: Done, Reason: ChatGone}},

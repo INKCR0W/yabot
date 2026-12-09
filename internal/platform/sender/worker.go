@@ -115,17 +115,22 @@ func (s *Sender) finishAttempt(run *call, outcome telegram.Outcome, err error) {
 	s.lockAttemptResult()
 	now := time.Now()
 	s.advanceStop(now)
+	// A 429 with retry_after 0 counts toward the gate but retries with ordinary backoff.
+	paused := outcome.RateLimited && outcome.RetryAfter > 0
 	result := Result{
 		Outcome:   outcome,
 		Err:       err,
 		Attempts:  entry.result.Attempts + 1,
-		Ambiguous: entry.result.Ambiguous || (outcome.Class == telegram.Retry && outcome.RetryAfter == 0),
+		Ambiguous: entry.result.Ambiguous || (outcome.Class == telegram.Retry && !outcome.RateLimited),
 	}
 	entry.result = result
-	rateLimited := outcome.Class == telegram.Retry && outcome.RetryAfter > 0
 	var expiresDuringPause bool
-	if rateLimited {
+	if outcome.RateLimited {
 		s.record429(now, r.ChatID, entry.method, outcome.RetryAfter)
+	} else {
+		s.gate.recordResult(now, entry.method)
+	}
+	if paused {
 		_, expiresDuringPause = s.pauseStatus(now, entry)
 	}
 	s.releaseCall(run)
@@ -137,14 +142,14 @@ func (s *Sender) finishAttempt(run *call, outcome telegram.Outcome, err error) {
 	case expiresDuringPause:
 		result = drop(result, Expired)
 	case !r.NoRetry && outcome.Class == telegram.Retry && result.Attempts <= s.deps.MaxRetries:
-		complete = !s.retry(entry, now, rateLimited)
+		complete = !s.retry(entry, now, paused)
 	}
 	s.mu.Unlock()
 
 	s.metrics.countAttempt(r, outcome.Class)
 	if outcome.Class == telegram.Fatal {
 		s.deps.Log.Error("sender request failed", "method", r.Method, "chat_id", r.ChatID, "error", err)
-	} else if !complete && outcome.RetryAfter == 0 {
+	} else if !complete && !paused {
 		s.deps.Log.Info("sender request retrying", "method", r.Method, "chat_id", r.ChatID, "attempt", result.Attempts, "error", err)
 	}
 	if complete {
@@ -178,8 +183,8 @@ func (s *Sender) workerExited() {
 	s.mu.Unlock()
 }
 
-func (s *Sender) retry(entry *item, now time.Time, rateLimited bool) bool {
-	if rateLimited {
+func (s *Sender) retry(entry *item, now time.Time, paused bool) bool {
+	if paused {
 		s.requeue(entry)
 		return true
 	}

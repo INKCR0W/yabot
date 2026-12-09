@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -661,6 +664,236 @@ func TestSenderGateRuntimeMethodPause(t *testing.T) {
 		synctest.Wait()
 		if r := gateRuntimeResult(t, blockedDone); r.Outcome.Class != telegram.OK {
 			t.Fatalf("recovered method class result = %+v", r)
+		}
+	})
+}
+
+func TestSenderGateRuntimeSuccessesPreventMethodPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := gateRuntimeStart(t, gateRuntimeDeps(t))
+		defer gateRuntimeStop(t, s)
+		for chatID := int64(10); chatID < 13; chatID++ {
+			ok, done := gateRuntimeRequest(Decision, chatID, "sendMessage", time.Time{})
+			gateRuntimeEnqueue(t, s, ok)
+			synctest.Wait()
+			gateRuntimeResult(t, done)
+		}
+		for chatID := int64(1); chatID <= 3; chatID++ {
+			trigger, done := gateRuntimeRequest(Decision, chatID, "sendMessage", time.Time{})
+			trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 3} }
+			gateRuntimeEnqueue(t, s, trigger)
+			synctest.Wait()
+			gateRuntimeResult(t, done)
+		}
+		other, done := gateRuntimeRequest(Decision, 9, "sendMessage", time.Time{})
+		gateRuntimeEnqueue(t, s, other)
+		synctest.Wait()
+		if r := gateRuntimeResult(t, done); r.Outcome.Class != telegram.OK {
+			t.Fatalf("request in another chat = %+v, want OK without a method pause", r)
+		}
+	})
+}
+
+func TestSenderGateRuntimeFailedAttemptsPreventMethodPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := gateRuntimeStart(t, gateRuntimeDeps(t))
+		defer gateRuntimeStop(t, s)
+		for chatID, err := range []error{
+			context.DeadlineExceeded,
+			&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+			nil,
+		} {
+			r, done := gateRuntimeRequest(Decision, int64(chatID+10), "sendMessage", time.Time{})
+			r.NoRetry = true
+			r.Do = func(context.Context, *bot.Bot) error { return err }
+			gateRuntimeEnqueue(t, s, r)
+			synctest.Wait()
+			gateRuntimeResult(t, done)
+		}
+		for chatID := int64(1); chatID <= 3; chatID++ {
+			trigger, done := gateRuntimeRequest(Decision, chatID, "sendMessage", time.Time{})
+			trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 3} }
+			gateRuntimeEnqueue(t, s, trigger)
+			synctest.Wait()
+			gateRuntimeResult(t, done)
+		}
+		other, done := gateRuntimeRequest(Decision, 9, "sendMessage", time.Time{})
+		gateRuntimeEnqueue(t, s, other)
+		synctest.Wait()
+		if r := gateRuntimeResult(t, done); r.Outcome.Class != telegram.OK {
+			t.Fatalf("request in another chat = %+v, want OK without a method pause", r)
+		}
+	})
+}
+
+func TestSenderGateRuntime429CountedOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := gateRuntimeStart(t, gateRuntimeDeps(t))
+		defer gateRuntimeStop(t, s)
+		for chatID := int64(10); chatID < 12; chatID++ {
+			ok, done := gateRuntimeRequest(Decision, chatID, "sendMessage", time.Time{})
+			gateRuntimeEnqueue(t, s, ok)
+			synctest.Wait()
+			gateRuntimeResult(t, done)
+		}
+		for chatID := int64(1); chatID <= 3; chatID++ {
+			trigger, done := gateRuntimeRequest(Decision, chatID, "sendMessage", time.Time{})
+			trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 3} }
+			gateRuntimeEnqueue(t, s, trigger)
+			synctest.Wait()
+			gateRuntimeResult(t, done)
+		}
+		other, done := gateRuntimeRequest(Decision, 9, "sendMessage", time.Time{})
+		gateRuntimeEnqueue(t, s, other)
+		synctest.Wait()
+		gateRuntimePending(t, done)
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		gateRuntimeResult(t, done)
+	})
+}
+
+func gateRuntimeExpectMethodPause(t *testing.T, s *Sender) {
+	t.Helper()
+	for chatID := int64(1); chatID <= 3; chatID++ {
+		trigger, done := gateRuntimeRequest(Decision, chatID, "sendMessage", time.Time{})
+		trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 2} }
+		gateRuntimeEnqueue(t, s, trigger)
+		synctest.Wait()
+		gateRuntimeResult(t, done)
+	}
+	other, done := gateRuntimeRequest(Decision, 9, "sendMessage", time.Time{})
+	gateRuntimeEnqueue(t, s, other)
+	synctest.Wait()
+	gateRuntimePending(t, done)
+	time.Sleep(2 * time.Second)
+	synctest.Wait()
+	if r := gateRuntimeResult(t, done); r.Outcome.Class != telegram.OK {
+		t.Fatalf("request after the method pause = %+v, want OK", r)
+	}
+}
+
+func TestSenderGateRuntimeQueuedExpiriesDoNotDiluteMethodPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := gateRuntimeStart(t, gateRuntimeDeps(t))
+		defer gateRuntimeStop(t, s)
+		release := make(chan struct{})
+		blocker, blocked := gateRuntimeRequest(Decision, 99, "getChat", time.Time{})
+		blocker.Do = func(context.Context, *bot.Bot) error { <-release; return nil }
+		gateRuntimeEnqueue(t, s, blocker)
+		synctest.Wait()
+		var expired []<-chan Result
+		for chatID := int64(20); chatID < 23; chatID++ {
+			r, done := gateRuntimeRequest(Decision, chatID, "sendMessage", time.Now().Add(100*time.Millisecond))
+			r.Do = func(context.Context, *bot.Bot) error {
+				t.Error("expired request was sent")
+				return nil
+			}
+			gateRuntimeEnqueue(t, s, r)
+			expired = append(expired, done)
+		}
+		time.Sleep(200 * time.Millisecond)
+		close(release)
+		synctest.Wait()
+		gateRuntimeResult(t, blocked)
+		for _, done := range expired {
+			gateRuntimeExpired(t, done, 0)
+		}
+		gateRuntimeExpectMethodPause(t, s)
+	})
+}
+
+func TestSenderGateRuntimeInFlightRequestsDoNotDiluteMethodPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := gateRuntimeDeps(t)
+		d.Workers = 4
+		s := gateRuntimeStart(t, d)
+		defer gateRuntimeStop(t, s)
+		release := make(chan struct{})
+		var inFlight []<-chan Result
+		for chatID := int64(20); chatID < 23; chatID++ {
+			r, done := gateRuntimeRequest(Decision, chatID, "sendMessage", time.Time{})
+			r.Do = func(ctx context.Context, _ *bot.Bot) error {
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			gateRuntimeEnqueue(t, s, r)
+			inFlight = append(inFlight, done)
+		}
+		synctest.Wait()
+		for _, done := range inFlight {
+			gateRuntimePending(t, done)
+		}
+		gateRuntimeExpectMethodPause(t, s)
+		close(release)
+		synctest.Wait()
+		for _, done := range inFlight {
+			gateRuntimeResult(t, done)
+		}
+	})
+}
+
+func TestSenderGateRuntimeZeroRetryAfterCountsAs429(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wrap func(error) error
+	}{
+		{"raw", func(err error) error { return err }},
+		{"sanitized", func(err error) error { return telegram.SafeError(err, "123456:test-token") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := gateRuntimeStart(t, gateRuntimeDeps(t))
+				defer gateRuntimeStop(t, s)
+				for chatID, seconds := range []int{0, 2, 2} {
+					trigger, done := gateRuntimeRequest(Decision, int64(chatID+1), "sendMessage", time.Time{})
+					trigger.Do = func(context.Context, *bot.Bot) error {
+						return tc.wrap(&bot.TooManyRequestsError{
+							Message:    fmt.Sprintf("too many requests, Too Many Requests: retry after %d", seconds),
+							RetryAfter: seconds,
+						})
+					}
+					gateRuntimeEnqueue(t, s, trigger)
+					synctest.Wait()
+					if r := gateRuntimeResult(t, done); r.Ambiguous {
+						t.Fatalf("429 with retry_after %d = %+v, want unambiguous", seconds, r)
+					}
+				}
+				other, done := gateRuntimeRequest(Decision, 9, "sendMessage", time.Time{})
+				gateRuntimeEnqueue(t, s, other)
+				synctest.Wait()
+				gateRuntimePending(t, done)
+				time.Sleep(2 * time.Second)
+				synctest.Wait()
+				gateRuntimeResult(t, done)
+			})
+		})
+	}
+}
+
+func TestSenderGateRuntimeZeroRetryAfterRetriesBeforeDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := gateRuntimeDeps(t)
+		d.MaxRetries = 2
+		s := gateRuntimeStart(t, d)
+		defer gateRuntimeStop(t, s)
+		start := time.Now()
+		r, done := gateRuntimeRequest(Deadline, 6, "sendChatJoinRequestWebApp", start.Add(500*time.Millisecond))
+		r.Do = func(context.Context, *bot.Bot) error {
+			if time.Since(start) < 100*time.Millisecond {
+				return &bot.TooManyRequestsError{RetryAfter: 0}
+			}
+			return nil
+		}
+		gateRuntimeEnqueue(t, s, r)
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		if got := gateRuntimeResult(t, done); got.Outcome.Class != telegram.OK || got.Attempts != 2 || got.Ambiguous {
+			t.Fatalf("result = %+v, want OK on the second attempt and unambiguous", got)
 		}
 	})
 }

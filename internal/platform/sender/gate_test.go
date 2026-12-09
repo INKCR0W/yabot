@@ -82,8 +82,8 @@ func TestRateGateRetryAfter(t *testing.T) {
 		global     bool
 	}{
 		{"no chat pauses the method class", 0, 5 * time.Second, 5 * time.Second, false},
-		{"zero retry after", 1, 0, time.Second, false},
-		{"negative retry after", 0, -3 * time.Second, time.Second, false},
+		{"zero retry after pauses nothing", 1, 0, 0, false},
+		{"negative retry after pauses nothing", 0, -3 * time.Second, 0, false},
 		{"exactly thirty seconds", 1, 30 * time.Second, 30 * time.Second, false},
 		{"over thirty seconds", 1, 30*time.Second + time.Nanosecond, 30*time.Second + time.Nanosecond, true},
 		{"thirty-one seconds with chat", 1, 31 * time.Second, 31 * time.Second, true},
@@ -91,15 +91,21 @@ func TestRateGateRetryAfter(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Unix(100, 0)
-			until := now.Add(tc.wantDelay)
+			var until time.Time
+			if tc.wantDelay > 0 {
+				until = now.Add(tc.wantDelay)
+			}
 			var gate rateGate
 			var want gateUpdate
-			wantCounts := gateCounts{chats: 1}
-			if tc.chatID == 0 {
+			var wantCounts gateCounts
+			switch {
+			case tc.wantDelay == 0:
+			case tc.chatID == 0:
 				want.methodUntil = until
 				wantCounts = gateCounts{methods: 1}
-			} else {
+			default:
 				want.chatUntil = until
+				wantCounts = gateCounts{chats: 1}
 			}
 			if tc.global {
 				want.globalUntil = until
@@ -358,33 +364,234 @@ func TestRateGateRecoveryAndCounts(t *testing.T) {
 	})
 }
 
-func TestRateGateWindowLimit(t *testing.T) {
-	const capacity = 4_096
+func TestRateGateScattered429PausesOnlyChats(t *testing.T) {
+	start := time.Unix(100, 0)
+	var gate rateGate
+	// One response in twenty is a 429, spread over different chats.
+	for i := range 400 {
+		now := start.Add(time.Duration(i) * 25 * time.Millisecond)
+		chat := int64(i/20 + 1)
+		if i%20 != 0 {
+			gate.recordResult(now, methodMessage)
+			continue
+		}
+		update := gate.record429(now, chat, methodMessage, 2*time.Second)
+		if !update.methodUntil.IsZero() {
+			t.Fatalf("429 %d paused the method class: %+v", i/20, update)
+		}
+		got, paused := gate.blockedUntil(now, chat, methodMessage)
+		checkGateTime(t, got, paused, now.Add(2*time.Second))
+	}
+}
+
+func TestRateGateConcentrated429PausesClass(t *testing.T) {
 	now := time.Unix(100, 0)
 	var gate rateGate
-	gate.record429(now, 1, methodMessage, 30*time.Second)
+	gate.recordResult(now, methodMessage)
+	gate.recordResult(now, methodMessage)
+	gate.record429(now, 1, methodMessage, 2*time.Second)
+	gate.record429(now, 2, methodMessage, 3*time.Second)
+	update := gate.record429(now, 3, methodMessage, 2*time.Second)
+	until := now.Add(3 * time.Second)
+	if !update.methodUntil.Equal(until) {
+		t.Fatalf("record429() = %+v, want method pause until %v", update, until)
+	}
+	got, paused := gate.blockedUntil(now, 9, methodMessage)
+	checkGateTime(t, got, paused, until)
+}
+
+func TestRateGateChatless429IgnoresRatio(t *testing.T) {
+	now := time.Unix(100, 0)
+	var gate rateGate
+	for range 100 {
+		gate.recordResult(now, methodOther)
+	}
+	until := now.Add(4 * time.Second)
+	if update := gate.record429(now, 0, methodOther, 4*time.Second); !update.methodUntil.Equal(until) {
+		t.Fatalf("record429() = %+v, want method pause until %v", update, until)
+	}
+}
+
+func TestRateGateChatless429CountsAsLimited(t *testing.T) {
+	now := time.Unix(100, 0)
+	var gate rateGate
+	for range 3 {
+		gate.recordResult(now, methodMessage)
+	}
+	gate.record429(now, 0, methodMessage, time.Second)
+	later := now.Add(2 * time.Second)
+	gate.record429(later, 1, methodMessage, 2*time.Second)
+	gate.record429(later, 2, methodMessage, 2*time.Second)
+	// Four 429s out of seven responses.
+	update := gate.record429(later, 3, methodMessage, 2*time.Second)
+	if until := later.Add(2 * time.Second); !update.methodUntil.Equal(until) {
+		t.Fatalf("record429() = %+v, want method pause until %v", update, until)
+	}
+}
+
+func TestRateGateWindowBoundary(t *testing.T) {
+	// Starting off a whole second catches windows that bucket by wall clock seconds.
+	start := time.Unix(100, 900*int64(time.Millisecond))
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		// earlier are recorded at start: 429s from chats 1 and 2, or successes.
+		earlier429 bool
+		pauses     bool
+	}{
+		{"429s at 9.2s still count", 9200 * time.Millisecond, true, true},
+		{"429s at 9.95s still count", 9950 * time.Millisecond, true, true},
+		{"429s at 10.05s no longer count", 10050 * time.Millisecond, true, false},
+		{"successes at 9.2s still count", 9200 * time.Millisecond, false, false},
+		{"successes at 9.95s still count", 9950 * time.Millisecond, false, false},
+		{"successes at 10.05s no longer count", 10050 * time.Millisecond, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gate rateGate
+			later := start.Add(tc.elapsed)
+			if tc.earlier429 {
+				gate.record429(start, 1, methodMessage, time.Second)
+				gate.record429(start, 2, methodMessage, time.Second)
+				gate.recordResult(later, methodMessage)
+			} else {
+				for range 4 {
+					gate.recordResult(start, methodMessage)
+				}
+				gate.record429(later, 1, methodMessage, time.Second)
+				gate.record429(later, 2, methodMessage, time.Second)
+			}
+			update := gate.record429(later, 3, methodMessage, time.Second)
+			if paused := !update.methodUntil.IsZero(); paused != tc.pauses {
+				t.Fatalf("record429() = %+v, want method pause %v", update, tc.pauses)
+			}
+		})
+	}
+}
+
+func TestRateGateWindowBucketWidth(t *testing.T) {
+	start := time.Unix(100, 0)
+	t.Run("successes after the window start still count", func(t *testing.T) {
+		var gate rateGate
+		gate.recordResult(start, methodMessage)
+		for range 3 {
+			gate.recordResult(start.Add(900*time.Millisecond), methodMessage)
+		}
+		later := start.Add(10050 * time.Millisecond)
+		gate.record429(later, 1, methodMessage, time.Second)
+		gate.record429(later, 2, methodMessage, time.Second)
+		// Three 429s out of six responses.
+		if update := gate.record429(later, 3, methodMessage, time.Second); !update.methodUntil.IsZero() {
+			t.Fatalf("record429() = %+v, want no method pause", update)
+		}
+	})
+	t.Run("429s after the window start still count", func(t *testing.T) {
+		var gate rateGate
+		gate.record429(start, 1, methodMessage, 2*time.Second)
+		gate.record429(start.Add(950*time.Millisecond), 2, methodMessage, 2*time.Second)
+		later := start.Add(10150 * time.Millisecond)
+		gate.record429(later, 3, methodMessage, 2*time.Second)
+		update := gate.record429(later, 4, methodMessage, 2*time.Second)
+		if until := later.Add(2 * time.Second); !update.methodUntil.Equal(until) {
+			t.Fatalf("record429() = %+v, want method pause until %v", update, until)
+		}
+	})
+}
+
+func TestRateGateWindowBucketGranularity(t *testing.T) {
+	start := time.Unix(100, 0)
+	var gate rateGate
+	gate.recordResult(start, methodMessage)
+	for range 3 {
+		gate.recordResult(start.Add(950*time.Millisecond), methodMessage)
+	}
+	// The successes are 9.9 seconds old and must still dilute the 429s.
+	later := start.Add(10850 * time.Millisecond)
+	gate.record429(later, 1, methodMessage, 2*time.Second)
+	gate.record429(later, 2, methodMessage, 2*time.Second)
+	if update := gate.record429(later, 3, methodMessage, 2*time.Second); !update.methodUntil.IsZero() {
+		t.Fatalf("record429() = %+v, want no method pause", update)
+	}
+}
+
+func TestRateGateRepeatedChatInBucket(t *testing.T) {
+	now := time.Unix(100, 0)
+	var gate rateGate
+	gate.record429(now, 1, methodMessage, time.Second)
+	gate.record429(now, 1, methodMessage, time.Second)
 	gate.record429(now, 2, methodMessage, time.Second)
-	// Seed the duplicate history to avoid a full window scan for every setup event.
-	window := &gate.windows[methodMessage]
-	*window = append(*window, slices.Repeat((*window)[1:], capacity-3)...)
-	for range 2 {
-		gate.record429(now, 2, methodMessage, time.Second)
+	update := gate.record429(now, 3, methodMessage, time.Second)
+	if until := now.Add(time.Second); !update.methodUntil.Equal(until) {
+		t.Fatalf("record429() = %+v, want method pause until %v", update, until)
 	}
-	if got := len(*window); got != capacity {
-		t.Fatalf("window size = %d, want %d", got, capacity)
+}
+
+func TestRateGateZeroRetryAfterCountsWithoutPausing(t *testing.T) {
+	now := time.Unix(100, 0)
+	var gate rateGate
+	if update := gate.record429(now, 1, methodMessage, 0); update != (gateUpdate{}) {
+		t.Fatalf("record429() with zero retry_after = %+v, want no pause", update)
 	}
-	if update := gate.record429(now, 3, methodMessage, 5*time.Second); !update.methodUntil.IsZero() {
-		t.Fatalf("an evicted chat contributed to escalation: %+v", update)
+	gate.record429(now, 2, methodMessage, 0)
+	if update := gate.record429(now, 3, methodMessage, 0); update != (gateUpdate{}) {
+		t.Fatalf("third zero retry_after = %+v, want no pause", update)
 	}
-	until := now.Add(5 * time.Second)
-	if update := gate.record429(now, 4, methodMessage, time.Second); !update.methodUntil.Equal(until) {
-		t.Fatalf("method pause = %v, want %v", update.methodUntil, until)
+	// The earlier zero-delay 429s complete the distinct chats; the pause lasts the longest retry_after.
+	update := gate.record429(now, 4, methodMessage, 2*time.Second)
+	if until := now.Add(2 * time.Second); !update.methodUntil.Equal(until) {
+		t.Fatalf("record429() = %+v, want method pause until %v", update, until)
 	}
-	got, paused := gate.blockedUntil(now, 1, methodOther)
-	checkGateTime(t, got, paused, now.Add(30*time.Second))
-	gate.advance(now.Add(10 * time.Second))
-	if got := len(*window); got != 0 {
-		t.Fatalf("window size after expiry = %d, want 0", got)
+}
+
+func TestRateGateRatioBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		results int
+		pauses  bool
+	}{
+		{"exactly half", 3, false},
+		{"over half", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(100, 0)
+			var gate rateGate
+			for range tc.results {
+				gate.recordResult(now, methodMessage)
+			}
+			gate.record429(now, 1, methodMessage, 2*time.Second)
+			gate.record429(now, 2, methodMessage, 2*time.Second)
+			update := gate.record429(now, 3, methodMessage, 2*time.Second)
+			if paused := !update.methodUntil.IsZero(); paused != tc.pauses {
+				t.Fatalf("record429() = %+v, want method pause %v", update, tc.pauses)
+			}
+		})
+	}
+}
+
+func TestRateGateRatioWindowSlides(t *testing.T) {
+	start := time.Unix(100, 0)
+	var gate rateGate
+	for range 10 {
+		gate.recordResult(start, methodMessage)
+	}
+	burst := func(at time.Duration, first int64) gateUpdate {
+		now := start.Add(at)
+		gate.record429(now, first, methodMessage, time.Second)
+		gate.record429(now, first+1, methodMessage, time.Second)
+		return gate.record429(now, first+2, methodMessage, time.Second)
+	}
+	if update := burst(9*time.Second+999*time.Millisecond, 1); !update.methodUntil.IsZero() {
+		t.Fatalf("record429() with earlier results in the window = %+v, want no method pause", update)
+	}
+	// The earlier results leave the window, and the next burst is mostly 429s.
+	if update := burst(19*time.Second, 4); update.methodUntil.IsZero() {
+		t.Fatalf("record429() after results left the window = %+v, want method pause", update)
+	}
+	// The burst leaves the window too, so the ratio falls back to half.
+	for range 3 {
+		gate.recordResult(start.Add(29*time.Second), methodMessage)
+	}
+	if update := burst(29*time.Second, 7); !update.methodUntil.IsZero() {
+		t.Fatalf("record429() after the burst left the window = %+v, want no method pause", update)
 	}
 }
 

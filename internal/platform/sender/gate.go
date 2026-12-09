@@ -6,8 +6,8 @@ import (
 )
 
 const (
-	gateWindow          = 10 * time.Second
-	gateWindowLimit     = 4_096
+	gateBucket          = 100 * time.Millisecond
+	gateBuckets         = int64(10 * time.Second / gateBucket)
 	gateChatThreshold   = 3
 	gateGlobalThreshold = 30 * time.Second
 )
@@ -17,7 +17,7 @@ type rateGate struct {
 	chats       map[int64]time.Time
 	methods     [methodClassCount]time.Time
 	globalUntil time.Time
-	windows     [methodClassCount]retryWindow
+	windows     [methodClassCount]resultWindow
 }
 
 type gateUpdate struct {
@@ -34,32 +34,36 @@ type gateCounts struct {
 	global  int
 }
 
+// record429 counts a 429 toward its method class. A zero retryAfter pauses nothing.
 func (g *rateGate) record429(now time.Time, chatID int64, class methodClass, retryAfter time.Duration) gateUpdate {
-	if retryAfter <= 0 {
-		retryAfter = time.Second
-	}
-	until := now.Add(retryAfter)
+	delay := g.windows[class].record429(now, chatID, retryAfter)
 	var update gateUpdate
-	if chatID == 0 {
-		g.methods[class] = laterPause(g.methods[class], until)
-	} else {
-		if previous := g.chats[chatID]; previous.IsZero() || previous.Before(until) {
+	if retryAfter > 0 {
+		until := now.Add(retryAfter)
+		if chatID == 0 {
+			g.methods[class] = laterPause(g.methods[class], until)
+		} else if previous := g.chats[chatID]; previous.IsZero() || previous.Before(until) {
 			if g.chats == nil {
 				g.chats = make(map[int64]time.Time)
 			}
 			g.chats[chatID] = until
 			update.chatUntil = until
 		}
-		if delay := g.windows[class].record(now, chatID, retryAfter); delay > 0 {
+		if delay > 0 {
 			g.methods[class] = laterPause(g.methods[class], now.Add(delay))
 		}
-	}
-	if retryAfter > gateGlobalThreshold {
-		g.globalUntil = laterPause(g.globalUntil, until)
+		if retryAfter > gateGlobalThreshold {
+			g.globalUntil = laterPause(g.globalUntil, until)
+		}
 	}
 	update.methodUntil = activePause(now, g.methods[class])
 	update.globalUntil, _ = g.globalPause(now)
 	return update
+}
+
+// recordResult counts a finished attempt that was not a 429 toward its method class.
+func (g *rateGate) recordResult(now time.Time, class methodClass) {
+	g.windows[class].bucket(now).results++
 }
 
 func (g *rateGate) blockedUntil(now time.Time, chatID int64, class methodClass) (time.Time, bool) {
@@ -100,9 +104,6 @@ func (g *rateGate) advance(now time.Time) []int64 {
 			expired = append(expired, chatID)
 			delete(g.chats, chatID)
 		}
-	}
-	for class := range g.windows {
-		g.windows[class].expire(now)
 	}
 	return expired
 }
@@ -146,39 +147,71 @@ func earlierPause(a, b time.Time) time.Time {
 	return a
 }
 
-type retryRecord struct {
-	at         time.Time
-	chatID     int64
-	retryAfter time.Duration
+// A resultWindow counts responses in 0.1-second buckets, so it covers the last
+// 9.9 to 10 seconds. Bucket ticks are measured from start; time.Now readings
+// carry a monotonic clock, so wall clock jumps do not move them.
+type resultWindow struct {
+	start   time.Time
+	buckets [gateBuckets]resultBucket
 }
 
-type retryWindow []retryRecord
+type resultBucket struct {
+	tick    int64
+	results int
+	limited int
+	longest time.Duration
+	// chats holds up to gateChatThreshold distinct chats, enough to tell whether
+	// the whole window reaches the threshold.
+	chats [gateChatThreshold]int64
+	count int
+}
 
-func (w *retryWindow) record(now time.Time, chatID int64, retryAfter time.Duration) time.Duration {
-	w.expire(now)
-	if len(*w) == gateWindowLimit {
-		copy(*w, (*w)[1:])
-		*w = (*w)[:gateWindowLimit-1]
+func (w *resultWindow) bucket(now time.Time) *resultBucket {
+	if w.start.IsZero() {
+		w.start = now
 	}
-	*w = append(*w, retryRecord{at: now, chatID: chatID, retryAfter: retryAfter})
+	tick := int64(now.Sub(w.start) / gateBucket)
+	b := &w.buckets[tick%gateBuckets]
+	if b.tick != tick {
+		*b = resultBucket{tick: tick}
+	}
+	return b
+}
+
+// record429 returns the longest retry_after in the window when enough distinct
+// chats were rate limited and 429s are more than half of the class's responses.
+func (w *resultWindow) record429(now time.Time, chatID int64, retryAfter time.Duration) time.Duration {
+	b := w.bucket(now)
+	b.results++
+	b.limited++
+	if chatID == 0 {
+		return 0
+	}
+	b.longest = max(b.longest, retryAfter)
+	if b.count < len(b.chats) && !slices.Contains(b.chats[:b.count], chatID) {
+		b.chats[b.count] = chatID
+		b.count++
+	}
 	var distinct [gateChatThreshold]int64
-	var count int
+	var found, results, limited int
 	var longest time.Duration
-	for _, record := range *w {
-		longest = max(longest, record.retryAfter)
-		if count < len(distinct) && !slices.Contains(distinct[:count], record.chatID) {
-			distinct[count] = record.chatID
-			count++
+	for i := range w.buckets {
+		prior := &w.buckets[i]
+		if b.tick-prior.tick >= gateBuckets {
+			continue
+		}
+		results += prior.results
+		limited += prior.limited
+		longest = max(longest, prior.longest)
+		for _, chat := range prior.chats[:prior.count] {
+			if found < len(distinct) && !slices.Contains(distinct[:found], chat) {
+				distinct[found] = chat
+				found++
+			}
 		}
 	}
-	if count >= gateChatThreshold {
+	if found >= gateChatThreshold && limited*2 > results {
 		return longest
 	}
 	return 0
-}
-
-func (w *retryWindow) expire(now time.Time) {
-	*w = slices.DeleteFunc(*w, func(record retryRecord) bool {
-		return now.Sub(record.at) >= gateWindow
-	})
 }
