@@ -286,7 +286,7 @@ func newLivePatchFixture(t *testing.T, etag string, erasers func(chatsEraser, se
 		t.Fatal(err)
 	}
 	outbound, err := sender.New(sender.Deps{
-		Bot: sdk, Workers: 2, CapInteractive: 2, CapBackground: 1, GlobalRPS: 100, GlobalBurst: 4,
+		Bot: sdk, Workers: 2, CapInteractive: 2, CapBackground: 1, MessageRPS: 100, MessageBurst: 4, MessageWorkers: 2,
 		ClassWeights: [4]int{1, 1, 1, 1}, ChatQueue: 4,
 	})
 	if err != nil {

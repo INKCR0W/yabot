@@ -16,12 +16,17 @@ import (
 func TestRuntimeRequestsInterruptedBeforeDoKeepAdmissionOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const chat = -1
-		const tokenInterval = 40 * time.Millisecond
 		deps := gateRuntimeDeps(t)
-		deps.Workers, deps.GlobalRPS, deps.GlobalBurst = 3, 25, 5
+		deps.Workers = 3
 		s, err := New(deps)
 		if err != nil {
 			t.Fatal(err)
+		}
+		var dispatched []string
+		s.onDispatch = func(_ time.Time, entry *item) {
+			if entry.request.Class == Deadline {
+				dispatched = append(dispatched, entry.request.Method)
+			}
 		}
 		methods := [...]string{"sendChatJoinRequestWebApp", "answerChatJoinRequestQuery"}
 		permits := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
@@ -72,7 +77,7 @@ func TestRuntimeRequestsInterruptedBeforeDoKeepAdmissionOrder(t *testing.T) {
 			}
 			gateRuntimeEnqueue(t, s, r)
 			synctest.Wait()
-			if s.ClassWait(Deadline) != 0 {
+			if queuedDepth(s, Deadline) != 0 {
 				t.Fatalf("%s still queued before the 429", method)
 			}
 			gateRuntimePending(t, done[i])
@@ -86,32 +91,24 @@ func TestRuntimeRequestsInterruptedBeforeDoKeepAdmissionOrder(t *testing.T) {
 			unblock()
 			synctest.Wait()
 			gateRuntimePending(t, done[i])
-			if got, want := s.ClassWait(Deadline), time.Duration(i+1)*tokenInterval; got != want {
+			if got, want := queuedDepth(s, Deadline), i+1; got != want {
 				t.Fatalf("Deadline backlog after returning %s = %v, want %v", methods[i], got, want)
 			}
 		}
 
-		// Leave a single token at recovery and no refill before the first deadline.
 		time.Sleep(time.Until(recovery) - time.Nanosecond)
-		for range deps.GlobalBurst - 1 {
-			r, result := gateRuntimeRequest(Decision, chat-1, "getChat", time.Time{})
-			gateRuntimeEnqueue(t, s, r)
-			synctest.Wait()
-			if got := gateRuntimeResult(t, result); got.Outcome.Class != telegram.OK {
-				t.Fatalf("unpaused chat result = %+v, want OK", got)
-			}
-		}
+		synctest.Wait()
 		if len(started) != 0 {
 			t.Fatalf("paused requests started before recovery: %d", len(started))
 		}
-		time.Sleep(time.Until(recovery.Add(tokenInterval)))
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
-		var order []string
-		for len(started) > 0 {
-			order = append(order, <-started)
-		}
-		if !slices.Equal(order, methods[:]) {
-			t.Errorf("Do start order = %v, want %v", order, methods)
+		s.mu.Lock()
+		order := slices.Clone(dispatched)
+		s.mu.Unlock()
+		// Both were dispatched before the 429, so the requeued pair appears twice.
+		if want := append(methods[:], methods[:]...); !slices.Equal(order, want) {
+			t.Errorf("dispatch order = %v, want %v", order, want)
 		}
 		for i, result := range done {
 			if got := gateRuntimeResult(t, result); got.Outcome.Class != telegram.OK || got.Dropped != 0 || got.Attempts != 1 {
@@ -125,11 +122,18 @@ func TestRuntime429RetriesKeepAdmissionOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const chat = -1
 		const responseGap = 20 * time.Millisecond
-		const tokenInterval = 40 * time.Millisecond
 		deps := gateRuntimeDeps(t)
-		deps.Workers, deps.GlobalRPS, deps.GlobalBurst, deps.MaxRetries = 2, 25, 5, 1
+		deps.Workers, deps.MaxRetries = 2, 1
 		s := gateRuntimeStart(t, deps)
 		defer gateRuntimeStop(t, s)
+		var retried []time.Time
+		s.mu.Lock()
+		s.onDispatch = func(_ time.Time, entry *item) {
+			if entry.result.Attempts == 1 {
+				retried = append(retried, entry.request.Deadline)
+			}
+		}
+		s.mu.Unlock()
 
 		recovery := time.Now().Add(time.Second + responseGap)
 		permits := [...]chan struct{}{make(chan struct{}), make(chan struct{})}
@@ -154,7 +158,7 @@ func TestRuntime429RetriesKeepAdmissionOrder(t *testing.T) {
 			gateRuntimeEnqueue(t, s, r)
 		}
 		synctest.Wait()
-		if got := s.ClassWait(Deadline); got != 0 {
+		if got := queuedDepth(s, Deadline); got != 0 {
 			t.Fatalf("Deadline backlog before the 429s = %v, want both requests in flight", got)
 		}
 		close(permits[0])
@@ -163,27 +167,19 @@ func TestRuntime429RetriesKeepAdmissionOrder(t *testing.T) {
 		close(permits[1])
 		synctest.Wait()
 
-		// Spend all but one token too late for another refill before the first deadline.
-		time.Sleep(time.Until(recovery) - time.Millisecond)
-		for range deps.GlobalBurst - 1 {
-			r, result := gateRuntimeRequest(Decision, chat-1, "getChat", time.Time{})
-			gateRuntimeEnqueue(t, s, r)
-			synctest.Wait()
-			if got := gateRuntimeResult(t, result); got.Outcome.Class != telegram.OK {
-				t.Fatalf("unpaused chat result = %+v, want OK", got)
-			}
-		}
+		time.Sleep(time.Until(recovery) - time.Nanosecond)
+		synctest.Wait()
 		for _, result := range done {
 			gateRuntimePending(t, result)
 		}
-
-		time.Sleep(time.Until(recovery))
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
-		if len(done[0]) != 1 || len(done[1]) != 0 {
-			t.Errorf("results at recovery: first=%d, second=%d, want only the first admitted request", len(done[0]), len(done[1]))
+		s.mu.Lock()
+		order := slices.Clone(retried)
+		s.mu.Unlock()
+		if !slices.Equal(order, deadlines[:]) {
+			t.Errorf("retry dispatch order by deadline = %v, want admission order %v", order, deadlines)
 		}
-		time.Sleep(tokenInterval)
-		synctest.Wait()
 		for i, result := range done {
 			if got := gateRuntimeResult(t, result); got.Outcome.Class != telegram.OK || got.Dropped != 0 || got.Attempts != 2 || got.Ambiguous {
 				t.Errorf("request %d result = %+v, want unambiguous success after two attempts", i+1, got)

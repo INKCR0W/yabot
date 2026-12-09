@@ -31,8 +31,22 @@ func gateRuntimeDeps(t *testing.T) Deps {
 	}
 	return Deps{
 		Bot: b, Workers: 1, CapInteractive: 1, CapBackground: 1,
-		GlobalRPS: 100, GlobalBurst: 10, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 32,
+		MessageRPS: 100, MessageBurst: 10, MessageWorkers: 1,
+		ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 32,
 	}
+}
+
+// testEstimate returns the wait WouldMiss compares with the deadline.
+func testEstimate(s *Sender, class Class, chatID int64) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pauseWait(time.Now(), chatID, predictedMethod(class))
+}
+
+func queuedDepth(s *Sender, class Class) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.others.queue.depth(class) + s.messages.queue.depth(class)
 }
 
 func gateRuntimeStart(t *testing.T, deps Deps) *Sender {
@@ -115,11 +129,11 @@ func TestSenderGateRuntimeConfig(t *testing.T) {
 		{"background cap missing", func(d *Deps) { d.CapBackground = 0 }, "CapBackground"},
 		{"interactive cap exceeds shared workers", func(d *Deps) { d.CapInteractive = 2 }, "CapInteractive"},
 		{"background cap exceeds shared workers", func(d *Deps) { d.CapBackground = 2 }, "CapBackground"},
-		{"zero rate", func(d *Deps) { d.GlobalRPS = 0 }, "GlobalRPS"},
-		{"negative rate", func(d *Deps) { d.GlobalRPS = -1 }, "GlobalRPS"},
-		{"infinite rate", func(d *Deps) { d.GlobalRPS = math.Inf(1) }, "GlobalRPS"},
-		{"NaN rate", func(d *Deps) { d.GlobalRPS = math.NaN() }, "GlobalRPS"},
-		{"burst", func(d *Deps) { d.GlobalBurst = 0 }, "GlobalBurst"},
+		{"zero message rate", func(d *Deps) { d.MessageRPS = 0 }, "MessageRPS"},
+		{"negative message rate", func(d *Deps) { d.MessageRPS = -1 }, "MessageRPS"},
+		{"infinite message rate", func(d *Deps) { d.MessageRPS = math.Inf(1) }, "MessageRPS"},
+		{"NaN message rate", func(d *Deps) { d.MessageRPS = math.NaN() }, "MessageRPS"},
+		{"message burst", func(d *Deps) { d.MessageBurst = 0 }, "MessageBurst"},
 		{"deadline weight", func(d *Deps) { d.ClassWeights[0] = 0 }, "deadline"},
 		{"decision weight", func(d *Deps) { d.ClassWeights[1] = -1 }, "decision"},
 		{"interactive weight", func(d *Deps) { d.ClassWeights[2] = 0 }, "interactive"},
@@ -293,7 +307,7 @@ func TestSenderRuntimePredictionInputs(t *testing.T) {
 		s := gateRuntimeStart(t, gateRuntimeDeps(t))
 		defer gateRuntimeStop(t, s)
 		for _, class := range []Class{0, Background + 1} {
-			if s.WouldMiss(class, 1, time.Now()) || s.EstimateWait(class, 1) != 0 || s.ClassWait(class) != 0 {
+			if s.WouldMiss(class, 1, time.Now()) {
 				t.Errorf("invalid class %d produced a prediction", class)
 			}
 		}
@@ -305,14 +319,14 @@ func TestSenderRuntimePredictionInputs(t *testing.T) {
 		if s.WouldMiss(Decision, 1, time.Time{}) {
 			t.Error("request without a deadline would miss")
 		}
-		if got := s.EstimateWait(Decision, 1); got != 2*time.Second {
+		if got := testEstimate(s, Decision, 1); got != 2*time.Second {
 			t.Errorf("Decision estimate during other-method pause = %v, want 2s", got)
 		}
 		if !s.WouldMiss(Decision, 1, time.Now().Add(time.Second)) {
 			t.Error("Decision estimate excluded its method pause")
 		}
-		if got := s.EstimateWait(Deadline, 1); got != 10*time.Millisecond {
-			t.Errorf("Deadline estimate during other-method pause = %v, want 10ms", got)
+		if got := testEstimate(s, Deadline, 1); got != 0 {
+			t.Errorf("Deadline estimate during other-method pause = %v, want 0", got)
 		}
 	})
 }
@@ -331,8 +345,8 @@ func TestSenderRuntimeConcurrentWeightsAndPrediction(t *testing.T) {
 			})
 		}
 		for chat := int64(1); chat <= 50; chat++ {
-			if got := s.EstimateWait(Deadline, chat); got != 10*time.Millisecond {
-				t.Errorf("solo chat %d wait = %v, want 10ms", chat, got)
+			if s.WouldMiss(Deadline, chat, until) {
+				t.Errorf("WouldMiss for idle chat %d = true, want false", chat)
 			}
 		}
 		callers.Wait()
@@ -346,8 +360,8 @@ func TestSenderGateRuntimePrediction(t *testing.T) {
 		defer gateRuntimeStop(t, s)
 		now := time.Now()
 		const method = "answerChatJoinRequestQuery"
-		if got := s.EstimateWait(Deadline, 4); got != 10*time.Millisecond {
-			t.Fatalf("idle wait = %v, want 10ms", got)
+		if got := testEstimate(s, Deadline, 4); got != 0 {
+			t.Fatalf("idle wait = %v, want 0", got)
 		}
 		trigger, triggerDone := gateRuntimeRequest(Decision, 0, method, time.Time{})
 		trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 2} }
@@ -356,7 +370,7 @@ func TestSenderGateRuntimePrediction(t *testing.T) {
 		if r := gateRuntimeResult(t, triggerDone); r.Outcome.RetryAfter != 2*time.Second {
 			t.Fatalf("trigger result = %+v", r)
 		}
-		if got := s.EstimateWait(Deadline, 4); got != 2*time.Second {
+		if got := testEstimate(s, Deadline, 4); got != 2*time.Second {
 			t.Fatalf("paused wait = %v, want 2s", got)
 		}
 		for _, tc := range []struct {
@@ -370,7 +384,7 @@ func TestSenderGateRuntimePrediction(t *testing.T) {
 			r, done := gateRuntimeRequest(Deadline, 4, method, now.Add(tc.delay))
 			synctest.Wait()
 			s.mu.Lock()
-			loops, tokens, depth := s.loops, s.global, s.queue.depth(Deadline)
+			loops, tokens, depth := s.loops, s.messageBucket, s.others.queue.depth(Deadline)
 			s.mu.Unlock()
 			for range 5 {
 				if got := s.WouldMiss(r.Class, r.ChatID, r.Deadline); got != tc.miss {
@@ -379,7 +393,7 @@ func TestSenderGateRuntimePrediction(t *testing.T) {
 			}
 			synctest.Wait()
 			s.mu.Lock()
-			afterLoops, afterTokens, afterDepth := s.loops, s.global, s.queue.depth(Deadline)
+			afterLoops, afterTokens, afterDepth := s.loops, s.messageBucket, s.others.queue.depth(Deadline)
 			s.mu.Unlock()
 			if afterLoops != loops || afterTokens != tokens || afterDepth != depth {
 				t.Fatal("WouldMiss changed sender state")
@@ -396,86 +410,7 @@ func TestSenderGateRuntimePrediction(t *testing.T) {
 		if r := gateRuntimeResult(t, done); r.Outcome.Class != telegram.OK {
 			t.Fatalf("request using another method class = %+v", r)
 		}
-		paused, _ := gateRuntimeRequest(Decision, 8, method, time.Time{})
-		gateRuntimeEnqueue(t, s, paused)
-		synctest.Wait()
-		if got := s.ClassWait(Deadline); got != 2*time.Second {
-			t.Errorf("Deadline class wait = %v, want 2s", got)
-		}
-		if got := s.ClassWait(Decision); got != 30*time.Millisecond {
-			t.Errorf("Decision class wait = %v, want 30ms", got)
-		}
 	})
-}
-
-func TestSenderRuntimeClassWaitIncludesSharedPauses(t *testing.T) {
-	const joinMethod = "approveChatJoinRequest"
-	type rateLimit struct {
-		method     string
-		chats      []int64
-		retryAfter int
-	}
-	for _, tc := range []struct {
-		name         string
-		limits       []rateLimit
-		backlog      int
-		globalWait   time.Duration
-		deadlineWait time.Duration
-		otherWait    time.Duration
-	}{
-		{"join method pause", []rateLimit{{joinMethod, []int64{1, 2, 3}, 5}}, 0, 0, 4 * time.Second, 0},
-		{"global pause", []rateLimit{{"sendMessage", []int64{1}, 31}}, 0, 30 * time.Second, 30 * time.Second, 30 * time.Second},
-		{"chat only pause", []rateLimit{{joinMethod, []int64{1}, 5}}, 0, 0, 0, 0},
-		{"pause longer than backlog", []rateLimit{{joinMethod, []int64{0}, 5}}, 1, 0, 4 * time.Second, 0},
-		{"backlog longer than pause", []rateLimit{{joinMethod, []int64{0}, 5}}, 6, 0, 6 * time.Second, 0},
-		{"other method pause", []rateLimit{{"getChat", []int64{0}, 3}}, 0, 0, 0, 2 * time.Second},
-		{"join method pause longer than global pause", []rateLimit{
-			{joinMethod, []int64{1, 2, 3}, 6},
-			{"sendMessage", []int64{0}, 2},
-			{"getChat", []int64{0}, 2},
-		}, 0, time.Second, 5 * time.Second, time.Second},
-		{"global pause longer than join method pause", []rateLimit{
-			{joinMethod, []int64{1, 2, 3}, 5},
-			{"sendMessage", []int64{5}, 31},
-		}, 0, 30 * time.Second, 30 * time.Second, 30 * time.Second},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				deps := gateRuntimeDeps(t)
-				deps.GlobalRPS = 1
-				s := gateRuntimeStart(t, deps)
-				defer gateRuntimeStop(t, s)
-				for _, limit := range tc.limits {
-					for _, chat := range limit.chats {
-						r, done := gateRuntimeRequest(Decision, chat, limit.method, time.Time{})
-						r.Do = func(context.Context, *bot.Bot) error {
-							return &bot.TooManyRequestsError{RetryAfter: limit.retryAfter}
-						}
-						gateRuntimeEnqueue(t, s, r)
-						synctest.Wait()
-						gateRuntimeResult(t, done)
-					}
-				}
-				for range tc.backlog {
-					r, _ := gateRuntimeRequest(Deadline, 4, joinMethod, time.Now().Add(time.Minute))
-					gateRuntimeEnqueue(t, s, r)
-				}
-				time.Sleep(time.Second)
-				synctest.Wait()
-				if tc.globalWait > 0 {
-					requireSenderDegraded(t, s.HealthCheck(), time.Now().Add(tc.globalWait))
-				}
-				if got := s.ClassWait(Deadline); got != tc.deadlineWait {
-					t.Errorf("ClassWait(Deadline) = %v, want %v", got, tc.deadlineWait)
-				}
-				for _, class := range []Class{Decision, Interactive, Background} {
-					if got := s.ClassWait(class); got != tc.otherWait {
-						t.Errorf("ClassWait(%s) = %v, want %v", class, got, tc.otherWait)
-					}
-				}
-			})
-		})
-	}
 }
 
 func TestSenderGateRuntimeExpiredDoneReentry(t *testing.T) {
@@ -591,7 +526,7 @@ func TestSenderGateRuntimeChatPause(t *testing.T) {
 	})
 }
 
-func TestSenderRuntimePausedChatDoesNotShareDeadlineRate(t *testing.T) {
+func TestSenderRuntimePausedChatDoesNotDelayOtherJoinRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := gateRuntimeStart(t, gateRuntimeDeps(t))
 		defer gateRuntimeStop(t, s)
@@ -604,8 +539,8 @@ func TestSenderRuntimePausedChatDoesNotShareDeadlineRate(t *testing.T) {
 		gateRuntimeEnqueue(t, s, queued)
 		synctest.Wait()
 		gateRuntimePending(t, queuedDone)
-		if got := s.EstimateWait(Deadline, 2); got != 10*time.Millisecond {
-			t.Errorf("unpaused chat predicted wait = %v, want 10ms", got)
+		if got := testEstimate(s, Deadline, 2); got != 0 {
+			t.Errorf("unpaused chat predicted wait = %v, want 0", got)
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
@@ -639,6 +574,11 @@ func TestSenderGateRuntimeMethodPause(t *testing.T) {
 			}
 		}
 		gateRuntimeEnqueue(t, s, trigger)
+		// The blocker holds the only worker for other requests until the 429 has paused chat 3.
+		unblock := make(chan struct{})
+		blocker, blockerDone := gateRuntimeRequest(Decision, 8, "getChat", time.Time{})
+		blocker.Do = func(context.Context, *bot.Bot) error { <-unblock; return nil }
+		gateRuntimeEnqueue(t, s, blocker)
 		synctest.Wait()
 		chatOnly, chatOnlyDone := gateRuntimeRequest(Background, 3, "getChat", time.Now().Add(time.Second))
 		gateRuntimeEnqueue(t, s, chatOnly)
@@ -648,6 +588,9 @@ func TestSenderGateRuntimeMethodPause(t *testing.T) {
 			t.Fatalf("escalating 429 = %+v, want 4s RetryAfter", got)
 		}
 		gateRuntimeExpired(t, chatOnlyDone, 0)
+		close(unblock)
+		synctest.Wait()
+		gateRuntimeResult(t, blockerDone)
 		blocked, blockedDone := gateRuntimeRequest(Background, 9, "editMessageText", time.Time{})
 		other, otherDone := gateRuntimeRequest(Decision, 9, "getChat", time.Time{})
 		gateRuntimeEnqueue(t, s, blocked)
@@ -778,7 +721,8 @@ func TestSenderGateRuntimeQueuedExpiriesDoNotDiluteMethodPause(t *testing.T) {
 		s := gateRuntimeStart(t, gateRuntimeDeps(t))
 		defer gateRuntimeStop(t, s)
 		release := make(chan struct{})
-		blocker, blocked := gateRuntimeRequest(Decision, 99, "getChat", time.Time{})
+		// The blocker holds the only message worker.
+		blocker, blocked := gateRuntimeRequest(Decision, 99, "sendMessage", time.Time{})
 		blocker.Do = func(context.Context, *bot.Bot) error { <-release; return nil }
 		gateRuntimeEnqueue(t, s, blocker)
 		synctest.Wait()
@@ -806,7 +750,7 @@ func TestSenderGateRuntimeQueuedExpiriesDoNotDiluteMethodPause(t *testing.T) {
 func TestSenderGateRuntimeInFlightRequestsDoNotDiluteMethodPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := gateRuntimeDeps(t)
-		d.Workers = 4
+		d.MessageWorkers = 8
 		s := gateRuntimeStart(t, d)
 		defer gateRuntimeStop(t, s)
 		release := make(chan struct{})
@@ -970,7 +914,7 @@ func TestSenderGateRuntimeMethodPauseExpiry(t *testing.T) {
 func TestSenderGateRuntimeGlobalPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := gateRuntimeDeps(t)
-		d.GlobalRPS, d.GlobalBurst = 1, 3
+		d.MessageRPS, d.MessageBurst = 1, 3
 		s := gateRuntimeStart(t, d)
 		defer gateRuntimeStop(t, s)
 		began := time.Now()
@@ -980,7 +924,7 @@ func TestSenderGateRuntimeGlobalPause(t *testing.T) {
 		synctest.Wait()
 		gateRuntimeResult(t, triggerDone)
 		s.mu.Lock()
-		pausedBucket := s.global
+		pausedBucket := s.messageBucket
 		s.mu.Unlock()
 		time.Sleep(5 * time.Second)
 		var results []<-chan Result
@@ -996,11 +940,11 @@ func TestSenderGateRuntimeGlobalPause(t *testing.T) {
 			gateRuntimePending(t, done)
 		}
 		s.mu.Lock()
-		actualBucket := s.global
-		tokens, _ := s.global.balance(time.Now())
+		actualBucket := s.messageBucket
+		tokens, _ := s.messageBucket.balance(time.Now())
 		s.mu.Unlock()
-		if actualBucket != pausedBucket || tokens != d.GlobalBurst {
-			t.Fatalf("global bucket changed during pause: before %+v, after %+v, available %d", pausedBucket, actualBucket, tokens)
+		if actualBucket != pausedBucket || tokens != d.MessageBurst {
+			t.Fatalf("message bucket changed during pause: before %+v, after %+v, available %d", pausedBucket, actualBucket, tokens)
 		}
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
@@ -1011,6 +955,43 @@ func TestSenderGateRuntimeGlobalPause(t *testing.T) {
 		}
 		if elapsed := time.Since(began); elapsed != 31*time.Second {
 			t.Fatalf("first burst elapsed = %v, want 31s", elapsed)
+		}
+	})
+}
+
+// Queue depth and busy workers add the message scheduler to the other one.
+func TestSenderGateRuntimeMetricsIncludeMessages(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := gateRuntimeDeps(t)
+		d.Metrics = metrics.NewSet()
+		s := gateRuntimeStart(t, d)
+		defer gateRuntimeStop(t, s)
+		release := make(chan struct{})
+		defer close(release)
+		hold := func(ctx context.Context, _ *bot.Bot) error {
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		// Each scheduler has one worker: one request of each kind runs and one of each waits.
+		for _, method := range []string{"getChat", "sendMessage"} {
+			running, _ := gateRuntimeRequest(Decision, 1, method, time.Time{})
+			running.Do = hold
+			gateRuntimeEnqueue(t, s, running)
+			synctest.Wait()
+			queued, _ := gateRuntimeRequest(Decision, 2, method, time.Time{})
+			gateRuntimeEnqueue(t, s, queued)
+		}
+		synctest.Wait()
+		var body bytes.Buffer
+		d.Metrics.WritePrometheus(&body)
+		for _, line := range []string{`yabot_sender_queue_depth{class="decision"} 2`, `yabot_sender_workers_busy{class="decision"} 2`} {
+			if !strings.Contains("\n"+body.String(), "\n"+line+"\n") {
+				t.Errorf("missing metric %q in %s", line, body.String())
+			}
 		}
 	})
 }
@@ -1189,7 +1170,7 @@ func TestSenderGateRuntimeDeadline429Escalation(t *testing.T) {
 func TestSenderGateRuntimeRefundBeforeAttempt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := gateRuntimeDeps(t)
-		d.GlobalRPS, d.GlobalBurst = 0.1, 1
+		d.MessageRPS, d.MessageBurst = 0.1, 1
 		s := gateRuntimeStart(t, d)
 		defer gateRuntimeStop(t, s)
 		began := time.Now()
@@ -1209,11 +1190,11 @@ func TestSenderGateRuntimeRefundBeforeAttempt(t *testing.T) {
 		synctest.Wait()
 		gateRuntimePending(t, done)
 		s.mu.Lock()
-		globalAvailable := s.global.has(time.Now())
+		messageAvailable := s.messageBucket.has(time.Now())
 		chatAvailable := s.chatBuckets.has(time.Now(), r.ChatID, classifyMethod(r.Method))
 		s.mu.Unlock()
-		if !globalAvailable || !chatAvailable {
-			t.Errorf("tokens available during pause: global=%t, chat=%t; want both", globalAvailable, chatAvailable)
+		if !messageAvailable || !chatAvailable {
+			t.Errorf("tokens available during pause: message=%t, chat=%t; want both", messageAvailable, chatAvailable)
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
@@ -1231,14 +1212,38 @@ func TestSenderGateRuntimeRefundBeforeAttempt(t *testing.T) {
 	})
 }
 
+func TestSenderGateRuntimeRefundsMessageToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := gateRuntimeDeps(t)
+		d.MessageRPS, d.MessageBurst = 0.1, 1
+		s := gateRuntimeStart(t, d)
+		defer gateRuntimeStop(t, s)
+		paused, pausedDone := gateRuntimeRequest(Background, -7, "sendMessage", time.Time{})
+		other, otherDone := gateRuntimeRequest(Background, -8, "sendMessage", time.Time{})
+		s.mu.Lock()
+		s.onDispatch = func(now time.Time, entry *item) {
+			s.onDispatch = nil
+			s.record429(now, entry.request.ChatID, entry.method, time.Second)
+		}
+		s.mu.Unlock()
+		gateRuntimeEnqueue(t, s, paused)
+		gateRuntimeEnqueue(t, s, other)
+		synctest.Wait()
+		gateRuntimePending(t, pausedDone)
+		if r := gateRuntimeResult(t, otherDone); r.Outcome.Class != telegram.OK || r.Attempts != 1 {
+			t.Fatalf("other chat result = %+v, want it sent at once with the returned token", r)
+		}
+	})
+}
+
 func TestSenderGateRuntime429Requeues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := gateRuntimeDeps(t)
-		d.MaxRetries, d.GlobalRPS, d.GlobalBurst = 1, 1, 1
+		d.MaxRetries, d.MessageRPS, d.MessageBurst = 1, 1, 1
 		s := gateRuntimeStart(t, d)
 		defer gateRuntimeStop(t, s)
 		release := make(chan struct{})
-		first, firstDone := gateRuntimeRequest(Decision, 4, "getChat", time.Time{})
+		first, firstDone := gateRuntimeRequest(Decision, 4, "sendMessage", time.Time{})
 		var attempts int
 		first.Do = func(ctx context.Context, _ *bot.Bot) error {
 			attempts++
@@ -1254,17 +1259,17 @@ func TestSenderGateRuntime429Requeues(t *testing.T) {
 		}
 		gateRuntimeEnqueue(t, s, first)
 		synctest.Wait()
-		second, secondDone := gateRuntimeRequest(Decision, 4, "getChat", time.Time{})
+		second, secondDone := gateRuntimeRequest(Decision, 4, "sendMessage", time.Time{})
 		gateRuntimeEnqueue(t, s, second)
 		synctest.Wait()
-		if got := s.ClassWait(Decision); got != time.Second {
+		if got := queuedDepth(s, Decision); got != 1 {
 			t.Errorf("Decision backlog before the 429 = %v, want one untouched request", got)
 		}
 		gateRuntimePending(t, secondDone)
 		close(release)
 		synctest.Wait()
-		if got := s.ClassWait(Decision); got != 2*time.Second {
-			t.Errorf("Decision backlog during the 429 pause = %v, want 2s", got)
+		if got := queuedDepth(s, Decision); got != 2 {
+			t.Errorf("Decision backlog during the 429 pause = %v, want 2 requests", got)
 		}
 		time.Sleep(2*time.Second - time.Nanosecond)
 		synctest.Wait()
@@ -1287,7 +1292,7 @@ func TestSenderGateRuntime429Requeues(t *testing.T) {
 func TestSenderGateRuntimeNoSpin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := gateRuntimeDeps(t)
-		d.GlobalRPS, d.GlobalBurst = 0.1, 5
+		d.MessageRPS, d.MessageBurst = 0.1, 5
 		s := gateRuntimeStart(t, d)
 		defer gateRuntimeStop(t, s)
 		now := time.Now()
@@ -1306,10 +1311,10 @@ func TestSenderGateRuntimeNoSpin(t *testing.T) {
 		gateRuntimePending(t, secondDone)
 		s.mu.Lock()
 		blockedLoops := s.loops - loops
-		tokens, _ := s.global.balance(time.Now())
+		tokens, _ := s.messageBucket.balance(time.Now())
 		s.mu.Unlock()
-		if blockedLoops == 0 || blockedLoops > 4 || tokens != d.GlobalBurst-1 {
-			t.Fatalf("blocked across %v: loops=%d, tokens=%d; want 1–4 loops, %d tokens", time.Since(now), blockedLoops, tokens, d.GlobalBurst-1)
+		if blockedLoops == 0 || blockedLoops > 4 || tokens != d.MessageBurst-1 {
+			t.Fatalf("blocked across %v: loops=%d, tokens=%d; want 1–4 loops, %d tokens", time.Since(now), blockedLoops, tokens, d.MessageBurst-1)
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
@@ -1375,11 +1380,11 @@ func (w senderTestLogWriter) Write(p []byte) (int, error) { return w(p) }
 func TestSenderGateRuntimeRaidWeight(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := gateRuntimeDeps(t)
-		d.GlobalBurst, d.ClassWeights = 1, [4]int{1, 1, 1, 1}
+		d.ClassWeights = [4]int{1, 1, 1, 1}
 		var weightLogs bytes.Buffer
 		var s *Sender
 		d.Log = slog.New(slog.NewJSONHandler(senderTestLogWriter(func(p []byte) (int, error) {
-			s.EstimateWait(Deadline, 1)
+			testEstimate(s, Deadline, 1)
 			return weightLogs.Write(p)
 		}), nil))
 		s = gateRuntimeStart(t, d)

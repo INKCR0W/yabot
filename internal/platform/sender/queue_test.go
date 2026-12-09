@@ -436,8 +436,8 @@ func TestQueueEmptyChatLeavesRing(t *testing.T) {
 	if got := mustTake(t, q, now, nil); got != first {
 		t.Fatalf("first item = %p, want %p", got, first)
 	}
-	if got := q.queueWait(Deadline, 2, now, 4); got != time.Second {
-		t.Fatalf("wait after chat left ring = %v, want 1s", got)
+	if got := q.classes[Deadline].active.Len(); got != 1 {
+		t.Fatalf("ring holds %d chats after chat 1 emptied, want 1", got)
 	}
 	refill := pushItems(t, q, Deadline, 1, 4, deadline)
 	for n, want := range []*item{other[0], refill[0], other[1], refill[1], other[2], refill[2], refill[3]} {
@@ -906,8 +906,8 @@ func TestQueueRejectsInvalidWeights(t *testing.T) {
 			if q.setWeight(1, tt.weight, until) {
 				t.Fatalf("accepted invalid weight %g", tt.weight)
 			}
-			if got := q.queueWait(Deadline, 1, now, 1); got != 5*time.Second {
-				t.Fatalf("invalid weight changed wait to %v, want 5s", got)
+			if got := weightAt(q, 1, now); got != 0.25 {
+				t.Fatalf("invalid weight changed the weight to %g, want 0.25", got)
 			}
 		})
 	}
@@ -924,19 +924,19 @@ func TestQueueWeightCapacityAndExpiry(t *testing.T) {
 		}
 	}
 	for chatID := int64(1); chatID <= capacity+3; chatID++ {
-		want := 5 * time.Second
+		want := 0.25
 		if chatID <= 3 {
-			want = 2 * time.Second
+			want = 1
 		}
-		if got := q.queueWait(Deadline, chatID, now, 1); got != want {
-			t.Fatalf("wait for chat %d = %v, want %v", chatID, got, want)
+		if got := weightAt(q, chatID, now); got != want {
+			t.Fatalf("weight for chat %d = %g, want %g", chatID, got, want)
 		}
 	}
-	if got := q.queueWait(Deadline, 4, now.Add(4*time.Second), 1); got != 2*time.Second {
-		t.Fatalf("wait at weight expiry = %v, want 2s", got)
+	if got := weightAt(q, 4, now.Add(4*time.Second)); got != 1 {
+		t.Fatalf("weight at expiry = %g, want 1", got)
 	}
-	if got := q.queueWait(Deadline, 5, now.Add(4*time.Second), 1); got != 5*time.Second {
-		t.Fatalf("wait with live weight = %v, want 5s", got)
+	if got := weightAt(q, 5, now.Add(4*time.Second)); got != 0.25 {
+		t.Fatalf("live weight = %g, want 0.25", got)
 	}
 	if got := len(q.weights); got != capacity-1 {
 		t.Fatalf("retained weights after expiry = %d, want %d", got, capacity-1)
@@ -953,91 +953,31 @@ func TestQueueWeightRenewalReschedulesExpiry(t *testing.T) {
 		t.Fatal("could not set and renew chat weights")
 	}
 	at := now.Add(2 * time.Second)
-	if got := q.queueWait(Deadline, 2, at, 1); got != 2*time.Second {
-		t.Errorf("expired chat wait = %v, want 2s", got)
+	if got := weightAt(q, 2, at); got != 1 {
+		t.Errorf("expired chat weight = %g, want 1", got)
 	}
-	if got := q.queueWait(Deadline, 1, at, 1); got != 5*time.Second {
-		t.Errorf("renewed chat wait = %v, want 5s", got)
+	if got := weightAt(q, 1, at); got != 0.25 {
+		t.Errorf("renewed chat weight = %g, want 0.25", got)
 	}
 }
 
-func TestQueueWait(t *testing.T) {
+func TestQueueWeightLimits(t *testing.T) {
 	now := time.Unix(10, 0)
-	deadline := now.Add(time.Second)
-	for _, tt := range []struct {
-		name      string
-		class     Class
-		chatID    int64
-		rps       float64
-		weight    float64
-		other     float64
-		parkChat  int64
-		addClass  Class
-		parkClass bool
-		empty     bool
-		want      time.Duration
-	}{
-		{name: "target active", class: Deadline, chatID: 1, rps: 8, want: time.Second},
-		{name: "target absent", class: Deadline, chatID: 3, rps: 8, want: 375 * time.Millisecond},
-		{name: "target parked", class: Deadline, chatID: 1, rps: 8, parkChat: 1, want: time.Second},
-		{name: "other chat parked", class: Deadline, chatID: 1, rps: 8, parkChat: 2, want: 500 * time.Millisecond},
-		{name: "decision backlog", class: Deadline, chatID: 1, rps: 8, addClass: Decision, want: 1500 * time.Millisecond},
-		{name: "parked decision backlog", class: Deadline, chatID: 1, rps: 8, addClass: Decision, parkClass: true, want: 1500 * time.Millisecond},
-		{name: "target downweighted", class: Deadline, chatID: 1, rps: 8, weight: 0.25, want: 2500 * time.Millisecond},
-		{name: "other active chat downweighted", class: Deadline, chatID: 1, rps: 8, other: 0.25, want: 625 * time.Millisecond},
-		{name: "absent target downweighted", class: Deadline, chatID: 3, rps: 8, weight: 0.25, want: 1125 * time.Millisecond},
-		{name: "other class ignores chat weight", class: Interactive, chatID: 1, rps: 10, weight: 0.25, addClass: Interactive, want: time.Second},
-		{name: "empty target class shares rate", class: Background, chatID: 1, rps: 9, want: time.Second},
-		{name: "zero rate", class: Deadline, chatID: 1, rps: 0, want: time.Duration(math.MaxInt64)},
-		{name: "negative rate", class: Deadline, chatID: 1, rps: -1, want: time.Duration(math.MaxInt64)},
-		{name: "wait overflows duration", class: Deadline, chatID: 1, rps: math.SmallestNonzeroFloat64, want: time.Duration(math.MaxInt64)},
-		{name: "below and at minimum weight", class: Deadline, chatID: 1, rps: 8, weight: 1.0 / 128, other: 1.0 / 64, want: time.Second},
-		{name: "empty queue with downweighted target", class: Deadline, chatID: 1, rps: 25, weight: 0.29, empty: true, want: 40 * time.Millisecond},
-		{name: "wait below half a nanosecond", class: Deadline, chatID: 1, rps: math.MaxFloat64, want: 0},
-		{name: "fraction above half a nanosecond rounds up", class: Deadline, chatID: 1, rps: 3e9, want: 3 * time.Nanosecond},
-		{name: "fraction below half a nanosecond rounds down", class: Deadline, chatID: 1, rps: 6e9, want: time.Nanosecond},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			q := testQueue(256)
-			if !tt.empty {
-				pushItems(t, q, Deadline, 1, 3, deadline)
-				pushItems(t, q, Deadline, 2, 2, deadline)
-			}
-			if tt.weight != 0 && !q.setWeight(tt.chatID, tt.weight, deadline) {
-				t.Fatal("could not set chat weight")
-			}
-			if tt.other != 0 && !q.setWeight(2, tt.other, deadline) {
-				t.Fatal("could not set other chat weight")
-			}
-			if tt.parkChat != 0 {
-				q.park(tt.parkChat)
-			}
-			if tt.addClass != 0 {
-				pushItems(t, q, tt.addClass, 4, 1, deadline)
-				if tt.parkClass {
-					q.park(4)
-				}
-			}
-			if got := q.queueWait(tt.class, tt.chatID, now, tt.rps); got != tt.want {
-				t.Fatalf("queueWait = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestQueueWaitWithSevenDownweightedChats(t *testing.T) {
 	q := testQueue(256)
-	now := time.Unix(10, 0)
-	until := now.Add(time.Second)
-	for chatID := range int64(7) {
-		if !q.setWeight(chatID, 0.7, until) {
-			t.Fatalf("could not set weight for chat %d", chatID)
-		}
-		pushItems(t, q, Deadline, chatID, 1, until)
+	if !q.setWeight(1, 1.0/128, now.Add(time.Second)) || !q.setWeight(2, 1, now.Add(time.Second)) {
+		t.Fatal("could not set weights")
 	}
-	if got, want := q.queueWait(Deadline, 0, now, 25), 560*time.Millisecond; got != want {
-		t.Fatalf("queueWait = %v, want %v", got, want)
+	if got := weightAt(q, 1, now); got != minChatWeight {
+		t.Errorf("weight below the minimum = %g, want %g", got, minChatWeight)
 	}
+	if got := q.weightFor(Interactive, 1); got != 1 {
+		t.Errorf("Interactive weight = %g, want 1", got)
+	}
+}
+
+func weightAt(q *queue, chatID int64, now time.Time) float64 {
+	q.expireWeights(now)
+	return q.weightFor(Deadline, chatID)
 }
 
 func TestQueueCommonPathsDoNotAllocate(t *testing.T) {
@@ -1058,7 +998,6 @@ func TestQueueCommonPathsDoNotAllocate(t *testing.T) {
 	}{
 		{"blocked next", func() { q.next(now, blocked) }},
 		{"successful next", func() { q.next(now, nil) }},
-		{"weighted queueWait", func() { q.queueWait(Deadline, 1, now, 25) }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := testing.AllocsPerRun(runs, tt.run); got != 0 {

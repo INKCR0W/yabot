@@ -30,7 +30,7 @@ func workerRuntimeDeps(t *testing.T) Deps {
 	}
 	return Deps{
 		Bot: b, Workers: 16, ReservedDeadline: 6, ReservedDecision: 4,
-		CapInteractive: 4, CapBackground: 4, GlobalRPS: 1_000, GlobalBurst: 32,
+		CapInteractive: 4, CapBackground: 4, MessageRPS: 1_000, MessageBurst: 32, MessageWorkers: 16,
 		ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 32, MaxRetries: 4,
 	}
 }

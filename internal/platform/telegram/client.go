@@ -21,6 +21,9 @@ type Config struct {
 	ServerURL string
 	Skew      *TimeSkew
 	Log       *slog.Logger
+	// IdleConns bounds kept-alive connections. Set it to at least the sender's workers plus message workers.
+	// Zero keeps 32 per host; Go itself would fall back to 2.
+	IdleConns int
 }
 
 type Client struct {
@@ -67,6 +70,10 @@ func New(cfg Config) (*Client, error) {
 	}
 	transport := defaults.Clone()
 	transport.MaxIdleConnsPerHost = 32
+	if cfg.IdleConns > 0 {
+		transport.MaxIdleConns = cfg.IdleConns
+		transport.MaxIdleConnsPerHost = cfg.IdleConns
+	}
 	transport.IdleConnTimeout = 90 * time.Second
 	transport.ForceAttemptHTTP2 = true
 	transport.TLSHandshakeTimeout = 5 * time.Second

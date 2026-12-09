@@ -24,11 +24,15 @@ type Deps struct {
 	ReservedDecision int
 	CapInteractive   int
 	CapBackground    int
-	GlobalRPS        float64
-	GlobalBurst      int
-	ClassWeights     [4]int // Deadline, Decision, Interactive, Background.
-	ChatQueue        int
-	MaxRetries       int
+	// MessageRPS limits message methods across all chats. Other methods are limited only by workers.
+	MessageRPS   float64
+	MessageBurst int
+	// MessageWorkers is a separate pool for message methods, which Workers and its quotas do not cover.
+	// Its class quotas follow the default main pool's proportions.
+	MessageWorkers int
+	ClassWeights   [4]int // Deadline, Decision, Interactive, Background.
+	ChatQueue      int
+	MaxRetries     int
 }
 
 type senderState uint8
@@ -48,24 +52,23 @@ type Sender struct {
 	done             chan struct{}
 	healthPauseUntil atomic.Pointer[time.Time]
 
-	mu          sync.Mutex
-	state       senderState
-	base        context.Context
-	stopAt      time.Time
-	stopWaiters map[*stopWaiter]struct{}
-	abort       bool
-	queue       *queue
-	global      tokenBucket
-	chatBuckets *chatBuckets
-	gate        rateGate
-	quota       workerQuota
-	calls       map[*call]struct{}
-	liveWorkers int
-	retries     retryHeap
-	expireChats map[classChat]struct{}
-	completions []completion
-	globalPause bool
-	pauseLogs   []bool
+	mu            sync.Mutex
+	state         senderState
+	base          context.Context
+	stopAt        time.Time
+	stopWaiters   map[*stopWaiter]struct{}
+	abort         bool
+	others        scheduler
+	messages      scheduler
+	messageBucket tokenBucket
+	chatBuckets   *chatBuckets
+	gate          rateGate
+	calls         map[*call]struct{}
+	retries       retryHeap
+	expireChats   map[classChat]struct{}
+	completions   []completion
+	globalPause   bool
+	pauseLogs     []bool
 
 	loops                   uint64
 	pauseScans              uint64
@@ -74,6 +77,22 @@ type Sender struct {
 	beforeAttempt           func(*item)
 	beforeAttemptResultLock func()
 	retryRandom             func(int64) int64
+}
+
+// scheduler is one of two independent schedulers: messages, which spend message tokens, and other requests.
+// live counts the worker goroutines it started, including those still delivering a result.
+type scheduler struct {
+	queue *queue
+	quota workerQuota
+	live  int
+	limit int
+}
+
+func (s *Sender) schedulerFor(entry *item) *scheduler {
+	if entry.method == methodMessage {
+		return &s.messages
+	}
+	return &s.others
 }
 
 type classChat struct {
@@ -91,13 +110,21 @@ func New(deps Deps) (*Sender, error) {
 	var weights [Background + 1]int
 	copy(weights[Deadline:], deps.ClassWeights[:])
 	return &Sender{
-		deps:        deps,
-		metrics:     newSenderMetrics(deps.Metrics),
-		wake:        make(chan struct{}, 1),
-		done:        make(chan struct{}),
-		queue:       newQueue(deps.ChatQueue, weights),
+		deps:    deps,
+		metrics: newSenderMetrics(deps.Metrics),
+		wake:    make(chan struct{}, 1),
+		done:    make(chan struct{}),
+		others: scheduler{
+			queue: newQueue(deps.ChatQueue, weights),
+			quota: newWorkerQuota(deps.Workers, deps.ReservedDeadline, deps.ReservedDecision, deps.CapInteractive, deps.CapBackground),
+			limit: deps.Workers,
+		},
+		messages: scheduler{
+			queue: newQueue(deps.ChatQueue, weights),
+			quota: newMessageQuota(deps.MessageWorkers),
+			limit: deps.MessageWorkers,
+		},
 		chatBuckets: newChatBuckets(),
-		quota:       newWorkerQuota(deps),
 		calls:       make(map[*call]struct{}),
 		expireChats: make(map[classChat]struct{}),
 		stopWaiters: make(map[*stopWaiter]struct{}),
@@ -115,10 +142,12 @@ func validateDeps(deps Deps) error {
 		return errors.New("sender: reserved worker counts must be nonnegative")
 	case deps.ReservedDeadline >= deps.Workers || deps.ReservedDecision >= deps.Workers-deps.ReservedDeadline:
 		return errors.New("sender: reservations must leave at least one shared worker")
-	case !(deps.GlobalRPS > 0) || math.IsInf(deps.GlobalRPS, 1):
-		return errors.New("sender: GlobalRPS must be positive and finite")
-	case deps.GlobalBurst < 1:
-		return errors.New("sender: GlobalBurst must be positive")
+	case !(deps.MessageRPS > 0) || math.IsInf(deps.MessageRPS, 1):
+		return errors.New("sender: MessageRPS must be positive and finite")
+	case deps.MessageBurst < 1:
+		return errors.New("sender: MessageBurst must be positive")
+	case deps.MessageWorkers < 1:
+		return errors.New("sender: MessageWorkers must be positive")
 	case deps.ChatQueue < 1:
 		return errors.New("sender: ChatQueue must be positive")
 	case deps.MaxRetries < 0:
@@ -162,7 +191,7 @@ func (s *Sender) Start(ctx context.Context) error {
 		return err
 	}
 	s.base = context.WithoutCancel(ctx)
-	s.global = newTokenBucket(s.deps.GlobalRPS, s.deps.GlobalBurst, time.Now())
+	s.messageBucket = newTokenBucket(s.deps.MessageRPS, s.deps.MessageBurst, time.Now())
 	s.state = senderRunning
 	go s.run()
 	return nil
@@ -180,12 +209,12 @@ func (s *Sender) Enqueue(r Request) error {
 	}
 	now := time.Now()
 	method := classifyMethod(r.Method)
-	if r.Class == Deadline && s.wouldMiss(now, r.Class, r.ChatID, method, r.Deadline) {
+	if r.Class == Deadline && s.wouldMiss(now, r.ChatID, method, r.Deadline) {
 		s.metrics.countDrop(r.Class, "would_miss")
 		return ErrWouldMiss
 	}
 	entry := &item{request: r, method: method, enqueuedAt: now}
-	if err := s.queue.push(entry); err != nil {
+	if err := s.schedulerFor(entry).queue.push(entry); err != nil {
 		s.metrics.countDrop(r.Class, Busy.String())
 		return err
 	}
@@ -193,7 +222,7 @@ func (s *Sender) Enqueue(r Request) error {
 		entry.expireOnAdmission = true
 		s.expireChats[classChat{r.Class, r.ChatID}] = struct{}{}
 	}
-	s.metrics.setDepth(r.Class, s.queue.depth(r.Class))
+	s.setDepth(r.Class)
 	s.signal()
 	return nil
 }
@@ -205,29 +234,20 @@ func (s *Sender) WouldMiss(class Class, chatID int64, deadline time.Time) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.wouldMiss(time.Now(), class, chatID, predictedMethod(class), deadline)
+	return s.wouldMiss(time.Now(), chatID, predictedMethod(class), deadline)
 }
 
-func (s *Sender) wouldMiss(now time.Time, class Class, chatID int64, method methodClass, deadline time.Time) bool {
-	return !now.Add(s.estimateWait(now, class, chatID, method)).Before(deadline)
+func (s *Sender) wouldMiss(now time.Time, chatID int64, method methodClass, deadline time.Time) bool {
+	return !now.Add(s.pauseWait(now, chatID, method)).Before(deadline)
 }
 
-// EstimateWait uses the same pause and queue estimate as WouldMiss.
-func (s *Sender) EstimateWait(class Class, chatID int64) time.Duration {
-	if !class.valid() {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.estimateWait(time.Now(), class, chatID, predictedMethod(class))
-}
-
-func (s *Sender) estimateWait(now time.Time, class Class, chatID int64, method methodClass) time.Duration {
-	estimate := s.queue.queueWait(class, chatID, now, s.deps.GlobalRPS)
+// pauseWait is the only wait predicted at admission. A request that the backlog delays past its deadline
+// expires in the queue instead, once it is its chat's head.
+func (s *Sender) pauseWait(now time.Time, chatID int64, method methodClass) time.Duration {
 	if until, paused := s.gate.blockedUntil(now, chatID, method); paused {
-		return max(estimate, until.Sub(now))
+		return until.Sub(now)
 	}
-	return estimate
+	return 0
 }
 
 func predictedMethod(class Class) methodClass {
@@ -237,26 +257,11 @@ func predictedMethod(class Class) methodClass {
 	return methodOther
 }
 
-// ClassWait returns the longest of the class's backlog estimate, the global pause, and the pause of the
-// method class it is predicted to use: join requests for Deadline, other for the rest. It excludes chat pauses.
-func (s *Sender) ClassWait(class Class) time.Duration {
-	if !class.valid() {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	estimate := s.queue.classWait(class, s.deps.GlobalRPS)
-	if until, paused := s.gate.blockedUntil(now, 0, predictedMethod(class)); paused {
-		return max(estimate, until.Sub(now))
-	}
-	return estimate
-}
-
 // SetChatWeight applies a temporary weight to the chat's Deadline requests.
 func (s *Sender) SetChatWeight(chatID int64, w float64, until time.Time) {
 	s.mu.Lock()
-	valid := s.queue.setWeight(chatID, w, until)
+	valid := s.others.queue.setWeight(chatID, w, until)
+	s.messages.queue.setWeight(chatID, w, until)
 	s.mu.Unlock()
 	if !valid {
 		s.deps.Log.Warn("sender ignored invalid chat weight", "chat_id", chatID, "weight", w)
@@ -268,4 +273,12 @@ func (s *Sender) signal() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+func (s *Sender) setDepth(class Class) {
+	s.metrics.setDepth(class, s.others.queue.depth(class)+s.messages.queue.depth(class))
+}
+
+func (s *Sender) setBusy(class Class) {
+	s.metrics.setBusy(class, s.others.quota.busy[class]+s.messages.quota.busy[class])
 }

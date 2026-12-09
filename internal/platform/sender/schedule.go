@@ -20,7 +20,8 @@ func (s *Sender) run() {
 		now := time.Now()
 		s.advanceStop(now)
 		for _, chat := range s.gate.advance(now) {
-			s.queue.unpark(chat)
+			s.others.queue.unpark(chat)
+			s.messages.queue.unpark(chat)
 		}
 		s.observeGate(now)
 		s.expireAdmissions()
@@ -49,7 +50,7 @@ func (s *Sender) run() {
 			s.deliver(c, now)
 			continue
 		}
-		if s.state == senderStopping && s.liveWorkers == 0 && s.queue.empty() && len(s.retries) == 0 {
+		if s.state == senderStopping && s.others.live == 0 && s.messages.live == 0 && s.empty() && len(s.retries) == 0 {
 			s.finishStop(now)
 			finished = true
 			s.mu.Unlock()
@@ -63,7 +64,7 @@ func (s *Sender) run() {
 		if s.state == senderStopping && !s.abort {
 			wakeAt = earlierPause(wakeAt, s.stopAt)
 		}
-		if !s.globalPause && !s.queue.empty() {
+		if !s.globalPause && !s.empty() {
 			at, dispatched := s.dispatch(now)
 			if dispatched || len(s.completions) > 0 {
 				s.mu.Unlock()
@@ -92,16 +93,57 @@ func (s *Sender) wait(at time.Time) {
 	}
 }
 
+func (s *Sender) empty() bool {
+	return s.others.queue.empty() && s.messages.queue.empty()
+}
+
+// dispatch starts at most one request from each scheduler. The two never compete for workers or tokens.
 func (s *Sender) dispatch(now time.Time) (time.Time, bool) {
-	if !s.global.take(now) {
-		ready, _ := s.global.next(now)
-		return ready, false
+	otherWake, other := s.dispatchOther(now)
+	messageWake, message := s.dispatchMessage(now)
+	return earlierPause(otherWake, messageWake), other || message
+}
+
+func (s *Sender) dispatchOther(now time.Time) (time.Time, bool) {
+	if s.others.queue.empty() {
+		return time.Time{}, false
 	}
 	var wakeAt time.Time
-	entry, expired := s.queue.next(now, func(candidate *item) bool {
+	entry, expired := s.others.queue.next(now, func(candidate *item) bool {
 		r := candidate.request
 		wakeAt = earlierPause(wakeAt, r.Deadline)
-		if s.liveWorkers == s.deps.Workers || !s.quota.canTake(r.Class) {
+		if s.others.live == s.others.limit || !s.others.quota.canTake(r.Class) {
+			return false
+		}
+		_, blocked := s.gate.blockedUntil(now, r.ChatID, candidate.method)
+		return !blocked
+	})
+	s.dropAll(expired, Expired)
+	if entry == nil {
+		return wakeAt, false
+	}
+	s.others.quota.busy[entry.request.Class]++
+	s.start(now, &s.others, entry)
+	return time.Time{}, true
+}
+
+func (s *Sender) dispatchMessage(now time.Time) (time.Time, bool) {
+	if s.messages.queue.empty() {
+		return time.Time{}, false
+	}
+	idle := s.messages.live < s.messages.limit
+	if idle && !s.messageBucket.has(now) {
+		// Skip the scan until the next token; heads that expire meanwhile are dropped then.
+		at, _ := s.messageBucket.next(now)
+		return at, false
+	}
+	// With every worker busy the scan still runs, so each chat's head expires at its deadline.
+	// A request behind the head expires only once it reaches the head.
+	var wakeAt time.Time
+	entry, expired := s.messages.queue.next(now, func(candidate *item) bool {
+		r := candidate.request
+		wakeAt = earlierPause(wakeAt, r.Deadline)
+		if !idle || !s.messages.quota.canTake(r.Class) {
 			return false
 		}
 		if _, blocked := s.gate.blockedUntil(now, r.ChatID, candidate.method); blocked {
@@ -114,38 +156,48 @@ func (s *Sender) dispatch(now time.Time) (time.Time, bool) {
 		}
 		return true
 	})
-	for _, entry := range expired {
-		s.queueDrop(entry, Expired)
-	}
+	s.dropAll(expired, Expired)
 	if entry == nil {
-		s.global.refund(now)
 		return wakeAt, false
 	}
-	r := entry.request
-	if !s.chatBuckets.take(now, r.ChatID, entry.method) {
-		panic("sender: selected request has no chat token")
-	}
+	s.messageBucket.take(now)
+	s.chatBuckets.take(now, entry.request.ChatID, entry.method)
+	s.messages.quota.busy[entry.request.Class]++
+	s.start(now, &s.messages, entry)
+	return time.Time{}, true
+}
+
+func (s *Sender) start(now time.Time, sched *scheduler, entry *item) {
+	class := entry.request.Class
 	run := &call{entry: entry}
 	s.calls[run] = struct{}{}
-	s.liveWorkers++
-	s.quota.busy[r.Class]++
-	s.metrics.setBusy(r.Class, s.quota.busy[r.Class])
-	s.metrics.setDepth(r.Class, s.queue.depth(r.Class))
+	sched.live++
+	s.setBusy(class)
+	s.setDepth(class)
 	if s.onDispatch != nil {
 		s.onDispatch(now, entry)
 	}
 	go s.work(run)
-	return time.Time{}, true
+}
+
+func (s *Sender) dropAll(entries []*item, reason DropReason) {
+	for _, entry := range entries {
+		s.queueDrop(entry, reason)
+	}
+}
+
+func (s *Sender) refundTokens(now time.Time, entry *item) {
+	if entry.method == methodMessage {
+		s.messageBucket.refund(now)
+		s.chatBuckets.refund(now, entry.request.ChatID, entry.method)
+	}
 }
 
 func (s *Sender) expireAdmissions() {
+	admitted := func(entry *item) bool { return entry.expireOnAdmission }
 	for key := range s.expireChats {
-		expired := s.queue.removeChat(key.class, key.chat, func(entry *item) bool {
-			return entry.expireOnAdmission
-		})
-		for _, entry := range expired {
-			s.queueDrop(entry, Expired)
-		}
+		s.dropAll(s.others.queue.removeChat(key.class, key.chat, admitted), Expired)
+		s.dropAll(s.messages.queue.removeChat(key.class, key.chat, admitted), Expired)
 		delete(s.expireChats, key)
 	}
 }
@@ -163,15 +215,13 @@ func (s *Sender) promoteRetries(now time.Time) {
 }
 
 func (s *Sender) requeue(entry *item) {
-	s.queue.requeue(entry)
-	class := entry.request.Class
-	s.metrics.setDepth(class, s.queue.depth(class))
+	s.schedulerFor(entry).queue.requeue(entry)
+	s.setDepth(entry.request.Class)
 }
 
 func (s *Sender) queueDrop(entry *item, reason DropReason) {
 	s.completions = append(s.completions, completion{entry, drop(entry.result, reason)})
-	class := entry.request.Class
-	s.metrics.setDepth(class, s.queue.depth(class))
+	s.setDepth(entry.request.Class)
 }
 
 func expiresBy(entry *item, at time.Time) bool {
@@ -208,7 +258,8 @@ func (s *Sender) record429(now time.Time, chat int64, method methodClass, retryA
 	s.observeGate(now)
 	chatExtended := !update.chatUntil.IsZero()
 	if chatExtended {
-		s.queue.park(chat)
+		s.others.queue.park(chat)
+		s.messages.queue.park(chat)
 	}
 	methodExtended := update.methodUntil.After(methodUntil)
 	if !chatExtended && !methodExtended && !globalExtended {
@@ -218,21 +269,19 @@ func (s *Sender) record429(now time.Time, chat int64, method methodClass, retryA
 		_, expires := s.pauseStatus(now, entry)
 		return expires
 	}
-	for class := Deadline; class <= Background; class++ {
-		var expired []*item
-		s.pauseScans++
-		if methodExtended || globalExtended {
-			s.fullPauseScans++
-			expired = s.queue.removeClass(class, func(entry *item) bool {
-				affected := globalExtended || (methodExtended && entry.method == method) ||
-					(chatExtended && entry.request.ChatID == chat)
-				return affected && expires(entry)
-			})
-		} else {
-			expired = s.queue.removeChat(class, chat, expires)
-		}
-		for _, entry := range expired {
-			s.queueDrop(entry, Expired)
+	affected := func(entry *item) bool {
+		return (globalExtended || (methodExtended && entry.method == method) ||
+			(chatExtended && entry.request.ChatID == chat)) && expires(entry)
+	}
+	for _, q := range [...]*queue{s.others.queue, s.messages.queue} {
+		for class := Deadline; class <= Background; class++ {
+			s.pauseScans++
+			if methodExtended || globalExtended {
+				s.fullPauseScans++
+				s.dropAll(q.removeClass(class, affected), Expired)
+			} else {
+				s.dropAll(q.removeChat(class, chat, expires), Expired)
+			}
 		}
 	}
 }

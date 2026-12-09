@@ -241,8 +241,9 @@ func (e *validationErrors) validateSender(c SenderConfig) {
 	e.positiveInt("sender.reserved.decision", c.Reserved.Decision)
 	e.positiveInt("sender.cap.interactive", c.Cap.Interactive)
 	e.positiveInt("sender.cap.background", c.Cap.Background)
-	e.positiveRate("sender.global_rps", c.GlobalRPS)
-	e.positiveInt("sender.global_burst", c.GlobalBurst)
+	e.positiveRate("sender.message_rps", c.MessageRPS)
+	e.positiveInt("sender.message_burst", c.MessageBurst)
+	e.positiveInt("sender.message_workers", c.MessageWorkers)
 	e.positiveInt("sender.class_weights.deadline", c.ClassWeights.Deadline)
 	e.positiveInt("sender.class_weights.decision", c.ClassWeights.Decision)
 	e.positiveInt("sender.class_weights.interactive", c.ClassWeights.Interactive)
@@ -250,9 +251,9 @@ func (e *validationErrors) validateSender(c SenderConfig) {
 	e.positiveInt("sender.chat_queue", c.ChatQueue)
 	e.require(c.RaidWeight > 0 && c.RaidWeight <= 1, "sender.raid_weight", "must be in (0, 1]")
 	e.positiveInt("sender.max_retries", c.MaxRetries)
-	if isPositiveFinite(c.GlobalRPS) {
-		minWorkers := max(c.GlobalRPS*telegramP99RTTSeconds*workerSafetyFactor, 1)
-		e.require(float64(c.Workers) >= minWorkers, "sender.workers", "must be >= sender.global_rps × 0.3 × 1.5")
+	if isPositiveFinite(c.MessageRPS) {
+		minWorkers := max(c.MessageRPS*telegramP99RTTSeconds*workerSafetyFactor, 1)
+		e.require(float64(c.MessageWorkers) >= minWorkers, "sender.message_workers", "must be >= sender.message_rps × 0.3 × 1.5")
 	}
 	e.validateWorkerQuota(c)
 }

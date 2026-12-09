@@ -17,12 +17,20 @@ type workerQuota struct {
 	shared   int
 }
 
-func newWorkerQuota(deps Deps) workerQuota {
+func newWorkerQuota(workers, reservedDeadline, reservedDecision, capInteractive, capBackground int) workerQuota {
 	return workerQuota{
-		reserved: [Background + 1]int{Deadline: deps.ReservedDeadline, Decision: deps.ReservedDecision},
-		caps:     [Background + 1]int{Interactive: deps.CapInteractive, Background: deps.CapBackground},
-		shared:   deps.Workers - deps.ReservedDeadline - deps.ReservedDecision,
+		reserved: [Background + 1]int{Deadline: reservedDeadline, Decision: reservedDecision},
+		caps:     [Background + 1]int{Interactive: capInteractive, Background: capBackground},
+		shared:   workers - reservedDeadline - reservedDecision,
 	}
+}
+
+// newMessageQuota splits the message pool in the same proportions as the default main pool,
+// so slow notices cannot hold every message worker. A single worker is shared by all classes.
+func newMessageQuota(workers int) workerQuota {
+	deadline := min(max(1, workers/4), workers-1)
+	capped := max(1, workers/4)
+	return newWorkerQuota(workers, deadline, workers/8, capped, capped)
 }
 
 func (q *workerQuota) canTake(class Class) bool {
@@ -47,7 +55,7 @@ type completion struct {
 }
 
 func (s *Sender) work(run *call) {
-	defer s.workerExited()
+	defer s.workerExited(run.entry)
 	if s.beforeAttempt != nil {
 		s.beforeAttempt(run.entry)
 	}
@@ -103,8 +111,7 @@ func (s *Sender) beginAttempt(run *call) context.Context {
 		run.cancel = cancel
 		return ctx
 	}
-	s.global.refund(now)
-	s.chatBuckets.refund(now, r.ChatID, entry.method)
+	s.refundTokens(now, entry)
 	s.releaseCall(run)
 	return nil
 }
@@ -171,14 +178,14 @@ func (s *Sender) lockAttemptResult() {
 func (s *Sender) releaseCall(run *call) {
 	delete(s.calls, run)
 	class := run.entry.request.Class
-	s.quota.busy[class]--
-	s.metrics.setBusy(class, s.quota.busy[class])
+	s.schedulerFor(run.entry).quota.busy[class]--
+	s.setBusy(class)
 	s.signal()
 }
 
-func (s *Sender) workerExited() {
+func (s *Sender) workerExited(entry *item) {
 	s.mu.Lock()
-	s.liveWorkers--
+	s.schedulerFor(entry).live--
 	s.signal()
 	s.mu.Unlock()
 }

@@ -36,122 +36,105 @@ func (ticket *acceptanceStressTicket) complete(result Result) bool {
 	return true
 }
 
+// The bubble's virtual clock keeps the test independent of machine load. A goroutine left behind fails synctest.
 func TestSenderAcceptanceGoroutineLeaks(t *testing.T) {
-	const chats = 200
-	deps := acceptanceDeps(t, 1e6)
-	deps.GlobalBurst = 1000
-	before := runtime.NumGoroutine()
-	s := gateRuntimeStart(t, deps)
-	defer gateRuntimeStop(t, s)
+	synctest.Test(t, func(t *testing.T) {
+		const chats = 200
+		deps := acceptanceQuotaDeps(t)
+		before := runtime.NumGoroutine()
+		s := gateRuntimeStart(t, deps)
+		defer gateRuntimeStop(t, s)
 
-	tickets := make([]acceptanceStressTicket, acceptanceStressSize)
-	done := make(chan struct{})
-	var remaining atomic.Int32
-	remaining.Store(acceptanceStressSize)
-	fatalErr := errors.New("fake fatal response")
-	var producers sync.WaitGroup
-	start := make(chan struct{})
-	for worker := range acceptanceStressProducers {
-		producers.Go(func() {
-			<-start
-			for id := worker; id < len(tickets); id += acceptanceStressProducers {
-				ticket := &tickets[id]
-				ticket.admission = s.Enqueue(Request{
-					Class: Decision, ChatID: -int64(id%chats + 1), Method: "approveChatJoinRequest",
-					Do: func(context.Context, *bot.Bot) error {
-						attempt := ticket.attempts.Add(1)
-						switch id % 3 {
-						case 1:
-							if attempt == 1 {
-								return context.DeadlineExceeded
+		tickets := make([]acceptanceStressTicket, acceptanceStressSize)
+		done := make(chan struct{})
+		var remaining atomic.Int32
+		remaining.Store(acceptanceStressSize)
+		fatalErr := errors.New("fake fatal response")
+		var producers sync.WaitGroup
+		start := make(chan struct{})
+		for worker := range acceptanceStressProducers {
+			producers.Go(func() {
+				<-start
+				for id := worker; id < len(tickets); id += acceptanceStressProducers {
+					ticket := &tickets[id]
+					ticket.admission = s.Enqueue(Request{
+						Class: Decision, ChatID: -int64(id%chats + 1), Method: "approveChatJoinRequest",
+						Do: func(context.Context, *bot.Bot) error {
+							attempt := ticket.attempts.Add(1)
+							switch id % 3 {
+							case 1:
+								if attempt == 1 {
+									return context.DeadlineExceeded
+								}
+							case 2:
+								return fatalErr
 							}
-						case 2:
-							return fatalErr
-						}
-						return nil
-					},
-					Done: func(result Result) {
-						if ticket.complete(result) && remaining.Add(-1) == 0 {
-							close(done)
-						}
-					},
-				})
+							return nil
+						},
+						Done: func(result Result) {
+							if ticket.complete(result) && remaining.Add(-1) == 0 {
+								close(done)
+							}
+						},
+					})
+				}
+			})
+		}
+		close(start)
+		producers.Wait()
+		for id := range tickets {
+			if err := tickets[id].admission; err != nil {
+				t.Fatalf("request %d admission: %v", id, err)
 			}
-		})
-	}
-	close(start)
-	producers.Wait()
-	for id := range tickets {
-		if err := tickets[id].admission; err != nil {
-			t.Fatalf("request %d admission: %v", id, err)
 		}
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	select {
-	case <-done:
-	case <-ctx.Done():
-		t.Fatalf("waiting for completion: %d pending, %v", remaining.Load(), ctx.Err())
-	}
-	if err := s.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-	after := waitForAcceptanceGoroutines(t, before)
-
-	var successes, retries, fatals int
-	for id := range tickets {
-		ticket := &tickets[id]
-		checkAcceptanceDelivery(t, id, ticket)
-		r := ticket.result
-		wantClass, wantAttempts := telegram.OK, 1
-		switch id % 3 {
-		case 1:
-			wantAttempts = 2
-		case 2:
-			wantClass = telegram.Fatal
-		}
-		if r.Outcome.Class != wantClass || r.Attempts != wantAttempts || r.Dropped != 0 || r.Ambiguous != (wantAttempts == 2) {
-			t.Errorf("request %d: result %+v, want %s after %d attempts", id, r, wantClass, wantAttempts)
-		}
-		switch {
-		case r.Outcome.Class == telegram.OK && r.Attempts == 1:
-			successes++
-		case r.Outcome.Class == telegram.OK && r.Attempts == 2:
-			retries++
-		case r.Outcome.Class == telegram.Fatal:
-			fatals++
-		}
-	}
-	t.Logf("completed=%d immediate successes=%d successes after retry=%d fatal=%d goroutines before=%d after=%d",
-		len(tickets), successes, retries, fatals, before, after)
-}
-
-func waitForAcceptanceGoroutines(t *testing.T, baseline int) int {
-	t.Helper()
-	deadline := time.NewTimer(time.Second)
-	defer deadline.Stop()
-	poll := time.NewTicker(5 * time.Millisecond)
-	defer poll.Stop()
-	for {
-		if count := runtime.NumGoroutine(); count <= baseline {
-			return count
-		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
 		select {
-		case <-poll.C:
-		case <-deadline.C:
-			count := runtime.NumGoroutine()
-			if count > baseline {
-				t.Errorf("goroutines after Stop = %d, baseline = %d", count, baseline)
-			}
-			return count
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("waiting for completion: %d pending, %v", remaining.Load(), ctx.Err())
 		}
-	}
+		if err := s.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		after := runtime.NumGoroutine()
+		if after > before {
+			t.Errorf("goroutines after Stop = %d, baseline = %d", after, before)
+		}
+
+		var successes, retries, fatals int
+		for id := range tickets {
+			ticket := &tickets[id]
+			checkAcceptanceDelivery(t, id, ticket)
+			r := ticket.result
+			wantClass, wantAttempts := telegram.OK, 1
+			switch id % 3 {
+			case 1:
+				wantAttempts = 2
+			case 2:
+				wantClass = telegram.Fatal
+			}
+			if r.Outcome.Class != wantClass || r.Attempts != wantAttempts || r.Dropped != 0 || r.Ambiguous != (wantAttempts == 2) {
+				t.Errorf("request %d: result %+v, want %s after %d attempts", id, r, wantClass, wantAttempts)
+			}
+			switch {
+			case r.Outcome.Class == telegram.OK && r.Attempts == 1:
+				successes++
+			case r.Outcome.Class == telegram.OK && r.Attempts == 2:
+				retries++
+			case r.Outcome.Class == telegram.Fatal:
+				fatals++
+			}
+		}
+		t.Logf("completed=%d immediate successes=%d successes after retry=%d fatal=%d goroutines before=%d after=%d",
+			len(tickets), successes, retries, fatals, before, after)
+	})
 }
 
 func TestSenderAcceptanceExactlyOnceUnderStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		deps := acceptanceDeps(t, 1e6)
-		deps.GlobalBurst = 1000
+		deps := acceptanceQuotaDeps(t)
 		s := gateRuntimeStart(t, deps)
 		defer gateRuntimeStop(t, s)
 		tickets := make([]acceptanceStressTicket, acceptanceStressSize)

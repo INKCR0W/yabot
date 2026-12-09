@@ -2,7 +2,9 @@ package sender
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,7 +25,7 @@ func TestRuntimeReservedClassesUseSharedWorkers(t *testing.T) {
 		t.Run(tc.class.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				deps := workerRuntimeDeps(t)
-				deps.GlobalRPS, deps.GlobalBurst, deps.ChatQueue = 25, 5, 256
+				deps.ChatQueue = 256
 				s := workerRuntimeStart(t, deps)
 				defer workerRuntimeStop(t, s)
 				release := make(chan struct{})
@@ -163,10 +165,10 @@ func TestRuntimeRetryJitterEndpoints(t *testing.T) {
 func TestRuntimeOrdinaryRetryReturnsToQueueHead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deps := gateRuntimeDeps(t)
-		deps.MaxRetries, deps.GlobalRPS, deps.GlobalBurst = 1, 1, 1
+		deps.MaxRetries, deps.MessageRPS, deps.MessageBurst = 1, 1, 1
 		s := gateRuntimeStart(t, deps)
 		defer gateRuntimeStop(t, s)
-		first, firstDone := gateRuntimeRequest(Decision, 4, "getChat", time.Time{})
+		first, firstDone := gateRuntimeRequest(Decision, 4, "sendMessage", time.Time{})
 		attempts := 0
 		first.Do = func(context.Context, *bot.Bot) error {
 			attempts++
@@ -181,8 +183,8 @@ func TestRuntimeOrdinaryRetryReturnsToQueueHead(t *testing.T) {
 			t.Fatalf("first request attempted %d times at admission, want one", attempts)
 		}
 		gateRuntimePending(t, firstDone)
-		second, secondDone := gateRuntimeRequest(Decision, 4, "getChat", time.Time{})
-		third, thirdDone := gateRuntimeRequest(Decision, 4, "getChat", time.Time{})
+		second, secondDone := gateRuntimeRequest(Decision, 4, "sendMessage", time.Time{})
+		third, thirdDone := gateRuntimeRequest(Decision, 4, "sendMessage", time.Time{})
 		gateRuntimeEnqueue(t, s, second)
 		gateRuntimeEnqueue(t, s, third)
 		time.Sleep(time.Second)
@@ -217,10 +219,7 @@ func TestRuntimeExpiryBeforeAttemptReturnsTokens(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				deps := gateRuntimeDeps(t)
-				deps.Workers, deps.GlobalRPS, deps.GlobalBurst = 2, 0.1, 1
-				if tc.pause {
-					deps.GlobalBurst = 2
-				}
+				deps.Workers, deps.MessageRPS, deps.MessageBurst = 2, 0.1, 1
 				const chat = -7
 				s, delayed, resume := startRuntimeWithDelayedAttempt(t, deps)
 				defer gateRuntimeStop(t, s)
@@ -274,7 +273,7 @@ func TestRuntimeExpiryBeforeAttemptReturnsTokens(t *testing.T) {
 func TestRuntimeShutdownBeforeAttemptReturnsTokens(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deps := gateRuntimeDeps(t)
-		deps.GlobalRPS, deps.GlobalBurst = 0.1, 1
+		deps.MessageRPS, deps.MessageBurst = 0.1, 1
 		const chat = -7
 		s, delayed, resume := startRuntimeWithDelayedAttempt(t, deps)
 		defer gateRuntimeStop(t, s)
@@ -334,4 +333,220 @@ func assertRuntimeImmediateMessage(t *testing.T, s *Sender, chat int64) {
 	if got := gateRuntimeResult(t, done); got.Outcome.Class != telegram.OK || got.Attempts != 1 || got.Dropped != 0 {
 		t.Fatalf("follow-up message result = %+v, want immediate success in one attempt", got)
 	}
+}
+
+// A full message pool still scans queue heads, so a message expires at its deadline even without tokens.
+func TestRuntimeMessageExpiresOnTimeWithBusyPoolAndNoTokens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deps := gateRuntimeDeps(t)
+		deps.MessageWorkers, deps.MessageRPS, deps.MessageBurst = 32, 0.01, 32
+		s := gateRuntimeStart(t, deps)
+		defer gateRuntimeStop(t, s)
+		release := make(chan struct{})
+		defer close(release)
+		for i := range deps.MessageWorkers {
+			class := Deadline
+			if i >= 28 {
+				class = Decision
+			}
+			r, _ := gateRuntimeRequest(class, -int64(i+1), "sendMessage", time.Now().Add(time.Hour))
+			r.Do = func(context.Context, *bot.Bot) error {
+				<-release
+				return nil
+			}
+			gateRuntimeEnqueue(t, s, r)
+		}
+		synctest.Wait()
+		s.mu.Lock()
+		live, hasToken := s.messages.live, s.messageBucket.has(time.Now())
+		s.mu.Unlock()
+		if live != deps.MessageWorkers || hasToken {
+			t.Fatalf("message workers busy = %d, token available = %v; want %d busy and no token", live, hasToken, deps.MessageWorkers)
+		}
+
+		deadline := time.Now().Add(time.Second)
+		r, done := gateRuntimeRequest(Interactive, 100, "sendMessage", deadline)
+		r.Do = func(context.Context, *bot.Bot) error {
+			t.Error("expired message reached Do")
+			return nil
+		}
+		gateRuntimeEnqueue(t, s, r)
+		// Other traffic keeps the scheduler loop turning.
+		for time.Until(deadline) > 100*time.Millisecond {
+			other, otherDone := gateRuntimeRequest(Background, 200, "getChat", time.Time{})
+			gateRuntimeEnqueue(t, s, other)
+			synctest.Wait()
+			gateRuntimeResult(t, otherDone)
+			gateRuntimePending(t, done)
+			time.Sleep(100 * time.Millisecond)
+		}
+		time.Sleep(time.Until(deadline) - time.Nanosecond)
+		synctest.Wait()
+		gateRuntimePending(t, done)
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		gateRuntimeExpired(t, done, 0)
+	})
+}
+
+// A chat's message and non-message queues each admit up to ChatQueue requests.
+func TestRuntimeChatQueueLimitsMessagesAndOthersSeparately(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deps := gateRuntimeDeps(t)
+		deps.ChatQueue = 1
+		s := gateRuntimeStart(t, deps)
+		defer gateRuntimeStop(t, s)
+		const chat = 7
+		trigger, triggerDone := gateRuntimeRequest(Background, chat, "getChat", time.Time{})
+		trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 10} }
+		gateRuntimeEnqueue(t, s, trigger)
+		synctest.Wait()
+		if got := gateRuntimeResult(t, triggerDone); got.Outcome.RetryAfter != 10*time.Second {
+			t.Fatalf("pause trigger = %+v, want a 10s 429", got)
+		}
+
+		var done []<-chan Result
+		for _, method := range []string{"getChat", "sendMessage"} {
+			r, result := gateRuntimeRequest(Background, chat, method, time.Time{})
+			if err := s.Enqueue(r); err != nil {
+				t.Fatalf("first %s while paused: %v", method, err)
+			}
+			done = append(done, result)
+		}
+		for _, method := range []string{"getChat", "sendMessage"} {
+			r, _ := gateRuntimeRequest(Background, chat, method, time.Time{})
+			if err := s.Enqueue(r); !errors.Is(err, ErrBusy) {
+				t.Fatalf("second %s while paused = %v, want ErrBusy", method, err)
+			}
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		for _, result := range done {
+			if got := gateRuntimeResult(t, result); got.Outcome.Class != telegram.OK || got.Attempts != 1 {
+				t.Errorf("queued request after pause = %+v, want one successful attempt", got)
+			}
+		}
+	})
+}
+
+// A non-message request returned before its attempt leaves the global message bucket untouched.
+func TestRuntimeNonMessageBeforeAttemptKeepsMessageTokens(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pause bool
+	}{
+		{name: "deadline reached"},
+		{name: "chat paused", pause: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				deps := gateRuntimeDeps(t)
+				deps.Workers, deps.MessageRPS, deps.MessageBurst = 2, 0.1, 1
+				const chat = -7
+				s, delayed, resume := startRuntimeWithDelayedAttempt(t, deps)
+				defer gateRuntimeStop(t, s)
+				defer resume()
+				pauseNow := make(chan struct{})
+				var pauseDone <-chan Result
+				if tc.pause {
+					trigger, triggerDone := gateRuntimeRequest(Decision, chat, "getChat", time.Time{})
+					pauseDone = triggerDone
+					started := make(chan struct{}, 1)
+					trigger.Do = func(ctx context.Context, _ *bot.Bot) error {
+						started <- struct{}{}
+						select {
+						case <-pauseNow:
+							return &bot.TooManyRequestsError{RetryAfter: 1}
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}
+					gateRuntimeEnqueue(t, s, trigger)
+					workerRuntimeReceive(t, started)
+				}
+				const remaining = 10 * time.Millisecond
+				var deadline time.Time
+				if !tc.pause {
+					deadline = time.Now().Add(remaining)
+				}
+				r, done := gateRuntimeRequest(Background, chat, "getChat", deadline)
+				var attempts atomic.Int32
+				r.Do = func(context.Context, *bot.Bot) error {
+					attempts.Add(1)
+					return nil
+				}
+				gateRuntimeEnqueue(t, s, r)
+				workerRuntimeReceive(t, delayed)
+				if tc.pause {
+					close(pauseNow)
+					if r := workerRuntimeReceive(t, pauseDone); r.Outcome.RetryAfter != time.Second {
+						t.Fatalf("pause trigger = %+v, want a one-second 429", r)
+					}
+				} else {
+					time.Sleep(remaining)
+				}
+				s.mu.Lock()
+				s.messageBucket.take(time.Now())
+				before := s.messageBucket
+				s.mu.Unlock()
+				resume()
+				synctest.Wait()
+				s.mu.Lock()
+				after := s.messageBucket
+				s.mu.Unlock()
+				if after != before {
+					t.Errorf("message bucket changed: before %+v, after %+v", before, after)
+				}
+				if n := attempts.Load(); n != 0 {
+					t.Fatalf("request reached Do %d times before its attempt was returned", n)
+				}
+				if !tc.pause {
+					gateRuntimeExpired(t, done, 0)
+					return
+				}
+				gateRuntimePending(t, done)
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if got := gateRuntimeResult(t, done); got.Outcome.Class != telegram.OK || got.Attempts != 1 {
+					t.Errorf("request after pause = %+v, want one successful attempt", got)
+				}
+			})
+		})
+	}
+}
+
+// A message worker still running its Done callback holds its slot, and the next message also needs a token.
+func TestRuntimeMessageWorkerInCallbackHoldsPool(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := gateRuntimeDeps(t)
+		d.MessageWorkers, d.MessageRPS, d.MessageBurst = 1, 1, 1
+		s := gateRuntimeStart(t, d)
+		defer gateRuntimeStop(t, s)
+		release := make(chan struct{})
+		var once sync.Once
+		unblock := func() { once.Do(func() { close(release) }) }
+		defer unblock()
+		gateRuntimeEnqueue(t, s, Request{Class: Background, ChatID: 1, Method: "sendMessage",
+			Do: func(context.Context, *bot.Bot) error { return nil }, Done: func(Result) { <-release }})
+		synctest.Wait()
+		var started atomic.Int32
+		gateRuntimeEnqueue(t, s, Request{Class: Background, ChatID: 2, Method: "sendMessage",
+			Do: func(context.Context, *bot.Bot) error { started.Add(1); return nil }, Done: func(Result) {}})
+		synctest.Wait()
+		if started.Load() != 0 {
+			unblock()
+			t.Fatal("second message started with no token left")
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if started.Load() != 0 {
+			unblock()
+			t.Fatal("second message started while the only message worker ran a callback")
+		}
+		unblock()
+		synctest.Wait()
+		if started.Load() != 1 {
+			t.Fatal("second message did not start after the callback returned")
+		}
+	})
 }

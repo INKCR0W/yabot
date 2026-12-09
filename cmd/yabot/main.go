@@ -79,6 +79,7 @@ func run() int {
 		ServerURL: cfg.Telegram.APIServer,
 		Skew:      skew,
 		Log:       logger,
+		IdleConns: cfg.Sender.Workers + cfg.Sender.MessageWorkers,
 	})
 	if err != nil {
 		logger.Error("create Telegram client", "error", err)

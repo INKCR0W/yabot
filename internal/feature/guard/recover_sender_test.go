@@ -32,10 +32,10 @@ func TestRecoverOldApprovalsWhenSenderChatQueueFills(t *testing.T) {
 	}
 	var outbound *sender.Sender
 	r := newRuntime(t, func(d *Deps, dispatcher *dispatch.Deps) {
-		// One worker holds its reply until Start returns. The burst removes the need for a real-time refill.
+		// One worker holds its reply until Start returns.
 		var err error
 		outbound, err = sender.New(sender.Deps{Bot: upstream, Metrics: d.Metrics,
-			Workers: 1, CapInteractive: 1, CapBackground: 1, GlobalRPS: defaults.Sender.GlobalRPS, GlobalBurst: total,
+			Workers: 1, CapInteractive: 1, CapBackground: 1, MessageRPS: defaults.Sender.MessageRPS, MessageBurst: defaults.Sender.MessageBurst, MessageWorkers: 1,
 			ClassWeights: [4]int{1, 1, 1, 1}, ChatQueue: defaults.Sender.ChatQueue})
 		if err != nil {
 			t.Fatal(err)

@@ -179,10 +179,10 @@ func TestSenderRuntimeStopAppliesCutoffWithSchedulerInLogger(t *testing.T) {
 func TestSenderRuntimeDoesNotWakeForTokensWithNoBacklog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deps := gateRuntimeDeps(t)
-		deps.GlobalBurst, deps.GlobalRPS = 1, 1
+		deps.MessageBurst, deps.MessageRPS = 1, 1
 		s := gateRuntimeStart(t, deps)
 		defer gateRuntimeStop(t, s)
-		r, done := gateRuntimeRequest(Decision, 1, "getChat", time.Time{})
+		r, done := gateRuntimeRequest(Decision, 0, "sendMessage", time.Time{})
 		gateRuntimeEnqueue(t, s, r)
 		synctest.Wait()
 		gateRuntimeResult(t, done)
@@ -229,7 +229,7 @@ func TestSenderRuntimeOrdinaryRetryExpiresDuringNewPause(t *testing.T) {
 func TestSenderRuntimeOverdueRetryExpiresWithoutAddingToBacklog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deps := gateRuntimeDeps(t)
-		deps.MaxRetries, deps.GlobalBurst, deps.GlobalRPS = 1, 2, 0.1
+		deps.MaxRetries = 1
 		s := gateRuntimeStart(t, deps)
 		defer gateRuntimeStop(t, s)
 		first, firstDone := gateRuntimeRequest(Decision, 1, "approveChatJoinRequest", time.Now().Add(500*time.Millisecond))
@@ -261,7 +261,7 @@ func TestSenderRuntimeOverdueRetryExpiresWithoutAddingToBacklog(t *testing.T) {
 		synctest.Wait()
 		got := gateRuntimeResult(t, firstDone)
 		if got.Dropped != Expired || got.Attempts != 1 || got.Outcome.Class != telegram.Retry || !got.Ambiguous {
-			t.Errorf("overdue retry = %+v, want ambiguous expiry without waiting for a token", got)
+			t.Errorf("overdue retry = %+v, want ambiguous expiry without being dispatched again", got)
 		}
 	})
 }
@@ -344,7 +344,7 @@ func TestSenderRuntimeDoesNotRescanUnchangedMethodPause(t *testing.T) {
 		if got := gateRuntimeResult(t, pendingDone); got.Outcome.RetryAfter != time.Second {
 			t.Fatalf("in-flight result = %+v, want 1s RetryAfter", got)
 		}
-		if got := s.EstimateWait(Decision, 2); got != 2*time.Second {
+		if got := testEstimate(s, Decision, 2); got != 2*time.Second {
 			t.Errorf("method pause after shorter 429 = %v, want 2s", got)
 		}
 		s.mu.Lock()
@@ -359,7 +359,7 @@ func TestSenderRuntimeDoesNotRescanUnchangedMethodPause(t *testing.T) {
 func TestSenderRuntimeGlobalOnlyExtensionExpiresQueuedWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deps := gateRuntimeDeps(t)
-		deps.Workers = 4
+		deps.MessageWorkers = 8
 		s := gateRuntimeStart(t, deps)
 		defer gateRuntimeStop(t, s)
 		began := time.Now()
@@ -398,5 +398,25 @@ func TestSenderRuntimeGlobalOnlyExtensionExpiresQueuedWork(t *testing.T) {
 		if full == 0 {
 			t.Error("global pause did not scan all affected queues")
 		}
+	})
+}
+
+// Without a message token the queue is not scanned, so a message expires by the next token at the latest.
+func TestSenderRuntimeMessageWaitingForTokenExpiresByNextToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deps := gateRuntimeDeps(t)
+		deps.MessageRPS, deps.MessageBurst = 0.1, 1
+		s := gateRuntimeStart(t, deps)
+		defer gateRuntimeStop(t, s)
+		nextToken := time.Now().Add(10 * time.Second)
+		first, firstDone := gateRuntimeRequest(Decision, 0, "sendMessage", time.Time{})
+		gateRuntimeEnqueue(t, s, first)
+		synctest.Wait()
+		gateRuntimeResult(t, firstDone)
+		r, done := gateRuntimeRequest(Interactive, 0, "sendMessage", time.Now().Add(time.Second))
+		gateRuntimeEnqueue(t, s, r)
+		time.Sleep(time.Until(nextToken))
+		synctest.Wait()
+		gateRuntimeExpired(t, done, 0)
 	})
 }

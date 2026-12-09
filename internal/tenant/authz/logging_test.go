@@ -116,7 +116,7 @@ func TestCloseDrainsSenderShutdownLog(t *testing.T) {
 		}
 		s, err := sender.New(sender.Deps{
 			Bot: b, Workers: 1, CapInteractive: 1, CapBackground: 1,
-			GlobalRPS: 25, GlobalBurst: 1, ChatQueue: 1, ClassWeights: [4]int{8, 4, 2, 1},
+			MessageRPS: 25, MessageBurst: 1, MessageWorkers: 1, ChatQueue: 1, ClassWeights: [4]int{8, 4, 2, 1},
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -105,17 +105,31 @@ func TestNew(t *testing.T) {
 			}
 		})
 	}
-	client, _ := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+	server := newBotTestServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("New made a Bot API request")
-	}, nil)
+	}))
+	t.Cleanup(server.Close)
+	client, err := New(Config{Token: testToken, ServerURL: server.URL, Skew: NewTimeSkew(nil, nil), IdleConns: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
 	transport := client.http.Transport.(*skewTransport).Transport
 	defaults := http.DefaultTransport.(*http.Transport)
-	if client.http.Timeout != 0 || transport.MaxIdleConnsPerHost != 32 || transport.IdleConnTimeout != 90*time.Second ||
-		!transport.ForceAttemptHTTP2 || transport.TLSHandshakeTimeout != 5*time.Second {
+	if client.http.Timeout != 0 || transport.MaxIdleConns != 128 || transport.MaxIdleConnsPerHost != 128 ||
+		transport.IdleConnTimeout != 90*time.Second || !transport.ForceAttemptHTTP2 || transport.TLSHandshakeTimeout != 5*time.Second {
 		t.Errorf("unexpected HTTP timeout or transport settings: timeout=%s, transport=%+v", client.http.Timeout, transport)
 	}
-	if transport == defaults || transport.Proxy == nil || transport.DialContext == nil || transport.MaxIdleConns != defaults.MaxIdleConns {
+	if transport == defaults || transport.Proxy == nil || transport.DialContext == nil {
 		t.Error("transport did not preserve cloned defaults")
+	}
+	unset, err := New(Config{Token: testToken, ServerURL: server.URL, Skew: NewTimeSkew(nil, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport = unset.http.Transport.(*skewTransport).Transport
+	if transport.MaxIdleConnsPerHost != 32 || transport.MaxIdleConns != defaults.MaxIdleConns {
+		t.Errorf("idle limits without IdleConns = %d per host, %d total; want 32 and %d",
+			transport.MaxIdleConnsPerHost, transport.MaxIdleConns, defaults.MaxIdleConns)
 	}
 }
 

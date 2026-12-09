@@ -151,7 +151,7 @@ func executeBannedLeaveWithRetry(t *testing.T, request sender.Request, banned *a
 			t.Fatal(err)
 		}
 		outbound, err := sender.New(sender.Deps{
-			Bot: upstream, Workers: 1, CapInteractive: 1, CapBackground: 1, GlobalRPS: 10, GlobalBurst: 1,
+			Bot: upstream, Workers: 1, CapInteractive: 1, CapBackground: 1, MessageRPS: 10, MessageBurst: 1, MessageWorkers: 1,
 			ClassWeights: [4]int{1, 1, 1, 1}, ChatQueue: 1, MaxRetries: 1,
 		})
 		if err != nil {

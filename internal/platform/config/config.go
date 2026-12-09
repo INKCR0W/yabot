@@ -72,15 +72,16 @@ type DispatchConfig struct {
 }
 
 type SenderConfig struct {
-	Workers      int            `toml:"workers"`
-	Reserved     WorkerReserved `toml:"reserved"`
-	Cap          WorkerCap      `toml:"cap"`
-	GlobalRPS    float64        `toml:"global_rps"`
-	GlobalBurst  int            `toml:"global_burst"`
-	ClassWeights ClassWeights   `toml:"class_weights"`
-	ChatQueue    int            `toml:"chat_queue"`
-	RaidWeight   float64        `toml:"raid_weight"`
-	MaxRetries   int            `toml:"max_retries"`
+	Workers        int            `toml:"workers"`
+	Reserved       WorkerReserved `toml:"reserved"`
+	Cap            WorkerCap      `toml:"cap"`
+	MessageRPS     float64        `toml:"message_rps"`
+	MessageBurst   int            `toml:"message_burst"`
+	MessageWorkers int            `toml:"message_workers"`
+	ClassWeights   ClassWeights   `toml:"class_weights"`
+	ChatQueue      int            `toml:"chat_queue"`
+	RaidWeight     float64        `toml:"raid_weight"`
+	MaxRetries     int            `toml:"max_retries"`
 }
 
 type WorkerReserved struct {
@@ -199,15 +200,16 @@ func Default() Config {
 			MailboxPerEntity: 16,
 		},
 		Sender: SenderConfig{
-			Workers:      16,
-			Reserved:     WorkerReserved{Deadline: 6, Decision: 4},
-			Cap:          WorkerCap{Interactive: 4, Background: 4},
-			GlobalRPS:    25,
-			GlobalBurst:  5,
-			ClassWeights: ClassWeights{Deadline: 8, Decision: 4, Interactive: 2, Background: 1},
-			ChatQueue:    256,
-			RaidWeight:   0.25,
-			MaxRetries:   4,
+			Workers:        128,
+			Reserved:       WorkerReserved{Deadline: 32, Decision: 16},
+			Cap:            WorkerCap{Interactive: 32, Background: 32},
+			MessageRPS:     30,
+			MessageBurst:   10,
+			MessageWorkers: 32,
+			ClassWeights:   ClassWeights{Deadline: 8, Decision: 4, Interactive: 2, Background: 1},
+			ChatQueue:      256,
+			RaidWeight:     0.25,
+			MaxRetries:     4,
 		},
 		Guard: GuardConfig{
 			PresentBudget:    Duration(8 * time.Second),

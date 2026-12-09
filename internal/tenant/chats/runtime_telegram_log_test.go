@@ -137,7 +137,7 @@ func runRuntimeSenderLogRequest(h *runtimeHarness, request sender.Request, statu
 	}
 	outbound, err := sender.New(sender.Deps{
 		Bot: upstream, Log: slog.New(slog.NewJSONHandler(&h.logs, nil)),
-		Workers: 1, CapInteractive: 1, CapBackground: 1, GlobalRPS: 10, GlobalBurst: 1,
+		Workers: 1, CapInteractive: 1, CapBackground: 1, MessageRPS: 10, MessageBurst: 1, MessageWorkers: 1,
 		ClassWeights: [4]int{1, 1, 1, 1}, ChatQueue: 1,
 	})
 	if err != nil {

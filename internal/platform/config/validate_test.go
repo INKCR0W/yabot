@@ -20,6 +20,11 @@ func validConfigForValidation() Config {
 	return c
 }
 
+// messageWorkersAtMinimum leaves 18 message workers, the minimum for a 40/s rate.
+func messageWorkersAtMinimum(c *Config) {
+	c.Sender.MessageWorkers = 18
+}
+
 func TestValidateRejectsInvalidFields(t *testing.T) {
 	cases := []struct {
 		field  string
@@ -56,8 +61,9 @@ func TestValidateRejectsInvalidFields(t *testing.T) {
 		{"sender.reserved.decision", func(c *Config) { c.Sender.Reserved.Decision = -1 }},
 		{"sender.cap.interactive", func(c *Config) { c.Sender.Cap.Interactive = 0 }},
 		{"sender.cap.background", func(c *Config) { c.Sender.Cap.Background = -1 }},
-		{"sender.global_rps", func(c *Config) { c.Sender.GlobalRPS = 0 }},
-		{"sender.global_burst", func(c *Config) { c.Sender.GlobalBurst = -1 }},
+		{"sender.message_rps", func(c *Config) { c.Sender.MessageRPS = 0 }},
+		{"sender.message_burst", func(c *Config) { c.Sender.MessageBurst = 0 }},
+		{"sender.message_workers", func(c *Config) { c.Sender.MessageWorkers = 0 }},
 		{"sender.class_weights.deadline", func(c *Config) { c.Sender.ClassWeights.Deadline = 0 }},
 		{"sender.class_weights.decision", func(c *Config) { c.Sender.ClassWeights.Decision = -1 }},
 		{"sender.class_weights.interactive", func(c *Config) { c.Sender.ClassWeights.Interactive = 0 }},
@@ -404,18 +410,24 @@ func TestValidateCrossChecks(t *testing.T) {
 		{"history retention above thirty days", func(c *Config) {
 			c.Retention.GuardHistory = Duration(720*time.Hour + time.Nanosecond)
 		}, "retention.guard_history: must be between 24h and 720h"},
-		{"workers exactly at throughput minimum", func(c *Config) {
-			c.Sender.GlobalRPS = 40
-			c.Sender.Workers = 18
+		{"message workers exactly at message throughput minimum", func(c *Config) {
+			messageWorkersAtMinimum(c)
+			c.Sender.MessageRPS = 40
 		}, ""},
-		{"workers below throughput minimum", func(c *Config) {
-			c.Sender.GlobalRPS = 40
-			c.Sender.Workers = 17
-		}, "sender.workers: must be >= sender.global_rps"},
-		{"worker count cannot round down", func(c *Config) {
-			c.Sender.GlobalRPS = 41
+		{"message workers below message throughput minimum", func(c *Config) {
+			messageWorkersAtMinimum(c)
+			c.Sender.MessageRPS = 40
+			c.Sender.MessageWorkers = 17
+		}, "sender.message_workers: must be >= sender.message_rps × 0.3 × 1.5"},
+		{"message worker count cannot round down", func(c *Config) {
+			messageWorkersAtMinimum(c)
+			c.Sender.MessageRPS = 41
+		}, "sender.message_workers: must be >= sender.message_rps × 0.3 × 1.5"},
+		{"few workers do not limit messages", func(c *Config) {
 			c.Sender.Workers = 18
-		}, "sender.workers: must be >= sender.global_rps"},
+			c.Sender.Reserved = WorkerReserved{Deadline: 6, Decision: 4}
+			c.Sender.Cap = WorkerCap{Interactive: 4, Background: 4}
+		}, ""},
 		{"matching bare host ignores case and URL port", func(c *Config) {
 			c.HTTP.PublicBaseURL = "https://YaBot.Example.COM:8443/"
 			c.Turnstile.Hostname = "yabot.example.com"
@@ -431,14 +443,14 @@ func TestValidateCrossChecks(t *testing.T) {
 		{"listeners cannot share the same socket", func(c *Config) { c.Admin.Listen = "127.0.0.1:08080" }, "admin.listen: must not use the same address and port as http.listen"},
 		{"different hosts", func(c *Config) { c.Turnstile.Hostname = "other.example.com" }, "turnstile.hostname: "},
 		{"each cap may use the entire shared pool", func(c *Config) {
-			c.Sender.Reserved.Deadline = 11
+			c.Sender.Reserved.Deadline = 111
 			c.Sender.Cap.Interactive = 1
 			c.Sender.Cap.Background = 1
 		}, ""},
 		{"overflowing reservation", func(c *Config) { c.Sender.Reserved.Deadline = math.MaxInt }, "sender.reserved.deadline: must be <= sender.workers"},
-		{"reservations exceed workers", func(c *Config) { c.Sender.Reserved.Deadline = 13 }, "sender.reserved: "},
-		{"interactive cap exceeds shared pool", func(c *Config) { c.Sender.Cap.Interactive = 7 }, "sender.cap.interactive: "},
-		{"background cap exceeds shared pool", func(c *Config) { c.Sender.Cap.Background = 7 }, "sender.cap.background: "},
+		{"reservations exceed workers", func(c *Config) { c.Sender.Reserved.Deadline = 113 }, "sender.reserved: "},
+		{"interactive cap exceeds shared pool", func(c *Config) { c.Sender.Cap.Interactive = 81 }, "sender.cap.interactive: "},
+		{"background cap exceeds shared pool", func(c *Config) { c.Sender.Cap.Background = 81 }, "sender.cap.background: "},
 		{"dispatch exactly fills write queue", func(c *Config) { c.Store.WriteQueue = 4096 }, ""},
 		{"dispatch exceeds write queue", func(c *Config) { c.Store.WriteQueue = 4095 }, "store.write_queue: "},
 		{"dispatch product would overflow", func(c *Config) {
@@ -499,12 +511,15 @@ func TestValidateReportsIndependentConflicts(t *testing.T) {
 			"sender.cap.background: must be <= the number of shared workers",
 		}},
 		{"nonpositive decision cannot leave enough room for interactive cap", func(c *Config) {
-			c.Sender.Reserved.Deadline = 12
+			c.Sender.Reserved.Deadline = 96
 			c.Sender.Reserved.Decision = 0
 		}, []string{"sender.reserved.decision: must be > 0", "sender.cap.interactive: must be <= the number of shared workers"}},
-		{"nonpositive workers also fail throughput and quota checks", func(c *Config) {
+		{"nonpositive workers also fail quota checks", func(c *Config) {
 			c.Sender.Workers = 0
-		}, []string{"sender.workers: must be > 0", "sender.workers: must be >= sender.global_rps × 0.3 × 1.5", "sender.reserved.deadline: must be <= sender.workers"}},
+		}, []string{"sender.workers: must be > 0", "sender.reserved.deadline: must be <= sender.workers"}},
+		{"nonpositive message workers also fail the throughput check", func(c *Config) {
+			c.Sender.MessageWorkers = 0
+		}, []string{"sender.message_workers: must be > 0", "sender.message_workers: must be >= sender.message_rps × 0.3 × 1.5"}},
 		{"invalid shard count and insufficient queue even with one shard", func(c *Config) {
 			c.Dispatch.Shards = 0
 			c.Store.WriteQueue = 1023
@@ -540,8 +555,8 @@ func TestValidateReportsIndependentConflicts(t *testing.T) {
 func TestValidateJoinsErrors(t *testing.T) {
 	c := Default()
 	c.HTTP.Listen = "invalid"
-	c.Sender.Cap.Interactive = 10
-	c.Sender.Cap.Background = 10
+	c.Sender.Cap.Interactive = 81
+	c.Sender.Cap.Background = 81
 	c.Dispatch.TicketsPerShard++
 	c.Retention.GuardHistory = Duration(time.Minute)
 	err := c.Validate()

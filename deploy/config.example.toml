@@ -38,11 +38,12 @@ tickets_per_shard = 1024       # shards * tickets_per_shard must fit in store.wr
 mailbox_per_entity = 16
 
 [sender]
-workers = 16
-reserved = { deadline = 6, decision = 4 }
-cap = { interactive = 4, background = 4 }
-global_rps = 25
-global_burst = 5
+workers = 128
+reserved = { deadline = 32, decision = 16 }
+cap = { interactive = 32, background = 32 }
+message_rps = 30              # Shared limit for sending and editing messages. Other requests are limited by workers.
+message_burst = 10
+message_workers = 32          # Separate workers for messages; must be >= message_rps * 0.45
 class_weights = { deadline = 8, decision = 4, interactive = 2, background = 1 }
 chat_queue = 256
 raid_weight = 0.25

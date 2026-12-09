@@ -36,10 +36,12 @@ func TestClassifyMethod(t *testing.T) {
 			"sendMessage", "editMessageText", "editMessageReplyMarkup", "editMessageCaption", "editMessageMedia",
 			"sendPhoto", "sendDocument", "sendVideo", "sendAnimation", "sendAudio", "sendVoice", "sendSticker",
 			"sendMediaGroup", "copyMessage", "forwardMessage",
+			"sendLocation", "sendPoll", "sendDice", "editMessageLiveLocation", "copyMessages", "forwardMessages",
 		}},
 		{methodOther, "other", []string{
 			"getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage",
 			"banChatMember", "unbanChatMember", "answerCallbackQuery", "unknownMethod", "SendMessage", "",
+			"stopMessageLiveLocation", "stopPoll", "pinChatMessage",
 		}},
 	}
 	for _, tt := range tests {
@@ -63,6 +65,7 @@ func TestMethodAttemptLabels(t *testing.T) {
 		{"unbanChatMember", "unbanChatMember"},
 		{"answerCallbackQuery", "answerCallbackQuery"},
 		{"unknownMethod", "other"},
+		{"sendPoll", "other"},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			set := metrics.NewSet()

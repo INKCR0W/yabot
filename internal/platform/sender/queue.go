@@ -23,6 +23,7 @@ type item struct {
 }
 
 // queue needs external synchronization. Callers must validate classes and keep queued requests unchanged.
+// The sender keeps one queue for messages and one for other requests, so each chat has a FIFO in each.
 type queue struct {
 	classes          [Background + 1]classQueue
 	current          Class
@@ -77,23 +78,18 @@ func (q *queue) push(entry *item) error {
 	}
 	q.lastAdmissionSeq++
 	entry.admissionSeq = q.lastAdmissionSeq
-	q.chatForPush(class, chatID).items.PushBack(entry)
+	q.insert(entry)
 	return nil
 }
 
 // requeue restores a previously admitted item without applying the admission limit.
 func (q *queue) requeue(entry *item) {
-	chat := q.chatForPush(entry.request.Class, entry.request.ChatID)
-	for elem := chat.items.Front(); elem != nil; elem = elem.Next() {
-		if elem.Value.(*item).admissionSeq > entry.admissionSeq {
-			chat.items.InsertBefore(entry, elem)
-			return
-		}
-	}
-	chat.items.PushBack(entry)
+	q.insert(entry)
 }
 
-func (q *queue) chatForPush(class Class, chatID int64) *chatQueue {
+// insert keeps the chat in admission order. A requeued item can become the new head.
+func (q *queue) insert(entry *item) {
+	class, chatID := entry.request.Class, entry.request.ChatID
 	lane := &q.classes[class]
 	chat := lane.chats[chatID]
 	if chat == nil {
@@ -104,11 +100,20 @@ func (q *queue) chatForPush(class Class, chatID int64) *chatQueue {
 		}
 	}
 	lane.depth++
-	return chat
+	elem := chat.items.Back()
+	for elem != nil && elem.Value.(*item).admissionSeq > entry.admissionSeq {
+		elem = elem.Prev()
+	}
+	if elem == nil {
+		chat.items.PushFront(entry)
+	} else {
+		chat.items.InsertAfter(entry, elem)
+	}
 }
 
-// A nil canSend permits every live head. The predicate only checks eligibility, without
-// mutating the queue, spending tokens, or reserving capacity. The caller claims resources after selection.
+// next selects the next request by class DRR and chat rotation. A nil canSend permits every live head.
+// The predicate only checks eligibility, without mutating the queue, spending tokens, or reserving capacity.
+// The caller claims resources after selection.
 func (q *queue) next(now time.Time, canSend func(*item) bool) (selected *item, expired []*item) {
 	class := q.current
 	for range int(Background) {
@@ -188,6 +193,7 @@ func (chat *chatQueue) addQuantum(weight float64) {
 	}
 }
 
+// dropExpired removes every expired item at the head of the chat. A chat with items left keeps its place in the ring.
 func (lane *classQueue) dropExpired(chat *chatQueue, now time.Time, expired *[]*item) *item {
 	for head := chat.items.Front(); head != nil; head = chat.items.Front() {
 		entry := head.Value.(*item)
@@ -418,55 +424,4 @@ func (q *queue) weightFor(class Class, chatID int64) float64 {
 		}
 	}
 	return 1
-}
-
-func (q *queue) queueWait(class Class, chatID int64, now time.Time, globalRPS float64) time.Duration {
-	q.expireWeights(now)
-	if !(globalRPS > 0) {
-		return time.Duration(math.MaxInt64)
-	}
-	// The target's weight cancels from its own contribution, including when it is outside the ring.
-	chatFactor := 1 + q.otherChatWeight(class, chatID)/q.weightFor(class, chatID)
-	return waitAtRate((float64(q.chatLen(class, chatID))+1)*chatFactor, q.classShare(class), globalRPS)
-}
-
-func (q *queue) classWait(class Class, globalRPS float64) time.Duration {
-	return waitAtRate(float64(q.depth(class)), q.classShare(class), globalRPS)
-}
-
-func (q *queue) classShare(class Class) float64 {
-	var totalClassWeight float64
-	for c := Deadline; c <= Background; c++ {
-		if c == class || q.depth(c) > 0 {
-			totalClassWeight += float64(q.classes[c].quantum)
-		}
-	}
-	return float64(q.classes[class].quantum) / totalClassWeight
-}
-
-func waitAtRate(work, share, globalRPS float64) time.Duration {
-	ns := math.Round(work * float64(time.Second) / share / globalRPS)
-	if ns >= float64(math.MaxInt64) {
-		return time.Duration(math.MaxInt64)
-	}
-	return time.Duration(ns)
-}
-
-func (q *queue) otherChatWeight(class Class, chatID int64) float64 {
-	lane := &q.classes[class]
-	if class != Deadline || len(q.weights) == 0 {
-		others := lane.active.Len()
-		if chat := lane.chats[chatID]; chat != nil && chat.active != nil {
-			others--
-		}
-		return float64(others)
-	}
-	var total float64
-	for elem := lane.active.Front(); elem != nil; elem = elem.Next() {
-		chat := elem.Value.(*chatQueue)
-		if chat.id != chatID {
-			total += q.weightFor(class, chat.id)
-		}
-	}
-	return total
 }

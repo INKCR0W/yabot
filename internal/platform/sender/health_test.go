@@ -77,7 +77,7 @@ func enqueueHealthRateLimit(t *testing.T, s *Sender, method string, retryAfterSe
 func TestSenderHealthCheckExtendedDerivedGlobalPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deps := gateRuntimeDeps(t)
-		deps.Workers = 2
+		deps.MessageWorkers = 8
 		s := gateRuntimeStart(t, deps)
 		defer gateRuntimeStop(t, s)
 		start := time.Now()

@@ -19,7 +19,7 @@ import (
 func TestRuntimeStopHonorsBackground429(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deps := workerRuntimeDeps(t)
-		deps.GlobalRPS, deps.GlobalBurst = 25, 5
+		deps.MessageRPS, deps.MessageBurst = 25, 5
 		s, err := New(deps)
 		if err != nil {
 			t.Fatal(err)
@@ -47,8 +47,8 @@ func TestRuntimeStopHonorsBackground429(t *testing.T) {
 		workerRuntimeReceive(t, ready)
 
 		// Exhaust the burst so the queued Decision cannot race the 429 result for a token.
-		for range deps.GlobalBurst - 1 {
-			fill, done := gateRuntimeRequest(Decision, 2, "getChat", time.Time{})
+		for range deps.MessageBurst {
+			fill, done := gateRuntimeRequest(Decision, 0, "sendMessage", time.Time{})
 			gateRuntimeEnqueue(t, s, fill)
 			synctest.Wait()
 			if got := gateRuntimeResult(t, done); got.Outcome.Class != telegram.OK {
@@ -56,7 +56,7 @@ func TestRuntimeStopHonorsBackground429(t *testing.T) {
 			}
 		}
 		started := make(chan time.Time, 1)
-		decision, decisionDone := gateRuntimeRequest(Decision, background.ChatID, "approveChatJoinRequest", time.Time{})
+		decision, decisionDone := gateRuntimeRequest(Decision, background.ChatID, "sendMessage", time.Time{})
 		decision.Do = func(context.Context, *bot.Bot) error {
 			started <- time.Now()
 			return nil
@@ -420,4 +420,41 @@ type stopRuntimeProbeContext struct{ context.Context }
 
 func makeStopRuntimeProbe() *stopRuntimeProbeContext {
 	return &stopRuntimeProbeContext{Context: context.Background()}
+}
+
+// Stop drops queued low-priority messages at once, while a queued Decision message waits for its token
+// within the grace period.
+func TestRuntimeStopDropsQueuedBackgroundMessageAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deps := gateRuntimeDeps(t)
+		deps.MessageRPS, deps.MessageBurst, deps.MessageWorkers = 1.0/3, 1, 4
+		s := gateRuntimeStart(t, deps)
+		first, firstDone := gateRuntimeRequest(Decision, 1, "sendMessage", time.Time{})
+		gateRuntimeEnqueue(t, s, first)
+		synctest.Wait()
+		gateRuntimeResult(t, firstDone)
+		background, backgroundDone := gateRuntimeRequest(Background, 2, "sendMessage", time.Time{})
+		gateRuntimeEnqueue(t, s, background)
+		decision, decisionDone := gateRuntimeRequest(Decision, 3, "sendMessage", time.Time{})
+		gateRuntimeEnqueue(t, s, decision)
+		synctest.Wait()
+		gateRuntimePending(t, backgroundDone)
+		gateRuntimePending(t, decisionDone)
+
+		stopped := make(chan error, 1)
+		go func() { stopped <- s.Stop(context.Background()) }()
+		synctest.Wait()
+		if got := gateRuntimeResult(t, backgroundDone); got.Dropped != Shutdown || got.Attempts != 0 {
+			t.Fatalf("Background result = %+v, want an immediate shutdown drop", got)
+		}
+		gateRuntimePending(t, decisionDone)
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if got := gateRuntimeResult(t, decisionDone); got.Dropped != 0 || got.Outcome.Class != telegram.OK {
+			t.Fatalf("Decision result = %+v, want it sent within the grace period", got)
+		}
+		if err := <-stopped; err != nil {
+			t.Fatal(err)
+		}
+	})
 }

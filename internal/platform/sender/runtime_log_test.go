@@ -54,7 +54,7 @@ func TestSenderWorkerLogsOutsideLock(t *testing.T) {
 				// Dispatch one worker without starting the scheduler, which could race the writer for the mutex.
 				s.state = senderRunning
 				s.base = t.Context()
-				s.global = newTokenBucket(s.deps.GlobalRPS, s.deps.GlobalBurst, now)
+				s.messageBucket = newTokenBucket(s.deps.MessageRPS, s.deps.MessageBurst, now)
 				r := workerRuntimeRequest(Decision, 42, func(context.Context, *bot.Bot) error {
 					return tc.err
 				}, func(Result) {

@@ -195,7 +195,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	r.scheduler, err = scheduler.New(scheduler.Deps{Dispatcher: r.dispatcher, Clock: clock})
 	requireE2E(t, err)
 	outbound, err := sender.New(sender.Deps{Bot: upstream, Workers: 1, CapInteractive: 1, CapBackground: 1,
-		GlobalRPS: 25, GlobalBurst: 8, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 8, MaxRetries: 4})
+		MessageRPS: 25, MessageBurst: 8, MessageWorkers: 1, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 8, MaxRetries: 4})
 	requireE2E(t, err)
 	gate := erasure.New()
 	jobs := janitor.New(janitor.Deps{Now: clock.Now, Metrics: metricSet})

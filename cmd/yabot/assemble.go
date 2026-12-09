@@ -103,7 +103,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		Bot: a.client.Bot, Log: log, Metrics: set, Workers: s.Workers,
 		ReservedDeadline: s.Reserved.Deadline, ReservedDecision: s.Reserved.Decision,
 		CapInteractive: s.Cap.Interactive, CapBackground: s.Cap.Background,
-		GlobalRPS: s.GlobalRPS, GlobalBurst: s.GlobalBurst,
+		MessageRPS: s.MessageRPS, MessageBurst: s.MessageBurst, MessageWorkers: s.MessageWorkers,
 		ClassWeights: [4]int{s.ClassWeights.Deadline, s.ClassWeights.Decision, s.ClassWeights.Interactive, s.ClassWeights.Background},
 		ChatQueue:    s.ChatQueue, MaxRetries: s.MaxRetries,
 	})

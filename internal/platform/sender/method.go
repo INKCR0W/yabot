@@ -1,5 +1,7 @@
 package sender
 
+import "strings"
+
 type methodClass uint8
 
 const (
@@ -9,25 +11,35 @@ const (
 	methodClassCount
 )
 
+// classifyMethod picks the worker pool, rate limits and 429 scope by prefix: send*, edit*, copyMessage*
+// and forwardMessage* are messages, except the join-request methods.
 func classifyMethod(method string) methodClass {
-	class, _ := methodInfo(method)
-	return class
-}
-
-func methodInfo(method string) (methodClass, string) {
 	switch method {
 	case "sendChatJoinRequestWebApp", "answerChatJoinRequestQuery", "approveChatJoinRequest", "declineChatJoinRequest":
-		return methodJoinRequest, method
-	case "sendMessage", "editMessageText", "editMessageReplyMarkup", "editMessageCaption", "editMessageMedia",
-		"sendPhoto", "sendDocument", "sendVideo", "sendAnimation", "sendAudio", "sendVoice", "sendSticker",
-		"sendMediaGroup", "copyMessage", "forwardMessage":
-		return methodMessage, method
-	case "getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage",
-		"banChatMember", "unbanChatMember", "answerCallbackQuery":
-		return methodOther, method
-	default:
-		return methodOther, "other"
+		return methodJoinRequest
 	}
+	for _, prefix := range [...]string{"send", "edit", "copyMessage", "forwardMessage"} {
+		if strings.HasPrefix(method, prefix) {
+			return methodMessage
+		}
+	}
+	return methodOther
+}
+
+// methodInfo also returns the metric label. It names only the methods listed here, so an unlisted
+// message method such as sendPoll is labeled other but still scheduled as a message.
+func methodInfo(method string) (methodClass, string) {
+	class := classifyMethod(method)
+	switch method {
+	case "sendChatJoinRequestWebApp", "answerChatJoinRequestQuery", "approveChatJoinRequest", "declineChatJoinRequest",
+		"sendMessage", "editMessageText", "editMessageReplyMarkup", "editMessageCaption", "editMessageMedia",
+		"sendPhoto", "sendDocument", "sendVideo", "sendAnimation", "sendAudio", "sendVoice", "sendSticker",
+		"sendMediaGroup", "copyMessage", "forwardMessage",
+		"getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage",
+		"banChatMember", "unbanChatMember", "answerCallbackQuery":
+		return class, method
+	}
+	return class, "other"
 }
 
 type chatBucketKind uint8

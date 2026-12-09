@@ -132,7 +132,7 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 	tasks, err := scheduler.New(scheduler.Deps{Dispatcher: d, Clock: scheduler.SystemClock(), Log: logger, Metrics: h.metrics})
 	checkFlow(t, err)
 	outbound, err := sender.New(sender.Deps{Bot: client.Bot, Log: logger, Metrics: h.metrics, Workers: 4, CapInteractive: 4,
-		CapBackground: 4, GlobalRPS: 30, GlobalBurst: 30, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 16, MaxRetries: 2})
+		CapBackground: 4, MessageRPS: 30, MessageBurst: 30, MessageWorkers: 4, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 16, MaxRetries: 2})
 	checkFlow(t, err)
 	// Periodic maintenance jobs are registered but never run: no scenario covers them.
 	jobs := janitor.New(janitor.Deps{Log: logger, Metrics: h.metrics})

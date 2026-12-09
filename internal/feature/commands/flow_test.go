@@ -756,7 +756,7 @@ func newFlowTelegram(t *testing.T, respond func(*http.Request, flowBotCall) (str
 		bot.WithHTTPClient(flowWait, &http.Client{Transport: transport}))
 	checkFlow(t, err)
 	s, err := sender.New(sender.Deps{Bot: b, Workers: 2, CapInteractive: 2, CapBackground: 1,
-		GlobalRPS: 25, GlobalBurst: 8, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 8})
+		MessageRPS: 25, MessageBurst: 8, MessageWorkers: 2, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 8})
 	checkFlow(t, err)
 	return s, calls
 }

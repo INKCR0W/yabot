@@ -95,6 +95,12 @@ user_ids = [1, 9223372036854775807]
 			wantErrs:  []string{"unknown TOML keys", "turnstile.site_ky", "sender.reserved.deadine", "turnstile.site_key"},
 		},
 		{
+			name:      "removed global rate",
+			input:     requiredTOML + "[sender]\nglobal_rps = 25\nglobal_burst = 5\n",
+			lookupEnv: lookup,
+			wantErrs:  []string{"unknown TOML keys: sender.global_rps, sender.global_burst"},
+		},
+		{
 			name:      "case variant key",
 			input:     requiredTOML + "[log]\nLEVEL = 'debug'\n",
 			lookupEnv: lookup,

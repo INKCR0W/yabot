@@ -94,9 +94,8 @@ func (s *Sender) abortStop() {
 
 func (s *Sender) shutdown(first Class) {
 	for class := first; class <= Background; class++ {
-		for _, entry := range s.queue.drain(class) {
-			s.queueDrop(entry, Shutdown)
-		}
+		s.dropAll(s.others.queue.drain(class), Shutdown)
+		s.dropAll(s.messages.queue.drain(class), Shutdown)
 	}
 	kept := s.retries[:0]
 	for _, entry := range s.retries {

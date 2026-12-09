@@ -173,6 +173,8 @@ docker compose logs --tail=100 -f
 
 回滚：把 `docker-compose.yml` 里的 `image` 改成旧版本号，再 `docker compose pull && docker compose up -d`。如果新版本改过数据库结构，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。异机备份也只留 7 天，所以回滚要在升级后一周内做。
 
+升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。出站不再统一限速 25 次/秒的版本，要把 `[sender]` 整段换成新示例里的写法：新版本删掉了 `global_rps` 和 `global_burst`，新增 `message_rps`、`message_burst`、`message_workers`，旧配置里还留着 `global_rps`、`global_burst` 会启动失败，日志写明 `unknown TOML keys`；只留 `workers = 16` 之类的旧配额、其余用新默认值，也会因配额校验不通过而启动失败。回滚到旧版本时，`[sender]` 也要换回旧写法，旧版本不认识 `message_rps`、`message_burst`、`message_workers`，删掉这几项或换回原来的 `[sender]` 即可。
+
 ## 7. 备份与恢复
 
 YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/opt/yabot/data/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。成功时记 `store backup published`。出现带 `"task":"backup"` 的 `janitor task failed` 时看错误原因：可能是快照没做成，也可能是新快照已经生成、只是后面的步骤（同步目录、删旧快照）失败了。只有看到 `store backup published` 才算这次备份确认成功。

@@ -320,7 +320,7 @@ func startPurgeIntentRunner(t *testing.T, dir string, id int64, seed bool, retry
 		t.Fatal(err)
 	}
 	outbox, err := sender.New(sender.Deps{
-		Bot: b, Workers: 1, CapInteractive: 1, CapBackground: 1, GlobalRPS: 100, GlobalBurst: 100,
+		Bot: b, Workers: 1, CapInteractive: 1, CapBackground: 1, MessageRPS: 100, MessageBurst: 100, MessageWorkers: 1,
 		ClassWeights: [4]int{1, 1, 1, 1}, ChatQueue: 16, Metrics: set,
 	})
 	if err != nil {

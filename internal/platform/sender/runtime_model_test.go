@@ -63,8 +63,10 @@ type modelRuntimeResponse struct {
 }
 
 type modelRuntimeTrace struct {
-	mu        sync.Mutex
+	mu sync.Mutex
+	// active counts other requests in flight; messages have their own pool.
 	active    [Background + 1]int
+	messages  int
 	starts    []modelRuntimeStart
 	responses []modelRuntimeResponse
 }
@@ -94,16 +96,14 @@ func TestSenderRuntimeRandomized(t *testing.T) {
 		}
 		deps := Deps{
 			Bot: b, Workers: 16, ReservedDeadline: 6, ReservedDecision: 4,
-			CapInteractive: 4, CapBackground: 4, GlobalRPS: 100, GlobalBurst: 5,
+			CapInteractive: 4, CapBackground: 4, MessageRPS: 20, MessageBurst: 3, MessageWorkers: 4,
 			ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 12, MaxRetries: modelRuntimeRetries,
 		}
 		s, err := New(deps)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var charged []time.Time
 		s.onDispatch = func(at time.Time, entry *item) {
-			charged = append(charged, at)
 			r := entry.request
 			if !r.Deadline.IsZero() && !at.Before(r.Deadline) {
 				t.Errorf("dispatch at %v reached deadline %v", at, r.Deadline)
@@ -111,7 +111,14 @@ func TestSenderRuntimeRandomized(t *testing.T) {
 			if until, blocked := s.gate.blockedUntil(at, r.ChatID, classifyMethod(r.Method)); blocked {
 				t.Errorf("dispatched %q for chat %d during pause until %v", r.Method, r.ChatID, until)
 			}
-			busy := s.quota.busy
+			if entry.method == methodMessage {
+				busy := s.messages.quota.busy
+				if total := busy[Deadline] + busy[Decision] + busy[Interactive] + busy[Background]; busy[r.Class] < 1 || total > deps.MessageWorkers {
+					t.Errorf("message workers at dispatch: %v, want %s counted within %d", busy, r.Class, deps.MessageWorkers)
+				}
+				return
+			}
+			busy := s.others.quota.busy
 			if busy[r.Class] < 1 {
 				t.Errorf("no %s workers counted at dispatch: %v", r.Class, busy)
 			}
@@ -153,7 +160,14 @@ func TestSenderRuntimeRandomized(t *testing.T) {
 		checkModelRuntimeResults(t, tickets, trace)
 		checkModelRuntimeShutdown(t, trace.starts, start.Add(stopAfter), start.Add(stopAfter+stopBudget))
 		checkModelRuntimePauses(t, trace.starts, trace.responses)
-		checkModelRuntimeRate(t, deps, charged)
+		// A token returned before the attempt is not a send, so the bucket is checked against attempts.
+		var messages []time.Time
+		for _, started := range trace.starts {
+			if started.scope == methodMessage {
+				messages = append(messages, started.at)
+			}
+		}
+		checkModelRuntimeRate(t, deps.MessageRPS, deps.MessageBurst, messages)
 	})
 }
 
@@ -198,7 +212,15 @@ func (trace *modelRuntimeTrace) request(t *testing.T, deps Deps, plan modelRunti
 			trace.mu.Lock()
 			attempt := ticket.started
 			ticket.started++
-			trace.active[plan.class]++
+			message := plan.method.scope == methodMessage
+			if message {
+				trace.messages++
+				if trace.messages > deps.MessageWorkers {
+					t.Errorf("%d messages in flight, want at most %d", trace.messages, deps.MessageWorkers)
+				}
+			} else {
+				trace.active[plan.class]++
+			}
 			active := trace.active
 			trace.starts = append(trace.starts, modelRuntimeStart{at, plan.class, plan.chat, plan.method.scope})
 			trace.mu.Unlock()
@@ -206,7 +228,11 @@ func (trace *modelRuntimeTrace) request(t *testing.T, deps Deps, plan modelRunti
 			defer func() {
 				trace.mu.Lock()
 				defer trace.mu.Unlock()
-				trace.active[plan.class]--
+				if message {
+					trace.messages--
+				} else {
+					trace.active[plan.class]--
+				}
 				outcome := telegram.Classify(err)
 				var rateLimited *bot.TooManyRequestsError
 				limited := errors.As(err, &rateLimited)
@@ -424,11 +450,11 @@ func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses
 	}
 }
 
-func checkModelRuntimeRate(t *testing.T, deps Deps, charged []time.Time) {
+func checkModelRuntimeRate(t *testing.T, rate float64, burst int, charged []time.Time) {
 	for first, from := range charged {
 		for offset, until := range charged[first:] {
 			n := offset + 1
-			allowed := float64(deps.GlobalBurst) + deps.GlobalRPS*until.Sub(from).Seconds()
+			allowed := float64(burst) + rate*until.Sub(from).Seconds()
 			if float64(n) > allowed+1e-6 {
 				t.Fatalf("charged %d tokens in %v, bucket permits %.6f", n, until.Sub(from), allowed)
 			}

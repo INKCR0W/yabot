@@ -20,20 +20,31 @@ import (
 const (
 	acceptanceArrivalWindow = 10 * time.Second
 	acceptanceDeadline      = 8 * time.Second
-	acceptanceLatency       = 50 * time.Millisecond
+	acceptanceLatency       = 40 * time.Millisecond
 	acceptanceBigChat       = -1
 	acceptanceSmallTotal    = 990
 	acceptanceSmallInterval = time.Second
 )
 
-func acceptanceDeps(t *testing.T, rate float64) Deps {
+// acceptanceQuotaDeps scales the default worker quotas down by eight.
+func acceptanceQuotaDeps(t *testing.T) Deps {
 	t.Helper()
 	d := gateRuntimeDeps(t)
 	d.Workers, d.ReservedDeadline, d.ReservedDecision = 16, 6, 4
 	d.CapInteractive, d.CapBackground = 4, 4
-	d.GlobalRPS, d.GlobalBurst = rate, 5
+	d.MessageRPS, d.MessageBurst = 1e6, 1000
 	d.ClassWeights = [4]int{8, 4, 2, 1}
 	d.ChatQueue, d.MaxRetries = 256, 4
+	return d
+}
+
+// acceptanceDeps leaves Deadline requests enough workers for rate calls per second at acceptanceLatency each.
+func acceptanceDeps(t *testing.T, rate int) Deps {
+	t.Helper()
+	d := acceptanceQuotaDeps(t)
+	deadlineWorkers := rate * int(acceptanceLatency) / int(time.Second)
+	d.Workers, d.ReservedDeadline, d.ReservedDecision = deadlineWorkers+1, 0, 1
+	d.CapInteractive, d.CapBackground = deadlineWorkers, deadlineWorkers
 	return d
 }
 
@@ -161,37 +172,27 @@ func runAcceptanceTraffic(t *testing.T, s *Sender, arrivals []acceptanceArrival)
 	return stats
 }
 
-func TestAcceptanceJoinRequestBurstUsesFullRate(t *testing.T) {
-	for _, tc := range []struct {
-		rate, minStarts, maxStarts int
-	}{
-		// With around 200 active chats, the admission estimate allows about
-		// three queued entries per chat at 100/s, leaving about 600 to drain.
-		{100, 1550, 1650},
-		{25, 420, 455},
-	} {
-		t.Run(strconv.Itoa(tc.rate), func(t *testing.T) {
+func TestAcceptanceJoinRequestBurstUsesAllWorkers(t *testing.T) {
+	for _, rate := range []int{100, 25} {
+		t.Run(strconv.Itoa(rate), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				d := acceptanceDeps(t, float64(tc.rate))
+				d := acceptanceDeps(t, rate)
 				s := gateRuntimeStart(t, d)
 				defer gateRuntimeStop(t, s)
 				stats := runAcceptanceTraffic(t, s, acceptanceEvenTraffic())
-				interval := time.Second / time.Duration(tc.rate)
-				duringArrivals := d.GlobalBurst + int((acceptanceArrivalWindow-stats.firstStart-time.Nanosecond)/interval)
-				overObservedSpan := d.GlobalBurst + int((stats.lastStart-stats.firstStart)/interval)
-				t.Logf("starts=%d/%d available tokens from %v to %v, during_arrivals=%d/%d would_miss=%d busy=%d expired=%d",
-					stats.other, overObservedSpan, stats.firstStart, stats.lastStart, stats.startsWhileArriving, duringArrivals,
+				workers := d.Workers - d.ReservedDecision
+				rounds := int((stats.lastStart-stats.firstStart)/acceptanceLatency) + 1
+				t.Logf("starts=%d/%d worker slots from %v to %v, during_arrivals=%d would_miss=%d busy=%d expired=%d",
+					stats.other, workers*rounds, stats.firstStart, stats.lastStart, stats.startsWhileArriving,
 					stats.wouldMiss, stats.busy, stats.expired)
-				if stats.other < tc.minStarts || stats.other > tc.maxStarts {
-					t.Errorf("starts=%d, want %d–%d", stats.other, tc.minStarts, tc.maxStarts)
-				}
-				if stats.startsWhileArriving != duringArrivals || stats.other != overObservedSpan {
-					t.Error("expected the arrival window and the observed send span to use every refill")
+				// The backlog outlasts the last arrival by a full deadline, so every worker slot until then is used.
+				if want := rate * int((acceptanceArrivalWindow+acceptanceDeadline)/time.Second); stats.other != workers*rounds || stats.other < want {
+					t.Errorf("starts=%d, want every one of %d worker slots and at least %d", stats.other, workers*rounds, want)
 				}
 			})
 		})
 	}
-	t.Run("reservation_reuse", func(t *testing.T) {
+	t.Run("paused_chat_holds_no_worker", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d := acceptanceDeps(t, 100)
 			s := gateRuntimeStart(t, d)
@@ -201,25 +202,27 @@ func TestAcceptanceJoinRequestBurstUsesFullRate(t *testing.T) {
 			gateRuntimeEnqueue(t, s, trigger)
 			synctest.Wait()
 			gateRuntimePending(t, done)
-			// Separate wakeups force blocked scans before any new token can accrue.
-			for range d.GlobalBurst - 1 {
+			workers := d.Workers - d.ReservedDecision
+			// Separate wakeups force blocked scans of the paused chat.
+			for range workers {
 				r, paused := gateRuntimeRequest(Decision, trigger.ChatID, trigger.Method, time.Time{})
 				gateRuntimeEnqueue(t, s, r)
 				synctest.Wait()
 				gateRuntimePending(t, paused)
 			}
 			var starts atomic.Int32
-			for range d.GlobalBurst - 1 {
+			release := make(chan struct{})
+			defer close(release)
+			for range workers {
 				gateRuntimeEnqueue(t, s, Request{
 					Class: Deadline, ChatID: -2, Method: "sendChatJoinRequestWebApp", Deadline: time.Now().Add(acceptanceDeadline),
-					Do:   func(context.Context, *bot.Bot) error { starts.Add(1); return nil },
+					Do:   func(context.Context, *bot.Bot) error { starts.Add(1); <-release; return nil },
 					Done: func(Result) {},
 				})
 			}
 			synctest.Wait()
-			t.Logf("starts before first refill=%d/%d", starts.Load(), d.GlobalBurst-1)
-			if int(starts.Load()) != d.GlobalBurst-1 {
-				t.Errorf("starts before first refill=%d, want %d", starts.Load(), d.GlobalBurst-1)
+			if int(starts.Load()) != workers {
+				t.Errorf("starts beside the paused chat=%d, want all %d workers", starts.Load(), workers)
 			}
 		})
 	})
@@ -234,7 +237,7 @@ func TestAcceptanceBigChatFloodKeepsSmallChatsOnTime(t *testing.T) {
 	} {
 		t.Run(strconv.Itoa(tc.rate), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s := gateRuntimeStart(t, acceptanceDeps(t, float64(tc.rate)))
+				s := gateRuntimeStart(t, acceptanceDeps(t, tc.rate))
 				defer gateRuntimeStop(t, s)
 				stats := runAcceptanceTraffic(t, s, acceptanceRaidTraffic())
 				logAcceptanceRaid(t, stats)
@@ -265,20 +268,26 @@ func TestAcceptanceClassWeights(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s := gateRuntimeStart(t, acceptanceDeps(t, 100))
+				// Calls hold their worker, so the classes share workers rather than a rate. Without reservations
+				// or caps, the class turns alone decide which class takes a freed worker.
+				d := acceptanceQuotaDeps(t)
+				d.ReservedDeadline, d.ReservedDecision = 0, 0
+				d.CapInteractive, d.CapBackground = d.Workers, d.Workers
+				s := gateRuntimeStart(t, d)
 				defer gateRuntimeStop(t, s)
 				const window = 6 * time.Second
 				var starts [Background + 1]atomic.Int32
 				start := time.Now()
 				for i := range tc.weights {
 					class := Deadline + Class(i)
-					for i := range 600 {
+					for i := range 1000 {
 						gateRuntimeEnqueue(t, s, Request{
-							Class: class, ChatID: int64(i%4 + 1), Method: "getChat", Deadline: start.Add(time.Minute),
+							Class: class, ChatID: int64(i%8 + 1), Method: "getChat", Deadline: start.Add(time.Minute),
 							Do: func(context.Context, *bot.Bot) error {
 								if time.Since(start) < window {
 									starts[class].Add(1)
 								}
+								time.Sleep(100 * time.Millisecond)
 								return nil
 							},
 							Done: func(Result) {},
@@ -294,7 +303,7 @@ func TestAcceptanceClassWeights(t *testing.T) {
 					counts[i] = int(starts[class].Load())
 					total += counts[i]
 					totalWeight += weight
-					if s.ClassWait(class) == 0 {
+					if queuedDepth(s, class) == 0 {
 						t.Errorf("%s backlog drained during the measurement window", class)
 					}
 				}
@@ -320,7 +329,7 @@ func TestAcceptanceWorkerReservations(t *testing.T) {
 	for _, first := range []Class{Interactive, Background} {
 		t.Run(first.String()+"_first", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				d := acceptanceDeps(t, 100)
+				d := acceptanceQuotaDeps(t)
 				s := gateRuntimeStart(t, d)
 				defer gateRuntimeStop(t, s)
 				second := Interactive
@@ -403,7 +412,7 @@ func TestAcceptanceRaidWeight(t *testing.T) {
 			}{{"baseline", 1}, {"downweighted", 0.25}} {
 				t.Run(variant.name, func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
-						s := gateRuntimeStart(t, acceptanceDeps(t, float64(rate)))
+						s := gateRuntimeStart(t, acceptanceDeps(t, rate))
 						defer gateRuntimeStop(t, s)
 						if variant.weight < 1 {
 							s.SetChatWeight(acceptanceBigChat, variant.weight, time.Now().Add(time.Minute))
@@ -435,19 +444,12 @@ func acceptanceInteractiveDelays(t *testing.T, weight float64) []time.Duration {
 	t.Helper()
 	var delays []time.Duration
 	synctest.Test(t, func(t *testing.T) {
-		d := acceptanceDeps(t, 100)
-		s := gateRuntimeStart(t, d)
+		s := gateRuntimeStart(t, acceptanceQuotaDeps(t))
 		defer gateRuntimeStop(t, s)
 		if weight < 1 {
 			s.SetChatWeight(acceptanceBigChat, weight, time.Now().Add(time.Minute))
 		}
-		// Exhaust the burst so both chats compete for replenished tokens.
-		for range d.GlobalBurst {
-			r, done := gateRuntimeRequest(Decision, -3, "getChat", time.Time{})
-			gateRuntimeEnqueue(t, s, r)
-			synctest.Wait()
-			gateRuntimeResult(t, done)
-		}
+		// Both chats compete for the four Interactive workers.
 		queuedAt := time.Now()
 		starts := make(chan time.Duration, 4)
 		for range 4 {
@@ -458,6 +460,7 @@ func acceptanceInteractiveDelays(t *testing.T, weight float64) []time.Duration {
 						if chat == acceptanceBigChat {
 							starts <- time.Since(queuedAt)
 						}
+						time.Sleep(acceptanceLatency)
 						return nil
 					},
 					Done: func(Result) {},
