@@ -31,6 +31,7 @@ const (
 	maxTokenBytes  = 2048
 	challengeSlack = 60 * time.Second
 	internalError  = "internal-error"
+	minRetryBudget = time.Second
 	policyURL      = "https://www.cloudflare.com/turnstile-privacy-policy/"
 )
 
@@ -155,7 +156,7 @@ func (v *Verifier) Check(ctx context.Context, in verifier.CheckInput) (outcome v
 
 	key := v.idempotencyKey(in.QueryID, in.Seq, token)
 	reply, err := v.siteverify(ctx, token, key)
-	if err == nil && !*reply.Success && slices.Contains(reply.ErrorCodes, internalError) {
+	if err == nil && !*reply.Success && slices.Contains(reply.ErrorCodes, internalError) && retryFits(ctx) {
 		v.log.LogAttrs(ctx, slog.LevelInfo, "retrying turnstile siteverify after an internal error", sessionAttrs(in)...)
 		reply, err = v.siteverify(ctx, token, key)
 	}
@@ -166,6 +167,12 @@ func (v *Verifier) Check(ctx context.Context, in verifier.CheckInput) (outcome v
 		return verifier.Retry, rejectionError(reply.ErrorCodes)
 	}
 	return v.checkBinding(in, reply)
+}
+
+// retryFits reports whether enough of the caller's budget is left for another siteverify call.
+func retryFits(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= minRetryBudget
 }
 
 func (v *Verifier) checkBinding(in verifier.CheckInput, reply siteverifyResponse) (verifier.Outcome, error) {

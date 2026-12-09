@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/VictoriaMetrics/metrics"
@@ -380,5 +381,39 @@ func assertSiteverifyNoDisclosure(t *testing.T, output string, privateValues ...
 		if strings.Contains(output, value) {
 			t.Errorf("private field %d was disclosed", i)
 		}
+	}
+}
+
+func TestSiteverifyRetriesOnlyWithOneSecondLeft(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		budget time.Duration
+		// firstCall is how long the first siteverify call takes.
+		firstCall time.Duration
+		calls     int32
+	}{
+		{"one second left", time.Second, 0, 2},
+		{"under one second left", 999 * time.Millisecond, 0, 1},
+		{"first call leaves under one second", 2 * time.Second, 1500 * time.Millisecond, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Virtual time moves only while the fake transport sleeps.
+			synctest.Test(t, func(t *testing.T) {
+				var calls atomic.Int32
+				client := &http.Client{Transport: timingTransport(func(*http.Request) (*http.Response, error) {
+					if calls.Add(1) == 1 {
+						time.Sleep(tc.firstCall)
+					}
+					return timingReply(internalFailure), nil
+				})}
+				v := newVerifier(t, testDeps(client))
+				ctx, cancel := context.WithTimeout(t.Context(), tc.budget)
+				defer cancel()
+				if got, err := v.Check(ctx, testInput(t, "budget-token")); got != verifier.Retry || err == nil {
+					t.Fatalf("Check = %d, %v, want retry with the rejection", got, err)
+				}
+				assertSiteverifyCallCount(t, &calls, tc.calls)
+			})
+		})
 	}
 }

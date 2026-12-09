@@ -217,8 +217,8 @@ func Default() Config {
 		},
 		Turnstile: TurnstileConfig{
 			Hostname:    "yabot.example.com",
-			Timeout:     Duration(3 * time.Second),
-			Concurrency: 16,
+			Timeout:     Duration(5 * time.Second),
+			Concurrency: 64,
 		},
 		Security: SecurityConfig{InitDataMaxAge: Duration(24 * time.Hour)},
 		Tenant: TenantConfig{

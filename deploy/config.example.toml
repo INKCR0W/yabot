@@ -58,8 +58,8 @@ max_active_total = 100000
 site_key = ""                 # Required and public. Set it here. No environment override.
 secret = ""                   # Set YABOT_TURNSTILE_SECRET in .env.
 hostname = "yabot.example.com"
-timeout = "3s"
-concurrency = 16
+timeout = "5s"
+concurrency = 64
 
 [security]
 # Base64-encoded 32-byte key for cData and the UUIDv5 namespace.

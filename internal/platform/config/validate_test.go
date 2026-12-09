@@ -103,6 +103,8 @@ func TestValidateFieldBoundaries(t *testing.T) {
 	}{
 		{"poll exactly 50 seconds", func(c *Config) { c.Telegram.PollTimeout = Duration(50 * time.Second) }, ""},
 		{"poll above 50 seconds", func(c *Config) { c.Telegram.PollTimeout = Duration(51 * time.Second) }, "telegram.poll_timeout: must be <= 50s"},
+		{"siteverify exactly the check budget", func(c *Config) { c.Turnstile.Timeout = Duration(8 * time.Second) }, ""},
+		{"siteverify above the check budget", func(c *Config) { c.Turnstile.Timeout = Duration(9 * time.Second) }, "turnstile.timeout: must be <= 8s"},
 		{"poll fractional seconds", func(c *Config) { c.Telegram.PollTimeout = Duration(1500 * time.Millisecond) }, "telegram.poll_timeout: must be a whole number of seconds"},
 		{"Telegram must be absolute", func(c *Config) { c.Telegram.APIServer = "//example.com" }, "telegram.api_server: "},
 		{"public URL must be absolute", func(c *Config) { c.HTTP.PublicBaseURL = "/app" }, "http.public_base_url: "},

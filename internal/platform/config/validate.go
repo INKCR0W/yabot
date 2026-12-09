@@ -292,6 +292,8 @@ func (e *validationErrors) validateTurnstile(c TurnstileConfig, publicHost strin
 	e.validateCredential("turnstile.site_key", c.SiteKey)
 	e.validateCredential("turnstile.secret", c.Secret.Reveal())
 	e.positiveDuration("turnstile.timeout", c.Timeout)
+	// Verification gets 8 seconds in total, so a longer single call could never finish.
+	e.require(c.Timeout.Std() <= 8*time.Second, "turnstile.timeout", "must be <= 8s")
 	e.positiveInt("turnstile.concurrency", c.Concurrency)
 	if !isBareHostname(c.Hostname) {
 		e.add("turnstile.hostname", "must be a bare hostname")
