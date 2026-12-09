@@ -84,6 +84,7 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 				ChatID   int64  `json:"chat_id"`
 				UserID   int64  `json:"user_id"`
 				Opened   *bool  `json:"opened"`
+				Mode     string `json:"mode"`
 			}
 			var got []closureLog
 			for line := range bytes.Lines(logs.Bytes()) {
@@ -95,7 +96,7 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 					got = append(got, entry)
 				}
 			}
-			want := []closureLog{{"INFO", "guard session closed", tc.result, ReasonClientFailed, obs.QueryTag(apiQuery), 1, apiChat, apiUser, &tc.opened}}
+			want := []closureLog{{"INFO", "guard session closed", tc.result, ReasonClientFailed, obs.QueryTag(apiQuery), 1, apiChat, apiUser, &tc.opened, "query"}}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("closure logs = %+v, want %+v", got, want)
 			}
