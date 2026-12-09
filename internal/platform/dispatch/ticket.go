@@ -16,7 +16,18 @@ type ticketState struct {
 
 // Admit must be called on the shard goroutine. It returns false during exit cleanup.
 func (sh *Shard) Admit() (Ticket, bool) {
-	if sh.exiting || sh.inUse.Load() >= int64(cap(sh.completions)) {
+	return sh.admit(cap(sh.completions))
+}
+
+// AdmitDeferrable is Admit for work that can wait: it leaves a quarter of the tickets for new work.
+func (sh *Shard) AdmitDeferrable() (Ticket, bool) {
+	tickets := cap(sh.completions)
+	return sh.admit(tickets - tickets/4)
+}
+
+// Only the shard goroutine adds to inUse, so the check cannot be overtaken by another admission.
+func (sh *Shard) admit(limit int) (Ticket, bool) {
+	if sh.exiting || sh.inUse.Load() >= int64(limit) {
 		return Ticket{}, false
 	}
 	sh.inUse.Add(1)

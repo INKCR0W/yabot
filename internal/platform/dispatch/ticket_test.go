@@ -319,3 +319,124 @@ func (h *ticketTestLogs) Handle(_ context.Context, record slog.Record) error {
 
 func (h *ticketTestLogs) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *ticketTestLogs) WithGroup(string) slog.Handler      { return h }
+
+func TestTicketDeferrableLeavesQuarter(t *testing.T) {
+	deps := testDeps()
+	deps.TicketsPerShard = 8
+	deps.Metrics = metrics.NewSet()
+	d := startTestDispatcher(t, deps)
+
+	deferred := make([]Ticket, 0, 6)
+	for range 6 {
+		ticket, ok := tryAdmitDeferrable(t, d)
+		if !ok {
+			t.Fatalf("AdmitDeferrable %d failed below the reserve", len(deferred)+1)
+		}
+		t.Cleanup(ticket.Cancel)
+		deferred = append(deferred, ticket)
+	}
+	if _, ok := tryAdmitDeferrable(t, d); ok {
+		t.Fatal("AdmitDeferrable took a reserved ticket")
+	}
+	first := requireTicket(t, d)
+	second := requireTicket(t, d)
+	if _, ok := tryAdmitTicket(t, d); ok {
+		t.Fatal("Admit succeeded with every ticket reserved")
+	}
+	assertDispatchMetric(t, deps.Metrics, ticketsInUseMetric, 8)
+
+	// Freed tickets refill the reserve before deferrable work gets any.
+	deferred[0].Cancel()
+	first.Cancel()
+	if _, ok := tryAdmitDeferrable(t, d); ok {
+		t.Fatal("AdmitDeferrable succeeded with only the reserve free")
+	}
+	second.Cancel()
+	ticket, ok := tryAdmitDeferrable(t, d)
+	if !ok {
+		t.Fatal("AdmitDeferrable failed with more than the reserve free")
+	}
+	ticket.Cancel()
+}
+
+func TestTicketDeferrableWithoutReserve(t *testing.T) {
+	deps := testDeps()
+	deps.TicketsPerShard = 3
+	d := startTestDispatcher(t, deps)
+	for i := range 3 {
+		ticket, ok := tryAdmitDeferrable(t, d)
+		if !ok {
+			t.Fatalf("AdmitDeferrable %d failed when a quarter rounds to zero", i+1)
+		}
+		t.Cleanup(ticket.Cancel)
+	}
+	if _, ok := tryAdmitDeferrable(t, d); ok {
+		t.Fatal("AdmitDeferrable succeeded with every ticket in use")
+	}
+}
+
+func TestTicketDeferrableConcurrentCancel(t *testing.T) {
+	const tickets = 64
+	deps := testDeps()
+	deps.TicketsPerShard = tickets
+	deps.Metrics = metrics.NewSet()
+	d := startTestDispatcher(t, deps)
+	held := make([]Ticket, 0, tickets)
+	for range tickets {
+		held = append(held, requireTicket(t, d))
+	}
+
+	limit := int64(tickets - tickets/4)
+	start := make(chan struct{})
+	var cancels sync.WaitGroup
+	for _, ticket := range held {
+		cancels.Go(func() {
+			<-start
+			ticket.Cancel()
+		})
+	}
+	admitted := make(chan []Ticket, 1)
+	submitTicketTestTask(t, d, func(_ context.Context, sh *Shard) {
+		close(start)
+		var got []Ticket
+		deadline := time.Now().Add(10 * time.Second)
+		for len(got) < int(limit) {
+			if time.Now().After(deadline) {
+				t.Errorf("admitted %d deferrable tickets, want %d", len(got), limit)
+				break
+			}
+			if ticket, ok := sh.AdmitDeferrable(); ok {
+				got = append(got, ticket)
+				if n := sh.inUse.Load(); n > limit {
+					t.Errorf("tickets in use = %d after AdmitDeferrable, want at most %d", n, limit)
+				}
+			}
+		}
+		if _, ok := sh.AdmitDeferrable(); ok {
+			t.Error("AdmitDeferrable went past the reserve")
+		}
+		admitted <- got
+	})
+	got := await(t, admitted)
+	cancels.Wait()
+	assertDispatchMetric(t, deps.Metrics, ticketsInUseMetric, int(limit))
+	for _, ticket := range got {
+		ticket.Cancel()
+	}
+	assertDispatchMetric(t, deps.Metrics, ticketsInUseMetric, 0)
+}
+
+func tryAdmitDeferrable(t *testing.T, d *Dispatcher) (Ticket, bool) {
+	t.Helper()
+	type result struct {
+		ticket Ticket
+		ok     bool
+	}
+	admitted := make(chan result, 1)
+	submitTicketTestTask(t, d, func(_ context.Context, shard *Shard) {
+		ticket, ok := shard.AdmitDeferrable()
+		admitted <- result{ticket, ok}
+	})
+	res := await(t, admitted)
+	return res.ticket, res.ok
+}

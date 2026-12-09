@@ -83,7 +83,12 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 			return
 		}
 	}
-	ticket, ok := sh.Admit()
+	admit := sh.Admit
+	if s.Class == sender.Decision {
+		// A decision without a deadline can wait; it must not crowd out new applications.
+		admit = sh.AdmitDeferrable
+	}
+	ticket, ok := admit()
 	if !ok {
 		complete(sh, syntheticDelivery(sender.ErrBusy))
 		return
