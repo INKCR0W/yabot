@@ -410,9 +410,10 @@ func TestPrivacyDeleteUserReturnsBusyWhenWriteQueueIsFull(t *testing.T) {
 func seedPrivacyHistory(t *testing.T, db *store.Store, chat, user int64, recvAt time.Time, n int) {
 	t.Helper()
 	s := Session{Chat: chat, User: user, State: StatePresenting, RecvAt: recvAt, PresentBy: recvAt}
+	writes := newSessionWrites(db)
 	writeGuardOp(t, db, func(tx *sql.Tx) error {
 		for range n {
-			if err := insertHistory(tx, s, ResultExpired, recvAt.Add(time.Second)); err != nil {
+			if err := writes.insertHistory(tx, s, ResultExpired, recvAt.Add(time.Second)); err != nil {
 				return err
 			}
 		}

@@ -305,11 +305,12 @@ func reconcileKeysOnBothShards(t *testing.T, r *runtimeHarness, chat int64) []di
 
 func seedReconcileSessions(t *testing.T, db *store.Store, now time.Time, keys ...dispatch.Key) {
 	t.Helper()
+	writes := newSessionWrites(db)
 	writeGuardOp(t, db, func(tx *sql.Tx) error {
 		for _, key := range keys {
 			s := Session{Chat: key.A, User: key.B, QueryID: fmt.Sprintf("join-%d-%d", key.A, key.B), State: StatePresented,
 				ReqDate: now.Unix(), UpdateID: key.B, RecvAt: now, PresentBy: now.Add(time.Second), Deadline: now.Add(time.Minute)}
-			if err := writeSession(tx, s); err != nil {
+			if err := writes.writeSession(tx, s); err != nil {
 				return err
 			}
 		}

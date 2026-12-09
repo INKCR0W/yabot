@@ -154,14 +154,15 @@ BEGIN SELECT RAISE(FAIL, 'cannot delete history'); END`)
 
 func seedGuardPrivacyRows(t *testing.T, db *store.Store, sessions, history []Session, closedAt time.Time) {
 	t.Helper()
+	writes := newSessionWrites(db)
 	writeGuardOp(t, db, func(tx *sql.Tx) error {
 		for _, row := range history {
-			if err := closeOp(row, ResultExpired, closedAt)(tx); err != nil {
+			if err := writes.closeOp(row, ResultExpired, closedAt)(tx); err != nil {
 				return err
 			}
 		}
 		for _, row := range sessions {
-			if err := upsertOp(row)(tx); err != nil {
+			if err := writes.upsertOp(row)(tx); err != nil {
 				return err
 			}
 		}

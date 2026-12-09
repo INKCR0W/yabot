@@ -164,7 +164,7 @@ func (g *Guard) apply(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *
 			sh.Release(k)
 		}
 	}()
-	err := g.deps.Store.Write(p.write.op(), func(err error) {
+	err := g.deps.Store.Write(p.write.op(g.writes), func(err error) {
 		ticket.Complete(dispatch.SettleOnPanic(func(_ context.Context, sh *dispatch.Shard) {
 			g.finishWrite(sh, k, p, err, "commit")
 		}, func(err error) { g.abort(w, err) }))
@@ -178,22 +178,22 @@ func (g *Guard) apply(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *
 	return false
 }
 
-func (w persistEffect) op() store.Op {
+func (w persistEffect) op(writes sessionWrites) store.Op {
 	switch {
 	case w.Session.State == StateClosed && w.Superseded.State == StateClosed:
 		// A private application queued on arrival closes at once and still replaces the older session.
 		return func(tx *sql.Tx) error {
-			if err := insertHistory(tx, w.Superseded, ResultSuperseded, w.At); err != nil {
+			if err := writes.insertHistory(tx, w.Superseded, ResultSuperseded, w.At); err != nil {
 				return err
 			}
-			return closeOp(w.Session, w.Session.Result, w.At)(tx)
+			return writes.closeOp(w.Session, w.Session.Result, w.At)(tx)
 		}
 	case w.Session.State == StateClosed:
-		return closeOp(w.Session, w.Session.Result, w.At)
+		return writes.closeOp(w.Session, w.Session.Result, w.At)
 	case w.Superseded.State == StateClosed:
-		return supersedeOp(w.Superseded, w.Session, w.At)
+		return writes.supersedeOp(w.Superseded, w.Session, w.At)
 	default:
-		return upsertOp(w.Session)
+		return writes.upsertOp(w.Session)
 	}
 }
 

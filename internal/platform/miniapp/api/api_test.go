@@ -292,24 +292,16 @@ func TestWithHTTPXRecordsRouteAndRequestID(t *testing.T) {
 		t.Fatalf("Connection = %q for rejected request with unread body", got)
 	}
 
+	// Successful requests are logged below Info.
 	entries := readLogs(t, logs)
-	if len(entries) != 3 {
-		t.Fatalf("got %d log records, want 3", len(entries))
+	if len(entries) != 2 {
+		t.Fatalf("got %d log records, want 2", len(entries))
 	}
-	for _, tc := range []struct {
-		entry     map[string]any
-		requestID string
-		status    float64
-	}{
-		{entries[0], requestID, http.StatusOK},
-		{entries[2], failure.Result().Header.Get("X-Request-Id"), http.StatusUnauthorized},
-	} {
-		if tc.entry["level"] != "INFO" || tc.entry["route"] != "GET /api/v1/identity/{label}" ||
-			tc.entry["request_id"] != tc.requestID || tc.entry["status"] != tc.status {
-			t.Errorf("unexpected access log: %v", tc.entry)
-		}
+	if entry := entries[1]; entry["level"] != "INFO" || entry["route"] != "GET /api/v1/identity/{label}" ||
+		entry["request_id"] != failure.Result().Header.Get("X-Request-Id") || entry["status"] != float64(http.StatusUnauthorized) {
+		t.Errorf("unexpected access log: %v", entry)
 	}
-	if entry := entries[1]; entry["request_id"] != failure.Result().Header.Get("X-Request-Id") ||
+	if entry := entries[0]; entry["request_id"] != failure.Result().Header.Get("X-Request-Id") ||
 		entry["reason"] != "bad_hash" || entry["level"] != "INFO" {
 		t.Errorf("unexpected authentication log: %v", entry)
 	}

@@ -146,8 +146,9 @@ func TestWriteJSONWriteFailureIsCountedByHTTPX(t *testing.T) {
 	if slices.Contains(set.ListMetricNames(), "yabot_miniapp_write_errors_total") {
 		t.Error("API registered a duplicate write failure counter")
 	}
-	if entries := readLogs(t, logs); len(entries) != 1 || entries[0]["level"] != "INFO" {
-		t.Errorf("expected only an Info access log for a write failure, got %v", entries)
+	// The access log of a successful request is below Info, and the write failure is only counted.
+	if entries := readLogs(t, logs); len(entries) != 0 {
+		t.Errorf("write failure logged %v, want no Info records", entries)
 	}
 }
 

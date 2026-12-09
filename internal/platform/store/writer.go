@@ -96,6 +96,7 @@ func (s *Store) WriteWait(ctx context.Context, op Op) error {
 
 func (s *Store) runWriter() {
 	defer close(s.writerDone)
+	defer s.closeStatements()
 	var batch [maxBatchSize]writeRequest
 	var results [maxBatchSize]error
 	consecutiveFailures := 0
@@ -124,6 +125,7 @@ func (s *Store) runWriter() {
 		}
 		clear(batch[:size])
 		clear(results[:size])
+		s.prepareStatements()
 	}
 }
 
@@ -178,8 +180,10 @@ func (s *Store) writeBatch(batch []writeRequest, results []error) error {
 	}
 	// A rolled-back batch can leave pages in the WAL, so report activity after the transaction ends.
 	defer s.startedBatches.Add(1)
+	s.batchTx.Store(tx)
+	defer s.batchTx.Store(nil)
 	for i, request := range batch {
-		opErr, err := executeOp(tx, request.op)
+		opErr, err := s.executeOp(tx, request.op)
 		if err != nil {
 			s.logRollbackError(tx.Rollback())
 			return abortBatch("execute operation", err)
@@ -206,8 +210,8 @@ func (s *Store) writeBatch(batch []writeRequest, results []error) error {
 	return nil
 }
 
-func executeOp(tx *sql.Tx, op Op) (opErr, batchErr error) {
-	if _, err := tx.Exec("SAVEPOINT store_op"); err != nil {
+func (s *Store) executeOp(tx *sql.Tx, op Op) (opErr, batchErr error) {
+	if _, err := s.savepoint.Exec(tx); err != nil {
 		return nil, fmt.Errorf("open savepoint: %w", err)
 	}
 	err := callOp(tx, op)
@@ -215,11 +219,11 @@ func executeOp(tx *sql.Tx, op Op) (opErr, batchErr error) {
 		if isEngineError(err) {
 			return nil, err
 		}
-		if _, rollbackErr := tx.Exec("ROLLBACK TO store_op"); rollbackErr != nil {
+		if _, rollbackErr := s.rollbackTo.Exec(tx); rollbackErr != nil {
 			return nil, fmt.Errorf("roll back savepoint after operation failed (%v): %w", err, rollbackErr)
 		}
 	}
-	if _, releaseErr := tx.Exec("RELEASE store_op"); releaseErr != nil {
+	if _, releaseErr := s.release.Exec(tx); releaseErr != nil {
 		if err != nil {
 			return nil, fmt.Errorf("release savepoint after operation failed (%v): %w", err, releaseErr)
 		}

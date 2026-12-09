@@ -62,7 +62,7 @@ func TestClientIPTrustsOnlyLastAddressFromLoopback(t *testing.T) {
 			var accessLogs, errorLogs uint64
 			for _, record := range h.records(t) {
 				switch record.Level {
-				case "INFO":
+				case "DEBUG":
 					accessLogs++
 					assertMiddlewareAccess(t, record, first, "GET /ready", http.StatusNoContent)
 				case "ERROR":

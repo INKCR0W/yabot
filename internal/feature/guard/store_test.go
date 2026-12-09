@@ -135,7 +135,7 @@ func TestSessionsRoundTripAndUpsert(t *testing.T) {
 			RecvAt: at, PresentBy: at, Decision: DecisionQueue, Reason: ReasonDisabled, DecidingSince: at, Seq: 5},
 	} {
 		t.Run(s.QueryID, func(t *testing.T) {
-			writeGuardOp(t, db, upsertOp(s))
+			writeGuardOp(t, db, newSessionWrites(db).upsertOp(s))
 			s.Inflight = false
 			if got := readGuardSessions(t, db); !slices.Equal(got, []Session{s}) {
 				t.Fatalf("sessions = %+v, want %+v", got, s)
@@ -209,7 +209,7 @@ func TestCloseOpDeletesActiveRowAndRecordsHistory(t *testing.T) {
 		{Chat: -9, User: 7, QueryID: "other user", State: StatePresenting, RecvAt: at, PresentBy: at},
 	}
 	for _, s := range neighbours {
-		writeGuardOp(t, db, upsertOp(s))
+		writeGuardOp(t, db, newSessionWrites(db).upsertOp(s))
 	}
 	for _, tc := range []struct {
 		name   string
@@ -224,10 +224,10 @@ func TestCloseOpDeletesActiveRowAndRecordsHistory(t *testing.T) {
 				ReqDate: 1712345678, UpdateID: 17, RecvAt: at, PresentBy: at, Deadline: at.Add(time.Minute),
 				Decision: DecisionDecline, Reason: ReasonAttemptsExhausted, DecidingSince: at.Add(time.Second)}
 			if tc.active {
-				writeGuardOp(t, db, upsertOp(s))
+				writeGuardOp(t, db, newSessionWrites(db).upsertOp(s))
 			}
 			s.State = StateClosed
-			writeGuardOp(t, db, closeOp(s, ResultDeclined, closedAt))
+			writeGuardOp(t, db, newSessionWrites(db).closeOp(s, ResultDeclined, closedAt))
 			if got := readGuardSessions(t, db); !slices.Equal(got, neighbours) {
 				t.Fatalf("sessions after closing = %+v, want %+v", got, neighbours)
 			}
@@ -261,8 +261,8 @@ func TestSupersedeOpReplacesActiveRowAndRecordsPreviousRequest(t *testing.T) {
 	old := Session{Chat: -15, User: 12, QueryID: "old", State: StatePresented, ReqDate: 1712345678, UpdateID: 1, RecvAt: at, PresentBy: at}
 	next := Session{Chat: old.Chat, User: old.User, QueryID: "new", State: StatePresenting,
 		ReqDate: old.ReqDate + 1, UpdateID: 2, RecvAt: at.Add(time.Second), PresentBy: at.Add(time.Second)}
-	writeGuardOp(t, db, upsertOp(old))
-	writeGuardOp(t, db, supersedeOp(old, next, next.RecvAt))
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(old))
+	writeGuardOp(t, db, newSessionWrites(db).supersedeOp(old, next, next.RecvAt))
 	if got := readGuardSessions(t, db); !slices.Equal(got, []Session{next}) {
 		t.Fatalf("sessions = %+v, want %+v", got, next)
 	}
@@ -279,16 +279,16 @@ func TestSessionOpsRollBackOnSecondStatementFailure(t *testing.T) {
 			db := newGuardTestStore(t)
 			at := time.UnixMilli(1712345678123).UTC()
 			old := Session{Chat: -15, User: 12, QueryID: "kept", State: StatePresented, RecvAt: at, PresentBy: at, Deadline: at.Add(time.Minute)}
-			writeGuardOp(t, db, upsertOp(old))
+			writeGuardOp(t, db, newSessionWrites(db).upsertOp(old))
 			var op store.Op
 			if name == "close" {
 				execGuardSQL(t, db, `CREATE TRIGGER reject_history BEFORE INSERT ON guard_history
 BEGIN SELECT RAISE(FAIL, 'cannot record history'); END`)
-				op = closeOp(old, ResultApproved, at)
+				op = newSessionWrites(db).closeOp(old, ResultApproved, at)
 			} else {
 				next := Session{Chat: old.Chat, User: old.User, QueryID: "invalid replacement", State: StateClosed,
 					RecvAt: at, PresentBy: at}
-				op = supersedeOp(old, next, at)
+				op = newSessionWrites(db).supersedeOp(old, next, at)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
 			defer cancel()
@@ -310,7 +310,7 @@ func TestReadSessionsStopsWhenVisitorFails(t *testing.T) {
 	db := newGuardTestStore(t)
 	at := time.UnixMilli(1712345678123).UTC()
 	for user := int64(1); user <= 2; user++ {
-		writeGuardOp(t, db, upsertOp(Session{Chat: -10, User: user, State: StatePresenting, RecvAt: at, PresentBy: at}))
+		writeGuardOp(t, db, newSessionWrites(db).upsertOp(Session{Chat: -10, User: user, State: StatePresenting, RecvAt: at, PresentBy: at}))
 	}
 	stop := errors.New("stop session callback")
 	visited := 0
@@ -333,7 +333,7 @@ func TestReadSessionsRejectsInvalidStoredValues(t *testing.T) {
 		{"scan", `UPDATE guard_sessions SET seq = query_id`, "decode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			writeGuardOp(t, db, upsertOp(s))
+			writeGuardOp(t, db, newSessionWrites(db).upsertOp(s))
 			writeGuardOp(t, db, func(tx *sql.Tx) (err error) {
 				if _, err := tx.Exec(`PRAGMA ignore_check_constraints = ON`); err != nil {
 					return err
@@ -363,7 +363,7 @@ func TestReadRecentHistoryVisitsOnlyRowsAfterCutoff(t *testing.T) {
 	for _, offset := range []time.Duration{-time.Millisecond, 0, time.Millisecond, 2 * time.Millisecond} {
 		id := int64(offset/time.Millisecond) + 2
 		s := Session{Chat: -12, User: 22, QueryID: offset.String(), ReqDate: 1712345670, UpdateID: id, RecvAt: cutoff.Add(-time.Second)}
-		writeGuardOp(t, db, closeOp(s, ResultQueued, cutoff.Add(offset)))
+		writeGuardOp(t, db, newSessionWrites(db).closeOp(s, ResultQueued, cutoff.Add(offset)))
 	}
 	want := []historyRow{
 		{Chat: -12, User: 22, Order: dispatch.Order{Date: 1712345670, ID: 3}, RecvAt: cutoff.Add(-time.Second),
@@ -382,7 +382,7 @@ func TestReadRecentHistoryPreservesReasons(t *testing.T) {
 	want := []Reason{ReasonTimeout, "unknown_reason", ""}
 	for i, reason := range want {
 		s := Session{Chat: -8, User: int64(i) + 1, RecvAt: at, Reason: reason}
-		writeGuardOp(t, db, closeOp(s, ResultDeclined, at.Add(time.Duration(i)*time.Millisecond)))
+		writeGuardOp(t, db, newSessionWrites(db).closeOp(s, ResultDeclined, at.Add(time.Duration(i)*time.Millisecond)))
 	}
 	var got []Reason
 	for _, row := range readGuardRecentHistory(t, db, at.Add(-time.Millisecond)) {
@@ -399,7 +399,7 @@ func TestReadRecentHistoryAcceptsEveryResult(t *testing.T) {
 	want := []Result{ResultApproved, ResultDeclined, ResultQueued, ResultExpired, ResultMissed, ResultWithdrawn,
 		ResultSuperseded, ResultChatClosed, ResultBotLostRights, ResultError}
 	for i, result := range want {
-		writeGuardOp(t, db, closeOp(Session{Chat: -8, User: int64(i) + 1, RecvAt: at}, result, at.Add(time.Duration(i)*time.Millisecond)))
+		writeGuardOp(t, db, newSessionWrites(db).closeOp(Session{Chat: -8, User: int64(i) + 1, RecvAt: at}, result, at.Add(time.Duration(i)*time.Millisecond)))
 	}
 	var got []Result
 	for _, row := range readGuardRecentHistory(t, db, at.Add(-time.Millisecond)) {
@@ -415,8 +415,8 @@ func TestReadRecentHistoryDeliversRowsBeforeCorruption(t *testing.T) {
 	at := time.UnixMilli(1712345678123).UTC()
 	first := Session{Chat: -8, User: 4, UpdateID: 2, QueryID: "first", RecvAt: at}
 	second := Session{Chat: -8, User: 9, UpdateID: 3, QueryID: "private-query-id", RecvAt: at}
-	writeGuardOp(t, db, closeOp(first, ResultApproved, at))
-	writeGuardOp(t, db, closeOp(second, ResultQueued, at.Add(time.Millisecond)))
+	writeGuardOp(t, db, newSessionWrites(db).closeOp(first, ResultApproved, at))
+	writeGuardOp(t, db, newSessionWrites(db).closeOp(second, ResultQueued, at.Add(time.Millisecond)))
 	execGuardSQL(t, db, `UPDATE guard_history SET result = ? WHERE update_id = 3`, second.QueryID)
 	var visited []int64
 	err := readRecentHistory(t.Context(), db.Read(), at.Add(-time.Millisecond), func(row historyRow) error {
@@ -429,5 +429,28 @@ func TestReadRecentHistoryDeliversRowsBeforeCorruption(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "result") || !strings.Contains(err.Error(), "chat -8 user 9 update 3") ||
 		strings.Contains(err.Error(), second.QueryID) {
 		t.Fatalf("expected a located, redacted result error, got %v", err)
+	}
+}
+
+func TestSessionWritesUsePreparedStatementsWhenOffered(t *testing.T) {
+	prepared := newSessionWrites(newGuardTestStore(t))
+	for _, e := range []execer{prepared.upsert, prepared.delete, prepared.history} {
+		if _, ok := e.(*store.Statement); !ok {
+			t.Errorf("write with a real store uses %T, want a prepared statement", e)
+		}
+	}
+	plain := newSessionWrites(struct{}{})
+	for _, e := range []execer{plain.upsert, plain.delete, plain.history} {
+		if _, ok := e.(plainExec); !ok {
+			t.Errorf("write with a plain store uses %T, want plain SQL", e)
+		}
+	}
+}
+
+func TestGuardWritesWithPreparedStatementsOfItsStore(t *testing.T) {
+	db := newGuardTestStore(t)
+	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Store = db })
+	if _, ok := r.g.writes.upsert.(*store.Statement); !ok {
+		t.Errorf("guard writes with %T, want a prepared statement of its store", r.g.writes.upsert)
 	}
 }

@@ -94,6 +94,7 @@ type Deps struct {
 
 type Guard struct {
 	deps     Deps
+	writes   sessionWrites
 	webApp   string
 	settings *settings.Handle[Settings]
 	shards   *dispatch.Local[*shardState]
@@ -129,7 +130,7 @@ func New(d Deps) (*Guard, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &Guard{deps: d, settings: handle, webApp: strings.TrimSuffix(d.PublicBaseURL, "/") + "/v/",
+	g := &Guard{deps: d, writes: newSessionWrites(d.Store), settings: handle, webApp: strings.TrimSuffix(d.PublicBaseURL, "/") + "/v/",
 		shards: dispatch.NewLocal(d.Dispatcher, newShardState), raid: newRaidMeter(d.Now),
 		quota: sessionQuota{maxChat: d.MaxActivePerChat, maxTotal: d.MaxActiveTotal, chats: make(map[int64]int)},
 	}

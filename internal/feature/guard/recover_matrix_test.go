@@ -77,7 +77,7 @@ func TestRecoverMatrixPresentingPreservesAmbiguity(t *testing.T) {
 			now := r.clock.Now()
 			s := recoverMatrixSession(now, StatePresenting)
 			s.PresentBy = now.Add(tc.window)
-			writeGuardOp(t, db.Store, upsertOp(s))
+			writeGuardOp(t, db.Store, newSessionWrites(db.Store).upsertOp(s))
 			startGuardForTest(t, r)
 			if tc.resend {
 				req := r.send()
@@ -135,7 +135,7 @@ func TestRecoverMatrixDecisions(t *testing.T) {
 				s.Deadline = s.DecidingSince
 				s.Decision, s.Reason = DecisionApprove, ReasonVerified
 			}
-			writeGuardOp(t, db.Store, upsertOp(s))
+			writeGuardOp(t, db.Store, newSessionWrites(db.Store).upsertOp(s))
 			startGuardForTest(t, r)
 			if tc.request != 0 {
 				req := r.send()
@@ -176,7 +176,7 @@ func TestRecoverMatrixRearmsDeadline(t *testing.T) {
 			now := r.clock.Now()
 			s := recoverMatrixSession(now, tc.state)
 			s.Deadline = now.Add(time.Minute)
-			writeGuardOp(t, db.Store, upsertOp(s))
+			writeGuardOp(t, db.Store, newSessionWrites(db.Store).upsertOp(s))
 			startGuardForTest(t, r)
 			assertFlowEmpty(t, r.sends)
 			advanceFlowTimer(t, r, s.Deadline)
@@ -202,7 +202,7 @@ func TestRecoverMatrixClosesRemovedChat(t *testing.T) {
 	})
 	now := r.clock.Now()
 	s := recoverMatrixSession(now, StatePresenting)
-	writeGuardOp(t, db.Store, upsertOp(s))
+	writeGuardOp(t, db.Store, newSessionWrites(db.Store).upsertOp(s))
 	startGuardForTest(t, r)
 	if got := readGuardSessions(t, db.Store); len(got) != 1 || got[0].State != StatePresenting {
 		t.Fatalf("removed chat before recovery commit = %+v, want original presenting row", got)
@@ -257,7 +257,7 @@ func TestRecoverMatrixWriteReplayReadsLatestInputs(t *testing.T) {
 	now := r.clock.Now()
 	s := recoverMatrixSession(now, StatePresenting)
 	s.PresentBy = now.Add(time.Millisecond)
-	writeGuardOp(t, db.Store, upsertOp(s))
+	writeGuardOp(t, db.Store, newSessionWrites(db.Store).upsertOp(s))
 	startGuardForTest(t, r)
 	rows := readGuardSessions(t, db.Store)
 	if db.failFirst.Load() || len(rows) != 1 || rows[0].State != StatePresenting {
@@ -295,12 +295,13 @@ func TestRecoverSpreadsExpiredDeadlines(t *testing.T) {
 	})
 	trace.taskScheduler = runtimeScheduler{r.scheduler, r.timers}
 	now := r.clock.Now()
+	writes := newSessionWrites(db.Store)
 	writeGuardOp(t, db.Store, func(tx *sql.Tx) error {
 		for i := range count {
 			s := recoverMatrixSession(now, StatePresented)
 			s.User, s.QueryID = int64(i+1), "expired-"+strconv.Itoa(i)
 			s.Deadline = now.Add(-time.Second)
-			if err := writeSession(tx, s); err != nil {
+			if err := writes.writeSession(tx, s); err != nil {
 				return err
 			}
 		}

@@ -55,41 +55,76 @@ ON CONFLICT (chat_id, user_id) DO UPDATE SET
     mode = excluded.mode,
     user_chat_id = excluded.user_chat_id`
 
-func upsertOp(s Session) store.Op {
-	return func(tx *sql.Tx) error { return writeSession(tx, s) }
+const deleteSessionSQL = `DELETE FROM guard_sessions WHERE chat_id = ? AND user_id = ?`
+
+const insertHistorySQL = `INSERT INTO guard_history
+    (chat_id, user_id, query_hash, req_date, update_id, result, reason, recv_at, deadline, deciding_since, closed_at, mode)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+type execer interface {
+	Exec(tx *sql.Tx, args ...any) (sql.Result, error)
 }
 
-func closeOp(s Session, result Result, closedAt time.Time) store.Op {
+type plainExec string
+
+func (q plainExec) Exec(tx *sql.Tx, args ...any) (sql.Result, error) {
+	return tx.Exec(string(q), args...)
+}
+
+// sessionWrites builds the session and history write operations.
+// A store that offers prepared statements gets them; any other store runs the plain SQL.
+type sessionWrites struct {
+	upsert, delete, history execer
+}
+
+func newSessionWrites(db any) sessionWrites {
+	prepared, ok := db.(interface{ Statement(string) *store.Statement })
+	statement := func(query string) execer {
+		if ok {
+			return prepared.Statement(query)
+		}
+		return plainExec(query)
+	}
+	return sessionWrites{
+		upsert:  statement(upsertSession),
+		delete:  statement(deleteSessionSQL),
+		history: statement(insertHistorySQL),
+	}
+}
+
+func (w sessionWrites) upsertOp(s Session) store.Op {
+	return func(tx *sql.Tx) error { return w.writeSession(tx, s) }
+}
+
+func (w sessionWrites) closeOp(s Session, result Result, closedAt time.Time) store.Op {
 	return func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM guard_sessions WHERE chat_id = ? AND user_id = ?`, s.Chat, s.User); err != nil {
+		if _, err := w.delete.Exec(tx, s.Chat, s.User); err != nil {
 			return err
 		}
-		return insertHistory(tx, s, result, closedAt)
+		return w.insertHistory(tx, s, result, closedAt)
 	}
 }
 
 // supersedeOp requires old and next to belong to the same chat and user.
-func supersedeOp(old, next Session, closedAt time.Time) store.Op {
+func (w sessionWrites) supersedeOp(old, next Session, closedAt time.Time) store.Op {
 	return func(tx *sql.Tx) error {
-		if err := insertHistory(tx, old, ResultSuperseded, closedAt); err != nil {
+		if err := w.insertHistory(tx, old, ResultSuperseded, closedAt); err != nil {
 			return err
 		}
-		return writeSession(tx, next)
+		return w.writeSession(tx, next)
 	}
 }
 
-func writeSession(tx *sql.Tx, s Session) error {
-	_, err := tx.Exec(upsertSession, s.Chat, s.User, s.QueryID, s.State, s.Attempts, s.Opened, s.ReqDate, s.UpdateID,
+func (w sessionWrites) writeSession(tx *sql.Tx, s Session) error {
+	_, err := w.upsert.Exec(tx, s.Chat, s.User, s.QueryID, s.State, s.Attempts, s.Opened, s.ReqDate, s.UpdateID,
 		storedTime(s.RecvAt), storedTime(s.PresentBy), storedTime(s.Deadline), s.Decision, s.Reason,
 		storedTime(s.DecidingSince), s.P0Ambiguous, s.Seq, s.Mode, s.UserChatID)
 	return err
 }
 
-func insertHistory(tx *sql.Tx, s Session, result Result, closedAt time.Time) error {
+func (w sessionWrites) insertHistory(tx *sql.Tx, s Session, result Result, closedAt time.Time) error {
 	hash := hashQuery(s.QueryID)
-	_, err := tx.Exec(`INSERT INTO guard_history
-    (chat_id, user_id, query_hash, req_date, update_id, result, reason, recv_at, deadline, deciding_since, closed_at, mode)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.Chat, s.User, hash[:], s.ReqDate, s.UpdateID, result, s.Reason,
+	_, err := w.history.Exec(tx, s.Chat, s.User, hash[:], s.ReqDate, s.UpdateID, result, s.Reason,
 		storedTime(s.RecvAt), storedTime(s.Deadline), storedTime(s.DecidingSince), storedTime(closedAt), s.Mode)
 	return err
 }

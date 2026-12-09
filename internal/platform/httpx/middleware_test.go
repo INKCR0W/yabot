@@ -291,7 +291,7 @@ func TestRecoveryAndAccessLogKeepRouteTemplateAndOmitRequestDetails(t *testing.T
 	var access, loggedErrors []middlewareLogRecord
 	for _, record := range h.records(t) {
 		switch record.Level {
-		case "INFO":
+		case "DEBUG", "INFO":
 			access = append(access, record)
 		case "ERROR":
 			loggedErrors = append(loggedErrors, record)
@@ -459,7 +459,7 @@ type middlewareHarness struct {
 
 func newMiddlewareHarness(deps Deps) middlewareHarness {
 	output := &middlewareLogBuffer{}
-	deps.Log = slog.New(slog.NewJSONHandler(output, nil))
+	deps.Log = slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	deps.Metrics = metrics.NewSet()
 	if deps.Now == nil {
 		deps.Now = func() time.Time { return time.Unix(1700000000, 0) }
@@ -566,7 +566,50 @@ func assertMiddlewareError(t *testing.T, res *httptest.ResponseRecorder, status 
 func assertMiddlewareAccess(t *testing.T, record middlewareLogRecord, res *httptest.ResponseRecorder, route string, status int) {
 	t.Helper()
 	id := res.Header().Get("X-Request-Id")
-	if id == "" || record.RequestID != id || record.Level != "INFO" || record.Route != route || record.Status != status {
-		t.Errorf("access log = %+v, want INFO with request ID %q, route %q and status %d", record, id, route, status)
+	level := "DEBUG"
+	if status >= http.StatusBadRequest {
+		level = "INFO"
+	}
+	if id == "" || record.RequestID != id || record.Level != level || record.Route != route || record.Status != status {
+		t.Errorf("access log = %+v, want %s with request ID %q, route %q and status %d", record, level, id, route, status)
+	}
+}
+
+func TestAccessLogRecordsOnlyFailedRequestsAtInfo(t *testing.T) {
+	h := newMiddlewareHarness(Deps{})
+	h.server.deps.Log = slog.New(slog.NewJSONHandler(h.output, nil))
+	h.server.Handle("GET /ok", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	h.server.Handle("GET /moved", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/ok", http.StatusFound)
+	}))
+	h.server.Handle("GET /bad", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		WriteError(w, http.StatusBadRequest, "bad_request", "bad request")
+	}))
+	h.server.Handle("GET /down", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	var failed []*httptest.ResponseRecorder
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/ok", http.StatusOK}, {"/moved", http.StatusFound}, {"/bad", http.StatusBadRequest},
+		{"/missing", http.StatusNotFound}, {"/down", http.StatusServiceUnavailable},
+	} {
+		res := h.serve(middlewareRequest(http.MethodGet, tc.path, "192.0.2.1:1234", nil))
+		assertMiddlewareStatus(t, res, tc.status)
+		if tc.status >= http.StatusBadRequest {
+			failed = append(failed, res)
+		}
+	}
+	records := h.records(t)
+	if len(records) != len(failed) {
+		t.Fatalf("access log records = %+v, want only the %d failed requests", records, len(failed))
+	}
+	for i, want := range []struct {
+		route  string
+		status int
+	}{{"GET /bad", http.StatusBadRequest}, {"unmatched", http.StatusNotFound}, {"GET /down", http.StatusServiceUnavailable}} {
+		assertMiddlewareAccess(t, records[i], failed[i], want.route, want.status)
 	}
 }

@@ -52,6 +52,15 @@ type Store struct {
 	queue      chan writeRequest
 	fault      atomic.Pointer[writerFault]
 	hooks      *storeHooks
+	batchTx    atomic.Pointer[sql.Tx]
+
+	statementsMu sync.Mutex
+	statements   map[string]*Statement
+
+	// Owned by the writer goroutine.
+	unprepared                     []*Statement
+	prepared                       []*Statement
+	savepoint, rollbackTo, release *Statement
 
 	checkpointInterval time.Duration
 	checkpointMetrics  checkpointMetrics
@@ -129,6 +138,9 @@ func Open(ctx context.Context, deps Deps) (opened *Store, err error) {
 		closing:            make(chan struct{}),
 		stopped:            make(chan struct{}),
 	}
+	s.savepoint = s.Statement("SAVEPOINT store_op")
+	s.rollbackTo = s.Statement("ROLLBACK TO store_op")
+	s.release = s.Statement("RELEASE store_op")
 	defer func() {
 		if opened != nil {
 			return

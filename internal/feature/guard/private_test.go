@@ -474,8 +474,8 @@ func TestPrivateSessionsRecover(t *testing.T) {
 	declining.User, declining.Mode, declining.UserChatID, declining.QueryID = 24, ModePrivate, 24, "pm_declining"
 	declining.Decision, declining.Reason, declining.DecidingSince = DecisionDecline, ReasonBlacklisted, now.Add(-time.Minute)
 	declining.PresentBy = now.Add(-time.Second)
-	writeGuardOp(t, p.db.Store, upsertOp(presenting))
-	writeGuardOp(t, p.db.Store, upsertOp(declining))
+	writeGuardOp(t, p.db.Store, newSessionWrites(p.db.Store).upsertOp(presenting))
+	writeGuardOp(t, p.db.Store, newSessionWrites(p.db.Store).upsertOp(declining))
 	startGuardForTest(t, p.runtimeHarness)
 
 	sent := map[string]sender.Request{}

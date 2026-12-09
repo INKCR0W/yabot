@@ -34,7 +34,7 @@ func historySession(chat, user int64, recvAt time.Time, reason Reason) Session {
 
 func seedHistory(t *testing.T, db *store.Store, chat, user int64, result Result, reason Reason, recvAt, closedAt time.Time) {
 	t.Helper()
-	writeGuardOp(t, db, closeOp(historySession(chat, user, recvAt, reason), result, closedAt))
+	writeGuardOp(t, db, newSessionWrites(db).closeOp(historySession(chat, user, recvAt, reason), result, closedAt))
 }
 
 func historyUsers(t *testing.T, db *store.Store, chat int64) []int64 {
@@ -73,9 +73,9 @@ func TestApplicationsPaging(t *testing.T) {
 	at := func(d time.Duration) time.Time { return now.Add(-d) }
 	ms := func(d time.Duration) int64 { return at(d).UnixMilli() }
 
-	writeGuardOp(t, db, upsertOp(historySession(apiChat, 1, at(2*time.Minute), "")))
-	writeGuardOp(t, db, upsertOp(historySession(apiChat, 2, at(time.Minute), ReasonDegraded)))
-	writeGuardOp(t, db, upsertOp(historySession(other, 3, at(time.Minute), "")))
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 1, at(2*time.Minute), "")))
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 2, at(time.Minute), ReasonDegraded)))
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(other, 3, at(time.Minute), "")))
 	seedHistory(t, db, apiChat, 10, ResultApproved, ReasonVerified, at(10*time.Minute), now)
 	seedHistory(t, db, apiChat, 11, ResultDeclined, ReasonVerifyFailed, at(20*time.Minute), now)
 	seedHistory(t, db, apiChat, 12, ResultChatClosed, ReasonTimeout, at(20*time.Minute), now)
@@ -362,7 +362,7 @@ func TestHistorySweepCutoffBoundary(t *testing.T) {
 	seedHistory(t, db, apiChat, 1, ResultApproved, "", cutoff, cutoff)
 	seedHistory(t, db, apiChat, 2, ResultApproved, "", cutoff.Add(-time.Millisecond), cutoff.Add(-time.Millisecond))
 	seedHistory(t, db, apiChat, 4, ResultApproved, "", cutoff.Add(-time.Millisecond), cutoff)
-	writeGuardOp(t, db, upsertOp(historySession(apiChat, 3, now.Add(-40*day), "")))
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 3, now.Add(-40*day), "")))
 	if got := sweepHistory(t, sweep); got != 1 {
 		t.Fatalf("sweep deleted %d rows, want 1", got)
 	}

@@ -32,6 +32,7 @@ func TestRecoverMergesHistoryByOrderAndCooldownByClosure(t *testing.T) {
 	previous := recoverySession(now, active.Chat, active.User, 25)
 	previous.Reason = ReasonTimeout
 	tooOld := recoverySession(now, latest.Chat, 3, 50)
+	writes := newSessionWrites(db)
 	writeGuardOp(t, db, func(tx *sql.Tx) error {
 		for _, row := range []struct {
 			session Session
@@ -45,15 +46,15 @@ func TestRecoverMergesHistoryByOrderAndCooldownByClosure(t *testing.T) {
 			{previous, ResultDeclined, 30 * time.Minute},
 			{tooOld, ResultApproved, time.Hour},
 		} {
-			if err := insertHistory(tx, row.session, row.result, now.Add(-row.age)); err != nil {
+			if err := writes.insertHistory(tx, row.session, row.result, now.Add(-row.age)); err != nil {
 				return err
 			}
 		}
-		if err := writeSession(tx, active); err != nil {
+		if err := writes.writeSession(tx, active); err != nil {
 			return err
 		}
 		oldActive := recoverySession(now, latest.Chat, latest.User, 15)
-		return writeSession(tx, oldActive)
+		return writes.writeSession(tx, oldActive)
 	})
 	startGuardForTest(t, r)
 	for _, tc := range []struct {
@@ -337,7 +338,7 @@ func TestRecoverStartRejectsCorruptRows(t *testing.T) {
 			now := r.clock.Now()
 			s := recoverySession(now, -533, 1, 1)
 			writeRecoverySessions(t, db, s)
-			writeGuardOp(t, db, func(tx *sql.Tx) error { return insertHistory(tx, s, ResultApproved, now) })
+			writeGuardOp(t, db, func(tx *sql.Tx) error { return newSessionWrites(db).insertHistory(tx, s, ResultApproved, now) })
 			execGuardSQL(t, db, tc.sql)
 			ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 			defer cancel()
@@ -372,9 +373,10 @@ func recoverySession(now time.Time, chat, user, update int64) Session {
 
 func writeRecoverySessions(t *testing.T, db *store.Store, sessions ...Session) {
 	t.Helper()
+	writes := newSessionWrites(db)
 	writeGuardOp(t, db, func(tx *sql.Tx) error {
 		for _, s := range sessions {
-			if err := writeSession(tx, s); err != nil {
+			if err := writes.writeSession(tx, s); err != nil {
 				return err
 			}
 		}

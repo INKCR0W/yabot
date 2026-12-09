@@ -278,7 +278,7 @@ func TestGuardAPIRecentHistoryResults(t *testing.T) {
 	now := r.clock.Now()
 	closed := guardAPISession(r, StateClosed)
 	closed.ReqDate = now.Add(-2 * time.Hour).Unix()
-	writeGuardOp(t, db, closeOp(closed, ResultApproved, now.Add(-time.Minute)))
+	writeGuardOp(t, db, newSessionWrites(db).closeOp(closed, ResultApproved, now.Add(-time.Minute)))
 	history := readGuardRecentHistory(t, db, now.Add(-time.Hour))
 	if len(history) != 1 {
 		t.Fatalf("recent history = %+v", history)

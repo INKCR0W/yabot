@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"strconv"
@@ -105,7 +106,12 @@ func (s *Server) logAccess(next http.Handler) http.Handler {
 				routeLabel + `,status="` + strconv.Itoa(status) + `"}`).Inc()
 			s.deps.Metrics.GetOrCreateHistogram("yabot_http_request_duration_seconds{" +
 				routeLabel + "}").Update(elapsed.Seconds())
-			s.deps.Log.InfoContext(ctx, "HTTP request",
+			// Failed requests stay visible at the default level; successful ones are too frequent to log there.
+			level := slog.LevelDebug
+			if status >= http.StatusBadRequest {
+				level = slog.LevelInfo
+			}
+			s.deps.Log.Log(ctx, level, "HTTP request",
 				"request_id", RequestID(ctx), "method", method, "route", response.route,
 				"status", status, "bytes", response.bytes, "duration_ms", elapsed.Milliseconds())
 		}
