@@ -196,7 +196,11 @@ func (c *Commands) reply(ctx context.Context, m messageCommand, text string, mar
 }
 
 func (c *Commands) interactive(ctx context.Context, chatID int64, method string, call func(context.Context, *bot.Bot) error) telegram.Outcome {
-	deadline, ok := c.outboundDeadline(ctx, requestTimeout)
+	timeout := outboundTimeout
+	if method == "answerCallbackQuery" {
+		timeout = answerTimeout
+	}
+	deadline, ok := c.outboundDeadline(ctx, timeout)
 	if !ok {
 		return telegram.Outcome{Class: telegram.Retry}
 	}

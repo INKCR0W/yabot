@@ -8,7 +8,6 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
@@ -122,32 +121,24 @@ func (c *Commands) execUnban(ctx context.Context, basis permission, targetID int
 }
 
 func (c *Commands) kick(ctx context.Context, chatID int64, chatType models.ChatType, targetID int64) commandResult {
-	deadline, ok := c.outboundDeadline(ctx, kickTimeout)
-	if !ok {
-		return resultBanNotRemoved
+	method, call := "banChatMember", func(ctx context.Context, b *bot.Bot) error {
+		_, err := b.BanChatMember(ctx, &bot.BanChatMemberParams{ChatID: chatID, UserID: targetID})
+		return err
 	}
-	request := sender.Request{Class: sender.Interactive, ChatID: chatID, Deadline: deadline, NoRetry: true}
 	if chatType == models.ChatTypeSupergroup {
-		request.Method = "unbanChatMember"
-		request.Do = func(ctx context.Context, b *bot.Bot) error {
+		method, call = "unbanChatMember", func(ctx context.Context, b *bot.Bot) error {
 			_, err := b.UnbanChatMember(ctx, &bot.UnbanChatMemberParams{ChatID: chatID, UserID: targetID})
-			return telegram.SafeError(err, b.Token())
-		}
-	} else {
-		request.Method = "banChatMember"
-		request.Do = func(ctx context.Context, b *bot.Bot) error {
-			_, err := b.BanChatMember(ctx, &bot.BanChatMemberParams{ChatID: chatID, UserID: targetID})
-			return telegram.SafeError(err, b.Token())
+			return err
 		}
 	}
-	result := sender.Call(c.deps.Sender, request)
-	switch result.Outcome.Class {
+	outcome := c.interactive(ctx, chatID, method, call)
+	switch outcome.Class {
 	case telegram.OK:
 		return resultBanRemoved
 	case telegram.Permission:
 		return resultBanNoPermission
 	case telegram.Done:
-		if result.Outcome.Reason == telegram.UserMissing {
+		if outcome.Reason == telegram.UserMissing {
 			return resultBanAbsent
 		}
 	}

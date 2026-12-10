@@ -330,6 +330,39 @@ func TestBanKickMethodAndMissingPermissionReply(t *testing.T) {
 	}
 }
 
+func TestFailedCommandCallsKeepTokenOutOfLogs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var senderLogs, commandLogs bytes.Buffer
+		s, calls := newFlowTelegram(t, func(_ *http.Request, call flowBotCall) (string, error) {
+			if call.method == "unbanChatMember" || call.method == "sendMessage" {
+				return "", errors.New("connection reset while calling bot1:fixture")
+			}
+			return "", nil
+		}, func(d *sender.Deps) { d.Log = slog.New(slog.NewTextHandler(&senderLogs, nil)) })
+		view := newFlowView()
+		f := startCommandFlow(t, 1, nil, commands.Deps{
+			Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: &flowListStub{},
+			Log: slog.New(slog.NewTextHandler(&commandLogs, nil)),
+		})
+		startFlowSender(t, s)
+		f.accept(flowChat, 101, "/ban 72")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "72")
+		assertFlowCall(t, takeFlow(t, calls), "unbanChatMember", "72")
+		assertFlowCall(t, takeFlow(t, calls), "sendMessage", "")
+		f.barrier()
+		synctest.Wait()
+		if !strings.Contains(senderLogs.String(), "unbanChatMember") || !strings.Contains(senderLogs.String(), "sendMessage") {
+			t.Fatalf("sender logs = %q, want both failed calls logged", senderLogs.String())
+		}
+		for name, logs := range map[string]string{"sender": senderLogs.String(), "commands": commandLogs.String()} {
+			if strings.Contains(logs, "1:fixture") {
+				t.Errorf("%s logs contain the bot token: %q", name, logs)
+			}
+		}
+	})
+}
+
 func TestCommandPanicReturnsTicketAndReleasesQueuedWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const panicText = "private command data from panic"
@@ -465,9 +498,9 @@ func TestCommandBudgetStopsNewOperations(t *testing.T) {
 					}),
 				})
 				f.accept(flowChat, 101, "/ban 72")
-				stopFlowWithBudget(t, f.dispatcher.Stop, 91*time.Second)
-				if elapsed := time.Since(started); elapsed != 90*time.Second {
-					t.Errorf("command ran for %v, want 90s", elapsed)
+				stopFlowWithBudget(t, f.dispatcher.Stop, 131*time.Second)
+				if elapsed := time.Since(started); elapsed != 130*time.Second {
+					t.Errorf("command ran for %v, want 130s", elapsed)
 				}
 				if actor := takeFlow(t, authCalls); actor != flowOperator {
 					t.Errorf("first member lookup = %d, want %d", actor, flowOperator)
@@ -493,10 +526,10 @@ func TestCommandBudgetStopsNewOperations(t *testing.T) {
 }
 
 func TestCommandOutboundDeadlinesRespectRemainingBudget(t *testing.T) {
-	for _, elapsed := range []time.Duration{0, 29 * time.Second, 89 * time.Second} {
+	for _, elapsed := range []time.Duration{0, 29 * time.Second, 89 * time.Second, 129 * time.Second} {
 		t.Run(elapsed.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				requests := make(chan sender.Request, 4)
+				requests := make(chan sender.Request, 8)
 				f := startCommandFlow(t, 1, nil, commands.Deps{
 					Chats: newFlowView(), Sender: flowAcceptSender(requests), Lists: &flowListStub{},
 					Authz: flowMemberFunc(func(ctx context.Context, userID, _ int64) (authz.Member, error) {
@@ -510,14 +543,25 @@ func TestCommandOutboundDeadlinesRespectRemainingBudget(t *testing.T) {
 						return authz.Member{CanBan: userID == flowOperator, Present: true}, nil
 					}),
 				})
-				started := time.Now()
+				outbound := func(start time.Time, timeout time.Duration) time.Time {
+					return start.Add(min(elapsed+timeout, 130*time.Second))
+				}
+				first := time.Now()
 				f.accept(flowChat, 101, "/ban 72")
 				f.accept(flowChat, 102, "/unban 72")
-				kick := started.Add(min(elapsed+60*time.Second, 90*time.Second))
-				reply := started.Add(min(elapsed+5*time.Second, 90*time.Second))
-				assertFlowRequest(t, takeFlowWithin(t, requests, 91*time.Second), "unbanChatMember", kick)
-				assertFlowRequest(t, takeFlow(t, requests), "sendMessage", reply)
-				assertFlowRequest(t, takeFlowWithin(t, requests, 91*time.Second), "sendMessage", reply.Add(elapsed))
+				f.acceptButton(103, flowOperator, "cb", "ban:72")
+				f.acceptButton(104, flowOperator, "cb2", "close")
+				assertFlowRequest(t, takeFlowWithin(t, requests, 131*time.Second), "unbanChatMember", outbound(first, time.Minute))
+				assertFlowRequest(t, takeFlow(t, requests), "sendMessage", outbound(first, time.Minute))
+				second := first.Add(elapsed)
+				assertFlowRequest(t, takeFlowWithin(t, requests, 131*time.Second), "sendMessage", outbound(second, time.Minute))
+				third := second.Add(elapsed)
+				assertFlowRequest(t, takeFlowWithin(t, requests, 131*time.Second), "answerCallbackQuery", outbound(third, 5*time.Second))
+				assertFlowRequest(t, takeFlow(t, requests), "unbanChatMember", outbound(third, time.Minute))
+				assertFlowRequest(t, takeFlow(t, requests), "editMessageText", outbound(third, time.Minute))
+				fourth := third.Add(elapsed)
+				assertFlowRequest(t, takeFlowWithin(t, requests, 131*time.Second), "answerCallbackQuery", outbound(fourth, 5*time.Second))
+				assertFlowRequest(t, takeFlow(t, requests), "deleteMessage", outbound(fourth, time.Minute))
 			})
 		})
 	}
