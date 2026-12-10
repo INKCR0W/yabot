@@ -24,8 +24,8 @@ type Deps struct {
 	ReservedDecision int
 	CapInteractive   int
 	CapBackground    int
-	// MessageRPS limits rate-limited methods (all but join requests and get* queries) across all chats.
-	// Join requests and queries are limited only by workers.
+	// MessageRPS limits rate-limited methods (all but join requests, answerCallbackQuery and get* queries)
+	// across all chats. The exempt methods are limited only by workers.
 	MessageRPS   float64
 	MessageBurst int
 	// MessageWorkers is a separate pool for rate-limited methods, which Workers and its quotas do not cover.
@@ -83,7 +83,7 @@ type Sender struct {
 }
 
 // scheduler is one of two independent schedulers: messages, which run every rate-limited method and spend
-// message tokens, and others, which run join requests and get* queries.
+// message tokens, and others, which run join requests, answerCallbackQuery and get* queries.
 // live counts the worker goroutines it started, including those still delivering a result.
 type scheduler struct {
 	queue *queue

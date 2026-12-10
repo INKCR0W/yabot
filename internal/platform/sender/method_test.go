@@ -59,7 +59,7 @@ func TestClassifyMethod(t *testing.T) {
 func TestRateLimited(t *testing.T) {
 	for _, method := range []string{
 		"sendMessage", "editMessageText", "copyMessage", "forwardMessage", "sendPoll",
-		"banChatMember", "unbanChatMember", "restrictChatMember", "answerCallbackQuery", "deleteMessage",
+		"banChatMember", "unbanChatMember", "restrictChatMember", "deleteMessage",
 		"leaveChat", "pinChatMessage", "setMyCommands", "unknownMethod",
 	} {
 		if !rateLimited(method) {
@@ -68,7 +68,7 @@ func TestRateLimited(t *testing.T) {
 	}
 	for _, method := range []string{
 		"sendChatJoinRequestWebApp", "answerChatJoinRequestQuery", "approveChatJoinRequest", "declineChatJoinRequest",
-		"getChat", "getChatMember", "getChatAdministrators", "getMe",
+		"answerCallbackQuery", "getChat", "getChatMember", "getChatAdministrators", "getMe",
 	} {
 		if rateLimited(method) {
 			t.Errorf("rateLimited(%q) = true, want false", method)

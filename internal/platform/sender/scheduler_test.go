@@ -256,7 +256,7 @@ func TestSchedulerInteractiveRepliesBesideDeadlineBacklog(t *testing.T) {
 	})
 }
 
-// Interactive holds a callback backlog and a few message chats; Deadline private messages still go out.
+// Interactive holds an admin-write backlog and a few message chats; Deadline private messages still go out.
 func TestSchedulerDeadlineMessagesBesideInteractiveBacklog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := gateRuntimeStart(t, throughputDeps(t))
@@ -264,7 +264,7 @@ func TestSchedulerDeadlineMessagesBesideInteractiveBacklog(t *testing.T) {
 		far := time.Now().Add(time.Hour)
 		for i := range 300 {
 			for range 20 {
-				gateRuntimeEnqueue(t, s, slowRequest(Interactive, -int64(i)-1, "answerCallbackQuery", far, time.Second))
+				gateRuntimeEnqueue(t, s, slowRequest(Interactive, -int64(i)-1, "deleteMessage", far, time.Second))
 			}
 		}
 		for i := range 5 {

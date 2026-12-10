@@ -41,7 +41,7 @@ mailbox_per_entity = 16
 workers = 128
 reserved = { deadline = 32, decision = 16 }
 cap = { interactive = 32, background = 32 }
-message_rps = 30              # Shared limit for messages and admin writes; join requests and get* queries use workers.
+message_rps = 30              # Shared limit for messages and admin writes; join requests, button answers and get* queries use workers.
 message_burst = 10
 message_workers = 32          # Separate workers for rate-limited requests; must be >= message_rps * 0.45
 class_weights = { deadline = 8, decision = 4, interactive = 2, background = 1 }

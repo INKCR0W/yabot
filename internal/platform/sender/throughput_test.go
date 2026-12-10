@@ -174,6 +174,37 @@ func TestThroughputAdminWritesShareMessageRate(t *testing.T) {
 	})
 }
 
+// A button answer skips the admin-write backlog and goes out at once.
+func TestThroughputCallbackAnswerSkipsAdminWriteBacklog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := gateRuntimeStart(t, throughputDeps(t))
+		defer gateRuntimeStop(t, s)
+		start := time.Now()
+		for i := range 1000 {
+			gateRuntimeEnqueue(t, s, throughputRequest(Interactive, -int64(i)-1, "banChatMember", start.Add(time.Minute), nil, nil))
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		var answers startLog
+		var completed atomic.Int64
+		sentAt := time.Now()
+		for i := range 20 {
+			gateRuntimeEnqueue(t, s, throughputRequest(Interactive, -int64(i)-1, "answerCallbackQuery", sentAt.Add(5*time.Second), &answers, &completed))
+		}
+		synctest.Wait()
+		for _, at := range answers.snapshot() {
+			if !at.Equal(sentAt) {
+				t.Fatalf("button answer started %v after enqueue, want at once", at.Sub(sentAt))
+			}
+		}
+		time.Sleep(throughputRTT)
+		synctest.Wait()
+		if got := completed.Load(); got != 20 {
+			t.Errorf("button answers completed = %d, want 20", got)
+		}
+	})
+}
+
 // Admin writes spend global message tokens but not a chat's message bucket.
 func TestThroughputAdminWritesSkipChatMessageBucket(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -181,7 +212,7 @@ func TestThroughputAdminWritesSkipChatMessageBucket(t *testing.T) {
 		defer gateRuntimeStop(t, s)
 		const chat = -42
 		var completed atomic.Int64
-		for _, method := range []string{"banChatMember", "unbanChatMember", "deleteMessage", "answerCallbackQuery"} {
+		for _, method := range []string{"banChatMember", "unbanChatMember", "deleteMessage", "restrictChatMember"} {
 			for range 5 {
 				gateRuntimeEnqueue(t, s, throughputRequest(Decision, chat, method, time.Time{}, nil, &completed))
 			}

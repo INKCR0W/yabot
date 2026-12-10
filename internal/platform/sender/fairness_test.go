@@ -48,7 +48,7 @@ func TestFairnessAdminWritesShareMessageTokensByClass(t *testing.T) {
 		var mu sync.Mutex
 		var sent [Background + 1]int
 		var starts []time.Time
-		methods := [Background + 1]string{Deadline: "banChatMember", Decision: "sendMessage", Interactive: "answerCallbackQuery", Background: "editMessageText"}
+		methods := [Background + 1]string{Deadline: "banChatMember", Decision: "sendMessage", Interactive: "deleteMessage", Background: "editMessageText"}
 		for class := Deadline; class <= Background; class++ {
 			for i := range 300 {
 				r := throughputRequest(class, int64(class)*1000+int64(i), methods[class], far, nil, nil)

@@ -27,10 +27,11 @@ func classifyMethod(method string) methodClass {
 }
 
 // rateLimited reports whether a method runs on the message scheduler and spends global message tokens.
-// Only join-request methods and get* queries are exempt: Telegram may count admin writes such as
-// banChatMember toward the same global limit as messages.
+// Join-request methods, answerCallbackQuery and get* queries are exempt: Telegram may count admin
+// writes such as banChatMember toward the same global limit as messages, but a button answer sends
+// no message and would expire while queued behind them.
 func rateLimited(method string) bool {
-	return classifyMethod(method) != methodJoinRequest && !strings.HasPrefix(method, "get")
+	return classifyMethod(method) != methodJoinRequest && method != "answerCallbackQuery" && !strings.HasPrefix(method, "get")
 }
 
 // methodInfo also returns the metric label. It names only the methods listed here, so an unlisted
