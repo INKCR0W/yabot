@@ -416,6 +416,7 @@ func assertStaticHeaders(t *testing.T, res *httptest.ResponseRecorder) {
 		"Vary":                    "Accept-Encoding",
 		"X-Content-Type-Options":  "nosniff",
 		"Content-Security-Policy": expectedCSP,
+		"Referrer-Policy":         "strict-origin",
 		"X-Frame-Options":         "",
 	})
 }

@@ -121,6 +121,8 @@ func (s *Static) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	header.Set("Vary", "Accept-Encoding")
 	header.Set("Content-Security-Policy", contentSecurityPolicy)
 	header.Set("X-Content-Type-Options", "nosniff")
+	// Page URLs can carry a ticket; keep it out of Referer while third parties still see the origin.
+	header.Set("Referrer-Policy", "strict-origin")
 
 	a := s.lookup(r.URL.Path)
 	if a == nil {
