@@ -122,7 +122,7 @@ func (c *Commands) execUnban(ctx context.Context, basis permission, targetID int
 }
 
 func (c *Commands) kick(ctx context.Context, chatID int64, chatType models.ChatType, targetID int64) commandResult {
-	deadline, ok := c.outboundDeadline(ctx)
+	deadline, ok := c.outboundDeadline(ctx, kickTimeout)
 	if !ok {
 		return resultBanNotRemoved
 	}

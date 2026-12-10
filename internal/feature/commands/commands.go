@@ -26,8 +26,10 @@ const (
 	SpaceCommand   dispatch.Space = 3
 	feature                       = "commands"
 	buttonRoute                   = "commands_button"
-	commandTimeout                = 30 * time.Second
+	commandTimeout                = 90 * time.Second
 	requestTimeout                = 5 * time.Second
+	// Kicks share the send rate with messages, so a burst of bans can queue for about a minute.
+	kickTimeout = 60 * time.Second
 )
 
 type Deps struct {

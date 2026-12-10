@@ -400,6 +400,44 @@ func TestCommandShutdownDrainsInFlightAndQueuedWork(t *testing.T) {
 	})
 }
 
+func TestCommandShutdownEndsKickWaitingForRate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, calls := newFlowSender(t, func(context.Context) error { return nil }, func(d *sender.Deps) {
+			d.MessageRPS, d.MessageBurst = 1.0/120, 1
+		})
+		view := newFlowView()
+		f := startCommandFlow(t, 1, nil, commands.Deps{
+			Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: &flowListStub{},
+		})
+		startFlowSender(t, s)
+		filler := sender.Call(s, sender.Request{Class: sender.Background, Method: "deleteMessage",
+			Do: func(context.Context, *bot.Bot) error { return nil }})
+		if filler.Outcome.Class != telegram.OK {
+			t.Fatalf("filler outcome = %v", filler.Outcome)
+		}
+		f.accept(flowChat, 101, "/ban 72")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "72")
+		f.accept(flowChat, 102, "/unban 72")
+		f.barrier()
+		// The kick is still queued for the global rate and the command is in flight.
+		time.Sleep(50 * time.Second)
+		synctest.Wait()
+		assertNoFlowValue(t, calls)
+		f.assertOutcomes(nil)
+
+		stopping := time.Now()
+		stopFlow(t, s.Stop)
+		stopFlow(t, f.dispatcher.Stop)
+		if elapsed := time.Since(stopping); elapsed != 0 {
+			t.Errorf("shutdown waited %v for the queued kick", elapsed)
+		}
+		assertNoFlowValue(t, calls)
+		f.assertOutcomes(map[string]uint64{flowMetric("ban", "not_removed"): 1, flowMetric("unban", "denied"): 1})
+		f.assertTicketsReturned()
+	})
+}
+
 func TestCommandBudgetStopsNewOperations(t *testing.T) {
 	for _, duringWrite := range []bool{false, true} {
 		name := "during permission check"
@@ -427,9 +465,9 @@ func TestCommandBudgetStopsNewOperations(t *testing.T) {
 					}),
 				})
 				f.accept(flowChat, 101, "/ban 72")
-				stopFlowWithBudget(t, f.dispatcher.Stop, 31*time.Second)
-				if elapsed := time.Since(started); elapsed != 30*time.Second {
-					t.Errorf("command ran for %v, want 30s", elapsed)
+				stopFlowWithBudget(t, f.dispatcher.Stop, 91*time.Second)
+				if elapsed := time.Since(started); elapsed != 90*time.Second {
+					t.Errorf("command ran for %v, want 90s", elapsed)
 				}
 				if actor := takeFlow(t, authCalls); actor != flowOperator {
 					t.Errorf("first member lookup = %d, want %d", actor, flowOperator)
@@ -455,7 +493,7 @@ func TestCommandBudgetStopsNewOperations(t *testing.T) {
 }
 
 func TestCommandOutboundDeadlinesRespectRemainingBudget(t *testing.T) {
-	for _, elapsed := range []time.Duration{0, 29 * time.Second} {
+	for _, elapsed := range []time.Duration{0, 29 * time.Second, 89 * time.Second} {
 		t.Run(elapsed.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				requests := make(chan sender.Request, 4)
@@ -475,10 +513,11 @@ func TestCommandOutboundDeadlinesRespectRemainingBudget(t *testing.T) {
 				started := time.Now()
 				f.accept(flowChat, 101, "/ban 72")
 				f.accept(flowChat, 102, "/unban 72")
-				wantDeadline := started.Add(min(elapsed+5*time.Second, 30*time.Second))
-				assertFlowRequest(t, takeFlowWithin(t, requests, 31*time.Second), "unbanChatMember", wantDeadline)
-				assertFlowRequest(t, takeFlow(t, requests), "sendMessage", wantDeadline)
-				assertFlowRequest(t, takeFlowWithin(t, requests, 31*time.Second), "sendMessage", wantDeadline.Add(elapsed))
+				kick := started.Add(min(elapsed+60*time.Second, 90*time.Second))
+				reply := started.Add(min(elapsed+5*time.Second, 90*time.Second))
+				assertFlowRequest(t, takeFlowWithin(t, requests, 91*time.Second), "unbanChatMember", kick)
+				assertFlowRequest(t, takeFlow(t, requests), "sendMessage", reply)
+				assertFlowRequest(t, takeFlowWithin(t, requests, 91*time.Second), "sendMessage", reply.Add(elapsed))
 			})
 		})
 	}
@@ -704,17 +743,17 @@ type flowRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f flowRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func newFlowSender(t *testing.T, kick func(context.Context) error) (*sender.Sender, <-chan flowBotCall) {
+func newFlowSender(t *testing.T, kick func(context.Context) error, tune ...func(*sender.Deps)) (*sender.Sender, <-chan flowBotCall) {
 	t.Helper()
 	return newFlowTelegram(t, func(req *http.Request, call flowBotCall) (string, error) {
 		if call.method == "banChatMember" || call.method == "unbanChatMember" {
 			return "", kick(req.Context())
 		}
 		return "", nil
-	})
+	}, tune...)
 }
 
-func newFlowTelegram(t *testing.T, respond func(*http.Request, flowBotCall) (string, error)) (*sender.Sender, <-chan flowBotCall) {
+func newFlowTelegram(t *testing.T, respond func(*http.Request, flowBotCall) (string, error), tune ...func(*sender.Deps)) (*sender.Sender, <-chan flowBotCall) {
 	t.Helper()
 	calls := make(chan flowBotCall, 16)
 	transport := flowRoundTripper(func(req *http.Request) (*http.Response, error) {
@@ -755,8 +794,12 @@ func newFlowTelegram(t *testing.T, respond func(*http.Request, flowBotCall) (str
 	b, err := bot.New("1:fixture", bot.WithSkipGetMe(), bot.WithServerURL("https://telegram.test"),
 		bot.WithHTTPClient(flowWait, &http.Client{Transport: transport}))
 	checkFlow(t, err)
-	s, err := sender.New(sender.Deps{Bot: b, Workers: 2, CapInteractive: 2, CapBackground: 1,
-		MessageRPS: 25, MessageBurst: 8, MessageWorkers: 2, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 8})
+	deps := sender.Deps{Bot: b, Workers: 2, CapInteractive: 2, CapBackground: 1,
+		MessageRPS: 25, MessageBurst: 8, MessageWorkers: 2, ClassWeights: [4]int{8, 4, 2, 1}, ChatQueue: 8}
+	for _, f := range tune {
+		f(&deps)
+	}
+	s, err := sender.New(deps)
 	checkFlow(t, err)
 	return s, calls
 }

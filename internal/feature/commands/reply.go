@@ -170,12 +170,12 @@ func (c *Commands) welcome(ctx context.Context, m messageCommand) bool {
 	return c.reply(ctx, m, text, inlineKeyboard(button))
 }
 
-func (c *Commands) outboundDeadline(ctx context.Context) (time.Time, bool) {
+func (c *Commands) outboundDeadline(ctx context.Context, timeout time.Duration) (time.Time, bool) {
 	if ctx.Err() != nil {
 		return time.Time{}, false
 	}
 	now := c.deps.Now()
-	deadline := now.Add(requestTimeout)
+	deadline := now.Add(timeout)
 	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
 		deadline = end
 	}
@@ -196,7 +196,7 @@ func (c *Commands) reply(ctx context.Context, m messageCommand, text string, mar
 }
 
 func (c *Commands) interactive(ctx context.Context, chatID int64, method string, call func(context.Context, *bot.Bot) error) telegram.Outcome {
-	deadline, ok := c.outboundDeadline(ctx)
+	deadline, ok := c.outboundDeadline(ctx, requestTimeout)
 	if !ok {
 		return telegram.Outcome{Class: telegram.Retry}
 	}
