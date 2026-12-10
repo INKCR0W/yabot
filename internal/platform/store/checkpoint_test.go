@@ -303,107 +303,8 @@ func TestCheckpointBusyTruncateDoesNotBlockWrites(t *testing.T) {
 	}
 }
 
-func TestObserveWALGrowth(t *testing.T) {
-	type observation struct {
-		pages       int
-		err         error
-		wantGrowing bool
-	}
-	const firstPages = 100
-	firstAlertPages := firstPages + walGrowthThreshold
-	beforeAlert := make([]observation, walGrowthThreshold)
-	for i := range beforeAlert {
-		beforeAlert[i] = observation{pages: firstPages + i}
-	}
-	withPrefix := func(tail ...observation) []observation {
-		return slices.Concat(beforeAlert, tail)
-	}
-	alert := observation{pages: firstAlertPages, wantGrowing: true}
-	flat := make([]observation, walGrowthThreshold+2)
-	for i := range flat {
-		flat[i] = observation{pages: firstPages}
-	}
-	staircase := []observation{{pages: firstPages}}
-	for i := 1; i <= walGrowthThreshold; i++ {
-		step := observation{pages: firstPages + i, wantGrowing: i == walGrowthThreshold}
-		staircase = append(staircase, step, step)
-	}
-	afterDecrease := make([]observation, walGrowthThreshold+1)
-	for i := range afterDecrease {
-		afterDecrease[i] = observation{pages: firstPages - 1 + i, wantGrowing: i == walGrowthThreshold}
-	}
-	checkpointErr := errors.New("checkpoint failed")
-
-	for _, test := range []struct {
-		name         string
-		observations []observation
-	}{
-		{"first observation establishes baseline", beforeAlert[:1]},
-		{"reaches threshold", withPrefix(alert)},
-		{"flat before threshold preserves count", withPrefix(observation{pages: firstAlertPages - 1}, alert)},
-		{"flat without growth stays quiet", flat},
-		{"single increase after long plateau stays quiet", slices.Concat(flat, []observation{{pages: firstPages + 1}})},
-		{"staircase growth reaches threshold", staircase},
-		{"flat keeps alert active", withPrefix(alert, alert)},
-		{"decrease ends alert and restarts streak", slices.Concat(withPrefix(alert), afterDecrease)},
-		{"continued growth keeps alert active", withPrefix(alert,
-			observation{pages: firstAlertPages + 1, wantGrowing: true},
-			observation{pages: firstAlertPages + 2, wantGrowing: true})},
-		{"unavailable pages preserve streak and alert", withPrefix(observation{pages: -1}, alert,
-			observation{pages: -1, wantGrowing: true}, observation{pages: firstAlertPages + 1, wantGrowing: true})},
-		{"checkpoint errors preserve streak and alert", withPrefix(observation{pages: firstAlertPages + 1, err: checkpointErr}, alert,
-			observation{err: checkpointErr, wantGrowing: true}, observation{pages: firstAlertPages + 1, wantGrowing: true})},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var state walGrowthState
-			for i, sample := range test.observations {
-				state, _ = observeWALGrowth(state, sample.pages, sample.err)
-				if got := state.isGrowing(); got != sample.wantGrowing {
-					t.Fatalf("observation %d (%d pages, error %v): alert = %t, want %t", i+1, sample.pages, sample.err, got, sample.wantGrowing)
-				}
-			}
-		})
-	}
-}
-
-func TestCheckpointReportsSustainedWALGrowth(t *testing.T) {
-	for _, test := range []struct {
-		name         string
-		keepSnapshot bool
-	}{
-		{"WAL pages decrease", false},
-		{"WAL pages stay flat with old reader", true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			testCheckpointWALGrowth(t, test.keepSnapshot)
-		})
-	}
-}
-
-func TestCheckpointDoesNotReportWALGrowthAfterNoOpWritesAndTruncate(t *testing.T) {
-	deps := newTestDeps(t)
-	s := openBatchTestStore(t, deps)
-	ticks := startCheckpointTest(t, s, nil)
-	ticks.run(t, checkpointTruncate)
-
-	for range walGrowthThreshold + 1 {
-		if err := s.WriteWait(t.Context(), func(*sql.Tx) error { return nil }); err != nil {
-			t.Fatalf("write without WAL frames: %v", err)
-		}
-		if result := ticks.run(t, checkpointPassive); result.logPages != 0 {
-			t.Fatalf("PASSIVE without WAL frames = %+v, want zero pages", result)
-		}
-	}
-	ticks.run(t, checkpointTruncate)
-	writeCheckpointItem(t, s, 1)
-	if result := ticks.run(t, checkpointPassive); result.logPages <= 0 {
-		t.Fatalf("PASSIVE after write = %+v, want a nonempty WAL", result)
-	}
-	assertBatchMetric(t, deps.Metrics, "yabot_store_wal_growing", 0)
-}
-
-func TestCheckpointClearsStaleGrowthGaugeOnReopen(t *testing.T) {
-	const gaugeName = "yabot_store_wal_growing"
+func TestCheckpointClearsStaleOverLimitGaugeOnReopen(t *testing.T) {
+	const gaugeName = "yabot_store_wal_over_limit"
 	deps := newTestDeps(t)
 	var logs bytes.Buffer
 	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
@@ -418,68 +319,7 @@ func TestCheckpointClearsStaleGrowthGaugeOnReopen(t *testing.T) {
 	ticks.run(t, checkpointTruncate)
 	assertBatchMetric(t, deps.Metrics, gaugeName, 0)
 	if records := readCheckpointLogs(t, &logs); len(records) != 0 {
-		t.Errorf("expected no WAL growth transition logs after reopen, got %+v", records)
-	}
-}
-
-func testCheckpointWALGrowth(t *testing.T, keepSnapshot bool) {
-	t.Helper()
-	deps := newTestDeps(t)
-	var logs bytes.Buffer
-	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
-	s := openBatchTestStore(t, deps)
-	ticks := startCheckpointTest(t, s, nil)
-	writeCheckpointItem(t, s, 1)
-	reader, release := pinCheckpointSnapshot(t, s)
-	previous := ticks.run(t, checkpointPassive).logPages
-	var warningPages int
-	for i := 1; i <= walGrowthThreshold+2; i++ {
-		writeCheckpointItem(t, s, i+1)
-		result := ticks.run(t, checkpointPassive)
-		if result.logPages <= previous {
-			t.Fatalf("WAL pages after write %d = %d, want more than %d", i, result.logPages, previous)
-		}
-		previous = result.logPages
-		if i == walGrowthThreshold {
-			warningPages = result.logPages
-		}
-		wantGrowing := 0
-		if i >= walGrowthThreshold {
-			wantGrowing = 1
-		}
-		assertBatchMetric(t, deps.Metrics, "yabot_store_wal_growing", wantGrowing)
-	}
-	assertCheckpointSnapshot(t, reader)
-	wantBusy, wantPages := 0, 0
-	if keepSnapshot {
-		wantBusy, wantPages = 1, previous
-	} else {
-		release()
-	}
-	result := ticks.run(t, checkpointTruncate)
-	if result.busy != wantBusy || result.logPages != wantPages {
-		t.Fatalf("recovery TRUNCATE = %+v, want busy=%d and logPages=%d", result, wantBusy, wantPages)
-	}
-	if keepSnapshot {
-		assertBatchMetric(t, deps.Metrics, "yabot_store_wal_growing", 1)
-		assertCheckpointSnapshot(t, reader)
-		release()
-		ticks.run(t, checkpointTruncate)
-	}
-	assertBatchMetric(t, deps.Metrics, "yabot_store_wal_growing", 0)
-	ticks.run(t, "")
-	if err := s.Stop(t.Context()); err != nil {
-		t.Fatalf("stop store: %v", err)
-	}
-	records := readCheckpointLogs(t, &logs)
-	if len(records) != 2 || records[0].Level != "WARN" || records[1].Level != "INFO" || records[1].Message != "store WAL stopped growing" {
-		t.Fatalf("expected one WAL growth warning and one recovery info log, got %+v", records)
-	}
-	if got := records[0].WALPages; got == nil || *got != warningPages {
-		t.Errorf("expected WAL growth warning with wal_pages=%d, got %+v", warningPages, records[0])
-	}
-	if got := records[1].WALPages; got == nil || *got != 0 {
-		t.Errorf("expected WAL recovery info with wal_pages=0, got %+v", records[1])
+		t.Errorf("expected no WAL over-limit transition logs after reopen, got %+v", records)
 	}
 }
 
@@ -649,4 +489,292 @@ func readCheckpointLogs(t *testing.T, logs io.Reader) []checkpointTestLog {
 		}
 		entries = append(entries, entry)
 	}
+}
+
+func TestCheckpointRestartsWALOverLimit(t *testing.T) {
+	deps := newTestDeps(t)
+	var logs bytes.Buffer
+	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	s := openBatchTestStore(t, deps)
+	ticks := startCheckpointTest(t, s, nil)
+	ticks.run(t, checkpointTruncate)
+	writeCheckpointItem(t, s, 1)
+	_, release := pinCheckpointSnapshot(t, s)
+
+	writeCheckpointItem(t, s, 2)
+	limit := ticks.run(t, checkpointPassive).logPages
+	s.walLimitPages = limit
+	writeCheckpointItem(t, s, 3)
+	previous := ticks.run(t, checkpointPassive).logPages
+	if previous <= limit {
+		t.Fatalf("WAL pages with pinned reader = %d, want more than %d", previous, limit)
+	}
+
+	writeCheckpointItem(t, s, 4)
+	if result := ticks.run(t, checkpointRestart); result.busy != 1 {
+		t.Fatalf("RESTART with pinned reader = %+v, want busy=1", result)
+	}
+	if result := ticks.run(t, checkpointTruncate); result.busy != 1 {
+		t.Fatalf("idle TRUNCATE with pinned reader = %+v, want busy=1", result)
+	}
+	writeCheckpointItem(t, s, 5)
+	if result := ticks.run(t, checkpointRestart); result.busy != 1 {
+		t.Fatalf("RESTART retry with pinned reader = %+v, want busy=1", result)
+	}
+
+	release()
+	writeCheckpointItem(t, s, 6)
+	result := ticks.run(t, checkpointRestart)
+	if result.busy != 0 || result.logPages <= limit || result.checkpointed != result.logPages {
+		t.Fatalf("RESTART after release = %+v, want an oversized WAL fully backfilled", result)
+	}
+	previous = result.logPages
+	writeCheckpointItem(t, s, 7)
+	result = ticks.run(t, checkpointRestart)
+	if result.busy != 0 || result.logPages <= 0 || result.logPages > limit {
+		t.Fatalf("checkpoint after the restarted write = %+v, want 1 to %d pages (was %d)", result, limit, previous)
+	}
+	assertBatchMetric(t, deps.Metrics, "yabot_store_wal_pages", result.logPages)
+	writeCheckpointItem(t, s, 8)
+	ticks.run(t, checkpointPassive)
+	ticks.run(t, checkpointTruncate)
+	ticks.run(t, "")
+	assertBatchIDs(t, s, 1, 2, 3, 4, 5, 6, 7, 8)
+
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatalf("stop store: %v", err)
+	}
+	assertBatchMetric(t, deps.Metrics, "yabot_store_checkpoint_errors_total", 0)
+	assertBatchMetric(t, deps.Metrics, "yabot_store_wal_over_limit", 0)
+	if records := readCheckpointLogs(t, &logs); len(records) != 0 {
+		t.Errorf("expected checkpoints without logs, got %+v", records)
+	}
+}
+
+func TestObserveWALSize(t *testing.T) {
+	const limit = 100
+	type observation struct {
+		pages    int
+		err      error
+		wantOver bool
+	}
+	over := func(n int) []observation {
+		reports := make([]observation, n)
+		for i := range reports {
+			reports[i] = observation{pages: limit + 1 + i}
+		}
+		return reports
+	}
+	alert := observation{pages: limit + 1, wantOver: true}
+	checkpointErr := errors.New("checkpoint failed")
+
+	for _, test := range []struct {
+		name         string
+		observations []observation
+	}{
+		{"under limit stays quiet", []observation{{pages: 0}, {pages: limit}, {pages: limit}}},
+		{"consecutive reports over limit alert", slices.Concat(over(walOverLimitReports-1), []observation{alert})},
+		{"report at limit restarts the count", slices.Concat(over(walOverLimitReports-1), []observation{{pages: limit}},
+			over(walOverLimitReports-1), []observation{alert})},
+		{"alert stays while over limit", slices.Concat(over(walOverLimitReports-1), []observation{alert, alert, {pages: 2 * limit, wantOver: true}})},
+		{"report at limit ends alert", slices.Concat(over(walOverLimitReports-1), []observation{alert, {pages: limit}, {pages: limit + 1}})},
+		{"failed samples neither advance nor reset", slices.Concat(over(walOverLimitReports-1),
+			[]observation{{pages: -1}, {err: checkpointErr}, {pages: limit + 1, err: checkpointErr}, alert,
+				{pages: -1, wantOver: true}, {err: checkpointErr, wantOver: true}, alert})},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var state walSizeState
+			for i, sample := range test.observations {
+				next, hasSample := observeWALSize(state, sample.pages, limit, sample.err)
+				if wantSample := sample.err == nil && sample.pages >= 0; hasSample != wantSample {
+					t.Fatalf("observation %d (%d pages, error %v): sampled = %t, want %t", i+1, sample.pages, sample.err, hasSample, wantSample)
+				}
+				if !hasSample && next != state {
+					t.Fatalf("observation %d (%d pages, error %v): state changed to %+v without a sample", i+1, sample.pages, sample.err, next)
+				}
+				state = next
+				if got := state.isOverLimit(); got != sample.wantOver {
+					t.Fatalf("observation %d (%d pages, error %v): alert = %t, want %t", i+1, sample.pages, sample.err, got, sample.wantOver)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckpointWarnsWhileWALStaysOverLimit(t *testing.T) {
+	deps := newTestDeps(t)
+	var logs bytes.Buffer
+	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	s := openBatchTestStore(t, deps)
+	ticks := startCheckpointTest(t, s, nil)
+	writeCheckpointItem(t, s, 1)
+	_, release := pinCheckpointSnapshot(t, s)
+	s.walLimitPages = ticks.run(t, checkpointPassive).logPages
+
+	id := 1
+	var warningPages int
+	for i := 1; i <= walOverLimitReports+2; i++ {
+		id++
+		writeCheckpointItem(t, s, id)
+		mode, wantBusy := checkpointRestart, 1
+		if i == 1 {
+			mode, wantBusy = checkpointPassive, 0
+		}
+		result := ticks.run(t, mode)
+		if result.busy != wantBusy || result.logPages <= s.walLimitPages {
+			t.Fatalf("checkpoint %d with pinned reader = %+v, want busy=%d over %d pages", i, result, wantBusy, s.walLimitPages)
+		}
+		if i == walOverLimitReports {
+			warningPages = result.logPages
+		}
+		want := 0
+		if i >= walOverLimitReports {
+			want = 1
+		}
+		assertBatchMetric(t, deps.Metrics, "yabot_store_wal_over_limit", want)
+	}
+
+	release()
+	id++
+	writeCheckpointItem(t, s, id)
+	if result := ticks.run(t, checkpointRestart); result.busy != 0 {
+		t.Fatalf("RESTART after release = %+v, want busy=0", result)
+	}
+	assertBatchMetric(t, deps.Metrics, "yabot_store_wal_over_limit", 1)
+	id++
+	writeCheckpointItem(t, s, id)
+	pages := ticks.run(t, checkpointRestart).logPages
+	if pages <= 0 || pages > s.walLimitPages {
+		t.Fatalf("WAL pages after the restarted write = %d, want 1 to %d", pages, s.walLimitPages)
+	}
+	assertBatchMetric(t, deps.Metrics, "yabot_store_wal_over_limit", 0)
+	assertBatchMetric(t, deps.Metrics, "yabot_store_wal_pages", pages)
+
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatalf("stop store: %v", err)
+	}
+	records := readCheckpointLogs(t, &logs)
+	if len(records) != 2 || records[0].Level != "WARN" || records[0].Message != "store WAL stays over its size limit" ||
+		records[1].Level != "INFO" || records[1].Message != "store WAL back within its size limit" {
+		t.Fatalf("expected one over-limit warning and one recovery info log, got %+v", records)
+	}
+	if got := records[0].WALPages; got == nil || *got != warningPages {
+		t.Errorf("expected over-limit warning with wal_pages=%d, got %+v", warningPages, records[0])
+	}
+	if got := records[1].WALPages; got == nil || *got != pages {
+		t.Errorf("expected recovery info with wal_pages=%d, got %+v", pages, records[1])
+	}
+}
+
+func TestCheckpointDoesNotWarnWhenRestartsKeepWALCapped(t *testing.T) {
+	const (
+		cycles          = 3
+		writesPerCycle  = walOverLimitReports / 2
+		wantOverReports = walOverLimitReports
+	)
+	deps := newTestDeps(t)
+	var logs bytes.Buffer
+	deps.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	s := openBatchTestStore(t, deps)
+	ticks := startCheckpointTest(t, s, nil)
+	writeCheckpointItem(t, s, 1)
+	s.walLimitPages = ticks.run(t, checkpointPassive).logPages
+
+	id, overReports, restarts := 1, 0, 0
+	tick := func() checkpointResult {
+		t.Helper()
+		ticks.send(t)
+		got := awaitLifecycleResult(t, ticks.results)
+		if got.err != nil || got.mode == checkpointTruncate {
+			t.Fatalf("checkpoint after a write = %+v, want PASSIVE or RESTART without error", got)
+		}
+		if got.mode == checkpointRestart && got.result.busy == 0 {
+			restarts++
+		}
+		if got.result.logPages > s.walLimitPages {
+			overReports++
+		}
+		return got.result
+	}
+	for range cycles {
+		// A slow reader holds the WAL until the cap catches up after it finishes.
+		reader, err := s.Read().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatalf("begin read transaction: %v", err)
+		}
+		t.Cleanup(func() { _ = reader.Rollback() })
+		var count int
+		if err := reader.QueryRowContext(t.Context(), "SELECT count(*) FROM items").Scan(&count); err != nil {
+			t.Fatalf("pin reader snapshot: %v", err)
+		}
+		for range writesPerCycle {
+			id++
+			writeCheckpointItem(t, s, id)
+			tick()
+		}
+		if err := reader.Rollback(); err != nil {
+			t.Fatalf("release reader snapshot: %v", err)
+		}
+		for pages := s.walLimitPages + 1; pages > s.walLimitPages; {
+			id++
+			writeCheckpointItem(t, s, id)
+			pages = tick().logPages
+		}
+		assertBatchMetric(t, deps.Metrics, "yabot_store_wal_over_limit", 0)
+	}
+	if overReports < wantOverReports || restarts < cycles {
+		t.Fatalf("over-limit reports = %d and successful restarts = %d, want at least %d and %d", overReports, restarts, wantOverReports, cycles)
+	}
+
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatalf("stop store: %v", err)
+	}
+	if records := readCheckpointLogs(t, &logs); len(records) != 0 {
+		t.Errorf("expected capped WAL without logs, got %+v", records)
+	}
+}
+
+func TestCheckpointRestartsWALPastDefaultLimit(t *testing.T) {
+	const (
+		pageBytes  = 4096
+		limitBytes = walLimitPages * pageBytes
+		slackBytes = 1 << 20
+	)
+	deps := newTestDeps(t)
+	s := openBatchTestStore(t, deps)
+	ticks := startCheckpointTest(t, s, nil)
+	ticks.run(t, checkpointTruncate)
+	writeCheckpointItem(t, s, 1)
+	// The reader keeps the WAL from wrapping until the restart is due.
+	_, release := pinCheckpointSnapshot(t, s)
+
+	ctx, cancel := context.WithTimeout(t.Context(), lifecycleWait)
+	defer cancel()
+	if err := s.WriteWait(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO items(id, payload) VALUES (2, zeroblob(?))", limitBytes+slackBytes)
+		return err
+	}); err != nil {
+		t.Fatalf("write oversized item: %v", err)
+	}
+	if result := ticks.run(t, checkpointPassive); result.logPages <= walLimitPages {
+		t.Fatalf("PASSIVE after oversized write = %+v, want more than %d pages", result, walLimitPages)
+	}
+	writeCheckpointItem(t, s, 3)
+	release()
+	if result := ticks.run(t, checkpointRestart); result.busy != 0 || result.logPages <= walLimitPages {
+		t.Fatalf("RESTART past the default limit = %+v, want busy=0 over %d pages", result, walLimitPages)
+	}
+	if size := checkpointWALSize(t, deps.Dir); size <= limitBytes {
+		t.Fatalf("WAL size before the restarted write = %d bytes, want more than %d", size, limitBytes)
+	}
+
+	writeCheckpointItem(t, s, 4)
+	if size := checkpointWALSize(t, deps.Dir); size > limitBytes+slackBytes {
+		t.Errorf("WAL size after the restarted write = %d bytes, want at most %d", size, limitBytes+slackBytes)
+	}
+	if result := ticks.run(t, checkpointRestart); result.logPages <= 0 || result.logPages > walLimitPages/64 {
+		t.Fatalf("checkpoint after the restarted write = %+v, want a few pages", result)
+	}
+	writeCheckpointItem(t, s, 5)
+	ticks.run(t, checkpointPassive)
 }

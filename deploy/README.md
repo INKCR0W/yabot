@@ -175,6 +175,8 @@ To roll back, change `image` in `docker-compose.yml` to the old version and run 
 
 Before upgrading, compare your `config.toml` with the new `config.example.toml`. For the version that no longer limits all outgoing calls to 25 per second, replace the whole `[sender]` section with the new example: the new version removes `global_rps` and `global_burst` and adds `message_rps`, `message_burst` and `message_workers`, so an old config that still has `global_rps` or `global_burst` fails to start with `unknown TOML keys`; keeping old quotas such as `workers = 16` with the new defaults for the rest also fails the quota checks at startup, and the log names the key. When rolling back, restore the old `[sender]` section too: older versions don't know `message_rps`, `message_burst` or `message_workers`, so remove them or put back your original `[sender]` section. The same version raises the default `max_inflight` under `[http]` from 256 to 2048; if your config copied `max_inflight = 256` from the old example, change it to 2048 or delete the line to use the default.
 
+From the version that caps the WAL at 64 MB, the metric `yabot_store_wal_growing` is renamed to `yabot_store_wal_over_limit` and now means the WAL stays over that limit (see section 8). Update local checks or alerts that match the old name.
+
 ## 7. Backup and restore
 
 YaBot takes a snapshot with `VACUUM INTO` once a day, and janitor checks every hour whether there is a recent one. Snapshots are in `/opt/yabot/data/backup/`, named by UTC time like `yabot-YYYYMMDDThhmmss.sssZ.db`. Success logs `store backup published`. If you see `janitor task failed` with `"task":"backup"`, read the error: the snapshot may have failed, or a new snapshot was written but a later step (syncing the directory, deleting old snapshots) failed. A backup is only confirmed when you see `store backup published`.
@@ -243,7 +245,7 @@ Capacity (load test on a 2-core, 2 GB container with a simulated Telegram round 
 
 ```sh
 curl -s http://127.0.0.1:9090/metrics |
-  grep -E '^yabot_(store_(batch_aborts_total|wal_pages|wal_growing)|maintainer_alerts_total|clock_skew_seconds|sender_(gate_paused|requests_total)|guard_closed_total|ingress_(lag_seconds_|settle_seconds_|full_batch_ratio|dead_letters_total))'
+  grep -E '^yabot_(store_(batch_aborts_total|wal_pages|wal_over_limit)|maintainer_alerts_total|clock_skew_seconds|sender_(gate_paused|requests_total)|guard_closed_total|ingress_(lag_seconds_|settle_seconds_|full_batch_ratio|dead_letters_total))'
 docker compose logs --tail=100
 curl -i http://127.0.0.1:9090/healthz
 ```
@@ -254,7 +256,7 @@ curl -i http://127.0.0.1:9090/healthz
 
 **Clock skew.** `yabot_clock_skew_seconds` should stay within 2 seconds either way; beyond that YaBot logs `Telegram clock skew exceeds threshold`. Check NTP and sync the system clock.
 
-**WAL keeps growing.** `yabot_store_wal_growing` is normally 0. It becomes 1, with `store WAL keeps growing` in the log, when the WAL page count has grown 20 times without a single drop in between (staying flat neither counts nor resets; one drop restarts the count). Look at `yabot_store_wal_pages` and disk space, and check for sustained heavy writes, long read transactions or a running backup.
+**WAL over its size limit.** `yabot_store_wal_over_limit` is normally 0. Under sustained writes YaBot restarts the WAL from its beginning once it passes 16384 pages (64 MB); a successful restart only shows in `yabot_store_wal_pages` after the next write. The flag becomes 1, with `store WAL stays over its size limit` in the log, when 20 checkpoint reports in a row are over the limit. This usually means a long read transaction is pinning an old snapshot, so the restart can't go through. Under sustained, saturated writes it can also turn on briefly, because the restart gives up while a write is in progress; it clears by itself. One report at or under the limit sets it back to 0 and logs `store WAL back within its size limit`. Look for long read transactions and watch disk space.
 
 **Global 429 pause.** `yabot_sender_gate_paused{scope="global"}` is normally 0. It becomes 1 when Telegram asks for a wait longer than 30 seconds, or when join request approval, sending messages and other methods are all paused. During that time `/healthz` returns 503 with `degraded: sender globally paused until …`. The service is actually still running and returns to 200 by itself when the pause ends, so don't restart for this. If it keeps happening, watch `outcome="retry"` in `yabot_sender_requests_total` (429, 5xx and network errors all count there) and find ways to send fewer requests.
 

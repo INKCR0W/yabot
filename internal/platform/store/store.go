@@ -63,6 +63,7 @@ type Store struct {
 	savepoint, rollbackTo, release *Statement
 
 	checkpointInterval time.Duration
+	walLimitPages      int
 	checkpointMetrics  checkpointMetrics
 	startedBatches     atomic.Uint64
 	backupDir          string
@@ -131,6 +132,7 @@ func Open(ctx context.Context, deps Deps) (opened *Store, err error) {
 		fatal:              deps.Fatal,
 		queue:              make(chan writeRequest, deps.WriteQueue),
 		checkpointInterval: deps.CheckpointInterval,
+		walLimitPages:      walLimitPages,
 		backupDir:          filepath.Join(dir, "backup"),
 		backupKeep:         deps.BackupKeep,
 		now:                now,
@@ -188,9 +190,9 @@ func Open(ctx context.Context, deps Deps) (opened *Store, err error) {
 		batchAborts:   deps.Metrics.GetOrCreateCounter("yabot_store_batch_aborts_total"),
 	}
 	s.checkpointMetrics = checkpointMetrics{
-		walPages:   deps.Metrics.GetOrCreateGauge("yabot_store_wal_pages", nil),
-		walGrowing: deps.Metrics.GetOrCreateGauge("yabot_store_wal_growing", nil),
-		errors:     deps.Metrics.GetOrCreateCounter("yabot_store_checkpoint_errors_total"),
+		walPages:     deps.Metrics.GetOrCreateGauge("yabot_store_wal_pages", nil),
+		walOverLimit: deps.Metrics.GetOrCreateGauge("yabot_store_wal_over_limit", nil),
+		errors:       deps.Metrics.GetOrCreateCounter("yabot_store_checkpoint_errors_total"),
 	}
 	deps.Health.Register(s.Name(), s.checkHealth)
 	return s, nil

@@ -175,6 +175,8 @@ docker compose logs --tail=100 -f
 
 升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。出站不再统一限速 25 次/秒的版本，要把 `[sender]` 整段换成新示例里的写法：新版本删掉了 `global_rps` 和 `global_burst`，新增 `message_rps`、`message_burst`、`message_workers`，旧配置里还留着 `global_rps`、`global_burst` 会启动失败，日志写明 `unknown TOML keys`；只留 `workers = 16` 之类的旧配额、其余用新默认值，也会因配额校验不通过而启动失败。回滚到旧版本时，`[sender]` 也要换回旧写法，旧版本不认识 `message_rps`、`message_burst`、`message_workers`，删掉这几项或换回原来的 `[sender]` 即可。同一版本把 `[http]` 的 `max_inflight` 默认值从 256 提到了 2048；照旧示例写了 `max_inflight = 256` 的，改成 2048 或删掉这一行用默认值。
 
+从 WAL 封顶 64 MB 的版本起，指标 `yabot_store_wal_growing` 改名为 `yabot_store_wal_over_limit`，含义变成 WAL 一直超过这个上限（见第 8 节）。本地按旧名字匹配的检查或告警要跟着改。
+
 ## 7. 备份与恢复
 
 YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/opt/yabot/data/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。成功时记 `store backup published`。出现带 `"task":"backup"` 的 `janitor task failed` 时看错误原因：可能是快照没做成，也可能是新快照已经生成、只是后面的步骤（同步目录、删旧快照）失败了。只有看到 `store backup published` 才算这次备份确认成功。
@@ -243,7 +245,7 @@ curl -i http://127.0.0.1:9090/healthz
 
 ```sh
 curl -s http://127.0.0.1:9090/metrics |
-  grep -E '^yabot_(store_(batch_aborts_total|wal_pages|wal_growing)|maintainer_alerts_total|clock_skew_seconds|sender_(gate_paused|requests_total)|guard_closed_total|ingress_(lag_seconds_|settle_seconds_|full_batch_ratio|dead_letters_total))'
+  grep -E '^yabot_(store_(batch_aborts_total|wal_pages|wal_over_limit)|maintainer_alerts_total|clock_skew_seconds|sender_(gate_paused|requests_total)|guard_closed_total|ingress_(lag_seconds_|settle_seconds_|full_batch_ratio|dead_letters_total))'
 docker compose logs --tail=100
 curl -i http://127.0.0.1:9090/healthz
 ```
@@ -254,7 +256,7 @@ curl -i http://127.0.0.1:9090/healthz
 
 **时钟偏差。** `yabot_clock_skew_seconds` 的绝对值应该在 2 秒以内，超过会记 `Telegram clock skew exceeds threshold`。检查 NTP，同步系统时钟。
 
-**WAL 持续增长。** `yabot_store_wal_growing` 正常是 0。WAL 页数累计涨了 20 次、中间一次都没降过时变成 1，同时记 `store WAL keeps growing`（持平不算涨，也不清零；降一次就重新计数）。看 `yabot_store_wal_pages` 和磁盘空间，查有没有持续的大量写入、长时间的读事务或者正在跑的备份。
+**WAL 超过上限。** `yabot_store_wal_over_limit` 正常是 0。持续写入时 WAL 超过 16384 页（64 MB）就会从头重新写；从头重写成功后，要等下一次写入，`yabot_store_wal_pages` 才会落回来。连续 20 次 checkpoint 报告的页数都超过上限时变成 1，同时记 `store WAL stays over its size limit`。这通常是有长时间的读事务钉住了旧快照，没法从头重写。写入持续打满时也可能短暂变成 1，因为碰上正在进行的写入时重写会放弃，之后会自己恢复。有一次报告不超过上限就回到 0，并记 `store WAL back within its size limit`。查有没有长时间的读事务，留意磁盘空间。
 
 **全局 429 暂停。** `yabot_sender_gate_paused{scope="global"}` 正常是 0。Telegram 要求等待超过 30 秒，或者入群审批、发消息、其他方法这三类 Telegram 方法都被暂停时变成 1。这期间 `/healthz` 会返回 503，内容里有 `degraded: sender globally paused until …`。服务其实还在正常运行，暂停结束后自动回到 200，不要因此重启。如果反复出现，看 `yabot_sender_requests_total` 里 `outcome="retry"` 的增长（429、5xx 和网络错误都算在这里），想办法减少出站请求。
 
