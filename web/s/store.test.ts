@@ -205,19 +205,42 @@ describe("delayed text", () => {
   });
 });
 
-it("shows the given data at once, keeps it on a busy server and takes the next result", async () => {
+it("shows the given data at once until the result replaces it", async () => {
   const { calls, fetch } = pending();
-  const { load, checked, refresh } = createLoad(fetch, undefined, { chats: [1] });
+  const { load, checked } = createLoad(fetch, undefined, { chats: [1] });
   expect(calls).toHaveLength(1);
   expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
   expect(checked.value).toBe(false);
-  calls[0]!(busy);
-  await settled();
-  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
-  expect(checked.value).toBe(true);
-  void refresh();
-  calls[1]!({ ok: true, status: 200, data: { chats: [1, 2] } });
+  calls[0]!({ ok: true, status: 200, data: { chats: [1, 2] } });
   await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1, 2] } }));
+  expect(checked.value).toBe(true);
+});
+
+it.each([
+  ["a busy server", busy],
+  ["a network failure", network],
+] as const)("drops unchecked given data when the check fails on %s", async (_name, failure) => {
+  const { calls, fetch } = pending();
+  const { load, checked, reload } = createLoad(fetch, undefined, { chats: [1] });
+  calls[0]!(failure);
+  await vi.waitFor(() =>
+    expect(load.value).toEqual({ status: "error", message: failure.message, httpStatus: failure.status }));
+  expect(checked.value).toBe(false);
+  void reload();
+  calls[1]!({ ok: true, status: 200, data: { chats: [2] } });
+  await vi.waitFor(() => expect(checked.value).toBe(true));
+});
+
+it("keeps checked data when a later refresh fails on a busy server", async () => {
+  const { calls, fetch } = pending();
+  const { load, checked, refresh } = createLoad(fetch, undefined, { chats: [1] });
+  calls[0]!({ ok: true, status: 200, data: { chats: [2] } });
+  await vi.waitFor(() => expect(checked.value).toBe(true));
+  void refresh();
+  calls[1]!(busy);
+  await settled();
+  expect(load.value).toEqual({ status: "ready", data: { chats: [2] } });
+  expect(checked.value).toBe(true);
 });
 
 it("is checked from the start without shown data and not by a result it dropped", async () => {

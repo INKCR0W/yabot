@@ -77,7 +77,8 @@ export type Failure = Extract<APIResult<never>, { ok: false }>;
 // Starts loading at once; only the newest load may act on its result, and none after dispose. A failure for which handled returns true
 // was taken care of by the page and leaves the state as it is. refresh keeps the current state on screen until its result arrives,
 // and keeps loaded data when the refresh fails on the network or a server error. The first load is a refresh, so shown data
-// stays up until it returns and survives a network or server failure; checked turns true once a result has been taken.
+// stays up until it returns; checked turns true once a load succeeds, and shown data that was never checked gives way to
+// any failure.
 export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (failure: Failure) => boolean, shown?: T) {
   const load = signal<Load<T>>(shown === undefined ? { status: "loading" } : { status: "ready", data: shown });
   const checked = signal(shown === undefined);
@@ -92,9 +93,11 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (fai
     if (id !== latest || (!result.ok && handled?.(result))) {
       return;
     }
-    checked.value = true;
-    if (!result.ok && load.value.status === "ready" && (result.status === 0 || result.status >= 500)) {
+    if (!result.ok && checked.value && load.value.status === "ready" && (result.status === 0 || result.status >= 500)) {
       return;
+    }
+    if (result.ok) {
+      checked.value = true;
     }
     load.value = result.ok
       ? { status: "ready", data: result.data }
