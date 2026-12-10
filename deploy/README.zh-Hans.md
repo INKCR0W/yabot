@@ -20,7 +20,7 @@ YaBot 以 Docker 镜像 `inkcrow/yabot` 发布。服务器上一个目录就是�
 - [ ] 打开 Guard Mode、Allow Groups、Group Privacy。
 - [ ] Main Mini App 的 URL 设为 `https://yabot.example.com/s/`。
 - [ ] 默认管理员权限设为邀请用户和限制成员（`invite_users`、`restrict_members`）。YaBot 每次启动也会自动设一遍。
-- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。内置页面展示完整政策，说明默认保留期、如何删除个人和群数据，以及从备份恢复时和对服务日志的删除限制。隐私问题可通过[仓库 issue](https://github.com/INKCR0W/yabot/issues) 反馈。页面列出申请记录保留期上限、设置审计、死信、退群或迁移后的群数据，以及 `store.backup_keep` 的默认值。运营者调整任一设置后，页面写的默认值就与实际部署不同，可自行修改页面文案或接受差异。日志保留期由运营者在宿主机上设置，见第 4 节，本手册建议保留 30 天。如果设置了其他期限或没有设置日志保留期，可以修改页面文案说明实际情况，也可以保留通用说明。启用异机备份时，按本手册要求保留 7 天。
+- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。内置页面展示完整政策，说明可配置的默认保留安排、如何删除个人和群数据，以及备份恢复和服务日志的删除限制。日志保留期由运营者在宿主机上设置（见第 4 节），本手册建议保留 30 天。启用异机备份时，按本手册要求保留 7 天。隐私问题可通过[仓库 issue](https://github.com/INKCR0W/yabot/issues) 反馈。
 - [ ] Inline、Secretary、Bot-to-Bot、Threaded、Guest、Bot Management 保持关闭。
 - [ ] 清掉以前留下的命令菜单（见下）。
 
@@ -177,7 +177,7 @@ docker compose logs --tail=100 -f
 
 新版本要迁移数据库时（第一次部署时空库也算），store 会先做一份快照再迁移，日志里是带文件路径的 `store backup published`，快照在 `data/backup/`，文件名形如 `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 位十六进制>.db`。每个迁移完的组件记一条 `store component migrated`。上次升级中途失败、这次重试时，可能看到 `reusing store backup before migration`，表示沿用了上次的快照。
 
-回滚：把 `docker-compose.yml` 里的 `image` 改成旧版本号，再 `docker compose pull && docker compose up -d`。如果新版本改过数据库结构，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。异机备份也只留 7 天，所以回滚要在升级后一周内做。
+回滚：把 `docker-compose.yml` 里的 `image` 改成旧版本号，再 `docker compose pull && docker compose up -d`。如果新版本改过数据库结构，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。需要回滚时，尽快确认本地或异机上还有可用的迁移前快照。
 
 升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。出站不再统一限速 25 次/秒的版本，要把 `[sender]` 整段换成新示例里的写法：新版本删掉了 `global_rps` 和 `global_burst`，新增 `message_rps`、`message_burst`、`message_workers`，旧配置里还留着 `global_rps`、`global_burst` 会启动失败，日志写明 `unknown TOML keys`；只留 `workers = 16` 之类的旧配额、其余用新默认值，也会因配额校验不通过而启动失败。回滚到旧版本时，`[sender]` 也要换回旧写法，旧版本不认识 `message_rps`、`message_burst`、`message_workers`，删掉这几项或换回原来的 `[sender]` 即可。同一版本把 `[http]` 的 `max_inflight` 默认值从 256 提到了 2048；照旧示例写了 `max_inflight = 256` 的，改成 2048 或删掉这一行用默认值。
 
@@ -189,13 +189,13 @@ docker compose logs --tail=100 -f
 
 YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/opt/yabot/data/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。成功时记 `store backup published`。出现带 `"task":"backup"` 的 `janitor task failed` 时看错误原因：可能是快照没做成，也可能是新快照已经生成、只是后面的步骤（同步目录、删旧快照）失败了。只有看到 `store backup published` 才算这次备份确认成功。
 
-本地快照按份数轮换，默认保留 `store.backup_keep` = 7 份，正常运行时就是 7 天。服务停着或备份连续失败时，旧快照会留得更久。
+本地每日快照按份数轮换，默认保留 `store.backup_keep` = 7 份，正常运行时约为 7 天。服务停着或备份连续失败时，旧快照会留得更久。
 
 ### 异机同步
 
 只同步备份目录里的快照，不要同步正在用的 `data/yabot.db` 和它的 `-wal`、`-shm`。异机上的快照也要在 7 天后删掉，才和隐私页的说法一致。
 
-下面用 rclone：先把新快照复制过去，再删掉远端超过 6 天的（每天只清理一次，这样最老的一份不会超过 7 天）。`backup-remote:yabot` 是示例，换成你的远端和路径，S3 要写成 `远端:桶名/前缀`。远端要选能保留文件修改时间、删除后不进回收站的，比如另一台机器的 SFTP（配置时设好 `known_hosts_file`，校验对方主机密钥），或没开版本控制的 S3 兼容存储；否则会按上传时间算 7 天，或者删掉的文件还能从回收站找回来。Google Drive 要给 `rclone delete` 加 `--drive-use-trash=false`。备份目录只有 root 能读，所以用 root 跑：`rclone config` 配好远端，再建一个脚本并手动跑一次，确认远端有文件、没有报错。cron 里的 PATH 通常只有 `/usr/bin:/bin`，rclone 装在别处的话，脚本里写它的完整路径（`command -v rclone` 可查）。
+下面的 rclone 脚本每天先复制新快照，再清理远端超过 6 天的快照。`backup-remote:yabot` 是示例，换成你的远端和路径，S3 要写成 `远端:桶名/前缀`。远端要选能保留文件修改时间、删除后不进回收站的，比如另一台机器的 SFTP（配置时设好 `known_hosts_file`，校验对方主机密钥），或没开版本控制的 S3 兼容存储；否则清理时可能按上传时间算快照的年龄，或者删掉的文件还能从回收站找回来。Google Drive 要给 `rclone delete` 加 `--drive-use-trash=false`。备份目录只有 root 能读，所以用 root 跑：`rclone config` 配好远端，再建一个脚本并手动跑一次，确认远端有文件、没有报错。cron 里的 PATH 通常只有 `/usr/bin:/bin`，rclone 装在别处的话，脚本里写它的完整路径（`command -v rclone` 可查）。
 
 ```sh
 cat > /usr/local/sbin/yabot-offsite-backup <<'EOF'
@@ -209,7 +209,7 @@ chmod 0755 /usr/local/sbin/yabot-offsite-backup
 /usr/local/sbin/yabot-offsite-backup
 ```
 
-最后 `crontab -e` 加一行，每天凌晨 4 点跑：`0 4 * * * /usr/local/sbin/yabot-offsite-backup`。cron 出错没人会通知你，隔段时间去远端看一眼最新快照的日期。
+最后 `crontab -e` 加一行，每天凌晨 4 点跑：`0 4 * * * /usr/local/sbin/yabot-offsite-backup`。cron 出错没人会通知你，定期核对远端最新和最旧快照的日期。
 
 ### 恢复
 
@@ -243,7 +243,7 @@ curl -i http://127.0.0.1:9090/healthz
 
 `/healthz` 正常只说明进程和数据库正常，不代表已经在收入群申请。最后用小号在测试群里申请一次、走完验证，被批准才算恢复成功。确认没问题后，删掉移出来的旧库（`/opt/yabot/restore-old.*`）。它里面有用户数据，不受保留期清理，放着就会一直留着。
 
-恢复会把快照之后删掉的数据带回来。服务不记录谁删过数据，没法替用户重做，这段时间里点过「删除我的数据」或「删除本群数据」的人需要重新删一次。
+灾难恢复或版本升级回滚时，从快照恢复数据库会带回快照之后删掉的数据。快照之后删除过个人数据的用户需要再次选择「删除我的数据」。如果恢复带回了已删除的群数据，且 YaBot 已不在该群，YaBot 核实退群后会将该群从管理入口移除。后台通常按退群后的保留期（默认 30 天）清理该群的数据。如果恢复带回了已删除的群数据，而 YaBot 目前仍在该群（例如删除后又被拉回群），这些数据会按正常使用保留，群主需要再次选择「删除本群数据」。
 
 ## 8. 需要关注的信号
 
@@ -272,7 +272,7 @@ curl -i http://127.0.0.1:9090/healthz
 
 **入站延迟。** 修正后的延迟 p99 目标是 3 秒以内。`yabot_ingress_lag_seconds` 是直方图：隔一段时间取两次，用后一次每个 `vmrange` 桶的计数减去前一次的，从小到大累加，累计到新增样本总数 99% 的那个桶就是 p99 的大致范围（没有新样本就等有流量再看）。超过 3 秒时，检查时钟偏差、到 Telegram 的网络延迟、满批比例和 `yabot_ingress_settle_seconds`。
 
-**满批比例。** `yabot_ingress_full_batch_ratio` 是最近最多 100 次成功拉取里，拉满 100 条的比例，按你平时的水平看。一直偏高说明可能有积压，要结合入站延迟和批次结算耗时一起看，再检查到 Telegram 的往返时间。每秒 1000 条更新的设计目标，前提是到 Telegram 的 RTT 不超过 80 毫秒。
+**满批比例。** `yabot_ingress_full_batch_ratio` 是最近最多 100 次成功拉取里，拉满 100 条的比例。和你平时的水平比较，并结合 `yabot_ingress_settle_seconds` 一起看。入站吞吐受服务器到 `api.telegram.org` 的往返时间（RTT）影响。长轮询串行拉取，每批最多 100 条更新，往返越久，每秒能拉取的更新就越少。可在部署服务器上用 `ping -c 4 api.telegram.org` 测量 RTT。如果 ping 不通，可用 `curl -o /dev/null -s -w '%{time_connect}\n' https://api.telegram.org` 测量 TCP 建连耗时（单位为秒）。只有在满批比例和修正后的入站延迟 p99 持续偏高，且 `yabot_ingress_settle_seconds` 远小于 RTT（瓶颈在网络往返）时，才考虑把实例迁到离 Telegram 更近的机房，例如欧洲的机房。每秒 1000 条更新的设计目标，前提是到 Telegram 的 RTT 不超过 80 毫秒。
 
 **死信。** `yabot_ingress_dead_letters_total` 正常不涨。涨了就看日志里的 `update moved to dead letter`，里面有更新类型和错误原因；查清是哪个处理逻辑或哪种数据反复出错，并到 Telegram 看受影响的申请。死信默认保留 30 天。
 
