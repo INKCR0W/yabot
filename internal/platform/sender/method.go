@@ -11,7 +11,7 @@ const (
 	methodClassCount
 )
 
-// classifyMethod picks the worker pool, rate limits and 429 scope by prefix: send*, edit*, copyMessage*
+// classifyMethod picks the 429 scope and per-chat buckets by prefix: send*, edit*, copyMessage*
 // and forwardMessage* are messages, except the join-request methods.
 func classifyMethod(method string) methodClass {
 	switch method {
@@ -26,8 +26,15 @@ func classifyMethod(method string) methodClass {
 	return methodOther
 }
 
+// rateLimited reports whether a method runs on the message scheduler and spends global message tokens.
+// Only join-request methods and get* queries are exempt: Telegram may count admin writes such as
+// banChatMember toward the same global limit as messages.
+func rateLimited(method string) bool {
+	return classifyMethod(method) != methodJoinRequest && !strings.HasPrefix(method, "get")
+}
+
 // methodInfo also returns the metric label. It names only the methods listed here, so an unlisted
-// message method such as sendPoll is labeled other but still scheduled as a message.
+// message method such as sendPoll is labeled other but still handled as a message.
 func methodInfo(method string) (methodClass, string) {
 	class := classifyMethod(method)
 	switch method {

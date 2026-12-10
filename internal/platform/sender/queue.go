@@ -15,15 +15,17 @@ const (
 type item struct {
 	request           Request
 	method            methodClass
+	limited           bool
 	admissionSeq      uint64
 	enqueuedAt        time.Time
 	retryAt           time.Time
+	dispatchedAt      time.Time
 	result            Result
 	expireOnAdmission bool
 }
 
 // queue needs external synchronization. Callers must validate classes and keep queued requests unchanged.
-// The sender keeps one queue for messages and one for other requests, so each chat has a FIFO in each.
+// The sender keeps one queue for rate-limited requests and one for the rest, so each chat has a FIFO in each.
 type queue struct {
 	classes          [Background + 1]classQueue
 	current          Class
@@ -40,6 +42,8 @@ type classQueue struct {
 	depth   int
 	chats   map[int64]*chatQueue
 	active  list.List
+	// activeWeight sums the share of every chat in active.
+	activeWeight float64
 }
 
 type chatQueue struct {
@@ -49,6 +53,8 @@ type chatQueue struct {
 	weight   float64
 	credit   float64
 	eligible bool
+	// share is the weight counted in activeWeight while the chat is active.
+	share float64
 }
 
 func newQueue(chatCap int, classWeights [Background + 1]int) *queue {
@@ -96,7 +102,7 @@ func (q *queue) insert(entry *item) {
 		chat = &chatQueue{id: chatID}
 		lane.chats[chatID] = chat
 		if _, parked := q.parked[chatID]; !parked {
-			chat.active = lane.active.PushBack(chat)
+			q.activate(class, chat)
 		}
 	}
 	lane.depth++
@@ -249,7 +255,44 @@ func (lane *classQueue) deactivate(chat *chatQueue) {
 		lane.active.Remove(chat.active)
 		chat.active = nil
 		chat.credit = 0
+		lane.activeWeight -= chat.share
+		if lane.active.Len() == 0 {
+			lane.activeWeight = 0
+		}
 	}
+}
+
+func (q *queue) activate(class Class, chat *chatQueue) {
+	lane := &q.classes[class]
+	chat.active = lane.active.PushBack(chat)
+	chat.share = q.weightFor(class, chat.id)
+	lane.activeWeight += chat.share
+}
+
+// reweigh updates activeWeight after the chat's Deadline weight changed.
+func (q *queue) reweigh(chatID int64) {
+	lane := &q.classes[Deadline]
+	if chat := lane.chats[chatID]; chat != nil && chat.active != nil {
+		share := q.weightFor(Deadline, chatID)
+		lane.activeWeight += share - chat.share
+		chat.share = share
+	}
+}
+
+// turns estimates how many requests the class serves up to and including a new request for the chat, by
+// its DRR share.
+func (q *queue) turns(class Class, chatID int64, now time.Time) float64 {
+	q.expireWeights(now)
+	lane := &q.classes[class]
+	weight, total, queued := q.weightFor(class, chatID), lane.activeWeight, 0
+	chat := lane.chats[chatID]
+	if chat != nil {
+		queued = chat.items.Len()
+	}
+	if chat == nil || chat.active == nil {
+		total += weight
+	}
+	return float64(queued+1) * total / weight
 }
 
 func (q *queue) park(chatID int64) {
@@ -274,7 +317,7 @@ func (q *queue) unpark(chatID int64) {
 	for class := Deadline; class <= Background; class++ {
 		lane := &q.classes[class]
 		if chat := lane.chats[chatID]; chat != nil {
-			chat.active = lane.active.PushBack(chat)
+			q.activate(class, chat)
 		}
 	}
 }
@@ -395,11 +438,13 @@ func (q *queue) setWeight(chatID int64, w float64, until time.Time) bool {
 		weight.value = w
 		weight.until = until
 		heap.Fix(&q.expiry, weight.index)
+		q.reweigh(chatID)
 		return true
 	}
 	weight := &chatWeight{chatID: chatID, value: w, until: until}
 	q.weights[chatID] = weight
 	heap.Push(&q.expiry, weight)
+	q.reweigh(chatID)
 	if len(q.weights) > chatWeightCap {
 		q.evictWeight()
 	}
@@ -409,6 +454,7 @@ func (q *queue) setWeight(chatID int64, w float64, until time.Time) bool {
 func (q *queue) evictWeight() {
 	evicted := heap.Pop(&q.expiry).(*chatWeight)
 	delete(q.weights, evicted.chatID)
+	q.reweigh(evicted.chatID)
 }
 
 func (q *queue) expireWeights(now time.Time) {

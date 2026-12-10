@@ -82,11 +82,11 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 			return w.claim.total
 		},
 		wouldMiss: func(by time.Time) bool {
-			target := s.Chat
+			target, method := s.Chat, p0Method
 			if s.Mode == ModePrivate {
-				target = s.UserChatID
+				target, method = s.UserChatID, privateP0Method
 			}
-			return g.deps.Sender.WouldMiss(sender.Deadline, target, by)
+			return g.deps.Sender.WouldMiss(sender.Deadline, target, method, by)
 		},
 	})
 	g.sendRaidSummary(raidEnded)

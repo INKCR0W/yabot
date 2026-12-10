@@ -169,6 +169,7 @@ func (s *Sender) dispatchMessage(now time.Time) (time.Time, bool) {
 
 func (s *Sender) start(now time.Time, sched *scheduler, entry *item) {
 	class := entry.request.Class
+	entry.dispatchedAt = now
 	run := &call{entry: entry}
 	s.calls[run] = struct{}{}
 	sched.live++
@@ -187,7 +188,7 @@ func (s *Sender) dropAll(entries []*item, reason DropReason) {
 }
 
 func (s *Sender) refundTokens(now time.Time, entry *item) {
-	if entry.method == methodMessage {
+	if entry.limited {
 		s.messageBucket.refund(now)
 		s.chatBuckets.refund(now, entry.request.ChatID, entry.method)
 	}

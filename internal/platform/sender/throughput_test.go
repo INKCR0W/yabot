@@ -95,6 +95,10 @@ func TestThroughputNonMessageRequestsUseAllWorkers(t *testing.T) {
 				s := gateRuntimeStart(t, throughputDeps(t))
 				defer gateRuntimeStop(t, s)
 				var completed atomic.Int64
+				// Rate-limited admin writes in the same class and chats must not slow these down.
+				for i := range 1000 {
+					gateRuntimeEnqueue(t, s, throughputRequest(tc.class, -int64(i%400)-1, "banChatMember", time.Time{}, nil, nil))
+				}
 				for i := range 8000 {
 					gateRuntimeEnqueue(t, s, throughputRequest(tc.class, -int64(i%400)-1, tc.method, time.Time{}, nil, &completed))
 				}
@@ -136,6 +140,62 @@ func TestThroughputMessagesShareOneRate(t *testing.T) {
 		}
 		if got := others.Load(); got != 2000 {
 			t.Errorf("other requests completed = %d, want all 2000 despite the message backlog", got)
+		}
+	})
+}
+
+func TestThroughputAdminWritesShareMessageRate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := throughputDeps(t)
+		s := gateRuntimeStart(t, d)
+		defer gateRuntimeStop(t, s)
+		start := time.Now()
+		var bans startLog
+		for i := range 1000 {
+			gateRuntimeEnqueue(t, s, throughputRequest(Interactive, -int64(i)-1, "banChatMember", start.Add(time.Minute), &bans, nil))
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+
+		starts := bans.snapshot()
+		checkModelRuntimeRate(t, d.MessageRPS, d.MessageBurst, starts)
+		var firstSecond int
+		for _, at := range starts {
+			if at.Before(start.Add(time.Second)) {
+				firstSecond++
+			}
+		}
+		if limit := int(d.MessageRPS) + d.MessageBurst; firstSecond > limit {
+			t.Errorf("bans started in the first second = %d, want at most %d", firstSecond, limit)
+		}
+		if got, want := len(starts), d.MessageBurst+3*int(d.MessageRPS)-1; got < want {
+			t.Errorf("bans started in 3s = %d, want at least %d", got, want)
+		}
+	})
+}
+
+// Admin writes spend global message tokens but not a chat's message bucket.
+func TestThroughputAdminWritesSkipChatMessageBucket(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := gateRuntimeStart(t, throughputDeps(t))
+		defer gateRuntimeStop(t, s)
+		const chat = -42
+		var completed atomic.Int64
+		for _, method := range []string{"banChatMember", "unbanChatMember", "deleteMessage", "answerCallbackQuery"} {
+			for range 5 {
+				gateRuntimeEnqueue(t, s, throughputRequest(Decision, chat, method, time.Time{}, nil, &completed))
+			}
+		}
+		gateRuntimeEnqueue(t, s, throughputRequest(Decision, chat, "sendMessage", time.Time{}, nil, &completed))
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if got := completed.Load(); got != 21 {
+			t.Fatalf("requests to one group completed in 1s = %d, want 21", got)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if got := len(s.chatBuckets.entries); got != 1 {
+			t.Errorf("chat message buckets = %d, want only the one sendMessage created", got)
 		}
 	})
 }
@@ -199,12 +259,18 @@ func TestWouldMissNonMessageBacklogDrainsAtWorkerSpeed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := gateRuntimeStart(t, throughputDeps(t))
 		defer gateRuntimeStop(t, s)
+		// One returned call sets the average call time.
+		gateRuntimeEnqueue(t, s, throughputRequest(Deadline, -1, "approveChatJoinRequest", time.Now().Add(time.Minute), nil, nil))
+		time.Sleep(throughputRTT)
+		synctest.Wait()
 		start := time.Now()
 		for i := range 1000 {
 			gateRuntimeEnqueue(t, s, throughputRequest(Deadline, -int64(i)-1, "approveChatJoinRequest", start.Add(time.Minute), nil, nil))
 		}
+		// The workers are full, so the estimate applies: about 900 turns of 30 ms on the Deadline workers.
+		synctest.Wait()
 		deadline := start.Add(time.Second)
-		if s.WouldMiss(Deadline, -5000, deadline) {
+		if s.WouldMiss(Deadline, -5000, "approveChatJoinRequest", deadline) {
 			t.Fatal("WouldMiss reported a miss for a backlog that drains in time")
 		}
 		var completed atomic.Int64
@@ -230,13 +296,13 @@ func TestWouldMissReportsPauseLongerThanDeadline(t *testing.T) {
 		synctest.Wait()
 		gateRuntimeResult(t, done)
 		now := time.Now()
-		if !s.WouldMiss(Deadline, -1, now.Add(2*time.Second)) {
+		if !s.WouldMiss(Deadline, -1, "approveChatJoinRequest", now.Add(2*time.Second)) {
 			t.Error("WouldMiss ignored a join-request pause longer than the deadline")
 		}
 		if err := s.Enqueue(hangingRequest(Deadline, -1, "approveChatJoinRequest", now.Add(2*time.Second))); !errors.Is(err, ErrWouldMiss) {
 			t.Errorf("Enqueue during pause = %v, want ErrWouldMiss", err)
 		}
-		if s.WouldMiss(Deadline, -1, now.Add(6*time.Second)) {
+		if s.WouldMiss(Deadline, -1, "approveChatJoinRequest", now.Add(6*time.Second)) {
 			t.Error("WouldMiss reported a miss for a deadline after the pause")
 		}
 		message := hangingRequest(Deadline, 1, "sendMessage", now.Add(time.Second))

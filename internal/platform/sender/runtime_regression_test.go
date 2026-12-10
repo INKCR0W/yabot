@@ -210,11 +210,13 @@ func TestRuntimeOrdinaryRetryReturnsToQueueHead(t *testing.T) {
 
 func TestRuntimeExpiryBeforeAttemptReturnsTokens(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		pause bool
+		name   string
+		pause  bool
+		method string
 	}{
-		{name: "deadline reached"},
-		{name: "new pause reaches deadline", pause: true},
+		{name: "deadline reached", method: "sendMessage"},
+		{name: "new pause reaches deadline", pause: true, method: "sendMessage"},
+		{name: "admin write deadline reached", method: "banChatMember"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -243,7 +245,7 @@ func TestRuntimeExpiryBeforeAttemptReturnsTokens(t *testing.T) {
 					workerRuntimeReceive(t, started)
 				}
 				const remaining = 10 * time.Millisecond
-				r, done := gateRuntimeRequest(Background, chat, "sendMessage", time.Now().Add(remaining))
+				r, done := gateRuntimeRequest(Background, chat, tc.method, time.Now().Add(remaining))
 				r.Do = func(context.Context, *bot.Bot) error {
 					t.Error("expired request reached Do")
 					return nil

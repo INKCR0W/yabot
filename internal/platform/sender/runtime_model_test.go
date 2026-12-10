@@ -21,8 +21,9 @@ import (
 const modelRuntimeRetries = 3
 
 type modelRuntimeMethod struct {
-	name  string
-	scope methodClass
+	name    string
+	scope   methodClass
+	limited bool
 }
 
 type modelRuntimePlan struct {
@@ -49,10 +50,11 @@ type modelRuntimeTicket struct {
 }
 
 type modelRuntimeStart struct {
-	at    time.Time
-	class Class
-	chat  int64
-	scope methodClass
+	at      time.Time
+	class   Class
+	chat    int64
+	scope   methodClass
+	limited bool
 }
 
 // A modelRuntimeResponse pauses only when it is a 429 with a positive duration.
@@ -64,7 +66,7 @@ type modelRuntimeResponse struct {
 
 type modelRuntimeTrace struct {
 	mu sync.Mutex
-	// active counts other requests in flight; messages have their own pool.
+	// active counts unlimited requests in flight; rate-limited ones share the message pool.
 	active    [Background + 1]int
 	messages  int
 	starts    []modelRuntimeStart
@@ -111,7 +113,7 @@ func TestSenderRuntimeRandomized(t *testing.T) {
 			if until, blocked := s.gate.blockedUntil(at, r.ChatID, classifyMethod(r.Method)); blocked {
 				t.Errorf("dispatched %q for chat %d during pause until %v", r.Method, r.ChatID, until)
 			}
-			if entry.method == methodMessage {
+			if entry.limited {
 				busy := s.messages.quota.busy
 				if total := busy[Deadline] + busy[Decision] + busy[Interactive] + busy[Background]; busy[r.Class] < 1 || total > deps.MessageWorkers {
 					t.Errorf("message workers at dispatch: %v, want %s counted within %d", busy, r.Class, deps.MessageWorkers)
@@ -163,7 +165,7 @@ func TestSenderRuntimeRandomized(t *testing.T) {
 		// A token returned before the attempt is not a send, so the bucket is checked against attempts.
 		var messages []time.Time
 		for _, started := range trace.starts {
-			if started.scope == methodMessage {
+			if started.limited {
 				messages = append(messages, started.at)
 			}
 		}
@@ -173,9 +175,9 @@ func TestSenderRuntimeRandomized(t *testing.T) {
 
 func newModelRuntimePlan(rng *rand.Rand) modelRuntimePlan {
 	methods := [...]modelRuntimeMethod{
-		{"sendChatJoinRequestWebApp", methodJoinRequest}, {"approveChatJoinRequest", methodJoinRequest},
-		{"sendMessage", methodMessage}, {"editMessageText", methodMessage},
-		{"getChat", methodOther}, {"modelCustom", methodOther},
+		{"sendChatJoinRequestWebApp", methodJoinRequest, false}, {"approveChatJoinRequest", methodJoinRequest, false},
+		{"sendMessage", methodMessage, true}, {"editMessageText", methodMessage, true},
+		{"getChat", methodOther, false}, {"banChatMember", methodOther, true}, {"modelCustom", methodOther, true},
 	}
 	plan := modelRuntimePlan{
 		class:   Class(1 + rng.IntN(int(Background))),
@@ -212,7 +214,7 @@ func (trace *modelRuntimeTrace) request(t *testing.T, deps Deps, plan modelRunti
 			trace.mu.Lock()
 			attempt := ticket.started
 			ticket.started++
-			message := plan.method.scope == methodMessage
+			message := plan.method.limited
 			if message {
 				trace.messages++
 				if trace.messages > deps.MessageWorkers {
@@ -222,7 +224,7 @@ func (trace *modelRuntimeTrace) request(t *testing.T, deps Deps, plan modelRunti
 				trace.active[plan.class]++
 			}
 			active := trace.active
-			trace.starts = append(trace.starts, modelRuntimeStart{at, plan.class, plan.chat, plan.method.scope})
+			trace.starts = append(trace.starts, modelRuntimeStart{at, plan.class, plan.chat, plan.method.scope, plan.method.limited})
 			trace.mu.Unlock()
 
 			defer func() {
@@ -240,7 +242,7 @@ func (trace *modelRuntimeTrace) request(t *testing.T, deps Deps, plan modelRunti
 					ticket.ambiguous = true
 				}
 				trace.responses = append(trace.responses, modelRuntimeResponse{
-					modelRuntimeStart{time.Now(), plan.class, plan.chat, plan.method.scope}, limited, outcome.RetryAfter,
+					modelRuntimeStart{time.Now(), plan.class, plan.chat, plan.method.scope, plan.method.limited}, limited, outcome.RetryAfter,
 				})
 			}()
 			checkModelRuntimeConcurrency(t, deps, active)

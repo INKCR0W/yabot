@@ -1,6 +1,7 @@
 package sender
 
 import (
+	"math"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -45,6 +46,17 @@ func checkQueueRing(t *testing.T, q *queue) {
 				t.Fatalf("%v chat %d kept its scan mark", class, chat.id)
 			}
 			seen[chat.id] = true
+		}
+		var weight float64
+		for elem := lane.active.Front(); elem != nil; elem = elem.Next() {
+			chat := elem.Value.(*chatQueue)
+			if chat.share != q.weightFor(class, chat.id) {
+				t.Fatalf("%v chat %d counts share %v, weight %v", class, chat.id, chat.share, q.weightFor(class, chat.id))
+			}
+			weight += chat.share
+		}
+		if math.Abs(lane.activeWeight-weight) > 1e-9 {
+			t.Fatalf("%v active weight = %v, ring holds %v", class, lane.activeWeight, weight)
 		}
 		depth := 0
 		for id, chat := range lane.chats {
@@ -154,10 +166,13 @@ func TestQueueRandomizedModel(t *testing.T) {
 				model[key] = fifo
 			case op == 8:
 				for _, q := range queues {
-					if rng.IntN(2) == 0 {
+					switch rng.IntN(3) {
+					case 0:
 						q.park(chatID)
-					} else {
+					case 1:
 						q.unpark(chatID)
+					default:
+						q.setWeight(chatID, []float64{.25, .3, .5, 1}[rng.IntN(4)], now.Add(time.Duration(rng.IntN(3))*time.Second))
 					}
 				}
 			case op == 9:

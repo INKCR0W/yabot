@@ -185,9 +185,10 @@ func TestAcceptanceJoinRequestBurstUsesAllWorkers(t *testing.T) {
 				t.Logf("starts=%d/%d worker slots from %v to %v, during_arrivals=%d would_miss=%d busy=%d expired=%d",
 					stats.other, workers*rounds, stats.firstStart, stats.lastStart, stats.startsWhileArriving,
 					stats.wouldMiss, stats.busy, stats.expired)
-				// The backlog outlasts the last arrival by a full deadline, so every worker slot until then is used.
-				if want := rate * int((acceptanceArrivalWindow+acceptanceDeadline)/time.Second); stats.other != workers*rounds || stats.other < want {
-					t.Errorf("starts=%d, want every one of %d worker slots and at least %d", stats.other, workers*rounds, want)
+				// Admission sheds what cannot start in time; the rest keeps every worker busy until the last round.
+				if want := rate * int(acceptanceArrivalWindow/time.Second); stats.other <= workers*(rounds-1) || stats.startsWhileArriving != want || stats.wouldMiss == 0 {
+					t.Errorf("starts=%d of %d worker slots, %d during arrivals, would_miss=%d; want all but part of the last round, %d during arrivals and some shed",
+						stats.other, workers*rounds, stats.startsWhileArriving, stats.wouldMiss, want)
 				}
 			})
 		})

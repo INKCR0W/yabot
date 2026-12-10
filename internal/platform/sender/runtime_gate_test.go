@@ -36,11 +36,15 @@ func gateRuntimeDeps(t *testing.T) Deps {
 	}
 }
 
-// testEstimate returns the wait WouldMiss compares with the deadline.
+// testEstimate returns the pause part of the wait WouldMiss compares with the deadline.
 func testEstimate(s *Sender, class Class, chatID int64) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pauseWait(time.Now(), chatID, predictedMethod(class))
+	method := methodOther
+	if class == Deadline {
+		method = methodJoinRequest
+	}
+	return s.pauseWait(time.Now(), chatID, method)
 }
 
 func queuedDepth(s *Sender, class Class) int {
@@ -229,7 +233,7 @@ func TestSenderGateRuntimeEnqueueErrors(t *testing.T) {
 		gateRuntimeEnqueue(t, s, fullDeadline)
 		miss := rejected
 		miss.Class, miss.Method, miss.Deadline = fullDeadline.Class, fullDeadline.Method, time.Now()
-		if !s.WouldMiss(miss.Class, miss.ChatID, miss.Deadline) {
+		if !s.WouldMiss(miss.Class, miss.ChatID, miss.Method, miss.Deadline) {
 			t.Fatal("WouldMiss returned false for an expired deadline")
 		}
 		checkDrops(backgroundBusy)
@@ -307,7 +311,7 @@ func TestSenderRuntimePredictionInputs(t *testing.T) {
 		s := gateRuntimeStart(t, gateRuntimeDeps(t))
 		defer gateRuntimeStop(t, s)
 		for _, class := range []Class{0, Background + 1} {
-			if s.WouldMiss(class, 1, time.Now()) {
+			if s.WouldMiss(class, 1, "getChat", time.Now()) {
 				t.Errorf("invalid class %d produced a prediction", class)
 			}
 		}
@@ -316,13 +320,13 @@ func TestSenderRuntimePredictionInputs(t *testing.T) {
 		gateRuntimeEnqueue(t, s, r)
 		synctest.Wait()
 		gateRuntimeResult(t, done)
-		if s.WouldMiss(Decision, 1, time.Time{}) {
+		if s.WouldMiss(Decision, 1, "getChat", time.Time{}) {
 			t.Error("request without a deadline would miss")
 		}
 		if got := testEstimate(s, Decision, 1); got != 2*time.Second {
 			t.Errorf("Decision estimate during other-method pause = %v, want 2s", got)
 		}
-		if !s.WouldMiss(Decision, 1, time.Now().Add(time.Second)) {
+		if !s.WouldMiss(Decision, 1, "getChat", time.Now().Add(time.Second)) {
 			t.Error("Decision estimate excluded its method pause")
 		}
 		if got := testEstimate(s, Deadline, 1); got != 0 {
@@ -345,7 +349,7 @@ func TestSenderRuntimeConcurrentWeightsAndPrediction(t *testing.T) {
 			})
 		}
 		for chat := int64(1); chat <= 50; chat++ {
-			if s.WouldMiss(Deadline, chat, until) {
+			if s.WouldMiss(Deadline, chat, "sendChatJoinRequestWebApp", until) {
 				t.Errorf("WouldMiss for idle chat %d = true, want false", chat)
 			}
 		}
@@ -373,6 +377,7 @@ func TestSenderGateRuntimePrediction(t *testing.T) {
 		if got := testEstimate(s, Deadline, 4); got != 2*time.Second {
 			t.Fatalf("paused wait = %v, want 2s", got)
 		}
+		// No Deadline call has returned, so the backlog adds nothing and only the 2-second pause decides.
 		for _, tc := range []struct {
 			delay time.Duration
 			miss  bool
@@ -387,7 +392,7 @@ func TestSenderGateRuntimePrediction(t *testing.T) {
 			loops, tokens, depth := s.loops, s.messageBucket, s.others.queue.depth(Deadline)
 			s.mu.Unlock()
 			for range 5 {
-				if got := s.WouldMiss(r.Class, r.ChatID, r.Deadline); got != tc.miss {
+				if got := s.WouldMiss(r.Class, r.ChatID, r.Method, r.Deadline); got != tc.miss {
 					t.Fatalf("WouldMiss at %v = %t, want %t", tc.delay, got, tc.miss)
 				}
 			}
@@ -957,6 +962,59 @@ func TestSenderGateRuntimeGlobalPause(t *testing.T) {
 			t.Fatalf("first burst elapsed = %v, want 31s", elapsed)
 		}
 	})
+}
+
+// Admin writes run on the message scheduler, yet their 429s still pause only the other method class.
+func TestSenderGateRuntimeAdminWritePauseScope(t *testing.T) {
+	for _, tc := range []struct {
+		trigger string
+		paused  []string
+		free    []string
+	}{
+		{"banChatMember", []string{"getChat", "unbanChatMember"}, []string{"sendMessage", "approveChatJoinRequest"}},
+		{"sendMessage", []string{"editMessageText"}, []string{"banChatMember", "getChat", "approveChatJoinRequest"}},
+	} {
+		t.Run(tc.trigger, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := gateRuntimeStart(t, gateRuntimeDeps(t))
+				defer gateRuntimeStop(t, s)
+				trigger, triggerDone := gateRuntimeRequest(Decision, 0, tc.trigger, time.Time{})
+				trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 5} }
+				trigger.NoRetry = true
+				gateRuntimeEnqueue(t, s, trigger)
+				synctest.Wait()
+				gateRuntimeResult(t, triggerDone)
+				var paused, free []<-chan Result
+				for i, method := range tc.paused {
+					r, done := gateRuntimeRequest(Decision, int64(i+10), method, time.Time{})
+					gateRuntimeEnqueue(t, s, r)
+					paused = append(paused, done)
+				}
+				for i, method := range tc.free {
+					r, done := gateRuntimeRequest(Decision, int64(i+20), method, time.Time{})
+					gateRuntimeEnqueue(t, s, r)
+					free = append(free, done)
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				for i, done := range free {
+					if r := gateRuntimeResult(t, done); r.Outcome.Class != telegram.OK {
+						t.Errorf("%s during the pause = %+v, want it sent", tc.free[i], r)
+					}
+				}
+				for _, done := range paused {
+					gateRuntimePending(t, done)
+				}
+				time.Sleep(5 * time.Second)
+				synctest.Wait()
+				for i, done := range paused {
+					if r := gateRuntimeResult(t, done); r.Outcome.Class != telegram.OK {
+						t.Errorf("%s after the pause = %+v, want it sent", tc.paused[i], r)
+					}
+				}
+			})
+		})
+	}
 }
 
 // Queue depth and busy workers add the message scheduler to the other one.

@@ -24,10 +24,11 @@ type Deps struct {
 	ReservedDecision int
 	CapInteractive   int
 	CapBackground    int
-	// MessageRPS limits message methods across all chats. Other methods are limited only by workers.
+	// MessageRPS limits rate-limited methods (all but join requests and get* queries) across all chats.
+	// Join requests and queries are limited only by workers.
 	MessageRPS   float64
 	MessageBurst int
-	// MessageWorkers is a separate pool for message methods, which Workers and its quotas do not cover.
+	// MessageWorkers is a separate pool for rate-limited methods, which Workers and its quotas do not cover.
 	// Its class quotas follow the default main pool's proportions.
 	MessageWorkers int
 	ClassWeights   [4]int // Deadline, Decision, Interactive, Background.
@@ -67,8 +68,10 @@ type Sender struct {
 	retries       retryHeap
 	expireChats   map[classChat]struct{}
 	completions   []completion
-	globalPause   bool
-	pauseLogs     []bool
+	// callTime averages Deadline calls on the main scheduler from dispatch to return; zero before the first.
+	callTime    time.Duration
+	globalPause bool
+	pauseLogs   []bool
 
 	loops                   uint64
 	pauseScans              uint64
@@ -79,7 +82,8 @@ type Sender struct {
 	retryRandom             func(int64) int64
 }
 
-// scheduler is one of two independent schedulers: messages, which spend message tokens, and other requests.
+// scheduler is one of two independent schedulers: messages, which run every rate-limited method and spend
+// message tokens, and others, which run join requests and get* queries.
 // live counts the worker goroutines it started, including those still delivering a result.
 type scheduler struct {
 	queue *queue
@@ -89,7 +93,7 @@ type scheduler struct {
 }
 
 func (s *Sender) schedulerFor(entry *item) *scheduler {
-	if entry.method == methodMessage {
+	if entry.limited {
 		return &s.messages
 	}
 	return &s.others
@@ -208,12 +212,11 @@ func (s *Sender) Enqueue(r Request) error {
 		return ErrClosed
 	}
 	now := time.Now()
-	method := classifyMethod(r.Method)
-	if r.Class == Deadline && s.wouldMiss(now, r.ChatID, method, r.Deadline) {
+	entry := &item{request: r, method: classifyMethod(r.Method), limited: rateLimited(r.Method), enqueuedAt: now}
+	if r.Class == Deadline && s.wouldMiss(now, entry) {
 		s.metrics.countDrop(r.Class, "would_miss")
 		return ErrWouldMiss
 	}
-	entry := &item{request: r, method: method, enqueuedAt: now}
 	if err := s.schedulerFor(entry).queue.push(entry); err != nil {
 		s.metrics.countDrop(r.Class, Busy.String())
 		return err
@@ -227,22 +230,31 @@ func (s *Sender) Enqueue(r Request) error {
 	return nil
 }
 
-// WouldMiss is primarily for Deadline requests, for which it assumes a join-request method.
-func (s *Sender) WouldMiss(class Class, chatID int64, deadline time.Time) bool {
+// WouldMiss predicts whether a request for the method would miss the deadline. Enqueue rejects only
+// Deadline requests on this prediction.
+func (s *Sender) WouldMiss(class Class, chatID int64, method string, deadline time.Time) bool {
 	if !class.valid() || deadline.IsZero() {
 		return false
 	}
+	entry := &item{request: Request{Class: class, ChatID: chatID, Deadline: deadline}, method: classifyMethod(method), limited: rateLimited(method)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.wouldMiss(time.Now(), chatID, predictedMethod(class), deadline)
+	return s.wouldMiss(time.Now(), entry)
 }
 
-func (s *Sender) wouldMiss(now time.Time, chatID int64, method methodClass, deadline time.Time) bool {
-	return !now.Add(s.pauseWait(now, chatID, method)).Before(deadline)
+// wouldMiss adds the backlog wait only for Deadline requests outside the message scheduler, whose pace
+// the message limit sets.
+// A message the backlog delays past its deadline expires in the queue instead, once it is its chat's head.
+func (s *Sender) wouldMiss(now time.Time, entry *item) bool {
+	r := entry.request
+	wait := s.pauseWait(now, r.ChatID, entry.method)
+	if r.Class == Deadline && !entry.limited {
+		// The queue does not drain during a pause.
+		wait += s.backlogWait(now, r.ChatID)
+	}
+	return !now.Add(wait).Before(r.Deadline)
 }
 
-// pauseWait is the only wait predicted at admission. A request that the backlog delays past its deadline
-// expires in the queue instead, once it is its chat's head.
 func (s *Sender) pauseWait(now time.Time, chatID int64, method methodClass) time.Duration {
 	if until, paused := s.gate.blockedUntil(now, chatID, method); paused {
 		return until.Sub(now)
@@ -250,11 +262,31 @@ func (s *Sender) pauseWait(now time.Time, chatID int64, method methodClass) time
 	return 0
 }
 
-func predictedMethod(class Class) methodClass {
-	if class == Deadline {
-		return methodJoinRequest
+// backlogWait is the time the main scheduler takes to reach the chat's DRR turn among queued Deadline
+// requests and finish its call: turns times the average call duration, over the workers Deadline has or
+// can take now, plus one call.
+// It is zero before any call has returned, as the average is, and while fewer Deadline requests wait
+// than could take a worker right now, as those are only waiting to be dispatched.
+func (s *Sender) backlogWait(now time.Time, chatID int64) time.Duration {
+	others := &s.others
+	free := min(others.limit-others.live, others.quota.room(Deadline))
+	if others.queue.depth(Deadline) < free {
+		return 0
 	}
-	return methodOther
+	// With no slot now, one opens when any worker returns.
+	slots := max(1, others.quota.busy[Deadline]+free)
+	// The request's own call must also end before its deadline.
+	return time.Duration(others.queue.turns(Deadline, chatID, now)*float64(s.callTime)/float64(slots)) + s.callTime
+}
+
+// recordCallTime folds one Deadline call, from dispatch to return, into an average over about the last
+// 16 calls.
+func (s *Sender) recordCallTime(d time.Duration) {
+	if s.callTime == 0 {
+		s.callTime = max(d, 1)
+		return
+	}
+	s.callTime = max(s.callTime+(d-s.callTime)/16, 1)
 }
 
 // SetChatWeight applies a temporary weight to the chat's Deadline requests.

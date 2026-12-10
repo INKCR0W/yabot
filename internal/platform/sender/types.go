@@ -71,8 +71,10 @@ type Request struct {
 	// ChatID is zero for requests with no associated chat.
 	ChatID int64
 	// Method must be the exact Bot API name (e.g. sendMessage or approveChatJoinRequest).
-	// Its prefix picks the worker pool, rate limits and 429 scope: send*, edit*, copyMessage* and forwardMessage*
-	// are messages, except the four join-request methods. Metrics label only known methods, the rest as other.
+	// Every method except the four join-request methods and get* queries shares the message scheduler and
+	// the global message limit. Only send*, edit*, copyMessage* and forwardMessage* spend per-chat message
+	// tokens; 429 pauses are scoped to join requests, those messages, or everything else.
+	// Metrics label only known methods, the rest as other.
 	Method string
 	// Deadline is required for Deadline and Interactive requests. Otherwise zero means no deadline.
 	Deadline time.Time

@@ -34,14 +34,21 @@ func newMessageQuota(workers int) workerQuota {
 }
 
 func (q *workerQuota) canTake(class Class) bool {
-	if q.busy[class] < q.reserved[class] {
-		return true
-	}
+	return q.room(class) > 0
+}
+
+// room is how many more workers the class may take now: its free reservation and the free shared
+// workers, within its cap.
+func (q *workerQuota) room(class Class) int {
 	sharedUsed := 0
 	for c := Deadline; c <= Background; c++ {
 		sharedUsed += max(0, q.busy[c]-q.reserved[c])
 	}
-	return sharedUsed < q.shared && (q.caps[class] == 0 || q.busy[class] < q.caps[class])
+	room := max(0, q.reserved[class]-q.busy[class]) + q.shared - sharedUsed
+	if q.caps[class] != 0 {
+		room = min(room, q.caps[class]-q.busy[class])
+	}
+	return max(0, room)
 }
 
 type call struct {
@@ -132,6 +139,9 @@ func (s *Sender) finishAttempt(run *call, outcome telegram.Outcome, err error) {
 	}
 	entry.result = result
 	var expiresDuringPause bool
+	if r.Class == Deadline && !entry.limited {
+		s.recordCallTime(now.Sub(entry.dispatchedAt))
+	}
 	if outcome.RateLimited {
 		s.record429(now, r.ChatID, entry.method, outcome.RetryAfter)
 	} else {

@@ -654,11 +654,12 @@ func TestPrivateApplicationForARemovedChatOnlyReportsIt(t *testing.T) {
 	}
 }
 
-// weightedGroupSender predicts a miss only for the group, as during a raid.
+// weightedGroupSender predicts a miss for anything but the private message, as during a raid
+// with a join-request backlog.
 type weightedGroupSender struct{ *runtimeSender }
 
-func (weightedGroupSender) WouldMiss(_ sender.Class, chat int64, _ time.Time) bool {
-	return chat == apiChat
+func (weightedGroupSender) WouldMiss(_ sender.Class, chat int64, method string, _ time.Time) bool {
+	return chat != apiUser || method != privateP0Method
 }
 
 func TestPrivateApplicationPredictsDeliveryToThePrivateChat(t *testing.T) {

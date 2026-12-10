@@ -173,7 +173,7 @@ docker compose logs --tail=100 -f
 
 回滚：把 `docker-compose.yml` 里的 `image` 改成旧版本号，再 `docker compose pull && docker compose up -d`。如果新版本改过数据库结构，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。异机备份也只留 7 天，所以回滚要在升级后一周内做。
 
-升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。出站不再统一限速 25 次/秒的版本，要把 `[sender]` 整段换成新示例里的写法：新版本删掉了 `global_rps` 和 `global_burst`，新增 `message_rps`、`message_burst`、`message_workers`，旧配置里还留着 `global_rps`、`global_burst` 会启动失败，日志写明 `unknown TOML keys`；只留 `workers = 16` 之类的旧配额、其余用新默认值，也会因配额校验不通过而启动失败。回滚到旧版本时，`[sender]` 也要换回旧写法，旧版本不认识 `message_rps`、`message_burst`、`message_workers`，删掉这几项或换回原来的 `[sender]` 即可。
+升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。出站不再统一限速 25 次/秒的版本，要把 `[sender]` 整段换成新示例里的写法：新版本删掉了 `global_rps` 和 `global_burst`，新增 `message_rps`、`message_burst`、`message_workers`，旧配置里还留着 `global_rps`、`global_burst` 会启动失败，日志写明 `unknown TOML keys`；只留 `workers = 16` 之类的旧配额、其余用新默认值，也会因配额校验不通过而启动失败。回滚到旧版本时，`[sender]` 也要换回旧写法，旧版本不认识 `message_rps`、`message_burst`、`message_workers`，删掉这几项或换回原来的 `[sender]` 即可。同一版本把 `[http]` 的 `max_inflight` 默认值从 256 提到了 2048；照旧示例写了 `max_inflight = 256` 的，改成 2048 或删掉这一行用默认值。
 
 ## 7. 备份与恢复
 
@@ -238,6 +238,8 @@ curl -i http://127.0.0.1:9090/healthz
 ## 8. 需要关注的信号
 
 没有告警系统，admin 端口只在本机，靠你自己上去看。计数器每次重启归零，看增长要比较同一次运行里两个时间点的读数。
+
+容量参考（压测条件：2 核 2G 容器，模拟 Telegram 往返 30±20 ms）：Telegram 交给 YaBot 的申请能持续处理约 800 条/秒。过载时 YaBot 按最近的平均调用耗时和可用 worker 数估计排队时间，赶不上的新申请直接记为错过（`result="missed"`），留给管理员审批，让已接下的申请尽量在处理窗口内完成；已接下的申请仍可能过期。私信、群里的消息和封禁、解封、按钮应答这类管理操作由 YaBot 合计限制在 `message_rps`（默认 30 次/秒，对应 Telegram 公开的发消息限额；管理操作是否计入 Telegram 的限额没有公开说明，YaBot 按计入处理）：私信验证的申请每条都要发一条私信，持续流量下私信验证整体不超过约 30 条/秒，与其他消息同时进行时更少，排不上的申请到窗口过期后记为错过；群主批量操作时也会排队。
 
 ```sh
 curl -s http://127.0.0.1:9090/metrics |

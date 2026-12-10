@@ -129,8 +129,8 @@ func (s *runtimeSender) Enqueue(req sender.Request) error {
 	}
 }
 
-func (*runtimeSender) WouldMiss(sender.Class, int64, time.Time) bool { return false }
-func (*runtimeSender) SetChatWeight(int64, float64, time.Time)       {}
+func (*runtimeSender) WouldMiss(sender.Class, int64, string, time.Time) bool { return false }
+func (*runtimeSender) SetChatWeight(int64, float64, time.Time)               {}
 
 type runtimeReport struct {
 	kind            reportKind

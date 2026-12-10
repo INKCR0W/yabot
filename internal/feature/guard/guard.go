@@ -35,7 +35,7 @@ type guardStore interface {
 
 type requestSender interface {
 	Enqueue(sender.Request) error
-	WouldMiss(sender.Class, int64, time.Time) bool
+	WouldMiss(sender.Class, int64, string, time.Time) bool
 	SetChatWeight(int64, float64, time.Time)
 }
 
