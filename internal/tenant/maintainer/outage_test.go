@@ -256,10 +256,12 @@ func TestFullAlertQueueDropsAndCounts(t *testing.T) {
 		if want := float64(2*incidents - 1 - 64); dropped != want {
 			t.Fatalf("dropped alerts = %v, want %v", dropped, want)
 		}
-		tg.answer(t, inFlight, http.StatusOK)
+		// Stop first so the queued alerts are not sent once the request in flight completes.
 		if err := m.Stop(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+		tg.answer(t, inFlight, http.StatusOK)
+		tg.idle(t)
 	})
 }
 
