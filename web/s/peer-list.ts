@@ -1,13 +1,13 @@
 export type PeerListScope = "group" | "global";
 
-export type Peer = { id: number; name: string; username: string };
+export type PeerName = { name: string; username: string };
 
-export type PeerListEntry = Peer & { title?: string; added_at: number };
+export type Peer = PeerName & { id: number };
+
+// Names are looked up separately; title is the group title of a global blacklist entry.
+export type PeerListEntry = { id: number; title?: string; added_at: number };
 
 export type PeerListPage = { entries: PeerListEntry[]; next: number | null };
-
-// The cursor a failed load used: null for the first page.
-export type LoadFailure = { message: string; after: number | null };
 
 export type PreviewPeer = Peer & { type?: "user" | "group" | "channel" };
 
@@ -45,26 +45,30 @@ type RowCopy = {
   peerUser: string;
 };
 
-export function formatPeerRow(entry: PeerListEntry, scope: PeerListScope, copy: RowCopy): { title: string; subtitle: string } {
+// Groups in the global blacklist show their stored title; every other row shows a name looked up separately.
+export function needsName(entry: PeerListEntry, scope: PeerListScope): boolean {
+  return scope === "group" || entry.id > 0;
+}
+
+// title is set only for rows that need no name. The subtitle repeats the ID only when named, since the title shows
+// the ID otherwise.
+export function formatPeerRow(entry: PeerListEntry, scope: PeerListScope, copy: RowCopy, named: boolean): { title?: string; subtitle: string } {
   const date = new Date(entry.added_at * 1000);
   const monthDay = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  if (scope === "global" && entry.id < 0) {
+  if (!needsName(entry, scope)) {
     const details = entry.title ? [copy.peerGroup, entry.id, monthDay] : [copy.peerGroup, monthDay];
     return { title: entry.title || String(entry.id), subtitle: details.join(" · ") };
   }
-  const details = scope === "global" ? [copy.peerUser] : [];
-  if (entry.name) {
-    details.push(String(entry.id));
-  }
-  details.push(scope === "global" ? monthDay : copy.addedOn(monthDay));
-  return { title: peerTitle(entry), subtitle: details.join(" · ") };
+  const id = named ? [entry.id] : [];
+  const details = scope === "global" ? [copy.peerUser, ...id, monthDay] : [...id, copy.addedOn(monthDay)];
+  return { subtitle: details.join(" · ") };
 }
 
 // Telegram rejects a popup whose message is longer than 256 UTF-16 code units.
 const maxPopupMessageLength = 256;
 
-export function removalMessage(entry: PeerListEntry, removeTitle: (name: string) => string): string {
-  const message = removeTitle(entry.title || entry.name || String(entry.id));
+export function removalMessage(entry: PeerListEntry, name: string | undefined, removeTitle: (name: string) => string): string {
+  const message = removeTitle(entry.title || name || String(entry.id));
   return message.length <= maxPopupMessageLength ? message : removeTitle(String(entry.id));
 }
 
@@ -78,12 +82,4 @@ export function addablePeerID(ref: PeerRef | undefined, preview: PeerPreview | u
     return ref.value;
   }
   return preview.kind === "ready" ? preview.peer.id : undefined;
-}
-
-// A failed load retries exactly its own request; otherwise the next page is offered. undefined hides the cell.
-export function moreCursor(next: number | null, failure: LoadFailure | undefined): number | null | undefined {
-  if (failure) {
-    return failure.after;
-  }
-  return next ?? undefined;
 }

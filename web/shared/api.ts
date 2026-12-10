@@ -27,6 +27,7 @@ export async function request<T = unknown>(
   path: string,
   body?: unknown,
   headers?: HeadersInit,
+  signal?: AbortSignal,
 ): Promise<APIResult<T>> {
   const requestHeaders = new Headers(headers);
   requestHeaders.set("Accept", "application/json");
@@ -45,7 +46,7 @@ export async function request<T = unknown>(
   let response: Response;
   let text: string;
   try {
-    response = await fetch(path, { method, headers: requestHeaders, body: json, mode: "same-origin" });
+    response = await fetch(path, { method, headers: requestHeaders, body: json, mode: "same-origin", signal });
     text = await response.text();
   } catch {
     return localError(0, "network");

@@ -1,0 +1,22 @@
+{
+  "status": 200,
+  "body": {
+    "names": [
+      {
+        "id": 6612009871,
+        "name": "王五",
+        "username": "wangwu"
+      },
+      {
+        "id": 904411234,
+        "name": "Crypto Signals",
+        "username": ""
+      },
+      {
+        "id": 5130022871,
+        "name": "李四",
+        "username": "lisi_shop"
+      }
+    ]
+  }
+}

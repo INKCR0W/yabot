@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-telegram/bot"
@@ -56,7 +57,7 @@ func (m *Maintainer) previewPeer(w http.ResponseWriter, r *http.Request) {
 	}
 	requestChatID, _ := target.(int64)
 	var chat *models.ChatFullInfo
-	found := peerlist.LookupNames(r.Context(), m.deps.Sender, []peerlist.NameLookup{{
+	found := peerlist.PreviewName(r.Context(), m.deps.Sender, peerlist.NameLookup{
 		ChatID: requestChatID, Method: "getChat",
 		Fetch: func(ctx context.Context, b *bot.Bot) (peerlist.PeerName, error) {
 			var err error
@@ -65,7 +66,7 @@ func (m *Maintainer) previewPeer(w http.ResponseWriter, r *http.Request) {
 			}
 			return peerlist.ChatName(chat), nil
 		},
-	}})[0]
+	})
 	switch {
 	case found.Missing():
 		m.fail(w, r, http.StatusNotFound, api.CodeNotFound, slog.LevelInfo)
@@ -89,4 +90,39 @@ func peerType(chatType models.ChatType) string {
 	default:
 		return "group"
 	}
+}
+
+type peerName struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
+}
+
+// readNames looks up only users on the global blacklist, so the endpoint cannot be used to read the name of an
+// arbitrary user. Other IDs get empty names.
+func (m *Maintainer) readNames(w http.ResponseWriter, r *http.Request) {
+	ids, ok := peerlist.ParseNameIDs(r.URL.RawQuery)
+	if !ok {
+		m.badRequest(w, r)
+		return
+	}
+	var known []int64
+	var lookups []peerlist.NameLookup
+	for _, id := range ids {
+		if m.deps.Lists.Listed(peerlist.Blacklist, peerlist.Global, id) {
+			known = append(known, id)
+			lookups = append(lookups, chatLookup(id))
+		}
+	}
+	found := peerlist.LookupNames(r.Context(), m.deps.Sender, lookups)
+	names := make([]peerName, len(ids))
+	for i, id := range ids {
+		names[i] = peerName{ID: id}
+		if at := slices.Index(known, id); at >= 0 {
+			names[i].Name, names[i].Username = found[at].Name, found[at].Username
+		}
+	}
+	m.deps.API.WriteJSON(w, http.StatusOK, struct {
+		Names []peerName `json:"names"`
+	}{names})
 }

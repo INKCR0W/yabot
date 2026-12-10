@@ -5,15 +5,12 @@ import (
 	"net/url"
 
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
 
 const applicationPageSize = 50
 
 type applicationEntry struct {
 	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	Username    string `json:"username"`
 	Status      string `json:"status"`
 	Reason      string `json:"reason"`
 	RequestedAt int64  `json:"requested_at"`
@@ -35,17 +32,11 @@ func (c *Console) readApplications(r *http.Request, chatID int64) (viewResponse,
 	if err != nil {
 		return nil, err
 	}
-	lookups := make([]peerlist.NameLookup, len(entries))
-	for i, entry := range entries {
-		lookups[i] = peerlist.MemberLookup(chatID, entry.UserID)
-	}
-	names := peerlist.LookupNames(r.Context(), c.deps.Sender, lookups)
 	page := applicationPage{Entries: make([]applicationEntry, 0, len(entries)), Next: next,
 		RetentionDays: c.deps.Applications.RetentionDays(chatID)}
-	for i, entry := range entries {
+	for _, entry := range entries {
 		page.Entries = append(page.Entries, applicationEntry{
-			ID: entry.UserID, Name: names[i].Name, Username: names[i].Username,
-			Status: entry.Status, Reason: entry.Reason, RequestedAt: entry.RequestedAt.UnixMilli(), Mode: entry.Mode,
+			ID: entry.UserID, Status: entry.Status, Reason: entry.Reason, RequestedAt: entry.RequestedAt.UnixMilli(), Mode: entry.Mode,
 		})
 	}
 	return func(chats.ChatSnapshot) any { return page }, nil

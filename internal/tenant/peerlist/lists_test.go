@@ -175,6 +175,18 @@ func TestMembershipSurvivesRestart(t *testing.T) {
 		if lists.Banned(chat) || !lists.Banned(otherChat) {
 			t.Error("unexpected banned chat membership")
 		}
+		for _, tc := range []struct {
+			kind         peerlist.Kind
+			chatID, peer int64
+			want         bool
+		}{
+			{peerlist.Operators, chat, 1, true}, {peerlist.Blacklist, chat, 1, false}, {peerlist.Blacklist, chat, 2, true},
+			{peerlist.Blacklist, chat, 3, false}, {peerlist.Blacklist, peerlist.Global, 3, true}, {peerlist.Operators, peerlist.Global, 3, false},
+		} {
+			if got := lists.Listed(tc.kind, tc.chatID, tc.peer); got != tc.want {
+				t.Errorf("Listed(%s, %d, %d) = %t, want %t", tc.kind, tc.chatID, tc.peer, got, tc.want)
+			}
+		}
 	}
 	check(lists)
 	stopStore(t, s)

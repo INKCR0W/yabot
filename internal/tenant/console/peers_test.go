@@ -1,17 +1,11 @@
 package console
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"path"
 	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
-
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
 
 // memberNameTransport answers getChatMember for the fixture chat by user_id.
@@ -45,67 +39,6 @@ var (
 	deactivated   = memberReply{http.StatusForbidden, `{"ok":false,"error_code":403,"description":"Forbidden: user is deactivated"}`}
 	telegramDown  = memberReply{http.StatusBadGateway, `{"ok":false,"error_code":502,"description":"Bad Gateway"}`}
 )
-
-func listedPeers(ids ...int64) listPageOverride {
-	return listPageOverride{page: func(context.Context, peerlist.Kind, int64, int64) ([]peerlist.Entry, int64, bool, error) {
-		entries := make([]peerlist.Entry, len(ids))
-		for i, id := range ids {
-			entries[i] = peerlist.Entry{PeerID: id, AddedAt: time.Unix(123, 0)}
-		}
-		return entries, 0, false, nil
-	}}
-}
-
-func TestChatListShowsLiveNamesAndLeavesFailuresEmpty(t *testing.T) {
-	for _, list := range []string{"blacklist", "operators"} {
-		t.Run(list, func(t *testing.T) {
-			f := newConsoleFixture(t, fixtureOptions{transport: memberNameTransport(t, map[string]memberReply{
-				"1": annMember, "2": telegramDown, "3": leftMember, "4": missingMember,
-			})}, func(d *Deps) { d.Lists = listedPeers(1, 2, 3, 4) })
-			response := f.get(t, detailPath+"/"+list, signedAuthorization(ownerID, "en", f.now), "en")
-			assertResponse(t, response, http.StatusOK, `{"entries":[
-				{"id":1,"name":"Ann Lee","username":"ann","added_at":123},
-				{"id":2,"name":"","username":"","added_at":123},
-				{"id":3,"name":"Bo","username":"","added_at":123},
-				{"id":4,"name":"","username":"","added_at":123}
-			],"next":null}`)
-			if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "ann") {
-				t.Errorf("logs contain a listed name: %s", logs)
-			}
-		})
-	}
-}
-
-func TestChatListNameLookupsShareOneDeadline(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		hung := make(chan sender.Request, 1)
-		started := time.Now()
-		f := newConsoleFixture(t, fixtureOptions{transport: memberNameTransport(t, map[string]memberReply{"1": annMember, "2": annMember})},
-			func(d *Deps) {
-				d.Lists = listedPeers(1, 2)
-				outbound := d.Sender
-				d.Sender = enqueueFunc(func(req sender.Request) error {
-					if req.Class != sender.Interactive || !req.NoRetry || !req.Deadline.Equal(started.Add(5*time.Second)) {
-						t.Errorf("lookup request = %s NoRetry=%t deadline %s", req.Class, req.NoRetry, req.Deadline)
-					}
-					select {
-					case hung <- req:
-						return nil
-					default:
-						return outbound.Enqueue(req)
-					}
-				})
-			})
-		response := f.get(t, detailPath+"/blacklist", signedAuthorization(ownerID, "en", f.now), "en")
-		if elapsed := time.Since(started); elapsed != 5*time.Second {
-			t.Errorf("page returned after %s, want the 5s lookup deadline", elapsed)
-		}
-		if response.Code != http.StatusOK || strings.Count(response.Body.String(), `"name":""`) != 1 {
-			t.Errorf("response = %d %s, want one name and one empty entry", response.Code, response.Body)
-		}
-		(<-hung).Done(sender.Result{})
-	})
-}
 
 func TestChatPeerPreview(t *testing.T) {
 	for _, tc := range []struct {

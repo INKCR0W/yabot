@@ -402,3 +402,58 @@ func TestHistoryRetentionFollowsCap(t *testing.T) {
 		})
 	}
 }
+
+func TestApplicantsMatchesActiveAndClosedApplicationsOfTheChat(t *testing.T) {
+	r, db := newHistoryRuntime(t, 30*day)
+	const other = apiChat - 1
+	now := r.clock.Now()
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 1, now, "")))
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(other, 2, now, "")))
+	seedHistory(t, db, apiChat, 3, ResultApproved, ReasonVerified, now, now)
+	seedHistory(t, db, apiChat, 3, ResultDeclined, ReasonVerifyFailed, now, now)
+	seedHistory(t, db, other, 4, ResultApproved, ReasonVerified, now, now)
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 5, now, "")))
+	seedHistory(t, db, apiChat, 5, ResultExpired, ReasonTimeout, now, now)
+
+	got, err := r.g.Applicants(t.Context(), apiChat, []int64{1, 2, 3, 4, 5, 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if want := []int64{1, 3, 5}; !slices.Equal(got, want) {
+		t.Errorf("Applicants = %v, want %v", got, want)
+	}
+	if got, err := r.g.Applicants(t.Context(), apiChat, nil); err != nil || len(got) != 0 {
+		t.Errorf("Applicants without IDs = %v, %v", got, err)
+	}
+}
+
+func TestApplicantsQueryUsesUserAndSessionKeys(t *testing.T) {
+	_, db := newHistoryRuntime(t, 30*day)
+	args := []any{apiChat}
+	for id := range 20 {
+		args = append(args, id+1)
+	}
+	args = append(append(args, args[1:]...), apiChat)
+	rows, err := db.Read().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+applicantsSQL(20), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(plan, "; ")
+	if !strings.Contains(joined, "guard_history USING INDEX guard_history_user_id") ||
+		!strings.Contains(joined, "guard_sessions USING COVERING INDEX sqlite_autoindex_guard_sessions_1") || strings.Contains(joined, "SCAN") {
+		t.Errorf("plan = %s, want the session key and the history user index without scans", joined)
+	}
+}

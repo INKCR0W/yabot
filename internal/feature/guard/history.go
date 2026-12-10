@@ -74,6 +74,38 @@ func (g *Guard) Applications(ctx context.Context, chatID int64, before string, l
 	return entries, last.String(), nil
 }
 
+// applicantsSQL matches n user IDs. Sessions use their primary key. History is pinned to the user index: one user
+// has few records while a busy chat can hold many, and without statistics the planner prefers the chat index.
+func applicantsSQL(n int) string {
+	marks := strings.Repeat(",?", n)[1:]
+	return `SELECT user_id FROM guard_sessions WHERE chat_id = ? AND user_id IN (` + marks + `)
+UNION SELECT user_id FROM guard_history INDEXED BY guard_history_user_id WHERE user_id IN (` + marks + `) AND chat_id = ?`
+}
+
+// Applicants reads committed rows only.
+func (g *Guard) Applicants(ctx context.Context, chatID int64, userIDs []int64) ([]int64, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	ids := make([]any, len(userIDs))
+	for i, id := range userIDs {
+		ids[i] = id
+	}
+	args := append(append(append([]any{chatID}, ids...), ids...), chatID)
+	var found []int64
+	err := readRows(ctx, g.deps.Store.Read(), "guard applicants", applicantsSQL(len(userIDs)), func(rows *sql.Rows) (int64, error) {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return 0, errors.New("decode guard applicant")
+		}
+		return id, nil
+	}, func(id int64) error {
+		found = append(found, id)
+		return nil
+	}, args...)
+	return found, err
+}
+
 // RetentionDays is the chat's history setting capped by the configured retention.
 func (g *Guard) RetentionDays(chatID int64) int {
 	days, _ := strconv.Atoi(g.settings.Get(chatID).HistoryDays)

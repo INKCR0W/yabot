@@ -4,6 +4,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
 import { request } from "../shared/api";
 import type { APIResult } from "../shared/api";
+import { forgetLists, forgetOnAccessLoss } from "./list-cache";
 import { navigate } from "./nav";
 import type { Entry, NavAction, Page } from "./nav";
 
@@ -47,11 +48,17 @@ export function useUnsavedChanges(changed: ReadonlySignal<boolean>) {
   }, [changed]);
 }
 
-// A 401 from an authenticated endpoint replaces the whole app with the reopen page.
-export async function call<T>(method: string, path: string, body?: unknown, headers?: HeadersInit): Promise<APIResult<T>> {
-  const result = await request<T>(method, path, body, headers);
+// A 401 from an authenticated endpoint replaces the whole app with the reopen page; a 403 forgets the lists the
+// caller may no longer see.
+export async function call<T>(
+  method: string, path: string, body?: unknown, headers?: HeadersInit, signal?: AbortSignal,
+): Promise<APIResult<T>> {
+  const result = await request<T>(method, path, body, headers, signal);
   if (!result.ok && result.status === 401) {
+    forgetLists();
     expired.value = true;
+  } else if (!result.ok && result.status === 403) {
+    forgetOnAccessLoss(path, result.code);
   }
   return result;
 }
@@ -110,6 +117,22 @@ export function createDelayedText(first: string, later: string, delayMs: number)
     text.value = later;
   }, delayMs);
   return { text, dispose: () => clearTimeout(timer) };
+}
+
+// Turns true once delayMs has passed; dispose stops the timer.
+export function createDelay(delayMs: number) {
+  const passed = signal(false);
+  const timer = setTimeout(() => {
+    passed.value = true;
+  }, delayMs);
+  return { passed, dispose: () => clearTimeout(timer) };
+}
+
+// Counts from the first render of the component.
+export function useDelay(delayMs: number) {
+  const delay = useMemo(() => createDelay(delayMs), []);
+  useEffect(() => delay.dispose, []);
+  return delay.passed;
 }
 
 // A new key or an unmount drops the old load, so its late result cannot reach the page.

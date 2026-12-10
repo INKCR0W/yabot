@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -90,7 +92,7 @@ func TestLookupNamesSubmitsAllBeforeAnyAnswer(t *testing.T) {
 		var held []sender.Request
 		for range 5 {
 			req := <-queue
-			if req.Class != sender.Interactive || !req.NoRetry || req.Method != "getChatMember" || req.ChatID != -100 ||
+			if req.Class != sender.Background || !req.NoRetry || req.Method != "getChatMember" || req.ChatID != -100 ||
 				!req.Deadline.Equal(now.Add(peerlist.NameTimeout)) {
 				t.Errorf("request = %s %s chat %d NoRetry=%t deadline %s", req.Class, req.Method, req.ChatID, req.NoRetry, req.Deadline)
 			}
@@ -210,6 +212,48 @@ func TestLookupNamesSkipsRejectedLookups(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestPreviewNameIsInteractive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := newMemberClient(t)
+		now := time.Now()
+		queue := enqueueFunc(func(req sender.Request) error {
+			if req.Class != sender.Interactive || !req.NoRetry || !req.Deadline.Equal(now.Add(peerlist.NameTimeout)) {
+				t.Errorf("request = %s NoRetry=%t deadline %s", req.Class, req.NoRetry, req.Deadline)
+			}
+			answer(t, client, req)
+			return nil
+		})
+		got := peerlist.PreviewName(t.Context(), queue, peerlist.MemberLookup(-100, 1))
+		if !got.Found() || got.PeerName != (peerlist.PeerName{Name: "Ann Lee", Username: "ann"}) {
+			t.Errorf("preview = %+v, want Ann Lee", got)
+		}
+	})
+}
+
+func TestParseNameIDs(t *testing.T) {
+	ids := make([]string, peerlist.MaxNameIDs)
+	full := make([]int64, peerlist.MaxNameIDs)
+	for i := range ids {
+		ids[i], full[i] = strconv.Itoa(i+1), int64(i+1)
+	}
+	for _, tc := range []struct {
+		query string
+		want  []int64
+	}{
+		{"ids=7", []int64{7}},
+		{"ids=3,1,4503599627370495", []int64{3, 1, 4503599627370495}},
+		{"ids=" + strings.Join(ids, ","), full},
+		{"ids=" + strings.Join(ids, ",") + ",21", nil},
+		{"", nil}, {"ids=", nil}, {"ids=0", nil}, {"ids=-1", nil}, {"ids=x", nil}, {"ids=1,1", nil}, {"ids=1,", nil},
+		{"ids=1%2C2", []int64{1, 2}}, {"ids=1&ids=2", nil}, {"ids=4503599627370496", nil}, {"ids=%zz", nil},
+	} {
+		got, ok := peerlist.ParseNameIDs(tc.query)
+		if ok != (tc.want != nil) || !slices.Equal(got, tc.want) {
+			t.Errorf("ParseNameIDs(%q) = %v, %t, want %v", tc.query, got, ok, tc.want)
+		}
 	}
 }
 

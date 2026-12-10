@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addablePeerID, formatPeerRow, moreCursor, parsePeerRef, removalMessage } from "./peer-list";
-import type { LoadFailure, PeerListEntry } from "./peer-list";
+import { addablePeerID, formatPeerRow, needsName, parsePeerRef, peerTitle, removalMessage } from "./peer-list";
+import type { PeerListEntry } from "./peer-list";
 
 describe("parsePeerRef", () => {
   it.each([
@@ -30,22 +30,31 @@ const copy = {
   peerUser: "User",
 };
 
-function entry(id: number, name = "", username = ""): PeerListEntry {
-  return { id, name, username, added_at: timestamp };
+function entry(id: number): PeerListEntry {
+  return { id, added_at: timestamp };
 }
 
 describe("formatPeerRow", () => {
   it.each([
-    { scope: "group", row: entry(23, "Ada", "ada"), title: "Ada · @ada", subtitle: "23 · Added 12-02" },
-    { scope: "group", row: entry(23, "Ada"), title: "Ada", subtitle: "23 · Added 12-02" },
-    { scope: "group", row: entry(23), title: "23", subtitle: "Added 12-02" },
-    { scope: "group", row: entry(23, "", "ada"), title: "23", subtitle: "Added 12-02" },
-    { scope: "global", row: entry(23, "Ada", "ada"), title: "Ada · @ada", subtitle: "User · 23 · 12-02" },
-    { scope: "global", row: entry(23), title: "23", subtitle: "User · 12-02" },
-    { scope: "global", row: { ...entry(-23), title: "Garden" }, title: "Garden", subtitle: "Group · -23 · 12-02" },
-    { scope: "global", row: { ...entry(-23), title: "" }, title: "-23", subtitle: "Group · 12-02" },
-  ] as const)("formats $scope row $title", ({ scope, row, title, subtitle }) => {
-    expect(formatPeerRow(row, scope, copy)).toEqual({ title, subtitle });
+    { scope: "group", row: entry(23), named: true, title: undefined, subtitle: "23 · Added 12-02" },
+    { scope: "group", row: entry(23), named: false, title: undefined, subtitle: "Added 12-02" },
+    { scope: "global", row: entry(23), named: true, title: undefined, subtitle: "User · 23 · 12-02" },
+    { scope: "global", row: entry(23), named: false, title: undefined, subtitle: "User · 12-02" },
+    { scope: "global", row: { ...entry(-23), title: "Garden" }, named: false, title: "Garden", subtitle: "Group · -23 · 12-02" },
+    { scope: "global", row: { ...entry(-23), title: "" }, named: false, title: "-23", subtitle: "Group · 12-02" },
+  ] as const)("formats $scope row $row.id named=$named", ({ scope, row, named, title, subtitle }) => {
+    expect(formatPeerRow(row, scope, copy, named)).toEqual(title === undefined ? { subtitle } : { title, subtitle });
+    expect(needsName(row, scope)).toBe(title === undefined);
+  });
+});
+
+describe("peerTitle", () => {
+  it.each([
+    [{ id: 23, name: "Ada", username: "ada" }, "Ada · @ada"],
+    [{ id: 23, name: "Ada", username: "" }, "Ada"],
+    [{ id: 23, name: "", username: "ada" }, "23"],
+  ])("formats %o", (peer, expected) => {
+    expect(peerTitle(peer)).toBe(expected);
   });
 });
 
@@ -65,24 +74,9 @@ describe("addablePeerID", () => {
   });
 });
 
-describe("moreCursor", () => {
-  it.each([
-    ["offers the next page", 7, undefined, 7],
-    ["hides the cell on the last page", null, undefined, undefined],
-    ["retries a failed first page even on the last page", null, { message: "busy", after: null }, null],
-    ["retries a failed first page instead of the stale next page", 7, { message: "busy", after: null }, null],
-    ["retries a failed later page with its own cursor", 9, { message: "busy", after: 7 }, 7],
-  ] satisfies [string, number | null, LoadFailure | undefined, number | null | undefined][])(
-    "%s",
-    (_name, next, failure, expected) => {
-      expect(moreCursor(next, failure)).toBe(expected);
-    },
-  );
-});
-
 describe("removalMessage", () => {
   const removeTitle = (name: string) => `Remove ${name}?`;
-  const entry = (title: string): PeerListEntry => ({ id: -1001, name: "", username: "", title, added_at: 0 });
+  const entry = (title: string): PeerListEntry => ({ id: -1001, title, added_at: 0 });
 
   it.each([
     ["a name that fits", "Group", "Remove Group?"],
@@ -90,6 +84,11 @@ describe("removalMessage", () => {
     ["one unit over the limit", "a".repeat(249), "Remove -1001?"],
     ["emoji counted as two units each", "\u{1F600}".repeat(128), "Remove -1001?"],
   ])("uses the name or falls back to the ID for %s", (_case, title, expected) => {
-    expect(removalMessage(entry(title), removeTitle)).toBe(expected);
+    expect(removalMessage(entry(title), undefined, removeTitle)).toBe(expected);
+  });
+
+  it("uses the looked-up name of a user", () => {
+    expect(removalMessage({ id: 7, added_at: 0 }, "Ada", removeTitle)).toBe("Remove Ada?");
+    expect(removalMessage({ id: 7, added_at: 0 }, undefined, removeTitle)).toBe("Remove 7?");
   });
 });

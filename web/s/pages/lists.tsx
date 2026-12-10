@@ -1,13 +1,18 @@
-import { useSignal } from "@preact/signals";
+import { signal, useSignal, useSignalEffect } from "@preact/signals";
 import { Fragment } from "preact";
-import { useContext, useEffect, useId, useRef } from "preact/hooks";
+import { useContext, useEffect, useId, useMemo, useRef } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import type { ConfirmationPopup } from "../../shared/tg";
-import { Cell, Section, Skeleton } from "../components";
+import { Cell, Section } from "../components";
+import { ListSkeleton, MoreCell, NameTitle, RefreshFailed } from "../components/loading";
+import { chatListKey, globalListKey, recallList, rememberNames, replaceFirstPage, storeFirstPage } from "../list-cache";
+import { createNames, namesPath } from "../names";
+import type { NamesResponse } from "../names";
 import type { ListKind } from "../nav";
-import { addablePeerID, formatPeerRow, moreCursor, parsePeerRef, peerTitle, removalMessage } from "../peer-list";
-import type { LoadFailure, PeerListEntry, PeerListPage, PeerPreview, PeerRef, PreviewPeer } from "../peer-list";
+import { createPager } from "../pager";
+import { addablePeerID, formatPeerRow, needsName, parsePeerRef, peerTitle, removalMessage } from "../peer-list";
+import type { PeerListEntry, PeerListPage, PeerPreview, PeerRef, PreviewPeer } from "../peer-list";
 import { call, chatPath, EntryContext, isTop, saving, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError, MaintainerDenied, PageTitle } from "./common";
@@ -15,6 +20,8 @@ import { LoadError, MaintainerDenied, PageTitle } from "./common";
 type ListProps = {
   path: string;
   peersPath: string;
+  namesPath: string;
+  cacheKey: string;
   title: string;
   chatID?: number;
 };
@@ -30,6 +37,8 @@ export function ListsPage({ chatID, list }: { chatID: number; list: ListKind }) 
     <PeerList
       path={chatPath(chatID, `/${list}`)}
       peersPath={chatPath(chatID, "/peers")}
+      namesPath={chatPath(chatID, "/names")}
+      cacheKey={chatListKey(chatID, list)}
       title={text[list]}
       chatID={chatID}
     />
@@ -41,20 +50,26 @@ export function GlobalBlacklistPage() {
     <PeerList
       path="/api/v1/maintainer/blacklist"
       peersPath="/api/v1/maintainer/peers"
+      namesPath="/api/v1/maintainer/names"
+      cacheKey={globalListKey}
       title={settingsText().globalBlacklist}
     />
   );
 }
 
-function PeerList({ path, peersPath, title, chatID }: ListProps) {
+const firstPageRows = 6;
+
+function appendEntries(current: PeerListPage, page: PeerListPage): PeerListPage {
+  return { entries: [...current.entries, ...page.entries], next: page.next };
+}
+
+function PeerList({ path, peersPath, namesPath: namesBase, cacheKey, title, chatID }: ListProps) {
   const scope = chatID === undefined ? "global" : "group";
   const text = settingsText();
   const origin = useContext(EntryContext);
   const navigate = useNavigate();
   const errorID = useId();
-  const page = useSignal<PeerListPage | undefined>(undefined);
-  const loading = useSignal(false);
-  const loadError = useSignal<LoadFailure | undefined>(undefined);
+  const skeletonShown = useRef(false);
   const denied = useSignal<string | undefined>(undefined);
   const removeError = useSignal<{ id: number; message: string } | undefined>(undefined);
   const addError = useSignal("");
@@ -79,31 +94,37 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
     return false;
   }
 
-  async function loadEntries(after: number | null) {
-    if (loading.value || saving.value || !isTop(origin)) {
-      return;
-    }
-    loading.value = true;
-    loadError.value = undefined;
-    const query = after === null ? "" : `?after=${after}`;
-    const result = await call<PeerListPage>("GET", `${path}${query}`);
-    loading.value = false;
-    if (!isTop(origin)) {
-      return;
-    }
-    if (result.ok) {
-      const current = page.value;
-      page.value = current && after !== null
-        ? { entries: [...current.entries, ...result.data.entries], next: result.data.next }
-        : result.data;
-    } else if (!handleAccessError(result)) {
-      loadError.value = { message: result.message, after };
-    }
-  }
+  const { pager, names, firstPage } = useMemo(() => {
+    const cached = recallList<PeerListPage>(cacheKey);
+    const firstPage = signal(cached?.page);
+    const pager = createPager<PeerListPage, number>({
+      fetch: (after) => call<PeerListPage>("GET", `${path}${after === null ? "" : `?after=${after}`}`),
+      append: appendEntries,
+      active: () => !saving.value && isTop(origin),
+      handled: handleAccessError,
+      shown: cached?.page,
+      onFirstPage: (page) => {
+        firstPage.value = page;
+        storeFirstPage(cacheKey, page);
+      },
+    });
+    const names = createNames((ids, signal) =>
+      call<NamesResponse>("GET", namesPath(namesBase, ids), undefined, undefined, signal), cached?.names);
+    return { pager, names, firstPage };
+  }, [path]);
+  const page = pager.page;
+  const loading = pager.loading;
 
   useEffect(() => {
-    void loadEntries(null);
-  }, [path]);
+    void pager.load(null);
+    const stop = tg.onActivated(() => void pager.load(null));
+    return () => {
+      stop();
+      names.dispose();
+    };
+  }, [pager]);
+
+  useSignalEffect(() => rememberNames(cacheKey, firstPage.value, names.names.value));
 
   async function previewInput(draft: Input, ref: NonNullable<Input["ref"]>) {
     if (input.value !== draft || !isTop(origin)) {
@@ -136,7 +157,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   }, [draft]);
 
   async function editPeer(edit: Edit) {
-    if (loading.value || saving.value || !isTop(origin)) {
+    if (loading.value !== undefined || saving.value || !isTop(origin)) {
       return;
     }
     const { method, id } = edit;
@@ -171,8 +192,12 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
         entered.value = id;
         input.value = { raw: "" };
         added = true;
-      } else if (current) {
-        page.value = { ...current, entries: current.entries.filter(entry => entry.id !== id) };
+      } else {
+        const without = (list: PeerListPage | undefined) => list && { ...list, entries: list.entries.filter(entry => entry.id !== id) };
+        page.value = without(current);
+        const edited = without(firstPage.value);
+        replaceFirstPage(cacheKey, firstPage.value, edited);
+        firstPage.value = edited;
       }
     } finally {
       saving.value = false;
@@ -181,7 +206,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
     if (added) {
       // The input is re-enabled on the next render.
       requestAnimationFrame(() => inputRef.current?.focus());
-      await loadEntries(null);
+      await pager.load(null);
     }
   }
 
@@ -206,7 +231,7 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
       method: "DELETE",
       id: entry.id,
       popup: {
-        message: removalMessage(entry, text.removePeerTitle),
+        message: removalMessage(entry, names.names.value.get(entry.id)?.name, text.removePeerTitle),
         cancelText: text.cancel,
         confirmText: text.remove,
       },
@@ -216,12 +241,10 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   if (denied.value !== undefined) {
     return <MaintainerDenied message={denied.value} />;
   }
-  const failure = loadError.value;
   const current = page.value;
-  if (!current) {
-    return failure === undefined
-      ? <Skeleton />
-      : <LoadError message={failure.message} onRetry={() => void loadEntries(failure.after)} />;
+  const firstError = pager.firstError.value;
+  if (!current && firstError !== undefined) {
+    return <LoadError message={firstError} onRetry={() => void pager.load(null)} />;
   }
 
   const { ref, preview } = draft;
@@ -231,11 +254,12 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
   const peerTypes = { group: text.peerGroup, channel: text.peerChannel, user: text.peerUser };
   const peerType = readyPeer?.type && peerTypes[readyPeer.type];
   const peerDetails = readyPeer?.name ? [peerType, readyPeer.id].filter(Boolean).join(" · ") : peerType;
-  const busy = loading.value || saving.value;
+  const busy = loading.value !== undefined || saving.value;
   const addID = busy ? undefined : addablePeerID(ref, preview);
   const placeholder = scope === "group" ? text.peerID : text.globalPeerRef;
-  const next = current.next;
-  const more = moreCursor(next, failure);
+  const moreError = pager.moreError.value;
+  const more = moreError?.cursor ?? current?.next ?? undefined;
+  const refreshError = pager.refreshError.value;
   return (
     <>
       <PageTitle>{title}</PageTitle>
@@ -270,28 +294,39 @@ function PeerList({ path, peersPath, title, chatID }: ListProps) {
         {preview?.kind === "missing" && <Cell title={text.peerNotFound} />}
         {message && <p class="settings-field-error" id={errorID} role="alert">{message}</p>}
       </Section>
-      <Section header={text.lists}>
-        {current.entries.length === 0 && next === null && failure === undefined && <Cell title={text.emptyList} />}
-        {current.entries.map(entry => {
-          const row = formatPeerRow(entry, scope, text);
-          const error = removeError.value?.id === entry.id ? removeError.value.message : "";
-          return (
-            <Fragment key={entry.id}>
-              <Cell
-                class={entered.value === entry.id ? "settings-peer-row settings-row-enter" : "settings-peer-row"}
-                {...row}
-                ellipsis
-                value={<button class="settings-peer-action" type="button" data-tone="danger" disabled={busy}
-                  aria-label={text.removePeerLabel(row.title)} onClick={() => removePeer(entry)}>{text.remove}</button>}
-              />
-              {error && <p class="settings-field-error" role="alert">{error}</p>}
-            </Fragment>
-          );
-        })}
-        {more !== undefined && <Cell class="settings-peer-more" title={failure === undefined ? text.loadMore : text.retry} tone="link" disabled={busy}
-          onClick={() => void loadEntries(more)} />}
-        {failure !== undefined && <p class="settings-field-error" role="alert">{failure.message}</p>}
-      </Section>
+      {refreshError !== undefined && <RefreshFailed onRetry={() => void pager.load(null)} disabled={busy} />}
+      {current === undefined
+        ? <ListSkeleton rows={firstPageRows} shown={skeletonShown} />
+        : (
+          <div class={skeletonShown.current ? "settings-fade-in" : undefined}>
+            <Section header={text.lists}>
+              {current.entries.length === 0 && more === undefined && <Cell title={text.emptyList} />}
+              {current.entries.map(entry => {
+                const name = names.names.value.get(entry.id);
+                const row = formatPeerRow(entry, scope, text, Boolean(name?.name));
+                const label = row.title ?? (name?.name ? peerTitle({ id: entry.id, ...name }) : String(entry.id));
+                const error = removeError.value?.id === entry.id ? removeError.value.message : "";
+                return (
+                  <Fragment key={entry.id}>
+                    <Cell
+                      class={entered.value === entry.id ? "settings-peer-row settings-row-enter" : "settings-peer-row"}
+                      title={needsName(entry, scope) ? <NameTitle id={entry.id} names={names} /> : row.title}
+                      subtitle={row.subtitle}
+                      ellipsis
+                      value={<button class="settings-peer-action" type="button" data-tone="danger" disabled={busy}
+                        aria-label={text.removePeerLabel(label)} onClick={() => removePeer(entry)}>{text.remove}</button>}
+                    />
+                    {error && <p class="settings-field-error" role="alert">{error}</p>}
+                  </Fragment>
+                );
+              })}
+              {more !== undefined && <MoreCell loading={loading.value === "more"} failed={moreError !== undefined}
+                disabled={busy} onClick={() => void pager.load(more)} />}
+              {moreError !== undefined && loading.value !== "more" &&
+                <p class="settings-field-error" role="alert">{moreError.message}</p>}
+            </Section>
+          </div>
+        )}
     </>
   );
 }

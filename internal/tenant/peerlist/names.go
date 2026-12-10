@@ -3,6 +3,9 @@ package peerlist
 import (
 	"context"
 	"errors"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +18,9 @@ import (
 
 // NameTimeout bounds all live name lookups of one request.
 const NameTimeout = 5 * time.Second
+
+// MaxNameIDs bounds the IDs of one name request.
+const MaxNameIDs = 20
 
 // PeerName is looked up live for display only; it must never be stored or logged.
 type PeerName struct {
@@ -95,11 +101,25 @@ func (r NameResult) Missing() bool {
 		(outcome.Reason == telegram.UserMissing || outcome.Reason == telegram.ChatGone))
 }
 
-// LookupNames submits the lookups in order as Interactive requests without retries that share one deadline
-// NameTimeout from the call. It returns when every accepted lookup has finished, at that deadline, or as soon as ctx
-// ends. Results keep the order of lookups; only found results carry a name, and a lookup that was rejected, failed
-// or had not finished when it returned has an empty name.
-func LookupNames(ctx context.Context, q interface{ Enqueue(sender.Request) error }, lookups []NameLookup) []NameResult {
+type queue interface{ Enqueue(sender.Request) error }
+
+// LookupNames submits the lookups in order as Background requests without retries that share one deadline
+// NameTimeout from the call, so list names use the Background worker share rather than the one live ownership
+// checks use.
+// It returns when every accepted lookup has finished, at that deadline, or as soon as ctx ends. Results keep the
+// order of lookups; only found results carry a name, and a lookup that was rejected, failed or had not finished
+// when it returned has an empty name.
+func LookupNames(ctx context.Context, q queue, lookups []NameLookup) []NameResult {
+	return lookupNames(ctx, q, sender.Background, lookups)
+}
+
+// PreviewName is LookupNames for the single lookup a user waits on before adding a peer, sent as an Interactive
+// request like other answers to a user action.
+func PreviewName(ctx context.Context, q queue, lookup NameLookup) NameResult {
+	return lookupNames(ctx, q, sender.Interactive, []NameLookup{lookup})[0]
+}
+
+func lookupNames(ctx context.Context, q queue, class sender.Class, lookups []NameLookup) []NameResult {
 	results := make([]NameResult, len(lookups))
 	type finished struct {
 		index  int
@@ -112,7 +132,7 @@ func LookupNames(ctx context.Context, q interface{ Enqueue(sender.Request) error
 		var name PeerName
 		// Enqueue counts its own rejections; a rejected lookup simply stays empty.
 		if err := q.Enqueue(sender.Request{
-			Class: sender.Interactive, ChatID: lookup.ChatID, Method: lookup.Method, Deadline: deadline, NoRetry: true,
+			Class: class, ChatID: lookup.ChatID, Method: lookup.Method, Deadline: deadline, NoRetry: true,
 			Do: func(ctx context.Context, b *bot.Bot) error {
 				var err error
 				name, err = lookup.Fetch(ctx, b)
@@ -144,4 +164,25 @@ func LookupNames(ctx context.Context, q interface{ Enqueue(sender.Request) error
 		}
 	}
 	return results
+}
+
+// ParseNameIDs reads the ids query parameter: 1 to MaxNameIDs distinct peer user IDs separated by commas.
+func ParseNameIDs(rawQuery string) ([]int64, bool) {
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil || len(query["ids"]) != 1 {
+		return nil, false
+	}
+	fields := strings.Split(query.Get("ids"), ",")
+	if len(fields) > MaxNameIDs {
+		return nil, false
+	}
+	ids := make([]int64, 0, len(fields))
+	for _, field := range fields {
+		id, err := strconv.ParseInt(field, 10, 64)
+		if err != nil || id <= 0 || id > MaxPeerID || slices.Contains(ids, id) {
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+	return ids, true
 }

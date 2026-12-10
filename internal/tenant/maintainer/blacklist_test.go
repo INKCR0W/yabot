@@ -5,17 +5,12 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
 
 func TestGlobalBlacklistPagesInSignedIDOrder(t *testing.T) {
 	f := newFixture(t)
-	answerChats(t, f, map[string]chatReply{
-		"14": {200, `{"ok":true,"result":{"id":14,"type":"private","first_name":"Ann","last_name":"Lee","username":"ann"}}`},
-		"15": {400, `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`},
-	})
 	const firstID = -57
 	if err := f.store.WriteWait(t.Context(), func(tx *sql.Tx) error {
 		for id := firstID; id <= -10; id++ {
@@ -32,11 +27,9 @@ func TestGlobalBlacklistPagesInSignedIDOrder(t *testing.T) {
 	}
 
 	type entry struct {
-		ID       int64  `json:"id"`
-		Title    string `json:"title"`
-		Name     string `json:"name"`
-		Username string `json:"username"`
-		AddedAt  int64  `json:"added_at"`
+		ID      int64  `json:"id"`
+		Title   string `json:"title"`
+		AddedAt int64  `json:"added_at"`
 	}
 	type page struct {
 		Entries []entry `json:"entries"`
@@ -54,22 +47,17 @@ func TestGlobalBlacklistPagesInSignedIDOrder(t *testing.T) {
 		}
 	}
 	seconds := f.now.Unix()
-	if want := []entry{{-7, "Known <group>", "", "", seconds}, {-6, "", "", "", seconds}}; !reflect.DeepEqual(first.Entries[48:], want) {
+	if want := []entry{{-7, "Known <group>", seconds}, {-6, "", seconds}}; !reflect.DeepEqual(first.Entries[48:], want) {
 		t.Fatalf("first page ends with %+v, want %+v", first.Entries[48:], want)
 	}
 	response = f.request(t, "GET", blacklistPath+"?after="+strconv.FormatInt(*first.Next, 10), "", maintainerID)
 	requireStatus(t, response, 200)
 	second := decodeJSON[page](t, response)
-	want := []entry{{14, "", "Ann Lee", "ann", seconds}, {15, "", "", "", seconds}}
+	want := []entry{{14, "", seconds}, {15, "", seconds}}
 	if second.Next != nil || !reflect.DeepEqual(second.Entries, want) {
 		t.Fatalf("second page = %+v, want entries %+v and null cursor", second, want)
 	}
 	assertJSON(t, f.request(t, "GET", blacklistPath+"?after=15", "", maintainerID), 200, `{"entries":[],"next":null}`)
-	for _, record := range f.log.records {
-		if strings.Contains(record, "Ann") || strings.Contains(record, "ann") {
-			t.Errorf("log contains a listed name: %s", record)
-		}
-	}
 }
 
 func TestGlobalBlacklistParameterValidation(t *testing.T) {

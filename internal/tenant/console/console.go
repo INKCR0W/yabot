@@ -24,6 +24,7 @@ import (
 
 type peerLists interface {
 	Page(ctx context.Context, kind peerlist.Kind, chatID, after int64) ([]peerlist.Entry, int64, bool, error)
+	Listed(kind peerlist.Kind, chatID, peerID int64) bool
 	Add(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) error
 	Remove(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error)
 }
@@ -130,6 +131,7 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
 		{Method: http.MethodGet, Path: "/chats/{id}/peers/{user_id}", Handler: c.withView(c.previewPeer)},
 		{Method: http.MethodGet, Path: "/chats/{id}/applications", Handler: c.withView(c.readApplications)},
+		{Method: http.MethodGet, Path: "/chats/{id}/names", Handler: c.withView(c.readNames)},
 	}
 	for _, kind := range [...]peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
 		path := "/chats/{id}/" + string(kind)

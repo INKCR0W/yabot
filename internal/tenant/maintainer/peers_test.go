@@ -21,8 +21,8 @@ type chatReply struct {
 	body   string
 }
 
-// answerChats answers getChat by chat_id and counts the calls.
-func answerChats(t *testing.T, f *fixture, replies map[string]chatReply) *atomic.Int64 {
+// answerChats answers getChat by chat_id and counts the calls, which must use class.
+func answerChats(t *testing.T, f *fixture, class sender.Class, replies map[string]chatReply) *atomic.Int64 {
 	t.Helper()
 	var calls atomic.Int64
 	client, err := bot.New(testToken, bot.WithSkipGetMe(), bot.WithHTTPClient(0, &http.Client{Transport: telegramTransport(
@@ -45,7 +45,7 @@ func answerChats(t *testing.T, f *fixture, replies map[string]chatReply) *atomic
 	}
 	f.deps.Sender = sendFunc(func(req sender.Request) error {
 		calls.Add(1)
-		if remaining := time.Until(req.Deadline); req.Class != sender.Interactive || !req.NoRetry ||
+		if remaining := time.Until(req.Deadline); req.Class != class || !req.NoRetry ||
 			remaining <= 0 || remaining > 5*time.Second {
 			t.Errorf("sender request = %s NoRetry=%t deadline %s", req.Class, req.NoRetry, req.Deadline)
 		}
@@ -80,7 +80,7 @@ func TestPeerPreview(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			calls := answerChats(t, f, map[string]chatReply{tc.wireChatID: tc.reply})
+			calls := answerChats(t, f, sender.Interactive, map[string]chatReply{tc.wireChatID: tc.reply})
 			assertJSON(t, f.request(t, "GET", peersPath+tc.ref, "", maintainerID), 200, tc.want)
 			if got := calls.Load(); got != 1 {
 				t.Errorf("Telegram calls = %d, want 1", got)
@@ -103,7 +103,7 @@ func TestPeerPreview(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			answerChats(t, f, map[string]chatReply{tc.ref: tc.reply})
+			answerChats(t, f, sender.Interactive, map[string]chatReply{tc.ref: tc.reply})
 			assertError(t, f.request(t, "GET", peersPath+tc.ref, "", maintainerID), tc.status, tc.code)
 			if len(f.log.records) != 1 || !strings.HasPrefix(f.log.records[0], "INFO ") {
 				t.Errorf("failed preview logs = %v, want one Info record", f.log.records)

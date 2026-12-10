@@ -1,5 +1,6 @@
-import { Cell, FullPage, Section, Skeleton } from "../components";
+import { Cell, FullPage, Section } from "../components";
 import { ChatListCell } from "../components/chat-list-cell";
+import { ListSkeleton } from "../components/loading";
 import { GroupIcon } from "../icons";
 import { choiceLabel } from "../language";
 import { takeMyChats } from "../my-chats";
@@ -14,7 +15,7 @@ export function HomePage() {
 
   const state = load.value;
   if (state.status === "loading") {
-    return <Skeleton rows={3} />;
+    return <ListSkeleton rows={4} avatar header={text.myChats} />;
   }
   if (state.status === "error") {
     return <LoadError message={state.message} onRetry={reload} />;

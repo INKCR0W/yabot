@@ -487,6 +487,90 @@ button.settings-cell:active {
   margin-top: 2.125rem;
 }
 
+.settings-bar {
+  display: inline-block;
+  max-width: 100%;
+  height: 0.875rem;
+  border-radius: 0.4375rem;
+  background: var(--c-sep);
+  background: color-mix(in srgb, var(--c-hint) 22%, transparent);
+  vertical-align: middle;
+  animation: settings-shimmer 1.4s ease-in-out infinite alternate;
+}
+
+.settings-cell-title .settings-bar {
+  height: 0.9375rem;
+}
+
+.settings-bar-header {
+  width: 2.5rem;
+  height: 0.75rem;
+}
+
+.settings-bar.settings-bar-pill {
+  width: 3.25rem;
+  height: 1.25rem;
+  border-radius: 0.625rem;
+}
+
+.settings-bar.settings-bar-avatar {
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+}
+
+.settings-name-id {
+  color: var(--c-sub);
+}
+
+.settings-slow-hint {
+  margin: 0;
+  padding: 0.625rem 1rem 0;
+  color: var(--c-hint);
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+.settings-more-loading {
+  color: var(--c-hint);
+  font-size: 0.875rem;
+}
+
+.settings-inline-spinner {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  margin-right: 0.5rem;
+  border: 0.125rem solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.1875rem;
+  animation: settings-spin 0.8s linear infinite;
+}
+
+.settings-refresh-failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: calc(100% - 1.5rem);
+  min-height: 2.75rem;
+  margin: 0.625rem 0.75rem 0;
+  padding: 0.5rem 0.875rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: var(--c-card);
+  color: var(--c-hint);
+  font-size: 0.875rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.settings-refresh-retry {
+  color: var(--c-link);
+}
+
 .settings-loading {
   display: grid;
   justify-items: center;
@@ -689,6 +773,10 @@ button.settings-cell:active {
   animation: settings-fade-in 200ms ease-out;
 }
 
+.settings-fade-in {
+  animation: settings-fade-in 150ms ease-out;
+}
+
 @keyframes settings-push {
   from { opacity: 0; transform: translateX(2rem); }
 }
@@ -723,5 +811,9 @@ button.settings-cell:active {
   .app *::after {
     animation: none !important;
     transition: none !important;
+  }
+
+  .settings-inline-spinner {
+    display: none;
   }
 }

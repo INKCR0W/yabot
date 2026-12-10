@@ -2,7 +2,7 @@ import { computed, signal } from "@preact/signals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialForm, saveRequest } from "./patch";
 import type { APIResult } from "../shared/api";
-import { call, createDelayedText, createLoad, dirty, draft, expired } from "./store";
+import { call, createDelay, createDelayedText, createLoad, dirty, draft, expired, isTop, resetStack, stack } from "./store";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -228,4 +228,37 @@ it("is checked from the start without shown data and not by a result it dropped"
   calls[0]!({ ok: true, status: 200, data: { chats: [2] } });
   await settled();
   expect(checked.value).toBe(false);
+});
+
+it("turns a delay on once its time has passed, unless disposed", () => {
+  vi.useFakeTimers();
+  try {
+    const delay = createDelay(200);
+    vi.advanceTimersByTime(199);
+    expect(delay.passed.value).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(delay.passed.value).toBe(true);
+    const stopped = createDelay(200);
+    stopped.dispose();
+    vi.advanceTimersByTime(500);
+    expect(stopped.passed.value).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("treats no page as current once the session expired", () => {
+  resetStack([{ kind: "home" }]);
+  const top = stack.value[0]!.id;
+  expect(isTop(top)).toBe(true);
+  expired.value = true;
+  expect(isTop(top)).toBe(false);
+});
+
+it("passes the abort signal through to fetch", async () => {
+  const fetchMock = vi.fn(async (_input: string, _init: RequestInit) => Response.json({ names: [] }));
+  vi.stubGlobal("fetch", fetchMock);
+  const controller = new AbortController();
+  await call("GET", "/api/v1/chats/-1/names?ids=1", undefined, undefined, controller.signal);
+  expect(fetchMock.mock.calls[0]![1].signal).toBe(controller.signal);
 });

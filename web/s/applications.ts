@@ -1,11 +1,8 @@
 import type { Language } from "../shared/lang";
-import { peerTitle } from "./peer-list";
 import type { SettingsResponse } from "./schema/types";
 
 export type Application = {
   id: number;
-  name: string;
-  username: string;
   status: string;
   reason: string;
   // "query" when missing.
@@ -16,9 +13,6 @@ export type Application = {
 
 // next is empty when there are no more entries.
 export type ApplicationPage = { entries: Application[]; next: string; retention_days: number };
-
-// The cursor a failed load used: null for the first page.
-export type ApplicationLoadFailure = { message: string; before: string | null };
 
 export type StatusTone = "live" | "ok" | "warn" | "muted";
 
@@ -124,11 +118,12 @@ export function reasonText({ status, reason }: Pick<Application, "status" | "rea
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-export function applicationRow(entry: Application, lang: Language): { title: string; subtitle: string } {
+// The row title is the applicant's name, looked up separately.
+export function applicationSubtitle(entry: Application, lang: Language): string {
   const date = new Date(entry.requested_at);
   const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
   const parts = [time, entry.mode === "private" ? copy[lang].privateChat : undefined, reasonText(entry, lang)];
-  return { title: peerTitle(entry), subtitle: parts.filter(Boolean).join(" · ") };
+  return parts.filter(Boolean).join(" · ");
 }
 
 function dayKey(date: Date) {
@@ -166,20 +161,8 @@ export function groupByDay(entries: readonly Application[], now: Date, lang: Lan
   return [...days.values()];
 }
 
-// A first page replaces what was loaded; a later page is appended and brings the newest cursor and retention.
-export function mergePage(current: ApplicationPage | undefined, page: ApplicationPage, before: string | null): ApplicationPage {
-  if (!current || before === null) {
-    return page;
-  }
+export function appendPage(current: ApplicationPage, page: ApplicationPage): ApplicationPage {
   return { ...page, entries: [...current.entries, ...page.entries] };
-}
-
-// A failed load retries exactly its own request; otherwise the next page is offered. undefined hides the cell.
-export function moreApplications(next: string, failure: ApplicationLoadFailure | undefined): string | null | undefined {
-  if (failure) {
-    return failure.before;
-  }
-  return next || undefined;
 }
 
 // The saved retention of the join request settings, when the settings carry it.

@@ -4,8 +4,6 @@
     "entries": [
       {
         "id": 6200457712,
-        "name": "陈七",
-        "username": "chen7",
         "status": "declined",
         "reason": "cooldown",
         "mode": "query",
@@ -13,8 +11,6 @@
       },
       {
         "id": 5512340987,
-        "name": "",
-        "username": "",
         "status": "declined",
         "reason": "raid",
         "mode": "query",
@@ -22,8 +18,6 @@
       },
       {
         "id": 5512340988,
-        "name": "",
-        "username": "",
         "status": "queued",
         "reason": "raid",
         "mode": "query",
@@ -31,8 +25,6 @@
       },
       {
         "id": 80044512,
-        "name": "",
-        "username": "",
         "status": "queued",
         "reason": "degraded",
         "mode": "query",
@@ -40,8 +32,6 @@
       },
       {
         "id": 6301178842,
-        "name": "Carol",
-        "username": "carol",
         "status": "declined",
         "reason": "verifier_error",
         "mode": "query",
@@ -49,8 +39,6 @@
       },
       {
         "id": 6301178843,
-        "name": "Dave",
-        "username": "",
         "status": "queued",
         "reason": "client_failed",
         "mode": "query",
@@ -58,8 +46,6 @@
       },
       {
         "id": 6301178844,
-        "name": "Erin",
-        "username": "",
         "status": "queued",
         "reason": "chat_limit",
         "mode": "query",
@@ -67,8 +53,6 @@
       },
       {
         "id": 6301178845,
-        "name": "Frank",
-        "username": "",
         "status": "failed",
         "reason": "chat_closed",
         "mode": "query",
@@ -76,8 +60,6 @@
       },
       {
         "id": 6301178846,
-        "name": "Grace",
-        "username": "",
         "status": "failed",
         "reason": "error",
         "mode": "query",
@@ -85,8 +67,6 @@
       },
       {
         "id": 6301178847,
-        "name": "Heidi",
-        "username": "",
         "status": "declined",
         "reason": "new_reason",
         "mode": "query",
@@ -94,8 +74,6 @@
       },
       {
         "id": 6301178848,
-        "name": "Ivan",
-        "username": "ivan",
         "status": "approved",
         "reason": "verified",
         "mode": "query",

@@ -14,8 +14,16 @@ import (
 )
 
 type fixtureApplications struct {
-	read func(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error)
-	days int
+	read       func(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error)
+	applicants func(ctx context.Context, chatID int64, userIDs []int64) ([]int64, error)
+	days       int
+}
+
+func (a fixtureApplications) Applicants(ctx context.Context, chatID int64, userIDs []int64) ([]int64, error) {
+	if a.applicants == nil {
+		return nil, nil
+	}
+	return a.applicants(ctx, chatID, userIDs)
 }
 
 func (a fixtureApplications) Applications(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error) {
@@ -62,14 +70,12 @@ func TestApplicationsRouteAuthorization(t *testing.T) {
 	}
 }
 
-func TestApplicationsShowLiveNames(t *testing.T) {
+func TestApplicationsReturnLocalRowsWithoutNames(t *testing.T) {
 	requested := time.UnixMilli(1_700_000_000_123)
 	var gotChat int64
 	var gotBefore string
 	var gotLimit int
-	f := newConsoleFixture(t, fixtureOptions{transport: memberNameTransport(t, map[string]memberReply{
-		"1": annMember, "2": telegramDown, "3": leftMember,
-	})}, func(d *Deps) {
+	f := newReadFixture(t, func(d *Deps) {
 		d.Applications = fixtureApplications{days: 7, read: func(_ context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error) {
 			gotChat, gotBefore, gotLimit = chatID, before, limit
 			return []contract.Application{
@@ -81,15 +87,15 @@ func TestApplicationsShowLiveNames(t *testing.T) {
 	})
 	response := f.get(t, detailPath+"/applications?before=1700000000999.12", signedAuthorization(ownerID, "en", f.now), "en")
 	assertResponse(t, response, http.StatusOK, `{"entries":[
-		{"id":1,"name":"Ann Lee","username":"ann","status":"verifying","reason":"","requested_at":1700000000123,"mode":"private"},
-		{"id":2,"name":"","username":"","status":"failed","reason":"chat_closed","requested_at":1699999999123,"mode":"query"},
-		{"id":3,"name":"Bo","username":"","status":"declined","reason":"verify_failed","requested_at":1699999940123,"mode":"query"}
+		{"id":1,"status":"verifying","reason":"","requested_at":1700000000123,"mode":"private"},
+		{"id":2,"status":"failed","reason":"chat_closed","requested_at":1699999999123,"mode":"query"},
+		{"id":3,"status":"declined","reason":"verify_failed","requested_at":1699999940123,"mode":"query"}
 	],"next":"1699999940123.9","retention_days":7}`)
 	if gotChat != fixtureChatID || gotBefore != "1700000000999.12" || gotLimit != 50 {
 		t.Errorf("Applications(%d, %q, %d), want the fixture chat, the cursor and 50", gotChat, gotBefore, gotLimit)
 	}
-	if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "ann") {
-		t.Errorf("logs contain an applicant name: %s", logs)
+	if calls := f.enqueues.Load(); calls != 0 {
+		t.Errorf("application page sent %d Telegram requests, want none", calls)
 	}
 }
 

@@ -51,6 +51,7 @@ func TestMaintainerAuthorization(t *testing.T) {
 		{"GET", basePath + "/chats", ""},
 		{"GET", basePath + "/chats/-7/settings", ""},
 		{"GET", blacklistPath, ""},
+		{"GET", basePath + "/names?ids=19", ""},
 		{"PUT", blacklistPath + "/19", ""},
 		{"DELETE", blacklistPath + "/19", ""},
 		{"GET", alertsPath, ""},
@@ -63,7 +64,7 @@ func TestMaintainerAuthorization(t *testing.T) {
 		})
 	}
 	value := f.metrics.GetOrCreateCounter(`yabot_maintainer_errors_total{outcome="forbidden"}`).Get()
-	if value != 7 || len(f.log.records) != 0 {
+	if value != 8 || len(f.log.records) != 0 {
 		t.Fatalf("denials produced counter %d and logs %v", value, f.log.records)
 	}
 }

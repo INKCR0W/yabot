@@ -187,13 +187,13 @@ func TestChatListsAreIndependentAndIdempotent(t *testing.T) {
 	}
 	assertResponse(t, f.get(t, operators, authorization, "en"), http.StatusOK, empty)
 	assertResponse(t, f.get(t, blacklist, authorization, "en"), http.StatusOK,
-		fmt.Sprintf(`{"entries":[{"id":%d,"name":"","username":"","added_at":123}],"next":null}`, maxPeer))
+		fmt.Sprintf(`{"entries":[{"id":%d,"added_at":123}],"next":null}`, maxPeer))
 	assertResponse(t, f.write(t, http.MethodDelete, blacklist+peer, "", "", authorization), http.StatusOK, ok)
 	if lists.Blacklisted(fixtureChatID, maxPeer) {
 		t.Error("deleted blacklist entry is still present")
 	}
-	if calls := f.telegramCalls.Load(); calls != 7 {
-		t.Errorf("Telegram calls = %d, want one live ownership check per write and one name per listed entry", calls)
+	if calls := f.telegramCalls.Load(); calls != 6 {
+		t.Errorf("Telegram calls = %d, want one live ownership check per write and none for reads", calls)
 	}
 }
 

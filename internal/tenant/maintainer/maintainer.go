@@ -41,6 +41,7 @@ type Deps struct {
 	}
 	Lists interface {
 		Page(ctx context.Context, kind peerlist.Kind, chatID, after int64) ([]peerlist.Entry, int64, bool, error)
+		Listed(kind peerlist.Kind, chatID, peerID int64) bool
 		Add(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) error
 		Remove(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error)
 	}
@@ -106,6 +107,7 @@ func (m *Maintainer) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/maintainer/chats/{id}/settings", Handler: m.authorize(m.readSettings)},
 		{Method: http.MethodGet, Path: "/maintainer/blacklist", Handler: m.authorize(m.readBlacklist)},
 		{Method: http.MethodGet, Path: "/maintainer/peers/{ref}", Handler: m.authorize(m.previewPeer)},
+		{Method: http.MethodGet, Path: "/maintainer/names", Handler: m.authorize(m.readNames)},
 		{Method: http.MethodPut, Path: "/maintainer/blacklist/{id}", Handler: m.authorize(m.editBlacklist)},
 		{Method: http.MethodDelete, Path: "/maintainer/blacklist/{id}", Handler: m.authorize(m.editBlacklist)},
 		{Method: http.MethodGet, Path: "/maintainer/alerts", Handler: m.authorize(m.readAlerts)},

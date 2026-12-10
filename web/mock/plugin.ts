@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import type { Plugin } from "vite";
 
-type Fixture = { status: number; body: unknown };
+// delay holds the response back, in milliseconds.
+type Fixture = { status: number; body: unknown; delay?: number };
 
 const scenarioCookie = "yabot_mock";
 const scenarioName = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -85,6 +86,9 @@ export function mockAPI(mockRoot: URL): Plugin {
             fixture ??= await readFixture(directory, "_default.json");
           }
 
+          if (fixture?.delay) {
+            await new Promise((resolve) => setTimeout(resolve, fixture.delay));
+          }
           res.statusCode = fixture?.status ?? 404;
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.setHeader("Cache-Control", "no-store");

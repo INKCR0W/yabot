@@ -6,6 +6,7 @@ import { historyDays } from "../applications";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
 import { forgetChat, lastSeen, rememberChat } from "../last-seen";
+import { forgetLists } from "../list-cache";
 import type { SettingsResponse } from "../schema/types";
 import { call, chatPath, createDelayedText, useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
@@ -92,6 +93,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
     purging.value = false;
     if (result.ok) {
       forgetChat(chatID);
+      forgetLists(chatID);
       navigate({ type: "finish", page: { kind: "purged" } });
     } else if (errorKind(result) === "forbidden") {
       navigate({ type: "claim", chatID });

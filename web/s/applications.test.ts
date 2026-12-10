@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applicationRow, dayLabel, groupByDay, historyDays, mergePage, moreApplications, reasonText, statusLabel,
+  appendPage, applicationSubtitle, dayLabel, groupByDay, historyDays, reasonText, statusLabel,
 } from "./applications";
 import type { Application, ApplicationPage } from "./applications";
 import type { RenderedSpec } from "./schema/types";
@@ -9,7 +9,7 @@ const now = new Date(2026, 11, 8, 15, 0);
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
 
 function entry(id: number, requestedAt: number, status = "approved", reason = ""): Application {
-  return { id, name: "", username: "", status, reason, requested_at: requestedAt };
+  return { id, status, reason, requested_at: requestedAt };
 }
 
 describe("day groups", () => {
@@ -87,21 +87,19 @@ describe("statuses and reasons", () => {
     expect(reasonText({ status: "missed", reason: "raid" }, "zh")).toBe("申请激增");
   });
 
-  it("formats the row with the name, the time and the reason", () => {
-    expect(applicationRow({ ...entry(7, at(8, 9, 5), "declined", "timeout"), name: "王五", username: "wangwu" }, "zh"))
-      .toEqual({ title: "王五 · @wangwu", subtitle: "09:05 · 超时未完成" });
-    expect(applicationRow(entry(7782323845, at(8, 14, 32), "verifying"), "en"))
-      .toEqual({ title: "7782323845", subtitle: "14:32" });
-    expect(applicationRow(entry(8, at(8, 14, 32), "declined", "unknown"), "en").subtitle).toBe("14:32");
+  it("formats the subtitle with the time and the reason", () => {
+    expect(applicationSubtitle(entry(7, at(8, 9, 5), "declined", "timeout"), "zh")).toBe("09:05 · 超时未完成");
+    expect(applicationSubtitle(entry(7782323845, at(8, 14, 32), "verifying"), "en")).toBe("14:32");
+    expect(applicationSubtitle(entry(8, at(8, 14, 32), "declined", "unknown"), "en")).toBe("14:32");
   });
 
   it("marks private chat entries after the time", () => {
     const privateEntry: Application = { ...entry(9, at(8, 9, 5), "approved", "verified"), mode: "private" };
-    expect(applicationRow(privateEntry, "zh").subtitle).toBe("09:05 · 私信验证 · 验证通过");
-    expect(applicationRow(privateEntry, "en").subtitle).toBe("09:05 · Private chat · Verified");
-    expect(applicationRow({ ...entry(9, at(8, 9, 5), "verifying"), mode: "private" }, "en").subtitle)
+    expect(applicationSubtitle(privateEntry, "zh")).toBe("09:05 · 私信验证 · 验证通过");
+    expect(applicationSubtitle(privateEntry, "en")).toBe("09:05 · Private chat · Verified");
+    expect(applicationSubtitle({ ...entry(9, at(8, 9, 5), "verifying"), mode: "private" }, "en"))
       .toBe("09:05 · Private chat");
-    expect(applicationRow({ ...entry(9, at(8, 9, 5), "approved", "verified"), mode: "query" }, "en").subtitle)
+    expect(applicationSubtitle({ ...entry(9, at(8, 9, 5), "approved", "verified"), mode: "query" }, "en"))
       .toBe("09:05 · Verified");
   });
 });
@@ -111,23 +109,11 @@ describe("pages", () => {
   const second: ApplicationPage = { entries: [entry(3, at(6, 10))], next: "", retention_days: 14 };
 
   it("appends a later page and takes its cursor and retention", () => {
-    expect(mergePage(first, second, first.next)).toEqual({
+    expect(appendPage(first, second)).toEqual({
       entries: [...first.entries, ...second.entries],
       next: "",
       retention_days: 14,
     });
-  });
-
-  it("replaces everything with a first page", () => {
-    expect(mergePage(first, second, null)).toBe(second);
-    expect(mergePage(undefined, first, null)).toBe(first);
-  });
-
-  it("offers the next page, retries a failed one, and hides the cell at the end", () => {
-    expect(moreApplications(first.next, undefined)).toBe(first.next);
-    expect(moreApplications("", undefined)).toBeUndefined();
-    expect(moreApplications("", { message: "busy", before: "1765000000000.12" })).toBe("1765000000000.12");
-    expect(moreApplications("x", { message: "busy", before: null })).toBeNull();
   });
 });
 

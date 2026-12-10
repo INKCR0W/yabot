@@ -40,6 +40,9 @@ type ApplicationLog interface {
 	Applications(ctx context.Context, chatID int64, before string, limit int) (entries []Application, next string, err error)
 	// RetentionDays is the chat's effective history retention.
 	RetentionDays(chatID int64) int
+	// Applicants returns, in no particular order, those of userIDs with an active application or a kept history
+	// record in the chat. userIDs must be distinct and few, such as one page of names.
+	Applicants(ctx context.Context, chatID int64, userIDs []int64) ([]int64, error)
 }
 
 type Application struct {

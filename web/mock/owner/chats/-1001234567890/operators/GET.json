@@ -5,8 +5,6 @@
       "entries": [
         {
           "id": 5130022871,
-          "name": "李四",
-          "username": "lisi_shop",
           "added_at": 1796126400
         }
       ],
@@ -19,14 +17,10 @@
       "entries": [
         {
           "id": 5130022871,
-          "name": "李四",
-          "username": "lisi_shop",
           "added_at": 1796126400
         },
         {
           "id": 5512340987,
-          "name": "张三",
-          "username": "zhangsan",
           "added_at": 1796212800
         }
       ],

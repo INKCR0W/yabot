@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "delay": 800,
+  "body": {
+    "names": [
+      {
+        "id": 6612009871,
+        "name": "王五",
+        "username": "wangwu"
+      },
+      {
+        "id": 5512340987,
+        "name": "张三",
+        "username": "zhangsan"
+      }
+    ]
+  }
+}
