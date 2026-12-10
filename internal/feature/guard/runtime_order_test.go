@@ -206,6 +206,7 @@ func TestRuntimeMailboxReevaluatesOrderAndIgnoresOldDeliveryAndTimer(t *testing.
 	r.write().done(nil)
 	passDisplayDelay(t, r)
 	oldAnswer := r.send()
+	waitTimer(t, r, deadline)
 	r.advance(deadline.Add(-time.Second).Sub(r.clock.Now()))
 	second := r.accept(k.A, k.B, 30, "second")
 	proposal := r.write()

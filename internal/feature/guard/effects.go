@@ -21,14 +21,7 @@ func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWo
 		case e.Send != nil:
 			g.send(sh, k, source, *e.Send, direct, work.lang)
 		case e.ScheduleAt != nil:
-			timer := *e.ScheduleAt
-			ev := event{Kind: timer.Kind, QueryID: timer.QueryID, Seq: timer.Seq, For: timer.At}
-			w := &eventWork{source: source, event: ev}
-			at := timer.triggerAt
-			if at.IsZero() {
-				at = timer.At
-			}
-			g.deps.Scheduler.At(at, k, func(_ context.Context, sh *dispatch.Shard) { sh.DeferInternal(k, g.item(w)) })
+			g.schedule(k, *e.ScheduleAt, source.UpdateID)
 		case e.Report != nil:
 			r := e.Report
 			switch r.Kind {
@@ -50,6 +43,20 @@ func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWo
 	if log != nil {
 		g.log(source, "guard event", log.Level, append([]any{"metric", log.Name, "reason", log.Reason}, log.Attrs...)...)
 	}
+}
+
+// schedule keeps only the timer's own fields and the update ID for its logs until it fires. Every timer
+// is set while handling its own session, so the key and the timer's query identify the logged application.
+func (g *Guard) schedule(k dispatch.Key, timer scheduleAtEffect, updateID int64) {
+	at := timer.triggerAt
+	if at.IsZero() {
+		at = timer.At
+	}
+	kind, query, seq, due := timer.Kind, timer.QueryID, timer.Seq, timer.At
+	g.deps.Scheduler.At(at, k, func(_ context.Context, sh *dispatch.Shard) {
+		source := Session{Chat: k.A, User: k.B, QueryID: query, UpdateID: updateID}
+		sh.DeferInternal(k, g.item(&eventWork{source: source, event: event{Kind: kind, QueryID: query, Seq: seq, For: due}}))
+	})
 }
 
 // lang is the applicant's Telegram language for a private verification message, if known.
