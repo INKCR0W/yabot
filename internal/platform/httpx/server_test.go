@@ -512,6 +512,13 @@ func TestServerOptionsAndPrivateMux(t *testing.T) {
 	}
 }
 
+func TestServerDefaultsMaxInflight(t *testing.T) {
+	s := New(Deps{})
+	if s.deps.MaxInflight != 2048 || cap(s.slots) != 2048 {
+		t.Errorf("default in-flight limit = %d with %d slots, want 2048", s.deps.MaxInflight, cap(s.slots))
+	}
+}
+
 func TestServerRejectsInvalidAndDuplicatePatterns(t *testing.T) {
 	s, _ := newLifecycleServer(t, "127.0.0.1:0")
 	s.Handle("GET /duplicate", http.NotFoundHandler())

@@ -178,7 +178,7 @@ func Default() Config {
 			Listen:             "127.0.0.1:8080",
 			PublicBaseURL:      "https://yabot.example.com",
 			TrustedProxyHeader: "X-Forwarded-For",
-			MaxInflight:        256,
+			MaxInflight:        2048,
 			IPRPS:              20,
 			IPBurst:            40,
 			UserRPS:            5,

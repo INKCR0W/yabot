@@ -23,7 +23,7 @@ func TestDefault(t *testing.T) {
 		{"http.listen", cfg.HTTP.Listen, "127.0.0.1:8080"},
 		{"http.public_base_url", cfg.HTTP.PublicBaseURL, "https://yabot.example.com"},
 		{"http.trusted_proxy_header", cfg.HTTP.TrustedProxyHeader, "X-Forwarded-For"},
-		{"http.max_inflight", cfg.HTTP.MaxInflight, 256},
+		{"http.max_inflight", cfg.HTTP.MaxInflight, 2048},
 		{"http.ip_rps", cfg.HTTP.IPRPS, 20.0},
 		{"http.ip_burst", cfg.HTTP.IPBurst, 40},
 		{"http.user_rps", cfg.HTTP.UserRPS, 5.0},

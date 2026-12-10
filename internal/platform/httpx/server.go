@@ -69,7 +69,7 @@ func New(d Deps) *Server {
 		d.TrustedProxyHeader = "X-Forwarded-For"
 	}
 	if d.MaxInflight == 0 {
-		d.MaxInflight = 256
+		d.MaxInflight = 2048
 	}
 	if d.IPRPS == 0 {
 		d.IPRPS = 20
