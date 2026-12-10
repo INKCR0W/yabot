@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/verifier"
 	"github.com/INKCR0W/yabot/internal/verifier/turnstile"
 )
@@ -26,7 +25,7 @@ func testDeps(client *http.Client) turnstile.Deps {
 	return turnstile.Deps{
 		SiteKey: testSiteKey, Secret: testSecret, Hostname: testHostname,
 		HMACKey: []byte("0123456789abcdef0123456789abcdef"), Timeout: 3 * time.Second,
-		Concurrency: 2, Catalog: i18n.New(i18n.Deps{}), HTTPClient: client,
+		Concurrency: 2, HTTPClient: client,
 	}
 }
 

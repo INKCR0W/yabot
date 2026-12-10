@@ -1,0 +1,209 @@
+export const policy = {
+  zh: {
+    title: "YaBot 隐私政策",
+    effectiveDate: "生效日期：2026-12-11",
+    contact: [
+      "联系方式：请通过",
+      { label: "开源仓库的 issue", url: "https://github.com/INKCR0W/yabot/issues" },
+      " 反馈。",
+    ],
+    scope: {
+      heading: "服务范围",
+      body: "YaBot 是 Telegram 群和频道管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 管理的频道，“群主”包括频道创建者。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息，只处理发给它的命令，不保存其他消息内容。",
+    },
+    verification: {
+      heading: "Cloudflare Turnstile 人机验证",
+      intro: [
+        "Cloudflare 是为运营者提供 Turnstile 人机验证的数据处理方。验证时，浏览器中的 Turnstile 组件直接向 Cloudflare 提供 IP 地址、浏览器和设备信号（如 User-Agent 和 TLS 指纹）、网站标识和来源，以及由本次入群申请生成的校验标识。Cloudflare 也会作为数据控制方处理客户端信号，以改进其机器人检测能力。 ",
+        { label: "Cloudflare 隐私政策", url: "https://www.cloudflare.com/privacypolicy/" },
+        "、",
+        { label: "Turnstile 补充说明", url: "https://www.cloudflare.com/turnstile-privacy-policy/" },
+      ],
+      details: "YaBot 从 Mini App 收到 Telegram 签名的登录数据和组件生成的验证令牌。YaBot 向 Cloudflare 的核验接口发送该令牌、服务端密钥和用于识别同一次核验请求的标识，发送的表单不包含申请人的 IP 地址。Cloudflare 返回是否通过、站点与验证动作、申请校验标识、挑战时间或错误代码。YaBot 用这些信息核对验证结果及其对应的入群申请。",
+    },
+    retention: {
+      heading: "保存的数据和期限",
+      intro: "以下为默认保留安排。运营者可以调整申请记录上限、审计、死信、退群或迁移数据、备份和日志的保留配置。数据库中按期清理的数据由后台任务分批删除。",
+      categories: [
+        {
+          heading: "入群申请与活跃验证会话",
+          body: "保存群和申请人的 Telegram ID、申请与更新标识、时间、验证方式、进度、尝试次数和处理状态，用于核验申请、提交结果与重启后继续处理。验证时限默认 5 分钟，群主可设为 1 至 30 分钟。活跃会话保留到处理结束，包括提交审批结果所需的时间。会话关闭后移除活跃记录。",
+        },
+        {
+          heading: "已结束的申请记录",
+          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因及验证方式，供群主查看并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天，实际期限取所选天数与运营者设置的上限（按整天向下取整）中的较短者。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。",
+        },
+        {
+          heading: "私信验证",
+          body: "申请进入私信验证时，YaBot 会尝试通过 Telegram 私信发送仅适用于本次申请的验证链接。链接绑定申请人的 Telegram 账号和验证会话。链接票据本身不写入 YaBot 数据库。发私信用的私聊 ID 随活跃会话删除，不进入已结束的申请记录。群主看到的记录会标注“私信验证”。已发送的私信保留在 Telegram，YaBot 不会编辑或删除它。",
+        },
+        {
+          heading: "群信息",
+          body: "保存群 ID、群名、群类型、机器人在群里的权限与审核指派状态、群生命周期信息和群主的 Telegram 用户 ID，以显示和管理群、核对权限及处理退群或迁移。YaBot 也使用群主 ID 向群主私信与本群有关的提示及运营者公告。群主身份是 Telegram 返回的创建者（creator）身份的镜像，也包括匿名群主。群信息在服务该群期间保存，退群或迁移后按下述规则清理。",
+        },
+        {
+          heading: "群设置与设置审计",
+          body: "群设置保存设置值、更新者 ID（有记录时）和更新时间，供机器人按群运行。设置保留到修改或随群数据清除。设置修改记录保存变更内容、时间和操作者 ID（有记录时），用于查阅设置变更，默认保留 90 天。",
+        },
+        {
+          heading: "黑名单与命令白名单",
+          body: "群名单属于群配置，用户条目只存 Telegram 用户 ID 和添加时间，用于拦截被列入黑名单的申请或核对命令权限。条目保留到被移除或该群数据被清除。运营者管理的全局黑名单也可以包含被封禁的群 ID，全局条目保留到被移除。",
+        },
+        { heading: "个人语言偏好", body: "主动选择中文或 English 时，保存 Telegram 用户 ID 和所选语言，以便使用该语言显示界面及发送适用的消息。选择“跟随 Telegram”或删除个人数据时清除偏好。" },
+        {
+          heading: "维护者账号",
+          body: "运营者指定的维护者账号，其 Telegram 用户 ID 保存在实例配置中，用于授权维护功能和发送故障通知，保留到运营者从配置中移除。维护者设置的状态频道 ID 保存在维护设置中，用于故障通知和公告，直到维护者更换或清空。",
+        },
+        { heading: "死信", body: "Telegram 更新反复遇到无法处理的错误时，保存更新 ID、更新类型、简短错误摘要和记录时间，用于排查故障。死信不包含原始更新正文，默认保留 30 天。" },
+        { heading: "退群或迁移后的群数据", body: "YaBot 退群或群迁移后，旧群的数据默认保留 30 天，再由后台清理。清理要求 YaBot 一直处于已退群状态。YaBot 因群一直未启用、长期闲置而主动退出时，数据会更早清除。" },
+        {
+          heading: "备份",
+          body: "数据库快照（每日快照及升级改库前的快照）用于灾难恢复或版本升级回滚。本地默认轮换保留最近 7 份每日快照，正常运行时约为 7 天。升级改库前的快照默认也保留约 7 天。服务停运或连续备份失败时，本地旧快照可能保留更久。异机备份如有启用，由运营者配置清理，部署手册规定按 7 天保留。",
+        },
+        {
+          heading: "服务日志",
+          body: "用于诊断和运行维护，可能包含 Telegram 用户 ID、群 ID、私聊 ID，以及相关操作和结果，例如入群申请的处理结果与原因、设置页的访问与权限判定、请求失败的原因。保留期由运营者在宿主机上设置，部署手册建议 30 天。",
+        },
+      ],
+      details: "YaBot 不把原始 Telegram 登录数据、Turnstile 验证令牌、用户 IP 地址、个人简介、头像、用户名字、Telegram 用户名或把机器人加入群的人的身份写入业务数据库。名单和申请记录需要显示名字时，YaBot 按需向 Telegram 查询，服务端不缓存这些名字，也不将其写入日志。把机器人加入群的人的 Telegram 语言代码只用于选择当次引导消息的语言。YaBot 的 HTTP 服务访问日志不记录客户端 IP，YaBot 会在内存中用 IP 限制请求频率。",
+    },
+    deletion: {
+      heading: "删除数据",
+      items: [
+        [
+          { strong: "删除个人数据。" },
+          " 在 Telegram 打开与 YaBot 的私聊，点击 ",
+          { strong: "Settings" },
+          "，进入“我的数据”，选择“删除我的数据”并确认。YaBot 删除你已有的入群验证会话、申请记录和个人语言偏好，匿名化设置审计中的操作者身份，并清空群设置中的更新者 ID 和群信息中的群主 ID。验证会取消，尚未提交审批决定的申请留给群管理员处理。已提交的决定仍可能由 Telegram 执行。若你提交的群删除请求仍在等待 YaBot 退群，该请求也会撤销。新的入群申请可以产生新的记录。个人删除不影响黑名单、命令白名单或实例配置中的维护者 ID。",
+        ],
+        [
+          { strong: "重新记录群主身份。" },
+          " 只要你仍是 YaBot 所在群的群主，YaBot 在删除后向 Telegram 重新核对或确认你的群主身份时，会再次保存你的群主 ID。",
+        ],
+        [
+          { strong: "删除群数据。" },
+          " 群主在 Telegram 打开与 YaBot 的私聊，点击 ",
+          { strong: "Settings" },
+          "，进入对应的群页面，选择“删除本群数据”，并在确认框中确认。受理后 YaBot 会退出该群，后台在 YaBot 保持退群状态时清理该群的记录、设置和群名单等数据。若删除请求受理后仍有效，群主直接把 YaBot 移出群也会触发清理，后台会在确认退群后尽快清除数据。若 YaBot 仍在群里，且发现群主已变更或自身的管理员身份被撤销，请求会失效，数据按正常使用保留。如果清理完成前重新把 YaBot 拉入该群，清理会中止，已清除的数据不会恢复，剩余数据按正常使用保留。YaBot 在群里已不是管理员时，群页面的删除入口不可用。群主可以在 Telegram 中直接移除 YaBot，数据按退群后的保留期清理。此操作的范围是该群在 YaBot 的数据。全局黑名单由运营者管理，平台数据由 Telegram 管理。",
+        ],
+      ],
+    },
+    limits: {
+      heading: "删除的限制",
+      items: [
+        "删除个人或群数据不影响服务日志。日志按运营者配置的保留期清理。",
+        "灾难恢复或版本升级回滚时，从快照恢复数据库会带回快照之后已删除的数据。YaBot 无法自动重做快照之后发生的删除。恢复时被替换下来的旧数据库由运营者核对恢复结果后删除。",
+        "若你在快照之后删除过个人数据，恢复后需要重新删除。若恢复带回了已删除的群数据且 YaBot 已不在该群，YaBot 核实退群状态后，该群将从管理入口移除。后台通常按退群后的保留期（默认 30 天）清理该群的数据。",
+        "断电可能使最后提交的删除回滚。",
+      ],
+    },
+  },
+  en: {
+    title: "YaBot Privacy Policy",
+    effectiveDate: "Effective date: 2026-12-11",
+    contact: [
+      "Contact us by opening an ",
+      { label: "issue in the open-source repository", url: "https://github.com/INKCR0W/yabot/issues" },
+      ".",
+    ],
+    scope: {
+      heading: "Scope",
+      body: "YaBot manages Telegram groups and channels, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels managed by YaBot, and “group owner” includes channel creators. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages, processes only commands addressed to it, and does not retain the contents of other messages.",
+    },
+    verification: {
+      heading: "Cloudflare Turnstile verification",
+      intro: [
+        "Cloudflare acts as the operator’s data processor when it provides Turnstile verification. During verification, the Turnstile widget in your browser sends Cloudflare your IP address, browser and device signals such as the User-Agent and TLS fingerprint, the site key and origin, and a verification identifier derived from your join request. Cloudflare also acts as a data controller when it processes client-side signals to improve its bot detection. ",
+        { label: "Cloudflare Privacy Policy", url: "https://www.cloudflare.com/privacypolicy/" },
+        ", ",
+        { label: "Turnstile Addendum", url: "https://www.cloudflare.com/turnstile-privacy-policy/" },
+      ],
+      details: "YaBot receives Telegram-signed login data and the token generated by the widget from the Mini App. YaBot sends the token, its server-side secret, and an identifier for the verification request to Cloudflare’s verification endpoint. The form omits the applicant’s IP address. Cloudflare returns the verification outcome, hostname and action, the join request verification identifier, the challenge timestamp or error codes. YaBot uses this information to check the outcome and confirm that it belongs to the join request.",
+    },
+    retention: {
+      heading: "Data we keep and for how long",
+      intro: "The periods below are defaults. The operator can configure the cap on application history and the retention of settings audits, dead letters, data for groups the bot left or that migrated, backups, and logs. A background task removes expired database records in batches.",
+      categories: [
+        {
+          heading: "Join requests and active verification sessions",
+          body: "We store the group and applicant’s Telegram IDs, request and update identifiers, timestamps, verification method, progress, attempt count, and processing status. This lets YaBot verify the request, submit the outcome, and resume work after a restart. The verification window defaults to 5 minutes, and the group owner can set it to 1–30 minutes. An active session is kept until processing ends, including time needed to submit the decision. The active record is removed when the session closes.",
+        },
+        {
+          heading: "Completed application records",
+          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason, and verification method. This supports request processing and lets the group owner review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. YaBot applies the shorter of the chosen period and the operator’s cap. The cap is rounded down to whole days. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed.",
+        },
+        {
+          heading: "Private chat verification",
+          body: "When a join request proceeds to verification by private message, YaBot attempts to send a verification link that applies only to that request. The link is tied to the applicant’s Telegram account and verification session. YaBot does not store the link ticket itself in its database. The private chat ID used to send the message is removed with the active session and is excluded from the completed application record. The record shown to the group owner is marked “Private chat.” Sent messages remain on Telegram, and YaBot does not edit or delete them.",
+        },
+        {
+          heading: "Group information",
+          body: "We store the group ID, title and type, the bot’s permissions and verification assignment, group lifecycle information, and the owner’s Telegram user ID. YaBot uses them to display and manage the group, check permissions, and handle removal or migration. YaBot also uses the owner’s ID to send private messages about the group and announcements from the operator. YaBot mirrors the creator identity reported by Telegram, including for anonymous owners. Group information is kept while the group uses the service and cleaned up after the bot leaves or the group migrates as described below.",
+        },
+        {
+          heading: "Group settings and settings audits",
+          body: "Group settings record the selected values, the ID of the person who last updated them when available, and the update time so YaBot can apply each group’s choices. Settings are kept until changed or cleared with the group’s data. The settings audit records the changes, the time, and the actor’s ID when available so changes can be reviewed. The default audit retention is 90 days.",
+        },
+        {
+          heading: "Blacklists and command allowlists",
+          body: "Group lists are part of group configuration. User entries contain only a Telegram user ID and the time it was added. YaBot uses them to block listed applicants or check command permissions. Entries are kept until removed or the group’s data is cleared. The operator’s global blacklist can also hold banned group IDs. Global entries are kept until removed.",
+        },
+        {
+          heading: "Personal language preference",
+          body: "If you choose Chinese or English, YaBot stores your Telegram user ID and chosen language to display the interface and send applicable messages in that language. The preference is cleared when you select “Follow Telegram” or delete your personal data.",
+        },
+        {
+          heading: "Maintainer accounts",
+          body: "The operator stores the Telegram user IDs of designated maintainers in the instance configuration to authorize access to maintenance features and send outage notifications. The IDs stay in the configuration until the operator removes them. YaBot stores the status channel ID in maintenance settings for outage notifications and announcements until a maintainer changes or clears it.",
+        },
+        {
+          heading: "Dead letters",
+          body: "If a Telegram update repeatedly fails with an error that prevents processing, YaBot stores the update ID, update type, a short error summary, and the time it was recorded for troubleshooting. The original update payload is excluded. The default retention is 30 days.",
+        },
+        {
+          heading: "Data for groups the bot left or that migrated",
+          body: "After YaBot leaves a group or a group migrates, the old group’s data is kept for 30 days by default and then cleared by a background task. Cleanup requires YaBot to remain out of the group. If YaBot leaves because the group was never activated and remained idle, its data is cleared sooner.",
+        },
+        {
+          heading: "Backups",
+          body: "Database snapshots, taken daily and before upgrades that change the database, are used for disaster recovery or version rollback. By default, the latest 7 local daily snapshots are kept, covering about 7 days during normal operation. Pre-upgrade snapshots are also kept for about 7 days by default. Older local snapshots may remain longer if the service is stopped or backups repeatedly fail. If off-site backups are enabled, the operator configures their cleanup under the deployment guide’s 7-day retention period.",
+        },
+        {
+          heading: "Service logs",
+          body: "Logs help diagnose problems and run the service. They may contain Telegram user IDs, group IDs, private chat IDs, and related actions and outcomes, such as join request outcomes and reasons, settings page access and authorization decisions, and reasons for request failures. The operator configures retention on the host. The deployment guide recommends 30 days.",
+        },
+      ],
+      details: "YaBot does not write raw Telegram login data, Turnstile tokens, user IP addresses, bios, profile photos, display names, Telegram usernames, or the identity of the person who added the bot to a group to its database. When a list or application record needs to display a name, YaBot looks it up from Telegram as needed and does not cache it on the server or write it to logs. YaBot uses the Telegram language code of the person who added the bot only to choose the language of that onboarding message. YaBot’s HTTP access logs omit client IP addresses. YaBot uses IP addresses in memory to rate-limit requests.",
+    },
+    deletion: {
+      heading: "Deleting data",
+      items: [
+        [
+          { strong: "Delete your personal data." },
+          " Open a private chat with YaBot in Telegram and tap ",
+          { strong: "Settings" },
+          ". Open “My data,” select “Delete my data,” and confirm. YaBot deletes your existing verification sessions, application records, and personal language preference, anonymizes your identity in settings audit entries, and clears your updater ID from group settings and your owner ID from group information. YaBot cancels verification and leaves join requests for group administrators to handle if no decision has been submitted. Telegram may still act on decisions already submitted. If YaBot has yet to leave a group in response to a deletion request you submitted, personal deletion also cancels that request. New applications can create new records. Personal deletion leaves blacklists, command allowlists, and maintainer IDs in the instance configuration in place.",
+        ],
+        [
+          { strong: "When your owner identity is saved again." },
+          " If you still own a group that YaBot is in, YaBot will store your owner ID again when it next checks or confirms your owner status with Telegram after deletion.",
+        ],
+        [
+          { strong: "Delete group data." },
+          " If you own the group, open a private chat with YaBot in Telegram and tap ",
+          { strong: "Settings" },
+          ". Open the group’s page, select “Delete group data,” and confirm in the dialog. Once the request is accepted, YaBot leaves the group. A background task clears the group’s records, settings, lists, and other data while YaBot remains out of the group. If the group owner removes YaBot directly while an accepted request is still valid, the request stays valid and the background task clears the data as soon as possible once YaBot detects the removal. If YaBot detects a change of group owner or loss of its administrator status while it is still in the group, the request becomes invalid and the data is retained under normal use. Adding YaBot back before cleanup finishes stops the cleanup. Data already cleared stays deleted, and any remaining data is retained under normal use. If YaBot is still in the group but no longer an administrator, the delete option on the group page is unavailable. The group owner can remove YaBot directly in Telegram, and the data is cleaned up after the usual retention period for groups YaBot has left. This action covers the group’s data in YaBot. The operator manages the global blacklist, and Telegram manages its platform data.",
+        ],
+      ],
+    },
+    limits: {
+      heading: "Limits on deletion",
+      items: [
+        "Deleting personal or group data does not clear service logs. Logs expire under the operator’s retention settings.",
+        "Restoring the database from a snapshot for disaster recovery or rollback after a version upgrade brings back data deleted after the snapshot was taken. YaBot cannot automatically repeat deletions made after that snapshot. The operator deletes the old database after verifying the restore.",
+        "If you deleted personal data after the snapshot was taken, you need to delete it again after the restore. If the restore brings back deleted group data and YaBot is already out of the group, the group is removed from the management interface once YaBot confirms it is out. A background task normally clears the group’s data under the retention period for groups YaBot has left, which defaults to 30 days.",
+        "A power outage can roll back the most recently committed deletion.",
+      ],
+    },
+  },
+};

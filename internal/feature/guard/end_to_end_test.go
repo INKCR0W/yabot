@@ -187,7 +187,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 	})}
 	catalog := i18n.New(i18n.Deps{})
 	v, err := turnstile.New(turnstile.Deps{SiteKey: "fixture-key", Secret: e2eSecret, Hostname: "guard.example",
-		HMACKey: make([]byte, 32), Timeout: 3 * time.Second, Concurrency: 1, Catalog: catalog, HTTPClient: siteClient})
+		HMACKey: make([]byte, 32), Timeout: 3 * time.Second, Concurrency: 1, HTTPClient: siteClient})
 	requireE2E(t, err)
 	r.dispatcher, err = dispatch.New(dispatch.Deps{Shards: 1, Inbox: 32, TicketsPerShard: 8, MailboxPerEntity: 8, Now: clock.Now})
 	requireE2E(t, err)

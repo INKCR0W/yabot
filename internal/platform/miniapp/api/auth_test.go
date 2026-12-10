@@ -100,13 +100,10 @@ func TestIdentityFromWithoutAuthentication(t *testing.T) {
 func TestRequestLanguageUsesVerifiedUserPreference(t *testing.T) {
 	for _, test := range []struct {
 		name, preference, telegram, header, wantIdentity, wantLanguage string
-		public                                                         bool
 	}{
 		{name: "Chinese preference", preference: "zh", telegram: "en", wantIdentity: "zh", wantLanguage: "zh-Hans"},
 		{name: "English preference", preference: "en", telegram: "zh-CN", wantIdentity: "en", wantLanguage: "en"},
 		{name: "no preference", telegram: "zh-CN", header: "en", wantIdentity: "zh-CN", wantLanguage: "zh-Hans"},
-		{name: "public without initData", preference: "en", header: "zh-CN", wantLanguage: "zh-Hans", public: true},
-		{name: "public with initData", preference: "zh", telegram: "zh-CN", header: "en", wantLanguage: "en", public: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d, mux, _, _ := testDeps()
@@ -118,12 +115,12 @@ func TestRequestLanguageUsesVerifiedUserPreference(t *testing.T) {
 			}
 			a := mustNewAPI(t, d)
 			a.Mount(testRoutes{{
-				Method: http.MethodGet, Path: "/language", Public: test.public,
+				Method: http.MethodGet, Path: "/language",
 				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					identity, ok := IdentityFrom(r.Context())
-					if ok != !test.public || identity.Lang != test.wantIdentity {
-						t.Errorf("identity language = %q, authenticated = %t, want %q, %t",
-							identity.Lang, ok, test.wantIdentity, !test.public)
+					if !ok || identity.Lang != test.wantIdentity {
+						t.Errorf("identity language = %q, authenticated = %t, want %q, true",
+							identity.Lang, ok, test.wantIdentity)
 					}
 					if lang := RequestLanguage(r); lang != test.wantLanguage {
 						t.Errorf("request language = %q, want %q", lang, test.wantLanguage)
@@ -131,10 +128,7 @@ func TestRequestLanguageUsesVerifiedUserPreference(t *testing.T) {
 					w.WriteHeader(http.StatusNoContent)
 				}),
 			}})
-			authorization := ""
-			if test.telegram != "" {
-				authorization = validAuthorization(t, 42, test.telegram)
-			}
+			authorization := validAuthorization(t, 42, test.telegram)
 			r := makeRequest(http.MethodGet, "/api/v1/language", authorization)
 			r.Header.Set("Accept-Language", test.header)
 			w := serve(mux, r)

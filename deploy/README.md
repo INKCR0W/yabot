@@ -20,7 +20,7 @@ YaBot ships as the Docker image `inkcrow/yabot`. On the server, one directory is
 - [ ] Turn on Guard Mode, Allow Groups and Group Privacy.
 - [ ] Set the Main Mini App URL to `https://yabot.example.com/s/`.
 - [ ] Set default admin rights to invite users and restrict members (`invite_users`, `restrict_members`). YaBot also sets this on every start.
-- [ ] Set the privacy policy link to `https://yabot.example.com/s/privacy`. The page is built in and states the default retention: application history set per group up to 30 days, group data after leaving or migrating 30 days, settings audit 90 days, backups 7 days, service logs 30 days. If you change `retention.*` (except `retention.guard_history`, which only caps the per-group setting) or `store.backup_keep`, keep off-site backups longer than 7 days, or skip the 30-day log retention in section 4, the page is no longer accurate.
+- [ ] Set the privacy policy link to `https://yabot.example.com/s/privacy`. The built-in page contains the full policy, including default retention periods, how to delete personal and group data, and the limits of deletion when restoring from a backup and for service logs. Privacy questions can be raised through [repository issues](https://github.com/INKCR0W/yabot/issues). The page lists the defaults for the application history retention cap, settings audits, dead letters, data for groups the bot left or that migrated, and `store.backup_keep`. If you change any of these settings, the defaults shown on the page will differ from your deployment. You can edit the page text to match or accept the difference. Set log retention on the host as described in section 4. This guide recommends 30 days. If you choose a different period or leave log retention unset, you can update the page to describe your setup or leave the general guidance as written. If you enable off-site backups, follow this guide’s 7-day retention requirement.
 - [ ] Leave Inline, Secretary, Bot-to-Bot, Threaded, Guest and Bot Management off.
 - [ ] Remove leftover command menus (below).
 
@@ -130,7 +130,7 @@ Start it one of two ways:
 
 Manage each instance one way only. If both start a container, the later one can't get the data directory lock and keeps restarting.
 
-Finally, set log retention to 30 days. Logs carry user_id and chat_id, the delete actions can't clear them, and the privacy page promises 30 days. This applies to every service on the machine:
+Finally, set log retention on the host. Logs carry `user_id` and `chat_id` and are cleared according to the host’s retention settings. The commands below apply this guide’s recommended 30-day retention to every service on the machine.
 
 ```sh
 install -d /etc/systemd/journald.conf.d

@@ -30,4 +30,4 @@ Settings app scenarios (error scenarios hold one chat and only the routes needed
 | `invalid` | 422 when saving the join request settings: errors under two fields |
 | `busy-load` | 503 when loading the chat page: full page with Retry |
 | `busy-purge` | 503 when deleting the group data: error under the 删除本群数据 row |
-| `empty` | No chats; privacy has no fixture, so its API sections show the unavailable state |
+| `empty` | No chats |

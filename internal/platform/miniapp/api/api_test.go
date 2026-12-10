@@ -193,44 +193,6 @@ func TestMountDispatchesMethodAndPath(t *testing.T) {
 	}
 }
 
-func TestPublicRouteSkipsAuthenticationAndUserRateLimit(t *testing.T) {
-	d, mux, _, _ := testDeps()
-	d.UserBurst = 1
-	a := mustNewAPI(t, d)
-	a.Mount(testRoutes{
-		{Method: http.MethodGet, Path: "/public", Public: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := IdentityFrom(r.Context()); ok {
-				t.Error("public handler received an authenticated identity")
-			}
-			w.WriteHeader(http.StatusNoContent)
-		})},
-		{Method: http.MethodGet, Path: "/private", Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNoContent)
-		})},
-	})
-	authorization := validAuthorization(t, 42, "en")
-	for _, tc := range []struct {
-		name, path, authorization string
-		status                    int
-	}{
-		{"first anonymous request", "/public", "", http.StatusNoContent},
-		{"second anonymous request", "/public", "", http.StatusNoContent},
-		{"invalid credentials ignored", "/public", "Bearer invalid", http.StatusNoContent},
-		{"valid credentials ignored", "/public", authorization, http.StatusNoContent},
-		{"private route requires credentials", "/private", "", http.StatusUnauthorized},
-		{"private route has a token", "/private", authorization, http.StatusNoContent},
-		{"private route token exhausted", "/private", authorization, http.StatusTooManyRequests},
-		{"public route works with private limit exhausted", "/public", authorization, http.StatusNoContent},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := serve(mux, makeRequest(http.MethodGet, "/api/v1"+tc.path, tc.authorization))
-			if w.Code != tc.status {
-				t.Errorf("status = %d, want %d; body = %s", w.Code, tc.status, w.Body)
-			}
-		})
-	}
-}
-
 func TestMountPanicsForInvalidRoutes(t *testing.T) {
 	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 	for _, tc := range []struct {

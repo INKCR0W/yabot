@@ -179,7 +179,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	t := cfg.Turnstile
 	check, err := turnstile.New(turnstile.Deps{
 		SiteKey: t.SiteKey, Secret: t.Secret.Reveal(), Hostname: t.Hostname, HMACKey: hmacKey,
-		Timeout: t.Timeout.Std(), Concurrency: t.Concurrency, Catalog: catalog, Log: log, Metrics: set,
+		Timeout: t.Timeout.Std(), Concurrency: t.Concurrency, Log: log, Metrics: set,
 	})
 	if err != nil {
 		return nil, err
@@ -228,10 +228,8 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Sender: outbound, Erasure: gate,
 		Prefs: preferences, Summarizers: summarizers, Applications: joins,
 		UserErasers: []contract.UserEraser{view, registry, joins, preferences},
-		// Stored data categories shown on the public privacy page.
-		Data:            []string{"guard_history", "settings_audit", "chats_owner", "chat_lists", "language_preference"},
-		VerifierPrivacy: verifierPrivacy(verifiers), Maintainer: maintainers.IsMaintainer,
-		Log: log, Metrics: set,
+		Maintainer:  maintainers.IsMaintainer,
+		Log:         log, Metrics: set,
 	})
 	if err != nil {
 		return nil, err

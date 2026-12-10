@@ -1,3 +1,0 @@
-[privacy]
-name = "Cloudflare Turnstile"
-data = "为区分真人和机器人，Cloudflare 的 Turnstile 组件会直接收集你的 IP 地址、浏览器和设备信息，并收到由本次入群申请算出的标识。YaBot 的服务器随后把组件生成的令牌和本次验证的标识发给 Cloudflare，核对验证结果。"

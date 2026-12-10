@@ -5,12 +5,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
-	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -20,7 +18,6 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/verifier"
 )
@@ -32,16 +29,7 @@ const (
 	challengeSlack = 60 * time.Second
 	internalError  = "internal-error"
 	minRetryBudget = time.Second
-	policyURL      = "https://www.cloudflare.com/turnstile-privacy-policy/"
 )
-
-//go:embed en.toml zh-Hans.toml
-var translations embed.FS
-
-type Catalog interface {
-	Register(namespace string, fsys fs.FS) error
-	T(lang, key string, args i18n.Args) string
-}
 
 type Deps struct {
 	SiteKey     string
@@ -50,7 +38,6 @@ type Deps struct {
 	HMACKey     []byte
 	Timeout     time.Duration
 	Concurrency int
-	Catalog     Catalog
 	// HTTPClient is optional. Its transport must honor request cancellation.
 	HTTPClient *http.Client
 	Log        *slog.Logger
@@ -66,7 +53,6 @@ type Verifier struct {
 	timeout   time.Duration
 	slots     chan struct{}
 	client    http.Client
-	catalog   Catalog
 	log       *slog.Logger
 	checks    [4]*metrics.Counter
 }
@@ -85,11 +71,6 @@ func New(deps Deps) (*Verifier, error) {
 		return nil, errors.New("turnstile timeout must be positive")
 	case deps.Concurrency <= 0:
 		return nil, errors.New("turnstile concurrency must be positive")
-	case deps.Catalog == nil:
-		return nil, errors.New("turnstile translation catalog is required")
-	}
-	if err := deps.Catalog.Register(kind, translations); err != nil {
-		return nil, fmt.Errorf("register turnstile translations: %w", err)
 	}
 	client := newHTTPClient(deps.HTTPClient)
 	if deps.Log == nil {
@@ -98,7 +79,7 @@ func New(deps Deps) (*Verifier, error) {
 	v := &Verifier{
 		siteKey: deps.SiteKey, secret: deps.Secret, hostname: deps.Hostname,
 		hmacKey: [32]byte(deps.HMACKey), timeout: deps.Timeout, slots: make(chan struct{}, deps.Concurrency),
-		client: client, catalog: deps.Catalog, log: deps.Log,
+		client: client, log: deps.Log,
 	}
 	copy(v.namespace[:], sign(v.hmacKey[:], []byte("yabot/turnstile/idempotency")))
 	if deps.Metrics != nil {
@@ -117,14 +98,6 @@ func validCredential(value string) bool {
 }
 
 func (v *Verifier) Kind() string { return kind }
-
-func (v *Verifier) Privacy(lang string) verifier.Privacy {
-	return verifier.Privacy{
-		Name:      v.catalog.T(lang, "turnstile.privacy.name", nil),
-		Data:      v.catalog.T(lang, "turnstile.privacy.data", nil),
-		PolicyURL: policyURL,
-	}
-}
 
 func (v *Verifier) Begin(_ context.Context, in verifier.BeginInput) (verifier.Challenge, error) {
 	public, err := json.Marshal(struct {

@@ -718,19 +718,6 @@ button.settings-cell:active {
   color: var(--c-hint);
 }
 
-.settings-muted {
-  color: var(--c-hint);
-}
-
-.settings-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  color: var(--c-link);
-  font-size: 0.875rem;
-  text-decoration: none;
-}
-
 .settings-prose {
   margin: 0.75rem 0.75rem 0;
   padding: 0.875rem 1rem 0.125rem;
@@ -743,6 +730,29 @@ button.settings-cell:active {
 
 .settings-prose p {
   margin: 0 0 0.75rem;
+}
+
+.settings-prose a {
+  color: var(--c-link);
+}
+
+.settings-prose h2 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.2rem;
+  line-height: 1.3;
+}
+
+.settings-prose h3 {
+  margin: 1rem 0 0.25rem;
+  font-size: 1rem;
+}
+
+.settings-prose ul {
+  padding-inline-start: 1.25rem;
+}
+
+.settings-prose li + li {
+  margin-block-start: 0.5rem;
 }
 
 .app {

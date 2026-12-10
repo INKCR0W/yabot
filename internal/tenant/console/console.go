@@ -66,9 +66,6 @@ type Deps struct {
 	// Applications may be called concurrently.
 	Applications contract.ApplicationLog
 	UserErasers  []contract.UserEraser
-	Data         []string
-	// VerifierPrivacy is optional and may be called concurrently.
-	VerifierPrivacy func(lang string) []VerifierPrivacy
 	// Maintainer is the maintainer service's IsMaintainer; it may be called concurrently.
 	Maintainer func(userID int64) bool
 	Log        interface {
@@ -97,7 +94,6 @@ func New(deps Deps) (*Console, error) {
 	}
 	deps.Summarizers = slices.Clone(deps.Summarizers)
 	deps.UserErasers = slices.Clone(deps.UserErasers)
-	deps.Data = append(make([]string, 0, len(deps.Data)), deps.Data...)
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
@@ -127,7 +123,6 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(c.chatSettings)},
 		{Method: http.MethodPut, Path: "/chats/{id}/settings/{feature}", Handler: http.HandlerFunc(c.patchSettings)},
 		{Method: http.MethodPost, Path: "/chats/{id}/purge", Handler: http.HandlerFunc(c.purgeChat)},
-		{Method: http.MethodGet, Path: "/privacy", Handler: http.HandlerFunc(c.privacy), Public: true},
 		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
 		{Method: http.MethodGet, Path: "/chats/{id}/peers/{user_id}", Handler: c.withView(c.previewPeer)},
 		{Method: http.MethodGet, Path: "/chats/{id}/applications", Handler: c.withView(c.readApplications)},

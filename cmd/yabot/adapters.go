@@ -5,8 +5,6 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/feature/guard"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
-	"github.com/INKCR0W/yabot/internal/tenant/console"
-	"github.com/INKCR0W/yabot/internal/verifier"
 )
 
 // authzCloser gives authz a place in the stop order: it starts before the sender so its
@@ -23,21 +21,4 @@ type guardPurger struct{ guard *guard.Guard }
 
 func (p *guardPurger) PurgeChat(ctx context.Context, chatID int64, valid func() bool) error {
 	return p.guard.PurgeChat(ctx, chatID, valid)
-}
-
-// verifierPrivacy reports the privacy notes of every registered verifier in kind order.
-func verifierPrivacy(registry *verifier.Registry) func(lang string) []console.VerifierPrivacy {
-	var verifiers []verifier.Verifier
-	for _, kind := range registry.Kinds() {
-		v, _ := registry.Get(kind)
-		verifiers = append(verifiers, v)
-	}
-	return func(lang string) []console.VerifierPrivacy {
-		notes := make([]console.VerifierPrivacy, 0, len(verifiers))
-		for _, v := range verifiers {
-			p := v.Privacy(lang)
-			notes = append(notes, console.VerifierPrivacy{Kind: v.Kind(), Name: p.Name, Data: p.Data, PolicyURL: p.PolicyURL})
-		}
-		return notes
-	}
 }

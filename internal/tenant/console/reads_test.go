@@ -49,7 +49,6 @@ const (
 	detailPath  = "/api/v1/chats/-1001234567890"
 	settingsURL = detailPath + "/settings"
 	listPath    = "/api/v1/me/chats"
-	privacyPath = "/api/v1/privacy"
 )
 
 func TestReadResponses(t *testing.T) {
@@ -130,7 +129,7 @@ func TestReadErrors(t *testing.T) {
 	}{
 		{"invalid signature", listPath, tampered, "en", "unauthorized", "Authentication failed.", 401},
 		{"expired", settingsURL, signedAuthorization(ownerID, "en", f.now.Add(-24*time.Hour-time.Second)), "zh-Hans", "unauthorized", "身份验证失败。", 401},
-		{"old privacy route removed", "/api/v1/me/privacy", "", "en", "not_found", "Not found.", 404},
+		{"removed privacy endpoint", "/api/v1/privacy", "", "en", "not_found", "Not found.", 404},
 		{"missing authentication on detail", detailPath, "", "en", "unauthorized", "Authentication failed.", 401},
 		{"non-owner in Chinese", detailPath, signedAuthorization(otherUserID, "zh-Hans", f.now), "en", "forbidden", "没有访问权限。", 403},
 		{"non-owner in English", settingsURL, signedAuthorization(otherUserID, "en", f.now), "zh-Hans", "forbidden", "Access denied.", 403},
@@ -507,59 +506,6 @@ func TestEmptyDetailSummaries(t *testing.T) {
 	}`)
 }
 
-func TestPublicPrivacyUsesRequestLanguage(t *testing.T) {
-	data := []string{"settings_audit", "chat_lists", "language_preference"}
-	var languages []string
-	f := newReadFixture(t, func(d *Deps) {
-		d.Data = data
-		d.VerifierPrivacy = func(lang string) []VerifierPrivacy {
-			languages = append(languages, lang)
-			return []VerifierPrivacy{{
-				Kind: "example", Name: "Example Verifier", Data: "Browser information",
-				PolicyURL: "https://example.test/policy",
-			}}
-		}
-	})
-	data[0] = "changed after registration"
-	for _, tc := range []struct {
-		name, authorization, acceptLanguage, lang string
-	}{
-		{"anonymous", "", "zh-CN,en;q=0.8", i18n.ZhHans},
-		{"valid credentials do not override header", signedAuthorization(ownerID, "zh-Hans", f.now), "en-US,zh-CN;q=0.8", i18n.En},
-		{"missing language falls back to English", "", "", i18n.En},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			languages = nil
-			response := f.get(t, privacyPath, tc.authorization, tc.acceptLanguage)
-			assertResponse(t, response, http.StatusOK, `{
-				"data":["settings_audit","chat_lists","language_preference"],
-				"verifiers":[{"kind":"example","name":"Example Verifier","data":"Browser information","policy_url":"https://example.test/policy"}]
-			}`)
-			if !slices.Equal(languages, []string{tc.lang}) {
-				t.Errorf("verifier languages = %q, want [%q]", languages, tc.lang)
-			}
-		})
-	}
-}
-
-func TestPrivacySerializesEmptyArrays(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		verifiers func(string) []VerifierPrivacy
-	}{
-		{"verifiers not configured", nil},
-		{"provider returns nil", func(string) []VerifierPrivacy { return nil }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newReadFixture(t, func(d *Deps) {
-				d.Data = nil
-				d.VerifierPrivacy = tc.verifiers
-			})
-			assertResponse(t, f.get(t, privacyPath, "", "en"), http.StatusOK, `{"data":[],"verifiers":[]}`)
-		})
-	}
-}
-
 type consoleFixture struct {
 	console       *Console
 	miniApp       *api.API
@@ -668,7 +614,6 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 		Maintainer:   func(int64) bool { return false },
 		UserErasers:  []contract.UserEraser{registry},
 		Applications: fixtureApplications{},
-		Data:         []string{"guard_history", "settings_audit", "chats_owner"},
 		Log:          log, Metrics: f.metrics, Now: clock,
 	}
 	if configure != nil {

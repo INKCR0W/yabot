@@ -20,7 +20,7 @@ YaBot 以 Docker 镜像 `inkcrow/yabot` 发布。服务器上一个目录就是�
 - [ ] 打开 Guard Mode、Allow Groups、Group Privacy。
 - [ ] Main Mini App 的 URL 设为 `https://yabot.example.com/s/`。
 - [ ] 默认管理员权限设为邀请用户和限制成员（`invite_users`、`restrict_members`）。YaBot 每次启动也会自动设一遍。
-- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。这个页面是内置的，写的是默认保留期：申请记录每群可设、最长 30 天，退群或迁移后的群数据 30 天，设置审计 90 天，备份 7 天，服务日志 30 天。改了 `retention.*`（`retention.guard_history` 除外，它只是每群设置的上限）、`store.backup_keep`，异机备份留得比 7 天久，或者没按第 4 节把日志保留期设成 30 天，页面就不准了。
+- [ ] 隐私政策链接设为 `https://yabot.example.com/s/privacy`。内置页面展示完整政策，说明默认保留期、如何删除个人和群数据，以及从备份恢复时和对服务日志的删除限制。隐私问题可通过[仓库 issue](https://github.com/INKCR0W/yabot/issues) 反馈。页面列出申请记录保留期上限、设置审计、死信、退群或迁移后的群数据，以及 `store.backup_keep` 的默认值。运营者调整任一设置后，页面写的默认值就与实际部署不同，可自行修改页面文案或接受差异。日志保留期由运营者在宿主机上设置，见第 4 节，本手册建议保留 30 天。如果设置了其他期限或没有设置日志保留期，可以修改页面文案说明实际情况，也可以保留通用说明。启用异机备份时，按本手册要求保留 7 天。
 - [ ] Inline、Secretary、Bot-to-Bot、Threaded、Guest、Bot Management 保持关闭。
 - [ ] 清掉以前留下的命令菜单（见下）。
 
@@ -130,7 +130,7 @@ cd /opt/yabot
 
 同一个实例只用一种方式管理。两边各起一个容器的话，后起的那个拿不到数据目录的锁，会一直重启。
 
-最后把日志保留期设成 30 天。日志里带 user_id 和 chat_id，删除接口清不掉，隐私页写的就是 30 天。这个设置对整台机器的所有服务生效：
+最后在宿主机上设置日志保留期。日志里带 `user_id` 和 `chat_id`，按宿主机的保留设置清理。下面的命令采用本手册建议的 30 天保留期，对整台机器的所有服务生效。
 
 ```sh
 install -d /etc/systemd/journald.conf.d

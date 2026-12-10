@@ -27,12 +27,12 @@ it.each([
   expect(headers.get("If-Match")).toBe("old");
 });
 
-it("sends a bodyless public request in the selected language", async () => {
+it("sends a bodyless request without a Telegram session in the selected language", async () => {
   vi.stubGlobal("navigator", { language: "zh-SG" });
-  const fetchMock = vi.fn(async (_input: string, _init: RequestInit) => Response.json({ data: [] }));
+  const fetchMock = vi.fn(async (_input: string, _init: RequestInit) => Response.json({ chats: [] }));
   vi.stubGlobal("fetch", fetchMock);
 
-  await request("GET", "/api/v1/privacy");
+  await request("GET", "/api/v1/me/chats");
 
   const [, init] = fetchMock.mock.calls[0]!;
   const headers = new Headers(init.headers);

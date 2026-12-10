@@ -158,7 +158,7 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 	checkFlow(t, err)
 	verifiers := new(verifier.Registry)
 	v, err := turnstile.New(turnstile.Deps{SiteKey: "site-key", Secret: e2eSecret, Hostname: "yabot.example",
-		HMACKey: make([]byte, 32), Timeout: 3 * time.Second, Concurrency: 2, Catalog: catalog,
+		HMACKey: make([]byte, 32), Timeout: 3 * time.Second, Concurrency: 2,
 		HTTPClient: &http.Client{Transport: h.site}, Log: logger, Metrics: h.metrics})
 	checkFlow(t, err)
 	checkFlow(t, verifiers.Register(v))

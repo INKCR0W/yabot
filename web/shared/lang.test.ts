@@ -23,11 +23,11 @@ it.each([undefined, null, "fr", "zh-Hans"])("follows Telegram for the saved valu
 });
 
 it("sends the saved language as Accept-Language", async () => {
-  const fetchMock = vi.fn(async (_input: string, _init: RequestInit) => Response.json({ data: [] }));
+  const fetchMock = vi.fn(async (_input: string, _init: RequestInit) => Response.json({ chats: [] }));
   vi.stubGlobal("fetch", fetchMock);
   setLanguagePreference("en");
 
-  await request("GET", "/api/v1/privacy");
+  await request("GET", "/api/v1/me/chats");
 
   expect(new Headers(fetchMock.mock.calls[0]![1].headers).get("Accept-Language")).toBe("en");
 });

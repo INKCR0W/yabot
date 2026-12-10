@@ -111,8 +111,6 @@ type Route struct {
 	Method  string
 	Path    string
 	Handler http.Handler
-	// Public skips authentication and per-user rate limiting.
-	Public bool
 }
 
 type Routes interface {
@@ -132,11 +130,7 @@ func (a *API) Mount(r Routes) {
 			panic("miniapp API route requires a handler")
 		}
 		pattern := route.Method + " " + apiPrefix + route.Path
-		handler := route.Handler
-		if !route.Public {
-			handler = a.authenticate(a.limitUser(handler))
-		}
-		a.server.Handle(pattern, handler)
+		a.server.Handle(pattern, a.authenticate(a.limitUser(route.Handler)))
 	}
 }
 
