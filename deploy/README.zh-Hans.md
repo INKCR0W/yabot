@@ -46,12 +46,12 @@ YaBot 自己管 4 份命令菜单：`all_private_chats` 作用域里的 `/start`
 
 ## 3. 反向代理与 HTTPS
 
-YaBot 只监听本机的 `127.0.0.1:8080`，对外由你的 Web 服务器负责 HTTPS 并转发过来。用什么都行，满足三条：
+YaBot 只监听本机的 `127.0.0.1:8080`，对外由你的 Web 服务器负责 HTTPS 并转发过来。用什么都行，满足四条：
 
 1. **在同一台机器上，转发到 `http://127.0.0.1:8080`。** YaBot 只认来自 127.0.0.1 的代理头。如果面板把 Nginx 跑在不用宿主机网络的容器里，它的 127.0.0.1 是容器自己，会一直 502。
 2. **把用户 IP 加到 `X-Forwarded-For`。** YaBot 取这个头最右边的值当用户 IP 做限流。一定要显式设置：Nginx 不设的话会把用户自己带来的头原样转发，IP 就能被伪造。
 3. **对外是 HTTPS。** Telegram 的 Mini App 只能用 https 打开。
-4. **访问日志不记查询串。** 私信验证链接带一个 `?t=` 票据，默认的访问日志会把它连同完整网址存下来。建议给这个站点的访问日志去掉查询串（Nginx 用 `$uri` 代替 `$request`），或者直接关掉访问日志。
+4. **访问日志不记原始请求目标和来源页。** 私信验证链接带一个 `?t=` 票据。默认的访问日志（比如 Nginx 的 `combined` 格式）会把它连同完整请求行存下来，旧版或第三方页面还可能在 `Referer` 里带上它。给这个站点换一个不含 `$request` 和 `$http_referer` 的日志格式（路径用 `$uri`），或者直接关掉访问日志。
 
 通用的 Nginx 写法：
 
@@ -61,6 +61,7 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
+    access_log off;   # 请求行里可能带 ?t= 票据
 }
 ```
 
@@ -85,6 +86,7 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
+    access_log off;   # 请求行里可能带 ?t= 票据
 }
 ```
 
@@ -92,25 +94,29 @@ location / {
 
 ## 4. 首次部署
 
-用 root 在服务器上执行（`sudo -i`）。`ref` 是要部署的版本标签，比如 `v1.2.3`，也可以填 `main`：
+用 root 在服务器上执行（`sudo -i`）。`ref` 决定文件从哪个分支或标签下载，`tag` 决定镜像，两者必须对应。默认是 main 分支配 `edge` 镜像（目前还没有发布正式版）。有正式版之后，用正式版标签配同版本镜像，比如 `ref=v1.2.3 tag=1.2.3`。这段命令任何一步失败就停下，`.env` 已存在时什么也不做：
 
 ```sh
 install -d -m 0750 /opt/yabot
 cd /opt/yabot
-install -d -o 65532 -g 65532 -m 0700 data
-
-ref=main
-base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
-curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
-curl -fsSL "$base/config.example.toml" -o config.toml
-chmod 0644 config.toml
-install -m 0600 /dev/null .env
-curl -fsSL "$base/env.example" >> .env
-
-openssl rand -base64 32
+(
+  set -e
+  test ! -e .env
+  ref=main tag=edge   # 正式版：ref=v1.2.3 tag=1.2.3
+  base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
+  install -d -o 65532 -g 65532 -m 0700 data
+  curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
+  sed -i "s|^\( *image: inkcrow/yabot:\).*|\1$tag|" docker-compose.yml
+  grep -q "image: inkcrow/yabot:$tag\$" docker-compose.yml
+  curl -fsSL "$base/config.example.toml" -o config.toml
+  chmod 0644 config.toml
+  env=$(curl -fsSL "$base/env.example")
+  (umask 077; printf '%s\n' "$env" > .env)
+  openssl rand -base64 32
+)
 ```
 
-`data/` 要属于 65532，那是镜像里运行 YaBot 的非 root 用户。`ref` 填了版本标签的话，把 `docker-compose.yml` 里的 `image` 也改成同一个版本（比如 `inkcrow/yabot:1.2.3`），不然拉到的是 `latest`，可能比配置示例新。
+`data/` 要属于 65532，那是镜像里运行 YaBot 的非 root 用户。这段命令会把 `docker-compose.yml` 里的 `image` 改成 `inkcrow/yabot:$tag`，替换文件默认的 `latest`（最新正式版）。文件和镜像不要混用不同版本：YaBot 不认识的配置项会让启动校验失败，main 的配置配正式版镜像（或者旧正式版的配置配改过配置项的新镜像）都会起不来。
 
 然后改两个文件（`nano .env`、`nano config.toml`）：
 
@@ -155,13 +161,13 @@ curl -i http://127.0.0.1:9090/healthz  # 健康状态
 - 接着打开数据库、跑迁移，然后依次启动 admin、store、dispatcher、scheduler、authz、sender、租户服务、guard、janitor、HTTP、ingress 和 `bot_setup`，每个组件都有一条 `component start finished`。ingress 开始拉取前会删掉已有的 webhook，不会丢弃待处理的更新。
 - `bot_setup` 在后台设置命令菜单、私聊左下角的 **Settings** 按钮和默认管理员权限，不会耽误服务开始处理申请。哪一项失败会记 `Telegram bot setting failed; will retry`，指出是哪一步，之后自动重试；全部设好记 `Telegram bot settings applied`。
 
-停止时组件按启动的逆序停下，每个最多等 10 秒，最后记 `YaBot stopped`；compose 给了 150 秒的宽限。重启不会重复审批：已经落库的状态启动时从 SQLite 恢复，还没确认的更新 Telegram 会重新投递。但不论是停机前没处理完的，还是停机期间新来的申请，等恢复拉取时如果已经超过处理窗口（Telegram 交给 YaBot 的申请是 9 秒；没交给 YaBot、要私信验证的申请约 4 分半），都会记为错过（`result="missed"`），留给群管理员手工审批；已经弹出过验证页或发过私信的申请会从库里恢复，不受这个窗口限制；私信申请已作出的决定也会照常发出。Telegram 交给 YaBot 的申请如果决定已落库、还没发出就停机，超过 9 秒后同样记为错过。
+停止时组件按启动的逆序停下，每个最多等 10 秒，最后记 `YaBot stopped`；compose 给了 170 秒的宽限。重启不会重复审批：已经落库的状态启动时从 SQLite 恢复，还没确认的更新 Telegram 会重新投递。但不论是停机前没处理完的，还是停机期间新来的申请，等恢复拉取时如果已经超过处理窗口（Telegram 交给 YaBot 的申请是 9 秒；没交给 YaBot、要私信验证的申请约 4 分半），都会记为错过（`result="missed"`），留给群管理员手工审批；已经弹出过验证页或发过私信的申请会从库里恢复，不受这个窗口限制；私信申请已作出的决定也会照常发出。Telegram 交给 YaBot 的申请，如果在拉起验证页之前就作出了决定、决定已落库但还没发出就停机，超过 9 秒后同样记为错过；拉起验证页之后作出的决定，重启后照常发出。
 
 进程崩溃或报错退出后，Docker 会自动拉起：间隔从 0.1 秒开始翻倍，最多 1 分钟。启动失败时，用 `docker compose logs` 找当次启动的第一条错误。
 
 ## 6. 升级与回滚
 
-`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版）。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级：
+`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版），首次部署的命令会把它换成你选的标签。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级：
 
 ```sh
 docker compose pull
@@ -174,6 +180,8 @@ docker compose logs --tail=100 -f
 回滚：把 `docker-compose.yml` 里的 `image` 改成旧版本号，再 `docker compose pull && docker compose up -d`。如果新版本改过数据库结构，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。数据库结构没变的话，直接用现在的库启动就行。迁移前快照放了 `store.backup_keep` 天（默认 7 天）以后，会在每天备份时被删掉；短时间内连续升级多次时，新的迁移也只留最近 `store.backup_keep` 份。异机备份也只留 7 天，所以回滚要在升级后一周内做。
 
 升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。出站不再统一限速 25 次/秒的版本，要把 `[sender]` 整段换成新示例里的写法：新版本删掉了 `global_rps` 和 `global_burst`，新增 `message_rps`、`message_burst`、`message_workers`，旧配置里还留着 `global_rps`、`global_burst` 会启动失败，日志写明 `unknown TOML keys`；只留 `workers = 16` 之类的旧配额、其余用新默认值，也会因配额校验不通过而启动失败。回滚到旧版本时，`[sender]` 也要换回旧写法，旧版本不认识 `message_rps`、`message_burst`、`message_workers`，删掉这几项或换回原来的 `[sender]` 即可。同一版本把 `[http]` 的 `max_inflight` 默认值从 256 提到了 2048；照旧示例写了 `max_inflight = 256` 的，改成 2048 或删掉这一行用默认值。
+
+新版本启动时还会检查两项配置：`retention.guard_history` 必须在 24h 到 720h 之间，`turnstile.timeout` 不能超过 8s。旧配置超出范围会启动失败，日志写明是哪一项（`must be between 24h and 720h`、`must be <= 8s`）。
 
 从 WAL 封顶 64 MB 的版本起，指标 `yabot_store_wal_growing` 改名为 `yabot_store_wal_over_limit`，含义变成 WAL 一直超过这个上限（见第 8 节）。本地按旧名字匹配的检查或告警要跟着改。
 
@@ -267,6 +275,8 @@ curl -i http://127.0.0.1:9090/healthz
 **满批比例。** `yabot_ingress_full_batch_ratio` 是最近最多 100 次成功拉取里，拉满 100 条的比例，按你平时的水平看。一直偏高说明可能有积压，要结合入站延迟和批次结算耗时一起看，再检查到 Telegram 的往返时间。每秒 1000 条更新的设计目标，前提是到 Telegram 的 RTT 不超过 80 毫秒。
 
 **死信。** `yabot_ingress_dead_letters_total` 正常不涨。涨了就看日志里的 `update moved to dead letter`，里面有更新类型和错误原因；查清是哪个处理逻辑或哪种数据反复出错，并到 Telegram 看受影响的申请。死信默认保留 30 天。
+
+**丢弃的命令。** `yabot_commands_total{outcome="dropped"}` 统计没有回复的命令。同一个群的命令逐条执行；一个群的命令突发超过它的队列容量（`dispatch.mailbox_per_entity`，默认 16）时，多出来的命令直接丢弃、不回复，这是设计如此。偶尔增长正常；很多群都在持续增长说明过载，对照上面的其他信号排查。
 
 ## 9. 实例与 token
 

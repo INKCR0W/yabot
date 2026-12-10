@@ -46,12 +46,12 @@ Menus in other scopes and languages are not YaBot's business. If this token had 
 
 ## 3. Reverse proxy and HTTPS
 
-YaBot listens only on `127.0.0.1:8080`. Your web server handles HTTPS and forwards to it. Any web server works as long as it meets three conditions:
+YaBot listens only on `127.0.0.1:8080`. Your web server handles HTTPS and forwards to it. Any web server works as long as it meets four conditions:
 
 1. **It runs on the same machine and forwards to `http://127.0.0.1:8080`.** YaBot only trusts proxy headers that come from 127.0.0.1. If your panel runs Nginx in a container that does not use the host network, its 127.0.0.1 is the container itself and you get 502 forever.
 2. **It appends the client IP to `X-Forwarded-For`.** YaBot takes the rightmost value of this header as the client IP for rate limiting. Set it explicitly: if you don't, Nginx passes the client's own header through unchanged and the IP can be forged.
 3. **It serves HTTPS to the outside.** Telegram only opens Mini Apps over https.
-4. **Its access log leaves out query strings.** Private verification links carry a `?t=` ticket, and a default access log stores it with the full URL. Drop the query string from this site's access log (in Nginx, log `$uri` instead of `$request`) or turn the access log off.
+4. **Its access log leaves out the request target and the referrer.** Private verification links carry a `?t=` ticket. A default access log (Nginx's `combined` format, for example) stores it with the full request line, and older or third-party pages may also send it in `Referer`. Use a log format for this site without `$request` and `$http_referer` (log `$uri` for the path) or turn the access log off.
 
 Plain Nginx:
 
@@ -61,6 +61,7 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
+    access_log off;   # request lines can carry a ?t= ticket
 }
 ```
 
@@ -85,6 +86,7 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
+    access_log off;   # request lines can carry a ?t= ticket
 }
 ```
 
@@ -92,25 +94,29 @@ Because only Cloudflare's ranges are trusted, someone connecting to the server d
 
 ## 4. First deployment
 
-Run as root on the server (`sudo -i`). `ref` is the version tag to deploy, for example `v1.2.3`; `main` also works:
+Run as root on the server (`sudo -i`). `ref` picks the branch or tag the files come from, and `tag` the image; they must match. The default pair is the main branch with the `edge` image (no release has been published yet). Once releases exist, use a release tag with its image, for example `ref=v1.2.3 tag=1.2.3`. The block stops at the first failed step and does nothing if `.env` already exists:
 
 ```sh
 install -d -m 0750 /opt/yabot
 cd /opt/yabot
-install -d -o 65532 -g 65532 -m 0700 data
-
-ref=main
-base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
-curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
-curl -fsSL "$base/config.example.toml" -o config.toml
-chmod 0644 config.toml
-install -m 0600 /dev/null .env
-curl -fsSL "$base/env.example" >> .env
-
-openssl rand -base64 32
+(
+  set -e
+  test ! -e .env
+  ref=main tag=edge   # for a release: ref=v1.2.3 tag=1.2.3
+  base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
+  install -d -o 65532 -g 65532 -m 0700 data
+  curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
+  sed -i "s|^\( *image: inkcrow/yabot:\).*|\1$tag|" docker-compose.yml
+  grep -q "image: inkcrow/yabot:$tag\$" docker-compose.yml
+  curl -fsSL "$base/config.example.toml" -o config.toml
+  chmod 0644 config.toml
+  env=$(curl -fsSL "$base/env.example")
+  (umask 077; printf '%s\n' "$env" > .env)
+  openssl rand -base64 32
+)
 ```
 
-`data/` must belong to 65532, the non-root user YaBot runs as inside the image. If `ref` is a version tag, set `image` in `docker-compose.yml` to the same version (for example `inkcrow/yabot:1.2.3`); otherwise you get `latest`, which may be newer than the example config.
+`data/` must belong to 65532, the non-root user YaBot runs as inside the image. The block sets `image` in `docker-compose.yml` to `inkcrow/yabot:$tag`, replacing the file's default `latest` (the newest release). Don't pair files and images from different versions: YaBot rejects config keys it doesn't know, so a `main` config on a release image (or a release config on a much newer image that changed keys) fails validation at startup.
 
 Then edit two files (`nano .env`, `nano config.toml`):
 
@@ -155,13 +161,13 @@ What startup looks like in the log:
 - Next it opens the database, runs migrations, and starts admin, store, dispatcher, scheduler, authz, sender, the tenant services, guard, janitor, HTTP, ingress and `bot_setup` in that order, each with a `component start finished` line. Before polling, ingress deletes any existing webhook without dropping pending updates.
 - `bot_setup` sets the command menus, the **Settings** button at the bottom left of private chats and the default admin rights in the background, so it doesn't hold up join requests. A failed step logs `Telegram bot setting failed; will retry` naming the step, and is retried automatically; when everything is set it logs `Telegram bot settings applied`.
 
-On stop, components stop in reverse order, each given up to 10 seconds, and the last line is `YaBot stopped`; compose allows 150 seconds. A restart doesn't approve anything twice: committed state is reloaded from SQLite, and Telegram redelivers updates that weren't acknowledged. But any request, whether left unfinished before the stop or arriving while YaBot was down, that is already past its handling window when polling resumes (9 seconds for requests Telegram hands to YaBot; about 4.5 minutes for requests verified in private chat) is recorded as missed (`result="missed"`) and left for group admins to approve by hand. Requests that already showed the verification page or got a private message are restored from the database and are not subject to that window, and decisions already made for private-chat requests are still sent. A decision for a request Telegram handed to YaBot that was saved but not yet sent before the stop is also recorded as missed once those 9 seconds have passed.
+On stop, components stop in reverse order, each given up to 10 seconds, and the last line is `YaBot stopped`; compose allows 170 seconds. A restart doesn't approve anything twice: committed state is reloaded from SQLite, and Telegram redelivers updates that weren't acknowledged. But any request, whether left unfinished before the stop or arriving while YaBot was down, that is already past its handling window when polling resumes (9 seconds for requests Telegram hands to YaBot; about 4.5 minutes for requests verified in private chat) is recorded as missed (`result="missed"`) and left for group admins to approve by hand. Requests that already showed the verification page or got a private message are restored from the database and are not subject to that window, and decisions already made for private-chat requests are still sent. For a request Telegram handed to YaBot, a decision made before the verification page was shown that was saved but not yet sent before the stop is also recorded as missed once those 9 seconds have passed; a decision made after the verification page was shown is sent as usual after the restart.
 
 If the process crashes or exits with an error, Docker brings it back: the delay starts at 0.1 seconds and doubles up to 1 minute. When startup fails, use `docker compose logs` to find the first error of that run.
 
 ## 6. Upgrade and rollback
 
-`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. To upgrade:
+`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default; the first-deployment steps replace it with the tag you chose. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. To upgrade:
 
 ```sh
 docker compose pull
@@ -174,6 +180,8 @@ When a new version migrates the database (an empty database on first deployment 
 To roll back, change `image` in `docker-compose.yml` to the old version and run `docker compose pull && docker compose up -d`. If the new version changed the database schema, the old version refuses to start, logging `store migration component … binary knows version …`. In that case set `image` and `pull` first, then run the restore script in section 7 with that pre-migration snapshot (`data/backup/yabot-premigrate-*.db`); the script's final `up -d` starts the old version. Don't reverse the order: if you restore first and change the version afterwards, the new version migrates the snapshot again. Data written after the snapshot is lost. If the schema didn't change, just start on the current database. Pre-migration snapshots are deleted by the daily backup once they are `store.backup_keep` days old (default 7); after several upgrades in a short time, only the latest `store.backup_keep` migration snapshots are kept. Off-site copies are also kept for 7 days only, so roll back within a week of upgrading.
 
 Before upgrading, compare your `config.toml` with the new `config.example.toml`. For the version that no longer limits all outgoing calls to 25 per second, replace the whole `[sender]` section with the new example: the new version removes `global_rps` and `global_burst` and adds `message_rps`, `message_burst` and `message_workers`, so an old config that still has `global_rps` or `global_burst` fails to start with `unknown TOML keys`; keeping old quotas such as `workers = 16` with the new defaults for the rest also fails the quota checks at startup, and the log names the key. When rolling back, restore the old `[sender]` section too: older versions don't know `message_rps`, `message_burst` or `message_workers`, so remove them or put back your original `[sender]` section. The same version raises the default `max_inflight` under `[http]` from 256 to 2048; if your config copied `max_inflight = 256` from the old example, change it to 2048 or delete the line to use the default.
+
+Newer versions also check two values at startup: `retention.guard_history` must be between 24h and 720h, and `turnstile.timeout` must be at most 8s. An old config outside these ranges fails to start, and the log names the key (`must be between 24h and 720h`, `must be <= 8s`).
 
 From the version that caps the WAL at 64 MB, the metric `yabot_store_wal_growing` is renamed to `yabot_store_wal_over_limit` and now means the WAL stays over that limit (see section 8). Update local checks or alerts that match the old name.
 
@@ -267,6 +275,8 @@ curl -i http://127.0.0.1:9090/healthz
 **Full batch ratio.** `yabot_ingress_full_batch_ratio` is the share of the last 100 (at most) successful polls that returned the full 100 updates; compare with your usual level. A ratio that stays high may mean a backlog; read it together with ingress lag and batch settle time, then check the round trip to Telegram. The design target of 1000 updates per second assumes an RTT to Telegram of at most 80 ms.
 
 **Dead letters.** `yabot_ingress_dead_letters_total` normally doesn't grow. If it does, read `update moved to dead letter` in the log, which has the update type and error; find which handler or which data keeps failing, and check the affected requests in Telegram. Dead letters are kept for 30 days by default.
+
+**Dropped commands.** `yabot_commands_total{outcome="dropped"}` counts commands that got no reply. One group's commands run one at a time; when a burst in one group exceeds the queue for that group (`dispatch.mailbox_per_entity`, 16 by default), the extra commands are dropped without a reply. This is intended. Occasional growth is normal; steady growth for many groups points to overload, so check the signals above.
 
 ## 9. Instances and tokens
 
