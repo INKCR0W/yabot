@@ -48,7 +48,6 @@ func (l *timerLogs) reset() {
 	l.buf.Reset()
 }
 
-// events returns the guard event logs written since the last reset.
 func (l *timerLogs) events(t *testing.T) []timerLog {
 	t.Helper()
 	l.mu.Lock()
@@ -72,7 +71,6 @@ type reportLog struct {
 	Phase   string `json:"phase"`
 }
 
-// reports returns the client report logs written since the last reset.
 func (l *timerLogs) reports(t *testing.T) []reportLog {
 	t.Helper()
 	l.mu.Lock()
@@ -103,7 +101,6 @@ func newTimerRuntime(t *testing.T, configure func(*Deps)) (*runtimeHarness, *tim
 	return r, logs
 }
 
-// presentForTimer brings an application to Presented and returns its expiry.
 func presentForTimer(t *testing.T, r *runtimeHarness, k dispatch.Key, update int64, query string) time.Time {
 	t.Helper()
 	receipt := r.accept(k.A, k.B, update, query)

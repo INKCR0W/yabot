@@ -45,17 +45,33 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it("shows the English policy on the public privacy page", () => {
+// Every text fragment the page must render; links contribute their label, not the URL.
+function policyStrings(node: unknown): string[] {
+  if (typeof node === "string") {
+    return node.trim() === "" ? [] : [node];
+  }
+  if (Array.isArray(node)) {
+    return node.flatMap(policyStrings);
+  }
+  if (node !== null && typeof node === "object") {
+    return Object.entries(node).flatMap(([key, value]) => key === "url" ? [] : policyStrings(value));
+  }
+  return [];
+}
+
+it("shows the whole English policy on the public privacy page", () => {
   vi.stubGlobal("navigator", { language: "en-US" });
   const text = openPublicPrivacy();
-  expect(text).toContain(policy.en.title);
-  expect(text).toContain(policy.en.scope.body);
+  for (const part of policyStrings(policy.en)) {
+    expect(text).toContain(part);
+  }
 });
 
-it("shows the Chinese policy when the browser language is Chinese", () => {
+it("shows the whole Chinese policy when the browser language is Chinese", () => {
   vi.stubGlobal("navigator", { language: "zh-CN" });
   const text = openPublicPrivacy();
-  expect(text).toContain(policy.zh.title);
-  expect(text).toContain(policy.zh.scope.body);
+  for (const part of policyStrings(policy.zh)) {
+    expect(text).toContain(part);
+  }
   expect(text).not.toContain(policy.en.title);
 });
