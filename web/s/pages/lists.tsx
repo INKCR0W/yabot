@@ -1,4 +1,4 @@
-import { signal, useSignal, useSignalEffect } from "@preact/signals";
+import { useSignal } from "@preact/signals";
 import { Fragment } from "preact";
 import { useContext, useEffect, useId, useMemo, useRef } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
@@ -6,7 +6,6 @@ import { tg } from "../../shared/tg";
 import type { ConfirmationPopup } from "../../shared/tg";
 import { Cell, Section } from "../components";
 import { ListSkeleton, MoreCell, NameTitle, RefreshFailed } from "../components/loading";
-import { chatListKey, globalListKey, recallList, rememberNames, replaceFirstPage, storeFirstPage } from "../list-cache";
 import { createNames, namesPath } from "../names";
 import type { NamesResponse } from "../names";
 import type { ListKind } from "../nav";
@@ -21,7 +20,6 @@ type ListProps = {
   path: string;
   peersPath: string;
   namesPath: string;
-  cacheKey: string;
   title: string;
   chatID?: number;
 };
@@ -38,7 +36,6 @@ export function ListsPage({ chatID, list }: { chatID: number; list: ListKind }) 
       path={chatPath(chatID, `/${list}`)}
       peersPath={chatPath(chatID, "/peers")}
       namesPath={chatPath(chatID, "/names")}
-      cacheKey={chatListKey(chatID, list)}
       title={text[list]}
       chatID={chatID}
     />
@@ -51,7 +48,6 @@ export function GlobalBlacklistPage() {
       path="/api/v1/maintainer/blacklist"
       peersPath="/api/v1/maintainer/peers"
       namesPath="/api/v1/maintainer/names"
-      cacheKey={globalListKey}
       title={settingsText().globalBlacklist}
     />
   );
@@ -63,7 +59,7 @@ function appendEntries(current: PeerListPage, page: PeerListPage): PeerListPage 
   return { entries: [...current.entries, ...page.entries], next: page.next };
 }
 
-function PeerList({ path, peersPath, namesPath: namesBase, cacheKey, title, chatID }: ListProps) {
+function PeerList({ path, peersPath, namesPath: namesBase, title, chatID }: ListProps) {
   const scope = chatID === undefined ? "global" : "group";
   const text = settingsText();
   const origin = useContext(EntryContext);
@@ -94,23 +90,16 @@ function PeerList({ path, peersPath, namesPath: namesBase, cacheKey, title, chat
     return false;
   }
 
-  const { pager, names, firstPage } = useMemo(() => {
-    const cached = recallList<PeerListPage>(cacheKey);
-    const firstPage = signal(cached?.page);
+  const { pager, names } = useMemo(() => {
     const pager = createPager<PeerListPage, number>({
       fetch: (after) => call<PeerListPage>("GET", `${path}${after === null ? "" : `?after=${after}`}`),
       append: appendEntries,
       active: () => !saving.value && isTop(origin),
       handled: handleAccessError,
-      shown: cached?.page,
-      onFirstPage: (page) => {
-        firstPage.value = page;
-        storeFirstPage(cacheKey, page);
-      },
     });
     const names = createNames((ids, signal) =>
-      call<NamesResponse>("GET", namesPath(namesBase, ids), undefined, undefined, signal), cached?.names);
-    return { pager, names, firstPage };
+      call<NamesResponse>("GET", namesPath(namesBase, ids), undefined, undefined, signal));
+    return { pager, names };
   }, [path]);
   const page = pager.page;
   const loading = pager.loading;
@@ -123,8 +112,6 @@ function PeerList({ path, peersPath, namesPath: namesBase, cacheKey, title, chat
       names.dispose();
     };
   }, [pager]);
-
-  useSignalEffect(() => rememberNames(cacheKey, firstPage.value, names.names.value));
 
   async function previewInput(draft: Input, ref: NonNullable<Input["ref"]>) {
     if (input.value !== draft || !isTop(origin)) {
@@ -187,17 +174,13 @@ function PeerList({ path, peersPath, namesPath: namesBase, cacheKey, title, chat
         }
         return;
       }
-      const current = page.value;
       if (method === "PUT") {
         entered.value = id;
         input.value = { raw: "" };
         added = true;
       } else {
-        const without = (list: PeerListPage | undefined) => list && { ...list, entries: list.entries.filter(entry => entry.id !== id) };
-        page.value = without(current);
-        const edited = without(firstPage.value);
-        replaceFirstPage(cacheKey, firstPage.value, edited);
-        firstPage.value = edited;
+        const current = page.value;
+        page.value = current && { ...current, entries: current.entries.filter(entry => entry.id !== id) };
       }
     } finally {
       saving.value = false;

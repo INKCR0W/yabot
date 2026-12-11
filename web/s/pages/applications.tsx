@@ -1,4 +1,3 @@
-import { signal, useSignalEffect } from "@preact/signals";
 import { useContext, useEffect, useMemo, useRef } from "preact/hooks";
 import { language } from "../../shared/lang";
 import { tg } from "../../shared/tg";
@@ -8,7 +7,6 @@ import { Cell, FullPage, Section } from "../components";
 import { ListSkeleton, MoreCell, NameTitle, RefreshFailed } from "../components/loading";
 import { errorKind } from "../errors";
 import { ListIcon } from "../icons";
-import { chatListKey, recallList, rememberNames, storeFirstPage } from "../list-cache";
 import { createNames, namesPath } from "../names";
 import type { NamesResponse } from "../names";
 import { createPager } from "../pager";
@@ -24,11 +22,8 @@ export function ApplicationsPage({ chatID }: { chatID: number }) {
   const origin = useContext(EntryContext);
   const navigate = useNavigate();
   const skeletonShown = useRef(false);
-  const key = chatListKey(chatID, "applications");
 
-  const { pager, names, firstPage } = useMemo(() => {
-    const cached = recallList<ApplicationPage>(key);
-    const firstPage = signal(cached?.page);
+  const { pager, names } = useMemo(() => {
     const pager = createPager<ApplicationPage, string>({
       fetch: (before) => call<ApplicationPage>("GET",
         chatPath(chatID, `/applications${before === null ? "" : `?before=${encodeURIComponent(before)}`}`)),
@@ -41,15 +36,10 @@ export function ApplicationsPage({ chatID }: { chatID: number }) {
         }
         return failure.status === 401;
       },
-      shown: cached?.page,
-      onFirstPage: (page) => {
-        firstPage.value = page;
-        storeFirstPage(key, page);
-      },
     });
     const names = createNames((ids, signal) =>
-      call<NamesResponse>("GET", namesPath(chatPath(chatID, "/names"), ids), undefined, undefined, signal), cached?.names);
-    return { pager, names, firstPage };
+      call<NamesResponse>("GET", namesPath(chatPath(chatID, "/names"), ids), undefined, undefined, signal));
+    return { pager, names };
   }, [chatID]);
 
   useEffect(() => {
@@ -60,8 +50,6 @@ export function ApplicationsPage({ chatID }: { chatID: number }) {
       names.dispose();
     };
   }, [pager]);
-
-  useSignalEffect(() => rememberNames(key, firstPage.value, names.names.value));
 
   const current = pager.page.value;
   const firstError = pager.firstError.value;

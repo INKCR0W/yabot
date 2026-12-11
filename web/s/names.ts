@@ -4,9 +4,6 @@ import type { Peer, PeerName } from "./peer-list";
 
 export type NamesResponse = { names: Peer[] };
 
-// A resolved name is empty when the server had none. fresh marks names that arrived while the page was open.
-export type ResolvedName = PeerName & { fresh: boolean };
-
 export const maxNameBatch = 20;
 
 export function namesPath(base: string, ids: readonly number[]) {
@@ -32,15 +29,9 @@ function releaseSlot() {
 }
 
 // Requests each ID's name once. A failed or timed-out request, including 429, resolves its IDs as empty, so their
-// rows show the ID.
-// Known names from the last visit show at once until they are asked again like the rest.
-export function createNames(
-  fetch: (ids: number[], signal: AbortSignal) => Promise<APIResult<NamesResponse>>,
-  known?: ReadonlyMap<number, PeerName>,
-) {
-  const names = signal<ReadonlyMap<number, ResolvedName>>(
-    new Map([...known ?? []].map(([id, name]) => [id, { ...name, fresh: false }])),
-  );
+// rows show the ID. A resolved name is empty when the server had none.
+export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promise<APIResult<NamesResponse>>) {
+  const names = signal<ReadonlyMap<number, PeerName>>(new Map());
   const requested = new Set<number>();
   // IDs whose batch window is still open, and batches whose window has ended, in order.
   let collecting: number[] = [];
@@ -83,7 +74,7 @@ export function createNames(
     const next = new Map(names.value);
     for (const id of ids) {
       const peer = found.get(id);
-      next.set(id, { name: peer?.name ?? "", username: peer?.username ?? "", fresh: true });
+      next.set(id, { name: peer?.name ?? "", username: peer?.username ?? "" });
     }
     names.value = next;
     void flush();

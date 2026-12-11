@@ -1,7 +1,6 @@
 import { signal } from "@preact/signals";
 import type { APIResult } from "../shared/api";
 import { language, setLanguagePreference, syncDocumentLanguage } from "../shared/lang";
-import { forgetLists } from "./list-cache";
 import { call } from "./store";
 import type { SettingsText } from "./text";
 
@@ -36,7 +35,6 @@ export async function deleteMyData() {
   const result = await call("POST", "/api/v1/me/delete", { confirm: true });
   if (result.ok) {
     applyLanguage("");
-    forgetLists();
   }
   return result;
 }

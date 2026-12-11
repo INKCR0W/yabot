@@ -71,25 +71,23 @@ export function ListSkeleton({ rows, badge, avatar, header, shown }: ListSkeleto
 }
 
 // The name in a row title: a bar until the name is looked up, then the name, or the ID when there is none.
-// A name kept from the last visit shows at once and is looked up again once its row is in view.
 export function NameTitle({ id, names }: { id: number; names: Names }) {
   const resolved = names.names.value.get(id);
   const element = useRef<HTMLSpanElement>(null);
-  const stale = !resolved?.fresh;
+  const pending = !resolved;
   useEffect(() => {
-    if (stale && element.current) {
+    if (pending && element.current) {
       return names.observe(element.current, id);
     }
-  }, [id, stale]);
+  }, [id, pending]);
 
   if (!resolved) {
     return <span class="settings-bar" style={{ width: `${45 + (id % 4) * 8}%` }} aria-hidden="true" ref={element} />;
   }
-  const fade = resolved.fresh ? " settings-fade-in" : "";
   if (!resolved.name) {
-    return <span class={`settings-name-id${fade}`} ref={element}>{id}</span>;
+    return <span class="settings-name-id settings-fade-in">{id}</span>;
   }
-  return <span class={fade.trim() || undefined} ref={element}>{peerTitle({ id, ...resolved })}</span>;
+  return <span class="settings-fade-in">{peerTitle({ id, ...resolved })}</span>;
 }
 
 type MoreCellProps = {

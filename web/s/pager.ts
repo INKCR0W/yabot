@@ -10,15 +10,12 @@ type PagerOptions<P, C> = {
   active: () => boolean;
   // Returns true for a failure the page took care of; the pager state then stays as it is.
   handled: (failure: Failure) => boolean;
-  // Data from an earlier visit, shown until the first page arrives.
-  shown?: P;
-  onFirstPage?: (page: P) => void;
 };
 
 // Loads a cursor-paged list one request at a time. A first page replaces what is shown, so a failed refresh keeps
 // the shown data and reports refreshError; a failed later page reports moreError with the cursor to retry.
-export function createPager<P, C>({ fetch, append, active, handled, shown, onFirstPage }: PagerOptions<P, C>) {
-  const page = signal<P | undefined>(shown);
+export function createPager<P, C>({ fetch, append, active, handled }: PagerOptions<P, C>) {
+  const page = signal<P | undefined>(undefined);
   const loading = signal<"first" | "more" | undefined>(undefined);
   const firstError = signal<string | undefined>(undefined);
   const refreshError = signal<string | undefined>(undefined);
@@ -58,7 +55,6 @@ export function createPager<P, C>({ fetch, append, active, handled, shown, onFir
         page.value = result.data;
         refreshError.value = undefined;
         moreError.value = undefined;
-        onFirstPage?.(result.data);
       } else if (page.value !== undefined) {
         page.value = append(page.value, result.data);
       }

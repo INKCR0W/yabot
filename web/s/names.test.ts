@@ -50,8 +50,8 @@ it("merges rows that appear together into one request and asks for each ID once"
   expect(calls.map(call => call.ids)).toEqual([[1, 2]]);
   calls[0]!.resolve(named([1, 2]));
   await vi.runAllTimersAsync();
-  expect(names.names.value.get(1)).toEqual({ name: "user 1", username: "one", fresh: true });
-  expect(names.names.value.get(2)).toEqual({ name: "", username: "", fresh: true });
+  expect(names.names.value.get(1)).toEqual({ name: "user 1", username: "one" });
+  expect(names.names.value.get(2)).toEqual({ name: "", username: "" });
   names.request(2);
   await vi.runAllTimersAsync();
   expect(calls).toHaveLength(1);
@@ -85,8 +85,8 @@ it("shows the ID for every row of a failed or partial request without asking aga
   await vi.advanceTimersByTimeAsync(100);
   calls[0]!.resolve({ ok: false, status: 429, code: "rate_limited", message: "Too many requests." });
   await vi.runAllTimersAsync();
-  expect(names.names.value.get(5)).toEqual({ name: "", username: "", fresh: true });
-  expect(names.names.value.get(6)).toEqual({ name: "", username: "", fresh: true });
+  expect(names.names.value.get(5)).toEqual({ name: "", username: "" });
+  expect(names.names.value.get(6)).toEqual({ name: "", username: "" });
 
   names.request(7);
   names.request(8);
@@ -94,28 +94,10 @@ it("shows the ID for every row of a failed or partial request without asking aga
   // An ID missing from the answer counts as unknown.
   calls[1]!.resolve(named([7]));
   await vi.runAllTimersAsync();
-  expect(names.names.value.get(8)).toEqual({ name: "", username: "", fresh: true });
+  expect(names.names.value.get(8)).toEqual({ name: "", username: "" });
   names.request(5);
   await vi.runAllTimersAsync();
   expect(calls).toHaveLength(2);
-});
-
-it("shows known names until they are asked again", async () => {
-  const { calls, fetch } = server();
-  const names = createNames(fetch, new Map([[1, { name: "Ann", username: "" }], [3, { name: "Cy", username: "" }]]));
-  expect(names.names.value.get(1)).toEqual({ name: "Ann", username: "", fresh: false });
-  names.request(1);
-  await vi.advanceTimersByTimeAsync(100);
-  expect(calls.map(call => call.ids)).toEqual([[1]]);
-  calls[0]!.resolve(named([1]));
-  await vi.runAllTimersAsync();
-  expect(names.names.value.get(1)).toEqual({ name: "user 1", username: "one", fresh: true });
-  names.request(3);
-  await vi.advanceTimersByTimeAsync(100);
-  calls[1]!.resolve({ ok: false, status: 429, code: "rate_limited", message: "Too many requests." });
-  await vi.runAllTimersAsync();
-  // The kept name was only a placeholder; a failed request falls back to the ID.
-  expect(names.names.value.get(3)).toEqual({ name: "", username: "", fresh: true });
 });
 
 it("ignores answers after dispose", async () => {
@@ -293,7 +275,7 @@ it("abandons a hung request after 10 seconds, shows the IDs and lets the next pa
   expect(signal.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(signal.aborted).toBe(true);
-  expect(left.names.value.get(1)).toEqual({ name: "", username: "", fresh: true });
+  expect(left.names.value.get(1)).toEqual({ name: "", username: "" });
   expect(calls.map(call => call.ids)).toEqual([[1], [3]]);
 });
 

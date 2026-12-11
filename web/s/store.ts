@@ -4,7 +4,6 @@ import { createContext } from "preact";
 import { useContext, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
 import { request } from "../shared/api";
 import type { APIResult } from "../shared/api";
-import { forgetLists, forgetOnAccessLoss } from "./list-cache";
 import { navigate } from "./nav";
 import type { Entry, NavAction, Page } from "./nav";
 
@@ -48,17 +47,13 @@ export function useUnsavedChanges(changed: ReadonlySignal<boolean>) {
   }, [changed]);
 }
 
-// A 401 from an authenticated endpoint replaces the whole app with the reopen page; a 403 forgets the lists the
-// caller may no longer see.
+// A 401 from an authenticated endpoint replaces the whole app with the reopen page.
 export async function call<T>(
   method: string, path: string, body?: unknown, headers?: HeadersInit, signal?: AbortSignal,
 ): Promise<APIResult<T>> {
   const result = await request<T>(method, path, body, headers, signal);
   if (!result.ok && result.status === 401) {
-    forgetLists();
     expired.value = true;
-  } else if (!result.ok && result.status === 403) {
-    forgetOnAccessLoss(path, result.code);
   }
   return result;
 }
