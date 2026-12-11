@@ -639,6 +639,9 @@ func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T)
 	}{
 		{"presenting", "600010", "challenge", "600", "decline", "declined", false},
 		{"presented", "script_load_failed", "load", "other", "queue", "queued", true},
+		{"unsupported", "unsupported", "load", "unsupported", "queue", "queued", true},
+		{"load_error", "load_error", "load", "load_error", "queue", "queued", true},
+		{"load_timeout", "load_timeout", "load", "load_timeout", "queue", "queued", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

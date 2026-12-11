@@ -254,6 +254,11 @@ func validReportCode(code string) bool {
 }
 
 func reportCodeGroup(code string) string {
+	// Fixed load-failure codes sent by the Mini App itself.
+	switch code {
+	case "unsupported", "load_error", "load_timeout":
+		return code
+	}
 	if len(code) == 6 {
 		if _, err := strconv.ParseUint(code, 10, 32); err == nil {
 			return code[:3]
