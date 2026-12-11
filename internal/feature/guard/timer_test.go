@@ -307,7 +307,7 @@ func (s *retainedTasks) At(_ time.Time, _ dispatch.Key, t dispatch.Task) {
 	s.tasks = append(s.tasks, t)
 }
 
-// BenchmarkPendingExpiry measures what one armed expiry keeps until it fires.
+// BenchmarkPendingExpiry measures the allocation made to arm one expiry.
 func BenchmarkPendingExpiry(b *testing.B) {
 	now := time.Unix(1_800_000_000, 0)
 	s := Session{Chat: apiChat, User: apiUser, QueryID: apiQuery, State: StatePresented, ReqDate: now.Unix(),
