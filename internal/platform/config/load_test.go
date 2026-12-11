@@ -62,12 +62,6 @@ hmac_key = %q
 		wantErrs  []string
 	}{
 		{name: "minimal TOML with env", input: requiredTOML, lookupEnv: lookup, want: fromEnv},
-		{
-			name:      "Turnstile hostname is lowercased",
-			input:     requiredTOML + "hostname = 'YaBot.Example.COM'\n",
-			lookupEnv: lookup,
-			want:      fromEnv,
-		},
 		{name: "missing site key", lookupEnv: lookup, wantErrs: []string{"turnstile.site_key: is required"}},
 		{
 			name: "partial overrides",

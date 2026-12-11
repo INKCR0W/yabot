@@ -17,13 +17,13 @@ import (
 func (c *Config) Validate() error {
 	var errs validationErrors
 	errs.validateTelegram(c.Telegram)
-	publicHost := errs.validateHTTP(c.HTTP)
+	errs.validateHTTP(c.HTTP)
 	errs.validateListeners(c.HTTP.Listen, c.Admin.Listen)
 	errs.validateLog(c.Log)
 	errs.validateStoreDispatch(c.Store, c.Dispatch)
 	errs.validateSender(c.Sender)
 	errs.validateGuard(c.Guard)
-	errs.validateTurnstile(c.Turnstile, publicHost)
+	errs.validateTurnstile(c.Turnstile)
 	errs.validateSecurity(c.Security)
 	errs.positiveDuration("tenant.idle_leave_after", c.Tenant.IdleLeaveAfter)
 	errs.positiveDuration("tenant.probe_periodic", c.Tenant.ProbePeriodic)
@@ -99,7 +99,7 @@ func (e *validationErrors) validateTelegram(c TelegramConfig) {
 	e.positiveInt("telegram.poison_threshold", c.PoisonThreshold)
 }
 
-func (e *validationErrors) validateHTTP(c HTTPConfig) string {
+func (e *validationErrors) validateHTTP(c HTTPConfig) {
 	e.require(isHTTPFieldName(c.TrustedProxyHeader), "http.trusted_proxy_header", "must be a valid HTTP field name")
 	e.positiveInt("http.max_inflight", c.MaxInflight)
 	e.positiveRate("http.ip_rps", c.IPRPS)
@@ -108,12 +108,10 @@ func (e *validationErrors) validateHTTP(c HTTPConfig) string {
 	e.positiveInt("http.user_burst", c.UserBurst)
 
 	publicURL, validEndpoint := parseEndpointURL(c.PublicBaseURL)
-	e.require(validEndpoint && publicURL.Scheme == "https" && (publicURL.EscapedPath() == "" || publicURL.EscapedPath() == "/"),
+	// Turnstile reports a bare hostname, so the public host must be one too.
+	e.require(validEndpoint && publicURL.Scheme == "https" && isBareHostname(publicURL.Hostname()) &&
+		(publicURL.EscapedPath() == "" || publicURL.EscapedPath() == "/"),
 		"http.public_base_url", "must be an HTTPS origin with an optional trailing slash")
-	if publicURL == nil {
-		return ""
-	}
-	return publicURL.Hostname()
 }
 
 // A parsed host can be checked independently of other endpoint URL requirements.
@@ -289,21 +287,13 @@ func (e *validationErrors) validateGuard(c GuardConfig) {
 	e.require(c.BacklogCutoff.Std() < maxBacklogCutoff, "guard.backlog_cutoff", "must be < 10s")
 }
 
-func (e *validationErrors) validateTurnstile(c TurnstileConfig, publicHost string) {
+func (e *validationErrors) validateTurnstile(c TurnstileConfig) {
 	e.validateCredential("turnstile.site_key", c.SiteKey)
 	e.validateCredential("turnstile.secret", c.Secret.Reveal())
 	e.positiveDuration("turnstile.timeout", c.Timeout)
 	// Verification gets 8 seconds in total, so a longer single call could never finish.
 	e.require(c.Timeout.Std() <= 8*time.Second, "turnstile.timeout", "must be <= 8s")
 	e.positiveInt("turnstile.concurrency", c.Concurrency)
-	if !isBareHostname(c.Hostname) {
-		e.add("turnstile.hostname", "must be a bare hostname")
-		return
-	}
-	if publicHost != "" {
-		e.require(strings.EqualFold(c.Hostname, publicHost),
-			"turnstile.hostname", "must match the hostname in http.public_base_url")
-	}
 }
 
 func (e *validationErrors) validateSecurity(c SecurityConfig) {

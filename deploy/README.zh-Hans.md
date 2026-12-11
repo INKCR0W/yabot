@@ -9,7 +9,7 @@ YaBot 以 Docker 镜像 `inkcrow/yabot` 发布。服务器上一个目录就是�
 - [ ] 服务器装好 Docker 和 Compose 插件（`docker compose version` 能输出版本）。
 - [ ] 有一个能做 HTTPS 反向代理的 Web 服务器，比如 1Panel 的 OpenResty、宝塔的 Nginx，或者自己装的 Nginx（第 3 节）。
 - [ ] 按第 2 节配好 BotFather。
-- [ ] 在 Cloudflare 建一个正式的 Turnstile widget，hostname 填你的域名。`http.public_base_url`、`turnstile.hostname` 和 widget 必须是同一个域名。Cloudflare 的公开测试 key 过不了后端的绑定核对，只能用正式 widget 的 site key 和 secret。
+- [ ] 在 Cloudflare 建一个正式的 Turnstile widget，hostname 填你的域名。`http.public_base_url` 和 widget 必须是同一个域名。Cloudflare 的公开测试 key 过不了后端的绑定核对，只能用正式 widget 的 site key 和 secret。
 - [ ] DNS 指向服务器，入站开放 TCP 80 和 443。域名托管在 Cloudflare 的话，灰云（DNS only）直连最简单。要开橙云，必须按第 3 节配好真实 IP，否则 YaBot 看到的客户端 IP 全是 Cloudflare 节点，按 IP 限流会把很多用户算进同一个桶。装好后打开 `https://yabot.example.com/s/`，确认页面能出来、证书有效。
 - [ ] 配好备份的异机同步（第 7 节），确认每天的快照确实传到了异机，并在另一台机器上做过一次恢复演练。
 - [ ] 把维护者的 Telegram 用户 ID 写进 `maintainer.user_ids`。维护者要先私聊 bot 发一次 `/start`，否则 bot 没法给他发私信。要用状态频道的话，先把 bot 设成频道管理员（给发消息和邀请用户的权限），再到 Mini App 的「故障推送」里填频道。
@@ -121,7 +121,7 @@ cd /opt/yabot
 然后改两个文件（`nano .env`、`nano config.toml`）：
 
 - `.env`：`YABOT_TELEGRAM_TOKEN`、`YABOT_TURNSTILE_SECRET`，以及 `YABOT_HMAC_KEY`（填上面 `openssl` 生成的那串，另外存一份，迁机和恢复时还要用）。日志时间默认跟随本机时区，想用别的时区就在 `.env` 里加一行，比如 `TZ=Asia/Shanghai`。
-- `config.toml`：`http.public_base_url`、`turnstile.hostname`、`turnstile.site_key`、`maintainer.user_ids`。
+- `config.toml`：`http.public_base_url`、`turnstile.site_key`、`maintainer.user_ids`。
 
 启动有两种方式，选一种：
 
@@ -209,7 +209,7 @@ chmod 0755 /usr/local/sbin/yabot-offsite-backup
 
 ### 恢复
 
-下面的脚本会用旧快照替换当前的库，所以不要在生产机上演练。演练用另一台机器、另一个子域名和一个测试 bot，不能用生产 token。这个子域名要加进 Turnstile widget 允许的 hostname，并作为演练机的 `http.public_base_url` 和 `turnstile.hostname`。演练用从异机取回的快照，做完先在演练机上 `docker compose down`，再把快照、`data/` 和移出来的旧库都删掉，里面是生产用户的数据。演练机最好用完就销毁；要留着复用的话，它的宿主机日志里也有生产群和申请人的 ID，按第 4 节的日志保留期处理。
+下面的脚本会用旧快照替换当前的库，所以不要在生产机上演练。演练用另一台机器、另一个子域名和一个测试 bot，不能用生产 token。这个子域名要加进 Turnstile widget 允许的 hostname，并作为演练机的 `http.public_base_url`。演练用从异机取回的快照，做完先在演练机上 `docker compose down`，再把快照、`data/` 和移出来的旧库都删掉，里面是生产用户的数据。演练机最好用完就销毁；要留着复用的话，它的宿主机日志里也有生产群和申请人的 ID，按第 4 节的日志保留期处理。
 
 真正需要恢复时，在维护窗口里用 root 执行。挑一份和当前镜像版本兼容的快照，把下面的 `snapshot` 换成它的完整路径：
 
@@ -273,7 +273,7 @@ curl -i http://127.0.0.1:9090/healthz
 ## 10. 常见问题
 
 - **getMe 返回 401 或 404**：401 是 token 不对，检查 `.env`；404 是 token 格式不对，或者 `telegram.api_server` 写错了（默认 `https://api.telegram.org`）。改完 `docker compose up -d`。
-- **Turnstile 提示 hostname 不符**：widget 的域名、`http.public_base_url` 里的域名、`turnstile.hostname` 三处要一致，site key 和 secret 要来自同一个正式 widget。
+- **Turnstile 提示 hostname 不符**：widget 的域名和 `http.public_base_url` 里的域名要一致，site key 和 secret 要来自同一个正式 widget。
 - **打开页面是 502**：YaBot 没在跑（`docker compose ps`），或者反代转发不到 `127.0.0.1:8080`（见第 3 节第 1 条）。
 - **恢复或重启后收不到申请**：`/healthz` 正常，但日志里一直是 `retry deleting Telegram webhook`，说明 ingress 还没开始拉取，检查到 Telegram 的网络。
 - **Mini App 打不开**：检查 DNS、证书和 BotFather 里的 Main Mini App URL。直接访问 `https://yabot.example.com/s/`，打不开就看反代和 YaBot 的日志。

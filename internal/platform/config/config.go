@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/base64"
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -45,6 +46,15 @@ type HTTPConfig struct {
 	IPBurst            int     `toml:"ip_burst"`
 	UserRPS            float64 `toml:"user_rps"`
 	UserBurst          int     `toml:"user_burst"`
+}
+
+// PublicHost is the lowercased host of a validated PublicBaseURL.
+func (c HTTPConfig) PublicHost() string {
+	u, err := url.Parse(c.PublicBaseURL)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 type AdminConfig struct {
@@ -111,7 +121,6 @@ type GuardConfig struct {
 type TurnstileConfig struct {
 	SiteKey     string   `toml:"site_key"`
 	Secret      Secret   `toml:"secret"`
-	Hostname    string   `toml:"hostname"`
 	Timeout     Duration `toml:"timeout"`
 	Concurrency int      `toml:"concurrency"`
 }
@@ -218,7 +227,6 @@ func Default() Config {
 			MaxActiveTotal:   100000,
 		},
 		Turnstile: TurnstileConfig{
-			Hostname:    "yabot.example.com",
 			Timeout:     Duration(5 * time.Second),
 			Concurrency: 64,
 		},

@@ -9,7 +9,7 @@ YaBot ships as the Docker image `inkcrow/yabot`. On the server, one directory is
 - [ ] Docker and the Compose plugin are installed (`docker compose version` prints a version).
 - [ ] You have a web server that can do HTTPS reverse proxying, such as OpenResty in 1Panel, Nginx in aaPanel (BT), or a plain Nginx (section 3).
 - [ ] BotFather is set up as in section 2.
-- [ ] A production Turnstile widget exists in Cloudflare with your domain as its hostname. `http.public_base_url`, `turnstile.hostname` and the widget must use the same domain. Cloudflare's public test keys fail the backend's binding check, so use the site key and secret of a real widget.
+- [ ] A production Turnstile widget exists in Cloudflare with your domain as its hostname. `http.public_base_url` and the widget must use the same domain. Cloudflare's public test keys fail the backend's binding check, so use the site key and secret of a real widget.
 - [ ] DNS points to the server, and inbound TCP 80 and 443 are open. If the domain is on Cloudflare, DNS only (grey cloud) is the simplest. To use the proxy (orange cloud), set up the real client IP as in section 3; otherwise every client IP YaBot sees is a Cloudflare node, and per-IP rate limiting lumps many users into one bucket. After installing, open `https://yabot.example.com/s/` and check that the page loads with a valid certificate.
 - [ ] Off-site backup sync is set up (section 7): the daily snapshots actually reach the other machine, and you have done one restore drill on another machine.
 - [ ] Maintainer Telegram user IDs are in `maintainer.user_ids`. Each maintainer has to send the bot `/start` in a private chat once, or the bot cannot message them. To use a status channel, first make the bot a channel admin (post messages and invite users), then set the channel under "Service alerts" in the Mini App.
@@ -121,7 +121,7 @@ cd /opt/yabot
 Then edit two files (`nano .env`, `nano config.toml`):
 
 - `.env`: `YABOT_TELEGRAM_TOKEN`, `YABOT_TURNSTILE_SECRET`, and `YABOT_HMAC_KEY` (the string `openssl` printed above; keep a copy somewhere else, you need it to move or restore). Log times follow the host time zone; to use another one, add a line such as `TZ=Asia/Shanghai` to `.env`.
-- `config.toml`: `http.public_base_url`, `turnstile.hostname`, `turnstile.site_key`, `maintainer.user_ids`.
+- `config.toml`: `http.public_base_url`, `turnstile.site_key`, `maintainer.user_ids`.
 
 Start it one of two ways:
 
@@ -209,7 +209,7 @@ Then add a line with `crontab -e` to run it at 4 a.m. daily: `0 4 * * * /usr/loc
 
 ### Restore
 
-The script below replaces the current database with an old snapshot, so don't drill on the production machine. Drill on another machine with another subdomain and a test bot; never use the production token. Add that subdomain to the Turnstile widget's allowed hostnames and use it as the drill machine's `http.public_base_url` and `turnstile.hostname`. Drill with a snapshot fetched from the off-site backup, and afterwards run `docker compose down` on the drill machine, then delete the snapshot, `data/` and the moved-out old database there; they hold production user data. Ideally destroy the drill machine afterwards; if you keep it for reuse, its host logs also hold production group and applicant IDs, so apply the log retention from section 4.
+The script below replaces the current database with an old snapshot, so don't drill on the production machine. Drill on another machine with another subdomain and a test bot; never use the production token. Add that subdomain to the Turnstile widget's allowed hostnames and use it as the drill machine's `http.public_base_url`. Drill with a snapshot fetched from the off-site backup, and afterwards run `docker compose down` on the drill machine, then delete the snapshot, `data/` and the moved-out old database there; they hold production user data. Ideally destroy the drill machine afterwards; if you keep it for reuse, its host logs also hold production group and applicant IDs, so apply the log retention from section 4.
 
 For a real restore, run as root during a maintenance window. Pick a snapshot compatible with the current image version and put its full path in `snapshot`:
 
@@ -273,7 +273,7 @@ curl -i http://127.0.0.1:9090/healthz
 ## 10. Troubleshooting
 
 - **getMe returns 401 or 404**: 401 means the token is wrong; check `.env`. 404 means the token is malformed or `telegram.api_server` is wrong (default `https://api.telegram.org`). Run `docker compose up -d` after fixing.
-- **Turnstile reports a hostname mismatch**: the widget's domain, the domain in `http.public_base_url` and `turnstile.hostname` must match, and the site key and secret must come from the same real widget.
+- **Turnstile reports a hostname mismatch**: the widget's domain and the domain in `http.public_base_url` must match, and the site key and secret must come from the same real widget.
 - **The page shows 502**: YaBot isn't running (`docker compose ps`), or the proxy can't reach `127.0.0.1:8080` (section 3, item 1).
 - **No join requests after a restore or restart**: `/healthz` is fine but the log keeps saying `retry deleting Telegram webhook`, so ingress hasn't started polling; check the network to Telegram.
 - **The Mini App won't open**: check DNS, the certificate and the Main Mini App URL in BotFather. Open `https://yabot.example.com/s/` directly; if that fails, look at the proxy and YaBot logs.

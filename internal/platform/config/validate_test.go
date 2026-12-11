@@ -78,7 +78,6 @@ func TestValidateRejectsInvalidFields(t *testing.T) {
 		{"guard.max_active_total", func(c *Config) { c.Guard.MaxActiveTotal = 0 }},
 		{"turnstile.site_key", func(c *Config) { c.Turnstile.SiteKey = "" }},
 		{"turnstile.secret", func(c *Config) { c.Turnstile.Secret = Secret{} }},
-		{"turnstile.hostname", func(c *Config) { c.Turnstile.Hostname = "" }},
 		{"turnstile.timeout", func(c *Config) { c.Turnstile.Timeout = 0 }},
 		{"turnstile.concurrency", func(c *Config) { c.Turnstile.Concurrency = -1 }},
 		{"security.hmac_key", func(c *Config) { c.Security.HMACKey = Secret{} }},
@@ -278,6 +277,8 @@ func TestValidateEndpointURLs(t *testing.T) {
 		{"public origin permits port and slash", func(c *Config) { c.HTTP.PublicBaseURL = "https://yabot.example.com:8443/" }, ""},
 		{"public origin rejects path prefix", func(c *Config) { c.HTTP.PublicBaseURL = "https://yabot.example.com/miniapp" }, "http.public_base_url: "},
 		{"public origin rejects encoded path", func(c *Config) { c.HTTP.PublicBaseURL = "https://yabot.example.com/%2F" }, "http.public_base_url: "},
+		{"public origin rejects IPv6 host", func(c *Config) { c.HTTP.PublicBaseURL = "https://[2001:db8::1]/" }, "http.public_base_url: "},
+		{"public origin rejects trailing dot", func(c *Config) { c.HTTP.PublicBaseURL = "https://yabot.example.com./" }, "http.public_base_url: "},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -428,20 +429,7 @@ func TestValidateCrossChecks(t *testing.T) {
 			c.Sender.Reserved = WorkerReserved{Deadline: 6, Decision: 4}
 			c.Sender.Cap = WorkerCap{Interactive: 4, Background: 4}
 		}, ""},
-		{"matching bare host ignores case and URL port", func(c *Config) {
-			c.HTTP.PublicBaseURL = "https://YaBot.Example.COM:8443/"
-			c.Turnstile.Hostname = "yabot.example.com"
-		}, ""},
-		{"Turnstile hostname rejects port", func(c *Config) {
-			c.HTTP.PublicBaseURL = "https://YaBot.Example.COM:8443/"
-			c.Turnstile.Hostname = "yabot.example.com:443"
-		}, "turnstile.hostname: must be a bare hostname"},
-		{"Turnstile hostname rejects scheme", func(c *Config) { c.Turnstile.Hostname = "https://yabot.example.com" }, "turnstile.hostname: must be a bare hostname"},
-		{"Turnstile hostname rejects path", func(c *Config) { c.Turnstile.Hostname = "yabot.example.com/v/" }, "turnstile.hostname: must be a bare hostname"},
-		{"Turnstile hostname rejects whitespace", func(c *Config) { c.Turnstile.Hostname = " yabot.example.com" }, "turnstile.hostname: must be a bare hostname"},
-		{"Turnstile hostname rejects invalid labels", func(c *Config) { c.Turnstile.Hostname = "yabot..example.com" }, "turnstile.hostname: must be a bare hostname"},
 		{"listeners cannot share the same socket", func(c *Config) { c.Admin.Listen = "127.0.0.1:08080" }, "admin.listen: must not use the same address and port as http.listen"},
-		{"different hosts", func(c *Config) { c.Turnstile.Hostname = "other.example.com" }, "turnstile.hostname: "},
 		{"each cap may use the entire shared pool", func(c *Config) {
 			c.Sender.Reserved.Deadline = 111
 			c.Sender.Cap.Interactive = 1
@@ -527,9 +515,6 @@ func TestValidateReportsIndependentConflicts(t *testing.T) {
 		{"nonpositive queue cannot fit tickets", func(c *Config) {
 			c.Store.WriteQueue = 0
 		}, []string{"store.write_queue: must be > 0", "store.write_queue: must be >= dispatch.shards × dispatch.tickets_per_shard"}},
-		{"invalid public origin and mismatched hostname", func(c *Config) {
-			c.HTTP.PublicBaseURL = "http://other.example.com/miniapp"
-		}, []string{"http.public_base_url: must be an HTTPS origin with an optional trailing slash", "turnstile.hostname: must match the hostname in http.public_base_url"}},
 		{"forbidden listen spelling and duplicate socket", func(c *Config) {
 			c.Admin.Listen = "[127.0.0.1]:08080"
 		}, []string{"admin.listen: host must be the IPv4 literal 127.0.0.1 for the local listener", "admin.listen: must not use the same address and port as http.listen"}},

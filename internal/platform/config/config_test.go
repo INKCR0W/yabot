@@ -61,7 +61,6 @@ func TestDefault(t *testing.T) {
 		{"guard.max_active_total", cfg.Guard.MaxActiveTotal, 100000},
 		{"turnstile.site_key", cfg.Turnstile.SiteKey, ""},
 		{"turnstile.secret", cfg.Turnstile.Secret.Reveal(), ""},
-		{"turnstile.hostname", cfg.Turnstile.Hostname, "yabot.example.com"},
 		{"turnstile.timeout", cfg.Turnstile.Timeout.Std(), 5 * time.Second},
 		{"turnstile.concurrency", cfg.Turnstile.Concurrency, 64},
 		{"security.hmac_key", cfg.Security.HMACKey.Reveal(), ""},
@@ -84,5 +83,12 @@ func TestDefault(t *testing.T) {
 				t.Errorf("got %v, want %v", tc.got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPublicHost(t *testing.T) {
+	c := HTTPConfig{PublicBaseURL: "https://YaBot.Example.COM:8443/"}
+	if got := c.PublicHost(); got != "yabot.example.com" {
+		t.Errorf("PublicHost() = %q, want yabot.example.com", got)
 	}
 }

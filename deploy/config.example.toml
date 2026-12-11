@@ -9,7 +9,7 @@ commands = true               # Subscribe to message and callback_query updates 
 
 [http]
 listen = "127.0.0.1:8080"     # Point the panel site's proxy here. Use a distinct loopback port per instance.
-public_base_url = "https://yabot.example.com" # Match the panel site and Turnstile hostname.
+public_base_url = "https://yabot.example.com" # Match the panel site and the Turnstile widget domain.
 trusted_proxy_header = "X-Forwarded-For"
 max_inflight = 2048
 ip_rps = 20
@@ -58,7 +58,6 @@ max_active_total = 100000
 [turnstile]
 site_key = ""                 # Required and public. Set it here. No environment override.
 secret = ""                   # Set YABOT_TURNSTILE_SECRET in .env.
-hostname = "yabot.example.com"
 timeout = "5s"
 concurrency = 64
 

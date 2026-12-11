@@ -13,7 +13,7 @@ import (
 )
 
 // Parse validates defaults overridden by TOML and then by nonempty secret environment values.
-// It lowercases the Turnstile hostname. A nil lookupEnv skips environment overrides, and any error returns a zero Config.
+// A nil lookupEnv skips environment overrides, and any error returns a zero Config.
 func Parse(data []byte, lookupEnv func(string) (string, bool)) (Config, error) {
 	cfg := Default()
 	meta, err := toml.NewDecoder(bytes.NewReader(data)).Decode(&cfg)
@@ -43,7 +43,6 @@ func Parse(data []byte, lookupEnv func(string) (string, bool)) (Config, error) {
 	if err := errors.Join(unknownErr, cfg.Validate()); err != nil {
 		return Config{}, err
 	}
-	cfg.Turnstile.Hostname = strings.ToLower(cfg.Turnstile.Hostname)
 	return cfg, nil
 }
 

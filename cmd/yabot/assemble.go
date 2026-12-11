@@ -178,7 +178,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	verifiers := new(verifier.Registry)
 	t := cfg.Turnstile
 	check, err := turnstile.New(turnstile.Deps{
-		SiteKey: t.SiteKey, Secret: t.Secret.Reveal(), Hostname: t.Hostname, HMACKey: hmacKey,
+		SiteKey: t.SiteKey, Secret: t.Secret.Reveal(), Hostname: h.PublicHost(), HMACKey: hmacKey,
 		Timeout: t.Timeout.Std(), Concurrency: t.Concurrency, Log: log, Metrics: set,
 	})
 	if err != nil {
