@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -138,28 +137,9 @@ type apiResponse struct {
 	ErrorCode   int             `json:"error_code"`
 	Description string          `json:"description"`
 	Parameters  struct {
-		RetryAfter retrySeconds `json:"retry_after"`
-		MigrateTo  int          `json:"migrate_to_chat_id"`
+		RetryAfter int `json:"retry_after"`
+		MigrateTo  int `json:"migrate_to_chat_id"`
 	} `json:"parameters"`
-}
-
-type retrySeconds uint64
-
-func (s *retrySeconds) UnmarshalJSON(raw []byte) error {
-	value := string(raw)
-	if value == "null" {
-		return nil
-	}
-	magnitude, negative := strings.CutPrefix(value, "-")
-	seconds, ok := parseSeconds(magnitude)
-	if !ok {
-		return errors.New("telegram retry_after must be an integer")
-	}
-	if negative {
-		seconds = 0
-	}
-	*s = retrySeconds(seconds)
-	return nil
 }
 
 func (c *Client) callJSON(ctx context.Context, method string, payload any) (json.RawMessage, error) {
@@ -217,17 +197,17 @@ func readBody(resp *http.Response) (body []byte, err error) {
 	return body, nil
 }
 
-func (r apiResponse) retryAfter(resp *http.Response) uint64 {
+func (r apiResponse) retryAfter(resp *http.Response) int {
 	if r.ErrorCode != http.StatusTooManyRequests {
 		return 0
 	}
-	if seconds := uint64(r.Parameters.RetryAfter); seconds > 0 {
+	if seconds := r.Parameters.RetryAfter; seconds > 0 {
 		return seconds
 	}
-	return retryAfterSeconds(resp.Header.Get("Retry-After"), time.Now())
+	return retryAfterSeconds(resp.Header.Get("Retry-After"))
 }
 
-func (r apiResponse) apiError(method string, seconds uint64, token string) error {
+func (r apiResponse) apiError(method string, seconds int, token string) error {
 	description := r.Description
 	if token != "" {
 		description = tokenReplacer(token).Replace(description)
@@ -251,15 +231,10 @@ func (r apiResponse) apiError(method string, seconds uint64, token string) error
 	case http.StatusConflict:
 		return fmt.Errorf("%w, %s", bot.ErrorConflict, description)
 	case http.StatusTooManyRequests:
-		err := &bot.TooManyRequestsError{
+		return &bot.TooManyRequestsError{
 			Message:    fmt.Sprintf("%s, %s", bot.ErrorTooManyRequests, description),
-			RetryAfter: int(min(seconds, math.MaxInt)),
+			RetryAfter: seconds,
 		}
-		if seconds > math.MaxInt {
-			// Keep the duration when the library's int field cannot hold the seconds.
-			return &Error{Outcome: Outcome{Class: Retry, RateLimited: true, RetryAfter: retryAfterDuration(seconds)}, Err: err}
-		}
-		return err
 	default:
 		return ordinaryAPIError(method, r.ErrorCode, description)
 	}
@@ -282,24 +257,10 @@ func withHTTPStatusError(method string, resp *http.Response, err error) error {
 	return errors.Join(httpStatusError(method, resp), err)
 }
 
-func retryAfterSeconds(value string, now time.Time) uint64 {
-	value = strings.TrimSpace(value)
-	if seconds, ok := parseSeconds(value); ok {
-		return seconds
-	}
-	retryAt, err := http.ParseTime(value)
+func retryAfterSeconds(value string) int {
+	seconds, err := strconv.ParseUint(strings.TrimSpace(value), 10, strconv.IntSize-1)
 	if err != nil {
 		return 1
 	}
-	delay := max(0, retryAt.Sub(now))
-	seconds := uint64(delay / time.Second)
-	if delay%time.Second != 0 {
-		seconds++
-	}
-	return seconds
-}
-
-func parseSeconds(value string) (uint64, bool) {
-	seconds, err := strconv.ParseUint(value, 10, 64)
-	return seconds, err == nil || (errors.Is(err, strconv.ErrRange) && strings.Trim(value, "0123456789") == "")
+	return int(seconds)
 }

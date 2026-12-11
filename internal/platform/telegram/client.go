@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -175,11 +174,8 @@ func (b botHTTPClient) Do(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		// The library cannot apply the header fallback or saturate huge values, so build its error here.
-		if envelope.ErrorCode == http.StatusTooManyRequests {
-			if seconds := envelope.retryAfter(resp); envelope.Parameters.RetryAfter == 0 || seconds > math.MaxInt {
-				return nil, envelope.apiError(method, seconds, c.token)
-			}
+		if envelope.ErrorCode == http.StatusTooManyRequests && envelope.Parameters.RetryAfter <= 0 {
+			return nil, envelope.apiError(method, envelope.retryAfter(resp), c.token)
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		return resp, nil

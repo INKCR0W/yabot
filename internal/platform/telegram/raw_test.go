@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -281,7 +280,6 @@ func TestGetUpdatesPreservesHTTPStatusWhenBodyIsTruncated(t *testing.T) {
 }
 
 func TestRateLimitResponse(t *testing.T) {
-	const maxDuration = time.Duration(math.MaxInt64)
 	for _, call := range []struct {
 		name string
 		do   func(context.Context, *Client) error
@@ -312,11 +310,6 @@ func TestRateLimitResponse(t *testing.T) {
 			{"negative retry_after", `{"ok":false,"error_code":429,"parameters":{"retry_after":-5}}`, "37", false, 37 * time.Second},
 			{"default", `{"ok":false,"error_code":429}`, "", false, time.Second},
 			{"zero header", `{"ok":false,"error_code":429}`, "0", false, 0},
-			{"largest whole seconds", `{"ok":false,"error_code":429,"parameters":{"retry_after":9223372036}}`, "37", false, 9223372036 * time.Second},
-			{"first overflowing body", `{"ok":false,"error_code":429,"parameters":{"retry_after":9223372037}}`, "37", false, maxDuration},
-			{"huge body", `{"ok":false,"error_code":429,"parameters":{"retry_after":18446744073709551616}}`, "37", false, maxDuration},
-			{"first overflowing header", `{"ok":false,"error_code":429}`, "9223372037", false, maxDuration},
-			{"huge header", `{"ok":false,"error_code":429}`, "18446744073709551616", false, maxDuration},
 		} {
 			t.Run(call.name+"/"+tc.name, func(t *testing.T) {
 				handler := func(w http.ResponseWriter, _ *http.Request) {
@@ -341,8 +334,7 @@ func TestRateLimitResponse(t *testing.T) {
 				var rateLimited *bot.TooManyRequestsError
 				if !errors.As(err, &rateLimited) {
 					t.Errorf("error = %T %v, want TooManyRequestsError", err, err)
-				} else if seconds := tc.want / time.Second; tc.want != maxDuration && seconds <= math.MaxInt &&
-					rateLimited.RetryAfter != int(seconds) {
+				} else if seconds := int(tc.want / time.Second); rateLimited.RetryAfter != seconds {
 					t.Errorf("RetryAfter = %d seconds, want %d", rateLimited.RetryAfter, seconds)
 				}
 				if tc.truncated && !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -358,22 +350,18 @@ func TestRateLimitResponse(t *testing.T) {
 }
 
 func TestRetryAfterSeconds(t *testing.T) {
-	now := time.Date(2026, time.November, 25, 12, 0, 0, 250_000_000, time.UTC)
 	for _, tc := range []struct {
 		name, header string
-		want         uint64
+		want         int
 	}{
 		{"seconds", "37", 37},
 		{"zero", "0", 0},
 		{"negative", "-5", 1},
 		{"fractional", "0.25", 1},
-		{"future date", "Wed, 25 Nov 2026 12:00:37 GMT", 37},
-		{"past date", "Wed, 25 Nov 2026 12:00:00 GMT", 0},
-		{"invalid date", "Wed, 32 Nov 2026 12:00:37 GMT", 1},
 		{"missing", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := retryAfterSeconds(tc.header, now); got != tc.want {
+			if got := retryAfterSeconds(tc.header); got != tc.want {
 				t.Errorf("Retry-After %q gave %d seconds, want %d", tc.header, got, tc.want)
 			}
 		})
