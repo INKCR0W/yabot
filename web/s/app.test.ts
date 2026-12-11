@@ -4,7 +4,7 @@ import { tg } from "../shared/tg";
 import { App } from "./app";
 import { initialPages } from "./nav";
 import { policy } from "./privacy-text";
-import { EntryContext, resetStack } from "./store";
+import { EntryContext, expired, resetStack } from "./store";
 
 // Renders by calling components, so hooks that need a mounted component are stubbed.
 vi.mock("preact/hooks", async original => ({
@@ -43,7 +43,10 @@ beforeEach(() => {
   // Outside Telegram the official script still creates WebApp, but without initData.
   vi.stubGlobal("window", { Telegram: { WebApp: { initData: "", initDataUnsafe: {} } }, scrollTo: () => {} });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 // Every text fragment the page must render; links contribute their label, not the URL.
 function policyStrings(node: unknown): string[] {
@@ -74,4 +77,27 @@ it("shows the whole Chinese policy when the browser language is Chinese", () => 
     expect(text).toContain(part);
   }
   expect(text).not.toContain(policy.en.title);
+});
+
+it("sends contact to the repository issues in both languages", () => {
+  const issues = "https://github.com/INKCR0W/yabot/issues";
+  expect(policy.zh.contact).toContainEqual(expect.objectContaining({ url: issues }));
+  expect(policy.en.contact).toContainEqual(expect.objectContaining({ url: issues }));
+});
+
+it("starts on the public privacy page without loading chats that would expire the session", async () => {
+  vi.stubGlobal("navigator", { language: "en-US" });
+  vi.stubEnv("DEV", false);
+  vi.stubGlobal("location", { pathname: "/s/privacy", search: "" });
+  vi.stubGlobal("document", { documentElement: { setAttribute: () => {} }, getElementById: () => null });
+  const unauthorized = { error: { code: "unauthorized", message: "unauthorized" } };
+  const fetch = vi.fn(async () => new Response(JSON.stringify(unauthorized), { status: 401 }));
+  vi.stubGlobal("fetch", fetch);
+
+  await import("./main");
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(fetch).not.toHaveBeenCalled();
+  expect(expired.value).toBe(false);
+  expect(textOf(App())).toContain(policy.en.title);
 });
