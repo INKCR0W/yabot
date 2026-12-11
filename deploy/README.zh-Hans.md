@@ -163,6 +163,11 @@ curl -i http://127.0.0.1:9090/healthz  # 健康状态
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
 cp config.toml config.toml.bak
+```
+
+备份好以后再对照新示例改 `config.toml`，然后升级：
+
+```sh
 docker compose pull
 docker compose up -d
 docker compose logs --tail=100 -f
@@ -204,7 +209,7 @@ chmod 0755 /usr/local/sbin/yabot-offsite-backup
 
 ### 恢复
 
-下面的脚本会用旧快照替换当前的库，所以不要在生产机上演练。演练用另一台机器、另一个子域名和一个测试 bot，不能用生产 token。这个子域名要加进 Turnstile widget 允许的 hostname，并作为演练机的 `http.public_base_url` 和 `turnstile.hostname`。演练用从异机取回的快照，做完把演练机上的快照、`data/` 和移出来的旧库都删掉，里面是生产用户的数据。演练机最好用完就销毁；要留着复用的话，它的宿主机日志里也有生产群和申请人的 ID，按第 4 节的日志保留期处理。
+下面的脚本会用旧快照替换当前的库，所以不要在生产机上演练。演练用另一台机器、另一个子域名和一个测试 bot，不能用生产 token。这个子域名要加进 Turnstile widget 允许的 hostname，并作为演练机的 `http.public_base_url` 和 `turnstile.hostname`。演练用从异机取回的快照，做完先在演练机上 `docker compose down`，再把快照、`data/` 和移出来的旧库都删掉，里面是生产用户的数据。演练机最好用完就销毁；要留着复用的话，它的宿主机日志里也有生产群和申请人的 ID，按第 4 节的日志保留期处理。
 
 真正需要恢复时，在维护窗口里用 root 执行。挑一份和当前镜像版本兼容的快照，把下面的 `snapshot` 换成它的完整路径：
 

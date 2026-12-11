@@ -163,6 +163,11 @@ A restart doesn't approve anything twice. If YaBot is down for too long, request
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
 cp config.toml config.toml.bak
+```
+
+After the backup, update `config.toml` against the new example, then upgrade:
+
+```sh
 docker compose pull
 docker compose up -d
 docker compose logs --tail=100 -f
@@ -204,7 +209,7 @@ Then add a line with `crontab -e` to run it at 4 a.m. daily: `0 4 * * * /usr/loc
 
 ### Restore
 
-The script below replaces the current database with an old snapshot, so don't drill on the production machine. Drill on another machine with another subdomain and a test bot; never use the production token. Add that subdomain to the Turnstile widget's allowed hostnames and use it as the drill machine's `http.public_base_url` and `turnstile.hostname`. Drill with a snapshot fetched from the off-site backup, and afterwards delete the snapshot, `data/` and the moved-out old database on the drill machine; they hold production user data. Ideally destroy the drill machine afterwards; if you keep it for reuse, its host logs also hold production group and applicant IDs, so apply the log retention from section 4.
+The script below replaces the current database with an old snapshot, so don't drill on the production machine. Drill on another machine with another subdomain and a test bot; never use the production token. Add that subdomain to the Turnstile widget's allowed hostnames and use it as the drill machine's `http.public_base_url` and `turnstile.hostname`. Drill with a snapshot fetched from the off-site backup, and afterwards run `docker compose down` on the drill machine, then delete the snapshot, `data/` and the moved-out old database there; they hold production user data. Ideally destroy the drill machine afterwards; if you keep it for reuse, its host logs also hold production group and applicant IDs, so apply the log retention from section 4.
 
 For a real restore, run as root during a maintenance window. Pick a snapshot compatible with the current image version and put its full path in `snapshot`:
 
