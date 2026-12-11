@@ -54,10 +54,10 @@ YaBot 通过 Docker Compose 部署，镜像为 `inkcrow/yabot`。一个目录对
 以 root 身份（`sudo -i`）执行以下命令。`ref` 指定下载文件的分支或标签，`tag` 指定镜像版本，两者必须对应：默认为 main 分支配 `edge` 镜像；发布正式版后使用 `ref=v1.2.3 tag=1.2.3` 这类组合。
 
 ```sh
-install -d -m 0750 /opt/yabot
-cd /opt/yabot
 (
   set -e
+  install -d -m 0750 /opt/yabot
+  cd /opt/yabot
   test ! -e .env
   ref=main tag=edge   # 正式版：ref=v1.2.3 tag=1.2.3
   base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
@@ -70,7 +70,7 @@ cd /opt/yabot
   env=$(curl -fsSL "$base/env.example")
   (umask 077; printf '%s\n' "$env" > .env)
   openssl rand -base64 32
-)
+) && cd /opt/yabot
 ```
 
 脚本在任一步失败时停止；`.env` 已存在时不做任何操作。`data/` 的属主为 65532，即镜像内运行 YaBot 的非 root 用户。`docker-compose.yml` 中的镜像默认为 `latest`（最新正式版），脚本会将其替换为 `tag`。

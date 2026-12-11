@@ -56,10 +56,10 @@ Create a production Turnstile widget in Cloudflare with your domain as its hostn
 Run the following as root (`sudo -i`). `ref` selects the branch or tag to download from and `tag` selects the image version; they must match. The default is the main branch with the `edge` image; once releases are published, use a pair such as `ref=v1.2.3 tag=1.2.3`.
 
 ```sh
-install -d -m 0750 /opt/yabot
-cd /opt/yabot
 (
   set -e
+  install -d -m 0750 /opt/yabot
+  cd /opt/yabot
   test ! -e .env
   ref=main tag=edge   # for a release: ref=v1.2.3 tag=1.2.3
   base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
@@ -72,7 +72,7 @@ cd /opt/yabot
   env=$(curl -fsSL "$base/env.example")
   (umask 077; printf '%s\n' "$env" > .env)
   openssl rand -base64 32
-)
+) && cd /opt/yabot
 ```
 
 The script stops at the first failed step and does nothing if `.env` already exists. `data/` is owned by 65532, the non-root user YaBot runs as inside the image. The image in `docker-compose.yml` defaults to `latest` (the newest release); the script replaces it with `tag`.
