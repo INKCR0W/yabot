@@ -248,32 +248,84 @@ func TestBackupRetention(t *testing.T) {
 	}
 }
 
-func TestBackupExpiresMigrationSnapshotsByFilenameTimestamp(t *testing.T) {
+func TestBackupExpiresUnmarkedMigrationSnapshots(t *testing.T) {
 	const (
+		keep     = 7
+		marked   = "yabot-premigrate-20261116T153000.123Z-0123456789ab.db"
 		expired  = "yabot-premigrate-20261118T153000.122Z-0123456789ab.db"
 		atCutoff = "yabot-premigrate-20261118T153000.123Z-0123456789ab.db"
 		recent   = "yabot-premigrate-20261118T153000.124Z-0123456789ab.db"
 	)
-	deps := newTestDeps(t)
-	stamp := backupTestTime().Truncate(time.Millisecond)
-	deps.Now = func() time.Time { return stamp }
-	s := openTestStore(t, t.Context(), deps)
-	dir := s.BackupDir()
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatalf("create backup directory: %v", err)
+	for _, tc := range []struct {
+		name           string
+		denyMarkerRead bool
+	}{
+		{name: "protect active marker and cutoff"},
+		{name: "skip migration cleanup when marker read fails", denyMarkerRead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := newTestDeps(t)
+			stamp := backupTestTime().Truncate(time.Millisecond)
+			deps.Now = func() time.Time { return stamp }
+			s := openTestStore(t, t.Context(), deps)
+			ctx := t.Context()
+			if _, err := s.write.ExecContext(ctx, createUpgradeTable); err != nil {
+				t.Fatalf("create upgrade marker table: %v", err)
+			}
+			if _, err := s.write.ExecContext(ctx, `INSERT INTO store_upgrade (id, target, backup, started_at) VALUES (1, ?, ?, ?)`,
+				"0123456789ab", marked, stamp.UnixMilli()); err != nil {
+				t.Fatalf("record protected backup: %v", err)
+			}
+
+			dir := s.BackupDir()
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatalf("create backup directory fixture: %v", err)
+			}
+			fixtures := []string{marked, expired, atCutoff, recent}
+			want := []string{backupTestName, marked, atCutoff, recent}
+			for day := 1; day <= keep; day++ {
+				name := "yabot-" + stamp.UTC().AddDate(0, 0, -day).Format(backupStampLayout) + ".db"
+				fixtures = append(fixtures, name)
+				if day < keep {
+					want = append(want, name)
+				}
+			}
+			for _, name := range fixtures {
+				if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+					t.Fatalf("write backup fixture %q: %v", name, err)
+				}
+			}
+			if err := os.Chtimes(filepath.Join(dir, expired), stamp, stamp); err != nil {
+				t.Fatalf("set misleading modification time on expired migration backup: %v", err)
+			}
+			if tc.denyMarkerRead {
+				want = append(want, expired)
+				s.hooks = &storeHooks{syncBackupDirectory: func(path string) error {
+					if path == dir {
+						setStoreTestAuthorizer(t, s.checkpoint, func(action sqlite.AuthorizerActionCode, table, _, _, _ string) sqlite.AuthorizerReturnCode {
+							if action == sqlite.AuthRead && table == "store_upgrade" {
+								return sqlite.AuthorizerDeny
+							}
+							return sqlite.AuthorizerOK
+						})
+					}
+					return nil
+				}}
+			}
+			err := s.Backup(ctx, dir, keep)
+			if tc.denyMarkerRead {
+				if err == nil || !strings.Contains(err.Error(), "read store upgrade marker") {
+					t.Errorf("Backup returned %v, want a marker read error", err)
+				}
+			} else if err != nil {
+				t.Errorf("Backup: %v", err)
+			}
+			slices.Sort(want)
+			if got := backupTestEntries(t, dir); !slices.Equal(got, want) {
+				t.Errorf("backup directory entries = %v, want %v", got, want)
+			}
+		})
 	}
-	for _, name := range []string{expired, atCutoff, recent} {
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
-			t.Fatalf("write backup fixture %q: %v", name, err)
-		}
-	}
-	if err := os.Chtimes(filepath.Join(dir, expired), stamp, stamp); err != nil {
-		t.Fatalf("set modification time on expired migration backup: %v", err)
-	}
-	if err := s.Backup(t.Context(), dir, 7); err != nil {
-		t.Fatalf("Backup: %v", err)
-	}
-	assertMigrationBackupNames(t, dir, backupTestName, atCutoff, recent)
 }
 
 func TestBackupExpiresMigrationSnapshotAfterSuccessfulMigration(t *testing.T) {
@@ -286,6 +338,7 @@ func TestBackupExpiresMigrationSnapshotAfterSuccessfulMigration(t *testing.T) {
 	if err := s.Migrate(ctx, migrations); err != nil {
 		t.Fatalf("migrate store: %v", err)
 	}
+	assertUpgradeBackup(t, s.Read(), "")
 
 	dir := s.BackupDir()
 	recent := findMigrationSnapshot(t, dir, backupTestTime())
@@ -311,6 +364,7 @@ func TestBackupExpiresLastMigrationSnapshot(t *testing.T) {
 
 	initial, _ := migrationUpgradeSteps()
 	mustMigrate(t, s, initial)
+	assertUpgradeBackup(t, s.Read(), "")
 	assertMigrationBackupNames(t, dir, findMigrationSnapshot(t, dir, stamp))
 
 	stamp = stamp.Add(keep*24*time.Hour + time.Minute)
@@ -438,6 +492,7 @@ func TestBackupDirectorySyncFailure(t *testing.T) {
 
 				assertMigrationRecords(t, s.Read(), migrationVersion{"items", 1})
 				assertMigrationTable(t, s.Read(), "upgraded_items", false)
+				assertUpgradeBackup(t, s.Read(), "")
 
 				s.hooks = nil
 				mustMigrate(t, s, upgrade)

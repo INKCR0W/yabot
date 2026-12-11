@@ -240,7 +240,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 1. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的 digest（形如 `inkcrow/yabot@sha256:…`）。
 2. 执行 `cp config.toml.bak config.toml`（旧镜像无法识别新配置项，会报 `unknown TOML keys`）。
 3. 执行 `docker compose pull && docker compose up -d`。
-4. 如果旧版本拒绝启动，日志中出现 `store migration component … binary knows version …`，说明新版本修改过数据库结构。此时使用[恢复](#恢复)脚本换回迁移前快照 `yabot-premigrate-*.db`；本次升级生成了多份时，使用最早的一份。
+4. 如果旧版本拒绝启动，日志中出现 `store migration component … binary knows version …`，说明新版本修改过数据库结构。此时使用[恢复](#恢复)脚本换回本次升级生成的迁移前快照 `yabot-premigrate-*.db`。
 
 > **警告**：
 >
@@ -277,7 +277,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 3. 删除移出的旧数据库 `/opt/yabot/restore-old.*`。其中包含用户数据，不受保留期清理。
 4. 处理快照带回的已删除数据：
    - 快照之后删除过个人数据的用户，需要再次选择「删除我的数据」。
-   - bot 已不在该群：YaBot 确认退群后会自动清理该群数据。
+   - bot 已不在该群：YaBot 确认退群后会将该群移出管理入口，并按退群后的保留期（默认 30 天）清理该群数据。
    - bot 仍在该群（例如删除后又被重新加入）：群主需要再次选择「删除本群数据」。
 
 > **警告**：不要在生产服务器上演练恢复。演练应使用另一台机器、测试 bot（不得使用生产 token）和一个子域名；将该子域名添加到 Turnstile widget 的 hostname，并作为演练机的 `http.public_base_url`。演练结束后先执行 `docker compose down`，再删除快照、`data/` 和移出的旧数据库（其中包含生产用户数据）。

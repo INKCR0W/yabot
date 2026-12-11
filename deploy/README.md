@@ -247,7 +247,7 @@ When a new version migrates the database, it first takes a snapshot `data/backup
 1. Set `image` in `docker-compose.yml` to the digest recorded before the upgrade (like `inkcrow/yabot@sha256:…`).
 2. Run `cp config.toml.bak config.toml` (the old image does not recognize new config keys and fails with `unknown TOML keys`).
 3. Run `docker compose pull && docker compose up -d`.
-4. If the old version refuses to start with `store migration component … binary knows version …` in the log, the new version changed the database schema. Use the [restore](#restore) script to put back the pre-migration snapshot `yabot-premigrate-*.db`; if this upgrade created several, use the earliest.
+4. If the old version refuses to start with `store migration component … binary knows version …` in the log, the new version changed the database schema. Use the [restore](#restore) script to put back the pre-migration snapshot `yabot-premigrate-*.db` created by this upgrade.
 
 > [!WARNING]
 > - Change `image` before restoring the snapshot. In the reverse order, the new version migrates the snapshot again.
@@ -283,7 +283,7 @@ After restoring:
 3. Delete the moved-out database `/opt/yabot/restore-old.*`. It contains user data and is not covered by retention cleanup.
 4. Handle deleted data that the snapshot brought back:
    - Users who deleted their personal data after the snapshot must select "Delete my data" again.
-   - Bot no longer in the group: YaBot clears the group's data automatically once it confirms it has left.
+   - Bot no longer in the group: once YaBot confirms it has left, it removes the group from the management view and clears its data after the removed-group retention period (30 days by default).
    - Bot still in the group (for example, added back after the deletion): the owner must select "Delete group data" again.
 
 > [!WARNING]

@@ -65,8 +65,8 @@ func LatestBackup(dir string) (time.Time, bool, error) {
 	return time.Time{}, false, nil
 }
 
-// Backup retains up to keep daily snapshots including the new one and expires migration snapshots older than keep 24-hour days.
-// Calls are serialized, require a positive keep and an existing parent of dir.
+// Backup retains up to keep daily snapshots including the new one and expires unmarked migration snapshots older than keep 24-hour days.
+// Calls are serialized, require a positive keep and an existing parent of dir, and should run after migration succeeds to avoid copying an unfinished upgrade marker.
 func (s *Store) Backup(ctx context.Context, dir string, keep int) error {
 	if keep < 1 {
 		return fmt.Errorf("store backup retention must be positive: %d", keep)
@@ -92,22 +92,44 @@ func (s *Store) Backup(ctx context.Context, dir string, keep int) error {
 		return err
 	}
 	deleted, pruneErr := pruneBackups(files.daily, dir, filepath.Base(path), keep)
-	expired, expireErr := s.pruneExpiredMigrationBackups(files.preMigration, dir, keep)
+	expired, expireErr := s.pruneExpiredMigrationBackups(ctx, files.preMigration, dir, keep)
 	s.log.Info("store backup published", "path", path, "size_bytes", size, "duration", time.Since(start), "deleted", deleted+expired)
 	return errors.Join(pruneErr, expireErr)
 }
 
-func (s *Store) pruneExpiredMigrationBackups(files []backupSnapshot, dir string, keep int) (int, error) {
+func (s *Store) pruneExpiredMigrationBackups(ctx context.Context, files []backupSnapshot, dir string, keep int) (int, error) {
 	// Backup filenames have four-digit years. A longer retention cannot expire a snapshot.
 	if len(files) == 0 || keep >= 10_000*366 {
 		return 0, nil
 	}
 	cutoff := s.now().UTC().AddDate(0, 0, -keep)
+	if !files[0].stamp.Before(cutoff) {
+		return 0, nil
+	}
+	var hasTable bool
+	if err := s.checkpoint.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM main.sqlite_schema WHERE type IN ('table', 'view') AND name = 'store_upgrade' COLLATE NOCASE
+	)`).Scan(&hasTable); err != nil {
+		return 0, fmt.Errorf("check store upgrade marker table: %w", err)
+	}
+	var retainedName string
+	if hasTable {
+		marker, err := readUpgradeMarker(ctx, s.checkpoint)
+		if err != nil {
+			return 0, err
+		}
+		if marker != nil {
+			retainedName = marker.backup
+		}
+	}
 	deleted := 0
 	var errs []error
 	for _, file := range files {
 		if !file.stamp.Before(cutoff) {
 			break
+		}
+		if file.name == retainedName {
+			continue
 		}
 		if err := os.Remove(filepath.Join(dir, file.name)); err != nil {
 			errs = append(errs, fmt.Errorf("remove expired store migration backup: %w", err))
