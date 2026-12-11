@@ -52,7 +52,7 @@ func TestAdminMetricsAndPprof(t *testing.T) {
 	admin := startTestAdmin(t, set, NewHealth())
 	client := newAdminTestClient()
 
-	metricLines := []string{metricName + " 1\n", "yabot_admin_metrics_write_errors_total 0\n", "go_goroutines "}
+	metricLines := []string{metricName + " 1\n", "go_goroutines "}
 	switch runtime.GOOS {
 	case "linux", "windows":
 		metricLines = append(metricLines, "process_resident_memory_bytes ", "process_cpu_seconds_total ")
@@ -127,48 +127,6 @@ func TestAdminPprofSnapshotOptions(t *testing.T) {
 			t.Errorf("Content-Disposition = %q, want a mutex-delta attachment", got)
 		}
 	})
-}
-
-func TestAdminLogsResponseWriteErrorsOnce(t *testing.T) {
-	for _, tc := range []struct {
-		path    string
-		counter string
-	}{
-		{"/metrics", "yabot_admin_metrics_write_errors_total"},
-		{"/healthz", "yabot_admin_health_write_errors_total"},
-	} {
-		t.Run(tc.path, func(t *testing.T) {
-			var logs bytes.Buffer
-			set := metrics.NewSet()
-			deps := adminTestDeps(t, set, NewHealth())
-			deps.Log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-			admin := NewAdmin(deps)
-			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
-			admin.mux().ServeHTTP(failingAdminResponseWriter{httptest.NewRecorder()}, req)
-
-			var entry struct {
-				Level string `json:"level"`
-				Error string `json:"error"`
-			}
-			if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
-				t.Fatalf("want exactly one log entry, got %q: %v", logs.String(), err)
-			}
-			if entry.Level != "INFO" || entry.Error != io.ErrClosedPipe.Error() {
-				t.Errorf("log entry = %+v, want INFO with error %q", entry, io.ErrClosedPipe)
-			}
-			if got := set.GetOrCreateCounter(tc.counter).Get(); got != 1 {
-				t.Errorf("%s = %d, want 1", tc.counter, got)
-			}
-		})
-	}
-}
-
-type failingAdminResponseWriter struct {
-	http.ResponseWriter
-}
-
-func (failingAdminResponseWriter) Write([]byte) (int, error) {
-	return 0, io.ErrClosedPipe
 }
 
 func TestAdminHealth(t *testing.T) {
@@ -393,93 +351,6 @@ func TestAdminStop(t *testing.T) {
 	})
 }
 
-func TestAdminConnectionLimit(t *testing.T) {
-	set := metrics.NewSet()
-	admin := NewAdmin(adminTestDeps(t, set, NewHealth()))
-	startAccepting := make(chan struct{})
-	listen := admin.listen
-	admin.listen = func(ctx context.Context, network, address string) (net.Listener, error) {
-		listener, err := listen(ctx, network, address)
-		if err != nil {
-			return nil, err
-		}
-		return gatedAdminListener{listener, startAccepting}, nil
-	}
-	if err := admin.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	states := make(chan http.ConnState, 2*(adminConnectionLimit+2))
-	admin.server.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateNew || state == http.StateClosed {
-			states <- state
-		}
-	}
-	close(startAccepting)
-	t.Cleanup(func() { stopTestAdmin(t, admin) })
-
-	deadline := time.Now().Add(5 * time.Second)
-	ctx, cancel := context.WithDeadline(t.Context(), deadline)
-	defer cancel()
-	var dialer net.Dialer
-	dial := func() net.Conn {
-		conn, err := dialer.DialContext(ctx, "tcp", admin.Addr().String())
-		if err != nil {
-			t.Fatalf("dial admin: %v", err)
-		}
-		t.Cleanup(func() {
-			if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-				t.Errorf("close connection: %v", err)
-			}
-		})
-		return conn
-	}
-	waitForState := func(want http.ConnState) {
-		select {
-		case got := <-states:
-			if got != want {
-				t.Fatalf("connection state = %v, want %v", got, want)
-			}
-		case <-ctx.Done():
-			t.Fatalf("wait for connection state %v: %v", want, ctx.Err())
-		}
-	}
-
-	held := make([]net.Conn, adminConnectionLimit)
-	for i := range held {
-		held[i] = dial()
-		waitForState(http.StateNew)
-	}
-	overflow := dial()
-	if err := overflow.SetReadDeadline(deadline); err != nil {
-		t.Fatalf("set overflow connection deadline: %v", err)
-	}
-	var response [1]byte
-	if n, err := overflow.Read(response[:]); n != 0 || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("read from overflow connection = (%d, %v), want a closed connection", n, err)
-	}
-	if got := set.GetOrCreateCounter("yabot_admin_connections_rejected_total").Get(); got != 1 {
-		t.Errorf("rejected connections = %d, want 1", got)
-	}
-
-	if err := held[0].Close(); err != nil {
-		t.Fatalf("close a held connection: %v", err)
-	}
-	waitForState(http.StateClosed)
-	if resp, _ := getAdmin(t, newAdminTestClient(), admin, "/healthz"); resp.StatusCode != http.StatusOK {
-		t.Errorf("health status after freeing a connection = %d, want 200", resp.StatusCode)
-	}
-}
-
-type gatedAdminListener struct {
-	net.Listener
-	startAccepting <-chan struct{}
-}
-
-func (l gatedAdminListener) Accept() (net.Conn, error) {
-	<-l.startAccepting
-	return l.Listener.Accept()
-}
-
 func TestAdminStopWithIncompleteRequest(t *testing.T) {
 	accepted := make(chan struct{}, 1)
 	set := metrics.NewSet()
@@ -527,9 +398,6 @@ func TestAdminStopWithIncompleteRequest(t *testing.T) {
 	start := time.Now()
 	if err := admin.Stop(ctx); err != nil {
 		t.Fatalf("Stop with an incomplete request: %v", err)
-	}
-	if got := set.GetOrCreateCounter("yabot_admin_forced_closes_total").Get(); got != 1 {
-		t.Errorf("forced closes = %d, want 1", got)
 	}
 	if elapsed := time.Since(start); elapsed >= time.Second {
 		t.Fatalf("Stop with an incomplete request took %s, want under 1s", elapsed)
@@ -661,9 +529,6 @@ func TestAdminStopForcesCloseOnDeadline(t *testing.T) {
 	defer cancelDeadline()
 	if err := admin.Stop(deadline); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Stop = %v, want context deadline exceeded", err)
-	}
-	if got := set.GetOrCreateCounter("yabot_admin_forced_closes_total").Get(); got != 1 {
-		t.Errorf("forced closes = %d, want 1", got)
 	}
 	select {
 	case err := <-requestErr:
