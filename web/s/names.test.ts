@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { APIResult } from "../shared/api";
-import { createNames, namesPath, nameTimeoutMs } from "./names";
+import { createNames, namesPath } from "./names";
 import type { NamesResponse } from "./names";
 
 beforeEach(() => {
@@ -223,7 +223,7 @@ it("aborts a request still unanswered after 10 seconds, shows the IDs and sends 
   names.request(1);
   await vi.advanceTimersByTimeAsync(100);
   names.request(3);
-  await vi.advanceTimersByTimeAsync(nameTimeoutMs - 1);
+  await vi.advanceTimersByTimeAsync(9_999);
   expect(calls).toHaveLength(1);
   expect(calls[0]!.signal.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);

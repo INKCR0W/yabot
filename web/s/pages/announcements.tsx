@@ -1,7 +1,7 @@
 import { useSignal } from "@preact/signals";
 import { useContext, useEffect, useRef } from "preact/hooks";
 import { tg } from "../../shared/tg";
-import { announcementLimit, canSendAnnouncement, shouldPollAnnouncement } from "../announcements";
+import { announcementLimit, canSendAnnouncement } from "../announcements";
 import { Banner, Cell, Section, Skeleton, TextArea } from "../components";
 import { useMainButton } from "../main-button";
 import { call, EntryContext, isTop } from "../store";
@@ -74,7 +74,7 @@ export function AnnouncementsPage() {
     } else {
       banner.value = result.message;
     }
-    if (shouldPollAnnouncement(isRunning(), isTop(origin))) {
+    if (isRunning() && isTop(origin)) {
       timer.current = window.setTimeout(() => void refresh(), pollDelayMs);
     }
   }

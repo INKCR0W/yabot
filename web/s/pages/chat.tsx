@@ -1,12 +1,12 @@
 import { useSignal } from "@preact/signals";
-import { useEffect, useMemo } from "preact/hooks";
+import { useEffect } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import { historyDays } from "../applications";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
 import type { SettingsResponse } from "../schema/types";
-import { call, chatPath, createDelayedText, useLoad, useNavigate } from "../store";
+import { call, chatPath, useDelay, useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError, PageTitle } from "./common";
 
@@ -40,12 +40,11 @@ const checkingDelayMs = 500;
 // The detail request waits for Telegram to confirm the group, so a slow load says why.
 function ChatLoading() {
   const text = settingsText();
-  const label = useMemo(() => createDelayedText(text.loading, text.checkingChat, checkingDelayMs), []);
-  useEffect(() => label.dispose, []);
+  const slow = useDelay(checkingDelayMs);
   return (
     <div class="settings-loading" role="status">
       <span class="settings-spinner" aria-hidden="true" />
-      <p class="settings-loading-text">{label.text.value}</p>
+      <p class="settings-loading-text">{slow.value ? text.checkingChat : text.loading}</p>
     </div>
   );
 }

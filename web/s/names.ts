@@ -4,7 +4,7 @@ import type { Peer, PeerName } from "./peer-list";
 
 export type NamesResponse = { names: Peer[] };
 
-export const maxNameBatch = 20;
+const maxNameBatch = 20;
 
 export function namesPath(base: string, ids: readonly number[]) {
   return `${base}?ids=${ids.join(",")}`;
@@ -14,7 +14,7 @@ export function namesPath(base: string, ids: readonly number[]) {
 const batchDelayMs = 100;
 
 // A request still unanswered after this is aborted, so a hung one cannot hold up the page's later batches.
-export const nameTimeoutMs = 10_000;
+const nameTimeoutMs = 10_000;
 
 // Requests each ID's name once, one request at a time per page. fetch must settle once its signal aborts. A failed
 // or timed-out request, including 429, resolves its IDs as empty, so their rows show the ID. A resolved name is empty

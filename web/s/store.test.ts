@@ -1,8 +1,8 @@
 import { computed, signal } from "@preact/signals";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { initialForm, saveRequest } from "./patch";
 import type { APIResult } from "../shared/api";
-import { call, createDelay, createDelayedText, createLoad, dirty, draft, expired, isTop, resetStack, stack } from "./store";
+import { call, createDelay, createLoad, dirty, draft, expired, isTop, resetStack, stack } from "./store";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -172,27 +172,6 @@ it.each([
   calls[1]!(failure);
   await vi.waitFor(() =>
     expect(load.value).toEqual({ status: "error", message: failure.message, httpStatus: failure.status }));
-});
-
-describe("delayed text", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  it("shows the first text, then the later text after the delay", () => {
-    const { text } = createDelayedText("Loading", "Checking", 500);
-    expect(text.value).toBe("Loading");
-    vi.advanceTimersByTime(499);
-    expect(text.value).toBe("Loading");
-    vi.advanceTimersByTime(1);
-    expect(text.value).toBe("Checking");
-  });
-
-  it("clears its timer on dispose", () => {
-    const { dispose } = createDelayedText("Loading", "Checking", 500);
-    expect(vi.getTimerCount()).toBe(1);
-    dispose();
-    expect(vi.getTimerCount()).toBe(0);
-  });
 });
 
 it("turns a delay on once its time has passed, unless disposed", () => {

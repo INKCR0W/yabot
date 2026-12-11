@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { canSendAnnouncement, shouldPollAnnouncement } from "./announcements";
+import { canSendAnnouncement } from "./announcements";
 
 it.each([
   { name: "empty", text: "", running: false, expected: false },
@@ -11,13 +11,4 @@ it.each([
   { name: "a send is running", text: "Hello", running: true, expected: false },
 ])("can send an announcement with $name", ({ text, running, expected }) => {
   expect(canSendAnnouncement(text, running)).toBe(expected);
-});
-
-it.each([
-  [true, true, true],
-  [true, false, false],
-  [false, true, false],
-  [false, false, false],
-])("polls when running is %s and the page is on top %s", (running, onTop, expected) => {
-  expect(shouldPollAnnouncement(running, onTop)).toBe(expected);
 });

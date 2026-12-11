@@ -98,15 +98,6 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (fai
   return { load, reload, refresh, dispose };
 }
 
-// Shows first, then later once delayMs has passed; dispose stops the switch.
-export function createDelayedText(first: string, later: string, delayMs: number) {
-  const text = signal(first);
-  const timer = setTimeout(() => {
-    text.value = later;
-  }, delayMs);
-  return { text, dispose: () => clearTimeout(timer) };
-}
-
 // Turns true once delayMs has passed; dispose stops the timer.
 export function createDelay(delayMs: number) {
   const passed = signal(false);
