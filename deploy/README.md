@@ -158,10 +158,11 @@ A restart doesn't approve anything twice. If YaBot is down for too long, request
 
 ## 6. Upgrade and rollback
 
-`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default; the first-deployment steps replace it with the tag you chose. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. Before upgrading, compare your `config.toml` with the new `config.example.toml`. When upgrading, first note the digest of the image that is running; you need it to roll back (look it up from the container, not the tag: if an earlier `pull` succeeded without an `up`, the tag already points at the new image):
+`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default; the first-deployment steps replace it with the tag you chose. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. Before upgrading, compare your `config.toml` with the new `config.example.toml`. When upgrading, first note the digest of the image that is running and back up `config.toml`; you need both to roll back (look the digest up from the container, not the tag: if an earlier `pull` succeeded without an `up`, the tag already points at the new image):
 
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
+cp config.toml config.toml.bak
 docker compose pull
 docker compose up -d
 docker compose logs --tail=100 -f
@@ -169,13 +170,13 @@ docker compose logs --tail=100 -f
 
 When a new version migrates the database (an empty database on first deployment counts too), store takes a snapshot first. The log shows `store backup published` with the file path; the snapshot is in `data/backup/`, named like `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 hex digits>.db`. Each migrated component logs `store component migrated`. If a previous upgrade failed halfway and you retry, you may see `reusing store backup before migration`, meaning the earlier snapshot is reused.
 
-To roll back, change `image` in `docker-compose.yml` to the digest you noted before upgrading (like `inkcrow/yabot@sha256:…`; for a release, the old version number also works) and run `docker compose pull && docker compose up -d`. If the schema didn't change, the old version just starts on the current database. If the new version changed the database schema, the old version refuses to start, logging `store migration component … binary knows version …`. In that case set `image` and `pull` first, then run the restore script in section 7 with that pre-migration snapshot (`data/backup/yabot-premigrate-*.db`); the script's final `up -d` starts the old version. Don't reverse the order: if you restore first and change the version afterwards, the new version migrates the snapshot again. Data written after the snapshot is lost.
+To roll back, change `image` in `docker-compose.yml` to the digest you noted before upgrading (like `inkcrow/yabot@sha256:…`; for a release, the old version number also works), put `config.toml.bak` back as `config.toml` (if you changed the config to match the new example, the old image doesn't know the new keys and fails with `unknown TOML keys`), and run `docker compose pull && docker compose up -d`. If the schema didn't change, the old version just starts on the current database. If the new version changed the database schema, the old version refuses to start, logging `store migration component … binary knows version …`. In that case set `image` and `pull` first, then run the restore script in section 7 with that pre-migration snapshot (`data/backup/yabot-premigrate-*.db`); the script's final `up -d` starts the old version. Don't reverse the order: if you restore first and change the version afterwards, the new version migrates the snapshot again. Data written after the snapshot is lost.
 
 Pre-migration snapshots are deleted by the daily backup once they are `store.backup_keep` days old (default 7); after several upgrades in a short time, only the latest `store.backup_keep` of them are kept. If you need to roll back, check soon that a usable pre-migration snapshot is still there, locally or off-site.
 
 ## 7. Backup and restore
 
-YaBot takes a snapshot with `VACUUM INTO` once a day, and janitor checks every hour whether there is a recent one. Snapshots are in `/opt/yabot/data/backup/`, named by UTC time like `yabot-YYYYMMDDThhmmss.sssZ.db`. Success logs `store backup published`. If you see `janitor task failed` with `"task":"backup"`, read the error: the snapshot may have failed, or a new snapshot was written but a later step (syncing the directory, deleting old snapshots) failed. A backup is only confirmed when you see `store backup published`.
+YaBot takes a snapshot with `VACUUM INTO` once a day, and janitor checks every hour whether there is a recent one. Snapshots are in `/opt/yabot/data/backup/`, named by UTC time like `yabot-YYYYMMDDThhmmss.sssZ.db`. `store backup published` means the new snapshot is written. If the same run also logs `janitor task failed` with `"task":"backup"`, a later step such as deleting old snapshots failed, and the new snapshot can still be used to restore. If you see only that failure and no `store backup published`, the snapshot wasn't made; read the error.
 
 Local snapshots rotate by count. The default `store.backup_keep` is 7 snapshots, about 7 days in normal operation. If the service is down or backups keep failing, old snapshots stay longer.
 
@@ -203,7 +204,7 @@ Then add a line with `crontab -e` to run it at 4 a.m. daily: `0 4 * * * /usr/loc
 
 ### Restore
 
-The script below replaces the current database with an old snapshot, so don't drill on the production machine. Drill on another machine with another subdomain and a test bot; never use the production token. Add that subdomain to the Turnstile widget's allowed hostnames and use it as the drill machine's `http.public_base_url` and `turnstile.hostname`. Drill with a snapshot fetched from the off-site backup, and afterwards delete the snapshot, `data/` and the moved-out old database on the drill machine; they hold production user data.
+The script below replaces the current database with an old snapshot, so don't drill on the production machine. Drill on another machine with another subdomain and a test bot; never use the production token. Add that subdomain to the Turnstile widget's allowed hostnames and use it as the drill machine's `http.public_base_url` and `turnstile.hostname`. Drill with a snapshot fetched from the off-site backup, and afterwards delete the snapshot, `data/` and the moved-out old database on the drill machine; they hold production user data. Ideally destroy the drill machine afterwards; if you keep it for reuse, its host logs also hold production group and applicant IDs, so apply the log retention from section 4.
 
 For a real restore, run as root during a maintenance window. Pick a snapshot compatible with the current image version and put its full path in `snapshot`:
 
@@ -252,7 +253,7 @@ curl -i http://127.0.0.1:9090/healthz
 
 **Store fault.** Should never happen. After 3 failed write batches in a row YaBot logs `store entered fault state` and exits with an error, and Docker restarts it. Look at the preceding `store batch failed` lines, disk space, the owner and mode of `data/`, disk I/O, and whether `yabot_store_batch_aborts_total` is growing.
 
-**Verifier fault.** When the verification service itself fails (Cloudflare unreachable, for example), YaBot messages the maintainers, and the status channel too if one is set; a recovery message follows when it works again. To handle it, run a verification with the real widget and check the network from the server to Cloudflare. If alerts don't arrive, check whether "Message all maintainers" under "Service alerts" is off (then no private messages are sent and no delivery failures are logged), private chat and channel permissions, `yabot_maintainer_alerts_total`, and `maintainer alert not delivered` or `maintainer alert dropped` in the log.
+**Verifier fault.** When the verification service itself fails (Cloudflare unreachable, for example), YaBot messages the maintainers, and the status channel too if one is set; a recovery message follows when it works again. To handle it, run a verification with the real widget and check the network from the server to Cloudflare. If alerts don't arrive, check whether "Message all maintainers" under "Service alerts" is off, private chat and channel permissions, `yabot_maintainer_alerts_total`, and `maintainer alert not delivered` or `maintainer alert dropped` in the log.
 
 **Clock skew.** `yabot_clock_skew_seconds` should stay within 2 seconds either way; beyond that YaBot logs `Telegram clock skew exceeds threshold`. Check NTP and sync the system clock.
 
