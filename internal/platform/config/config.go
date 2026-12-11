@@ -8,7 +8,50 @@ import (
 	"time"
 )
 
-const mibInBytes = 1024 * 1024
+// Internal tuning fixed in code.
+const (
+	TelegramSettleTimeout   = 5 * time.Second
+	TelegramTransientBudget = 2 * time.Minute
+	TelegramPoisonThreshold = 3
+
+	StoreCacheKiB           = 8000
+	StoreCheckpointInterval = 500 * time.Millisecond
+	// StoreWriteQueue holds DispatchShards × DispatchTicketsPerShard writes.
+	StoreWriteQueue = 4096
+
+	DispatchShards           = 4
+	DispatchInbox            = 512
+	DispatchTicketsPerShard  = 1024
+	DispatchMailboxPerEntity = 16
+
+	SenderWorkers           = 128
+	SenderReservedDeadline  = 32
+	SenderReservedDecision  = 16
+	SenderCapInteractive    = 32
+	SenderCapBackground     = 32
+	SenderMessageWorkers    = 32
+	SenderWeightDeadline    = 8
+	SenderWeightDecision    = 4
+	SenderWeightInteractive = 2
+	SenderWeightBackground  = 1
+	SenderChatQueue         = 256
+	SenderRaidWeight        = 0.25
+	SenderMaxRetries        = 4
+
+	GuardPresentBudget    = 8 * time.Second
+	GuardBacklogCutoff    = 9 * time.Second
+	GuardMaxActivePerChat = 2000
+	GuardMaxActiveTotal   = 100000
+
+	TurnstileTimeout     = 5 * time.Second
+	TurnstileConcurrency = 64
+
+	TenantProbePeriodic    = 24 * time.Hour
+	TenantProbePeriodicRPS = 0.2
+
+	// MemoryLimitBytes applies unless GOMEMLIMIT is set.
+	MemoryLimitBytes = 300 << 20
+)
 
 type Config struct {
 	Telegram   TelegramConfig   `toml:"telegram"`
@@ -16,25 +59,19 @@ type Config struct {
 	Admin      AdminConfig      `toml:"admin"`
 	Log        LogConfig        `toml:"log"`
 	Store      StoreConfig      `toml:"store"`
-	Dispatch   DispatchConfig   `toml:"dispatch"`
 	Sender     SenderConfig     `toml:"sender"`
-	Guard      GuardConfig      `toml:"guard"`
 	Turnstile  TurnstileConfig  `toml:"turnstile"`
 	Security   SecurityConfig   `toml:"security"`
 	Tenant     TenantConfig     `toml:"tenant"`
 	Maintainer MaintainerConfig `toml:"maintainer"`
 	Retention  RetentionConfig  `toml:"retention"`
-	Runtime    RuntimeConfig    `toml:"runtime"`
 }
 
 type TelegramConfig struct {
-	Token           Secret   `toml:"token"`
-	APIServer       string   `toml:"api_server"`
-	PollTimeout     Duration `toml:"poll_timeout"`
-	SettleTimeout   Duration `toml:"settle_timeout"`
-	TransientBudget Duration `toml:"transient_budget"`
-	PoisonThreshold int      `toml:"poison_threshold"`
-	Commands        bool     `toml:"commands"`
+	Token       Secret   `toml:"token"`
+	APIServer   string   `toml:"api_server"`
+	PollTimeout Duration `toml:"poll_timeout"`
+	Commands    bool     `toml:"commands"`
 }
 
 type HTTPConfig struct {
@@ -67,62 +104,18 @@ type LogConfig struct {
 }
 
 type StoreConfig struct {
-	Dir                string   `toml:"dir"`
-	CacheKiB           int      `toml:"cache_kib"`
-	CheckpointInterval Duration `toml:"checkpoint_interval"`
-	WriteQueue         int      `toml:"write_queue"`
-	BackupKeep         int      `toml:"backup_keep"`
-}
-
-type DispatchConfig struct {
-	Shards           int `toml:"shards"`
-	Inbox            int `toml:"inbox"`
-	TicketsPerShard  int `toml:"tickets_per_shard"`
-	MailboxPerEntity int `toml:"mailbox_per_entity"`
+	Dir        string `toml:"dir"`
+	BackupKeep int    `toml:"backup_keep"`
 }
 
 type SenderConfig struct {
-	Workers        int            `toml:"workers"`
-	Reserved       WorkerReserved `toml:"reserved"`
-	Cap            WorkerCap      `toml:"cap"`
-	MessageRPS     float64        `toml:"message_rps"`
-	MessageBurst   int            `toml:"message_burst"`
-	MessageWorkers int            `toml:"message_workers"`
-	ClassWeights   ClassWeights   `toml:"class_weights"`
-	ChatQueue      int            `toml:"chat_queue"`
-	RaidWeight     float64        `toml:"raid_weight"`
-	MaxRetries     int            `toml:"max_retries"`
-}
-
-type WorkerReserved struct {
-	Deadline int `toml:"deadline"`
-	Decision int `toml:"decision"`
-}
-
-type WorkerCap struct {
-	Interactive int `toml:"interactive"`
-	Background  int `toml:"background"`
-}
-
-type ClassWeights struct {
-	Deadline    int `toml:"deadline"`
-	Decision    int `toml:"decision"`
-	Interactive int `toml:"interactive"`
-	Background  int `toml:"background"`
-}
-
-type GuardConfig struct {
-	PresentBudget    Duration `toml:"present_budget"`
-	BacklogCutoff    Duration `toml:"backlog_cutoff"`
-	MaxActivePerChat int      `toml:"max_active_per_chat"`
-	MaxActiveTotal   int      `toml:"max_active_total"`
+	MessageRPS   float64 `toml:"message_rps"`
+	MessageBurst int     `toml:"message_burst"`
 }
 
 type TurnstileConfig struct {
-	SiteKey     string   `toml:"site_key"`
-	Secret      Secret   `toml:"secret"`
-	Timeout     Duration `toml:"timeout"`
-	Concurrency int      `toml:"concurrency"`
+	SiteKey string `toml:"site_key"`
+	Secret  Secret `toml:"secret"`
 }
 
 type SecurityConfig struct {
@@ -151,10 +144,8 @@ func (c SecurityConfig) HMACKeyBytes() ([]byte, error) {
 }
 
 type TenantConfig struct {
-	AcceptNewChats   bool     `toml:"accept_new_chats"`
-	IdleLeaveAfter   Duration `toml:"idle_leave_after"`
-	ProbePeriodic    Duration `toml:"probe_periodic"`
-	ProbePeriodicRPS float64  `toml:"probe_periodic_rps"`
+	AcceptNewChats bool     `toml:"accept_new_chats"`
+	IdleLeaveAfter Duration `toml:"idle_leave_after"`
 }
 
 type MaintainerConfig struct {
@@ -167,20 +158,13 @@ type RetentionConfig struct {
 	RemovedChat   Duration `toml:"removed_chat"`
 }
 
-type RuntimeConfig struct {
-	MemoryLimitMiB int `toml:"memory_limit_mib"`
-}
-
 // Default leaves credentials and the Turnstile site key unset for deployment.
 func Default() Config {
 	return Config{
 		Telegram: TelegramConfig{
-			APIServer:       "https://api.telegram.org",
-			PollTimeout:     Duration(25 * time.Second),
-			SettleTimeout:   Duration(5 * time.Second),
-			TransientBudget: Duration(2 * time.Minute),
-			PoisonThreshold: 3,
-			Commands:        true,
+			APIServer:   "https://api.telegram.org",
+			PollTimeout: Duration(25 * time.Second),
+			Commands:    true,
 		},
 		HTTP: HTTPConfig{
 			Listen:             "127.0.0.1:8080",
@@ -192,61 +176,17 @@ func Default() Config {
 			UserRPS:            5,
 			UserBurst:          10,
 		},
-		Admin: AdminConfig{Listen: "127.0.0.1:9090"},
-		Log:   LogConfig{Level: "info", Format: "json"},
-		Store: StoreConfig{
-			Dir:                "/var/lib/yabot",
-			CacheKiB:           8000,
-			CheckpointInterval: Duration(500 * time.Millisecond),
-			WriteQueue:         4096,
-			BackupKeep:         7,
-		},
-		Dispatch: DispatchConfig{
-			Shards:           4,
-			Inbox:            512,
-			TicketsPerShard:  1024,
-			MailboxPerEntity: 16,
-		},
-		Sender: SenderConfig{
-			Workers:        128,
-			Reserved:       WorkerReserved{Deadline: 32, Decision: 16},
-			Cap:            WorkerCap{Interactive: 32, Background: 32},
-			MessageRPS:     30,
-			MessageBurst:   10,
-			MessageWorkers: 32,
-			ClassWeights:   ClassWeights{Deadline: 8, Decision: 4, Interactive: 2, Background: 1},
-			ChatQueue:      256,
-			RaidWeight:     0.25,
-			MaxRetries:     4,
-		},
-		Guard: GuardConfig{
-			PresentBudget:    Duration(8 * time.Second),
-			BacklogCutoff:    Duration(9 * time.Second),
-			MaxActivePerChat: 2000,
-			MaxActiveTotal:   100000,
-		},
-		Turnstile: TurnstileConfig{
-			Timeout:     Duration(5 * time.Second),
-			Concurrency: 64,
-		},
-		Security: SecurityConfig{InitDataMaxAge: Duration(24 * time.Hour)},
-		Tenant: TenantConfig{
-			AcceptNewChats:   true,
-			IdleLeaveAfter:   Duration(168 * time.Hour),
-			ProbePeriodic:    Duration(24 * time.Hour),
-			ProbePeriodicRPS: 0.2,
-		},
+		Admin:      AdminConfig{Listen: "127.0.0.1:9090"},
+		Log:        LogConfig{Level: "info", Format: "json"},
+		Store:      StoreConfig{Dir: "/var/lib/yabot", BackupKeep: 7},
+		Sender:     SenderConfig{MessageRPS: 30, MessageBurst: 10},
+		Security:   SecurityConfig{InitDataMaxAge: Duration(24 * time.Hour)},
+		Tenant:     TenantConfig{AcceptNewChats: true, IdleLeaveAfter: Duration(168 * time.Hour)},
 		Maintainer: MaintainerConfig{UserIDs: []int64{}},
 		Retention: RetentionConfig{
 			SettingsAudit: Duration(2160 * time.Hour),
 			DeadLetter:    Duration(720 * time.Hour),
 			RemovedChat:   Duration(720 * time.Hour),
 		},
-		Runtime: RuntimeConfig{MemoryLimitMiB: 300},
 	}
-}
-
-// MemoryLimitBytes assumes the configured limit has passed validation.
-func (c Config) MemoryLimitBytes() int64 {
-	return int64(c.Runtime.MemoryLimitMiB) * mibInBytes
 }

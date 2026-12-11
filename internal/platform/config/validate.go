@@ -20,21 +20,15 @@ func (c *Config) Validate() error {
 	errs.validateHTTP(c.HTTP)
 	errs.validateListeners(c.HTTP.Listen, c.Admin.Listen)
 	errs.validateLog(c.Log)
-	errs.validateStoreDispatch(c.Store, c.Dispatch)
+	errs.validateStore(c.Store)
 	errs.validateSender(c.Sender)
-	errs.validateGuard(c.Guard)
 	errs.validateTurnstile(c.Turnstile)
 	errs.validateSecurity(c.Security)
 	errs.positiveDuration("tenant.idle_leave_after", c.Tenant.IdleLeaveAfter)
-	errs.positiveDuration("tenant.probe_periodic", c.Tenant.ProbePeriodic)
-	errs.positiveRate("tenant.probe_periodic_rps", c.Tenant.ProbePeriodicRPS)
 	errs.validateMaintainer(c.Maintainer)
 	errs.positiveDuration("retention.settings_audit", c.Retention.SettingsAudit)
 	errs.positiveDuration("retention.dead_letter", c.Retention.DeadLetter)
 	errs.positiveDuration("retention.removed_chat", c.Retention.RemovedChat)
-	errs.positiveInt("runtime.memory_limit_mib", c.Runtime.MemoryLimitMiB)
-	errs.require(int64(c.Runtime.MemoryLimitMiB) <= math.MaxInt64/mibInBytes,
-		"runtime.memory_limit_mib", "must fit in int64 when converted to bytes")
 	return errors.Join(errs...)
 }
 
@@ -91,9 +85,6 @@ func (e *validationErrors) validateTelegram(c TelegramConfig) {
 	e.positiveDuration(pollTimeoutPath, c.PollTimeout)
 	e.require(c.PollTimeout.Std() <= maxPollTimeout, pollTimeoutPath, "must be <= 50s")
 	e.require(c.PollTimeout.Std()%time.Second == 0, pollTimeoutPath, "must be a whole number of seconds")
-	e.positiveDuration("telegram.settle_timeout", c.SettleTimeout)
-	e.positiveDuration("telegram.transient_budget", c.TransientBudget)
-	e.positiveInt("telegram.poison_threshold", c.PoisonThreshold)
 }
 
 func (e *validationErrors) validateHTTP(c HTTPConfig) {
@@ -210,20 +201,10 @@ func (e *validationErrors) validateLog(c LogConfig) {
 	e.require(c.Format == "json" || c.Format == "text", "log.format", "must be json or text")
 }
 
-func (e *validationErrors) validateStoreDispatch(store StoreConfig, dispatch DispatchConfig) {
+func (e *validationErrors) validateStore(store StoreConfig) {
 	e.require(strings.TrimSpace(store.Dir) != "", "store.dir", "is required")
 	e.require(!strings.ContainsRune(store.Dir, 0), "store.dir", "must not contain NUL characters")
-	e.positiveInt("store.cache_kib", store.CacheKiB)
-	e.positiveDuration("store.checkpoint_interval", store.CheckpointInterval)
-	e.positiveInt("store.write_queue", store.WriteQueue)
 	e.positiveInt("store.backup_keep", store.BackupKeep)
-	e.positiveInt("dispatch.shards", dispatch.Shards)
-	e.positiveInt("dispatch.inbox", dispatch.Inbox)
-	e.positiveInt("dispatch.tickets_per_shard", dispatch.TicketsPerShard)
-	e.positiveInt("dispatch.mailbox_per_entity", dispatch.MailboxPerEntity)
-	// Use the smallest valid count for an invalid operand, and divide to avoid overflow.
-	e.require(max(dispatch.Shards, 1) <= store.WriteQueue/max(dispatch.TicketsPerShard, 1),
-		"store.write_queue", "must be >= dispatch.shards × dispatch.tickets_per_shard")
 }
 
 func (e *validationErrors) validateSender(c SenderConfig) {
@@ -231,66 +212,16 @@ func (e *validationErrors) validateSender(c SenderConfig) {
 		telegramP99RTTSeconds = 0.3
 		workerSafetyFactor    = 1.5
 	)
-	e.positiveInt("sender.workers", c.Workers)
-	e.positiveInt("sender.reserved.deadline", c.Reserved.Deadline)
-	e.positiveInt("sender.reserved.decision", c.Reserved.Decision)
-	e.positiveInt("sender.cap.interactive", c.Cap.Interactive)
-	e.positiveInt("sender.cap.background", c.Cap.Background)
 	e.positiveRate("sender.message_rps", c.MessageRPS)
 	e.positiveInt("sender.message_burst", c.MessageBurst)
-	e.positiveInt("sender.message_workers", c.MessageWorkers)
-	e.positiveInt("sender.class_weights.deadline", c.ClassWeights.Deadline)
-	e.positiveInt("sender.class_weights.decision", c.ClassWeights.Decision)
-	e.positiveInt("sender.class_weights.interactive", c.ClassWeights.Interactive)
-	e.positiveInt("sender.class_weights.background", c.ClassWeights.Background)
-	e.positiveInt("sender.chat_queue", c.ChatQueue)
-	e.require(c.RaidWeight > 0 && c.RaidWeight <= 1, "sender.raid_weight", "must be in (0, 1]")
-	e.positiveInt("sender.max_retries", c.MaxRetries)
-	if isPositiveFinite(c.MessageRPS) {
-		minWorkers := max(c.MessageRPS*telegramP99RTTSeconds*workerSafetyFactor, 1)
-		e.require(float64(c.MessageWorkers) >= minWorkers, "sender.message_workers", "must be >= sender.message_rps × 0.3 × 1.5")
-	}
-	e.validateWorkerQuota(c)
-}
-
-func (e *validationErrors) validateWorkerQuota(c SenderConfig) {
-	deadlineFits := c.Reserved.Deadline <= c.Workers
-	decisionFits := c.Reserved.Decision <= c.Workers
-	e.require(c.Reserved.Deadline <= 0 || deadlineFits, "sender.reserved.deadline", "must be <= sender.workers")
-	e.require(c.Reserved.Decision <= 0 || decisionFits, "sender.reserved.decision", "must be <= sender.workers")
-	capLimit := 0
-	capLimitMessage := "must be <= sender.workers"
-	if c.Workers > 0 {
-		// Clamp the first subtraction so the shared pool calculation cannot overflow.
-		remaining := max(0, c.Workers-max(c.Reserved.Deadline, 1))
-		decision := max(c.Reserved.Decision, 1)
-		if deadlineFits && decisionFits && decision > remaining {
-			e.add("sender.reserved", "deadline + decision must be <= sender.workers")
-		}
-		capLimit = max(0, remaining-decision)
-		capLimitMessage = "must be <= the number of shared workers"
-	}
-	e.require(c.Cap.Interactive <= 0 || c.Cap.Interactive <= capLimit, "sender.cap.interactive", capLimitMessage)
-	e.require(c.Cap.Background <= 0 || c.Cap.Background <= capLimit, "sender.cap.background", capLimitMessage)
-}
-
-func (e *validationErrors) validateGuard(c GuardConfig) {
-	const maxBacklogCutoff = 10 * time.Second
-	e.positiveDuration("guard.present_budget", c.PresentBudget)
-	e.positiveDuration("guard.backlog_cutoff", c.BacklogCutoff)
-	e.positiveInt("guard.max_active_per_chat", c.MaxActivePerChat)
-	e.positiveInt("guard.max_active_total", c.MaxActiveTotal)
-	e.require(c.PresentBudget < c.BacklogCutoff, "guard.present_budget", "must be < guard.backlog_cutoff")
-	e.require(c.BacklogCutoff.Std() < maxBacklogCutoff, "guard.backlog_cutoff", "must be < 10s")
+	// The fixed message workers must keep up with the rate at the p99 Telegram round trip.
+	e.require(c.MessageRPS*telegramP99RTTSeconds*workerSafetyFactor <= SenderMessageWorkers,
+		"sender.message_rps", "must be <= 32 message workers / (0.3 × 1.5), about 71")
 }
 
 func (e *validationErrors) validateTurnstile(c TurnstileConfig) {
 	e.validateCredential("turnstile.site_key", c.SiteKey)
 	e.validateCredential("turnstile.secret", c.Secret.Reveal())
-	e.positiveDuration("turnstile.timeout", c.Timeout)
-	// Verification gets 8 seconds in total, so a longer single call could never finish.
-	e.require(c.Timeout.Std() <= 8*time.Second, "turnstile.timeout", "must be <= 8s")
-	e.positiveInt("turnstile.concurrency", c.Concurrency)
 }
 
 func (e *validationErrors) validateSecurity(c SecurityConfig) {

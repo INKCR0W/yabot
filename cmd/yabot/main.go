@@ -62,7 +62,7 @@ func run() int {
 	}
 	// The runtime treats an empty GOMEMLIMIT as unset.
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(cfg.MemoryLimitBytes())
+		debug.SetMemoryLimit(config.MemoryLimitBytes)
 	}
 	logger, err := obs.NewLogger(os.Stderr, cfg.Log.Level, cfg.Log.Format)
 	if err != nil {
@@ -79,7 +79,7 @@ func run() int {
 		ServerURL: cfg.Telegram.APIServer,
 		Skew:      skew,
 		Log:       logger,
-		IdleConns: cfg.Sender.Workers + cfg.Sender.MessageWorkers,
+		IdleConns: config.SenderWorkers + config.SenderMessageWorkers,
 	})
 	if err != nil {
 		logger.Error("create Telegram client", "error", err)

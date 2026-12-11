@@ -59,8 +59,8 @@ type assembly struct {
 func assemble(ctx context.Context, a assembly) ([]app.Component, error) {
 	cfg := a.cfg
 	db, err := store.Open(ctx, store.Deps{
-		Dir: cfg.Store.Dir, CacheKiB: cfg.Store.CacheKiB, WriteQueue: cfg.Store.WriteQueue,
-		CheckpointInterval: cfg.Store.CheckpointInterval.Std(), BackupKeep: cfg.Store.BackupKeep,
+		Dir: cfg.Store.Dir, CacheKiB: config.StoreCacheKiB, WriteQueue: config.StoreWriteQueue,
+		CheckpointInterval: config.StoreCheckpointInterval, BackupKeep: cfg.Store.BackupKeep,
 		Log: a.log, Metrics: a.metrics, Health: a.health, Fatal: a.fatal,
 	})
 	if err != nil {
@@ -87,8 +87,8 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	catalog := i18n.New(i18n.Deps{Metrics: set, Log: log})
 	d, err := dispatch.New(dispatch.Deps{
-		Shards: cfg.Dispatch.Shards, Inbox: cfg.Dispatch.Inbox, TicketsPerShard: cfg.Dispatch.TicketsPerShard,
-		MailboxPerEntity: cfg.Dispatch.MailboxPerEntity, Log: log, Metrics: set,
+		Shards: config.DispatchShards, Inbox: config.DispatchInbox, TicketsPerShard: config.DispatchTicketsPerShard,
+		MailboxPerEntity: config.DispatchMailboxPerEntity, Log: log, Metrics: set,
 	})
 	if err != nil {
 		return nil, err
@@ -98,14 +98,13 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if err != nil {
 		return nil, err
 	}
-	s := cfg.Sender
 	outbound, err := sender.New(sender.Deps{
-		Bot: a.client.Bot, Log: log, Metrics: set, Workers: s.Workers,
-		ReservedDeadline: s.Reserved.Deadline, ReservedDecision: s.Reserved.Decision,
-		CapInteractive: s.Cap.Interactive, CapBackground: s.Cap.Background,
-		MessageRPS: s.MessageRPS, MessageBurst: s.MessageBurst, MessageWorkers: s.MessageWorkers,
-		ClassWeights: [4]int{s.ClassWeights.Deadline, s.ClassWeights.Decision, s.ClassWeights.Interactive, s.ClassWeights.Background},
-		ChatQueue:    s.ChatQueue, MaxRetries: s.MaxRetries,
+		Bot: a.client.Bot, Log: log, Metrics: set, Workers: config.SenderWorkers,
+		ReservedDeadline: config.SenderReservedDeadline, ReservedDecision: config.SenderReservedDecision,
+		CapInteractive: config.SenderCapInteractive, CapBackground: config.SenderCapBackground,
+		MessageRPS: cfg.Sender.MessageRPS, MessageBurst: cfg.Sender.MessageBurst, MessageWorkers: config.SenderMessageWorkers,
+		ClassWeights: [4]int{config.SenderWeightDeadline, config.SenderWeightDecision, config.SenderWeightInteractive, config.SenderWeightBackground},
+		ChatQueue:    config.SenderChatQueue, MaxRetries: config.SenderMaxRetries,
 	})
 	if err != nil {
 		return nil, err
@@ -146,7 +145,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		UserLanguage: preferences.Language, Erasure: gate, Log: log, Metrics: set,
 		BotID: a.me.ID, BotUsername: a.me.Username, AcceptNewChats: cfg.Tenant.AcceptNewChats,
 		RemovedRetention: cfg.Retention.RemovedChat.Std(), IdleLeaveAfter: cfg.Tenant.IdleLeaveAfter.Std(),
-		ProbePeriodic: cfg.Tenant.ProbePeriodic.Std(), ProbePeriodicRPS: cfg.Tenant.ProbePeriodicRPS,
+		ProbePeriodic: config.TenantProbePeriodic, ProbePeriodicRPS: config.TenantProbePeriodicRPS,
 	})
 	if err != nil {
 		return nil, err
@@ -179,7 +178,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	t := cfg.Turnstile
 	check, err := turnstile.New(turnstile.Deps{
 		SiteKey: t.SiteKey, Secret: t.Secret.Reveal(), Hostname: h.PublicHost(), HMACKey: hmacKey,
-		Timeout: t.Timeout.Std(), Concurrency: t.Concurrency, Log: log, Metrics: set,
+		Timeout: config.TurnstileTimeout, Concurrency: config.TurnstileConcurrency, Log: log, Metrics: set,
 	})
 	if err != nil {
 		return nil, err
@@ -196,14 +195,13 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	miniApp.Mount(maintainers)
 
-	g := cfg.Guard
 	joins, err := guard.New(guard.Deps{
 		API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound, Scheduler: tasks,
 		Chats: view, Reporter: view, Notifier: notifier, UserLanguage: preferences.Language,
 		Settings: registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: a.skew, Now: time.Now,
 		Log: log, Metrics: set, Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL, HMACKey: hmacKey,
-		PresentBudget: g.PresentBudget.Std(), BacklogCutoff: g.BacklogCutoff.Std(),
-		MaxActivePerChat: g.MaxActivePerChat, MaxActiveTotal: g.MaxActiveTotal, RaidWeight: cfg.Sender.RaidWeight,
+		PresentBudget: config.GuardPresentBudget, BacklogCutoff: config.GuardBacklogCutoff,
+		MaxActivePerChat: config.GuardMaxActivePerChat, MaxActiveTotal: config.GuardMaxActiveTotal, RaidWeight: config.SenderRaidWeight,
 		VerifierResult: maintainers.VerifierResult,
 	})
 	if err != nil {
@@ -238,8 +236,8 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	poller, err := ingress.New(ingress.Deps{
 		Source: ingress.TelegramSource(a.client), Router: router, Store: db, Skew: a.skew, Fatal: a.fatal,
-		PollTimeout: cfg.Telegram.PollTimeout.Std(), SettleTimeout: cfg.Telegram.SettleTimeout.Std(),
-		TransientBudget: cfg.Telegram.TransientBudget.Std(), PoisonThreshold: cfg.Telegram.PoisonThreshold,
+		PollTimeout: cfg.Telegram.PollTimeout.Std(), SettleTimeout: config.TelegramSettleTimeout,
+		TransientBudget: config.TelegramTransientBudget, PoisonThreshold: config.TelegramPoisonThreshold,
 		Log: log, Metrics: set,
 	})
 	if err != nil {

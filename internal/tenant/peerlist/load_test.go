@@ -48,11 +48,12 @@ func runOwnerLoad(t *testing.T, withNames bool) loadResult {
 		}
 		c := config.Default().Sender
 		s, err := sender.New(sender.Deps{
-			Bot: client, Workers: c.Workers, ReservedDeadline: c.Reserved.Deadline, ReservedDecision: c.Reserved.Decision,
-			CapInteractive: c.Cap.Interactive, CapBackground: c.Cap.Background,
-			MessageRPS: c.MessageRPS, MessageBurst: c.MessageBurst, MessageWorkers: c.MessageWorkers,
-			ClassWeights: [4]int{c.ClassWeights.Deadline, c.ClassWeights.Decision, c.ClassWeights.Interactive, c.ClassWeights.Background},
-			ChatQueue:    c.ChatQueue, MaxRetries: c.MaxRetries,
+			Bot: client, Workers: config.SenderWorkers,
+			ReservedDeadline: config.SenderReservedDeadline, ReservedDecision: config.SenderReservedDecision,
+			CapInteractive: config.SenderCapInteractive, CapBackground: config.SenderCapBackground,
+			MessageRPS: c.MessageRPS, MessageBurst: c.MessageBurst, MessageWorkers: config.SenderMessageWorkers,
+			ClassWeights: [4]int{config.SenderWeightDeadline, config.SenderWeightDecision, config.SenderWeightInteractive, config.SenderWeightBackground},
+			ChatQueue:    config.SenderChatQueue, MaxRetries: config.SenderMaxRetries,
 		})
 		if err != nil {
 			t.Fatal(err)

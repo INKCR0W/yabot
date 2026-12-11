@@ -36,12 +36,12 @@ func TestRecoverOldApprovalsWhenSenderChatQueueFills(t *testing.T) {
 		var err error
 		outbound, err = sender.New(sender.Deps{Bot: upstream, Metrics: d.Metrics,
 			Workers: 1, CapInteractive: 1, CapBackground: 1, MessageRPS: defaults.Sender.MessageRPS, MessageBurst: defaults.Sender.MessageBurst, MessageWorkers: 1,
-			ClassWeights: [4]int{1, 1, 1, 1}, ChatQueue: defaults.Sender.ChatQueue})
+			ClassWeights: [4]int{1, 1, 1, 1}, ChatQueue: config.SenderChatQueue})
 		if err != nil {
 			t.Fatal(err)
 		}
 		d.Store, d.Sender = observed, outbound
-		dispatcher.Inbox, dispatcher.TicketsPerShard = defaults.Dispatch.Inbox, defaults.Dispatch.TicketsPerShard
+		dispatcher.Inbox, dispatcher.TicketsPerShard = config.DispatchInbox, config.DispatchTicketsPerShard
 	})
 	if err := outbound.Start(t.Context()); err != nil {
 		t.Fatal(err)

@@ -2,9 +2,6 @@
 token = ""                    # Set YABOT_TELEGRAM_TOKEN in .env.
 api_server = "https://api.telegram.org" # Plain HTTP is allowed only for localhost or a loopback IP literal.
 poll_timeout = "25s"
-settle_timeout = "5s"
-transient_budget = "2m"
-poison_threshold = 3
 commands = true               # Subscribe to message and callback_query updates for /start, /ban, and /unban.
 
 [http]
@@ -26,40 +23,15 @@ format = "json"
 
 [store]
 dir = "/var/lib/yabot"         # Keep this container path. It maps to the instance's data/ directory.
-cache_kib = 8000
-checkpoint_interval = "500ms"
-write_queue = 4096
 backup_keep = 7
 
-[dispatch]
-shards = 4
-inbox = 512
-tickets_per_shard = 1024       # shards * tickets_per_shard must fit in store.write_queue.
-mailbox_per_entity = 16
-
 [sender]
-workers = 128
-reserved = { deadline = 32, decision = 16 }
-cap = { interactive = 32, background = 32 }
-message_rps = 30              # Shared limit for messages and admin writes; join requests, button answers and get* queries use workers.
+message_rps = 30              # Shared limit for messages and admin writes, at most 71; join requests, button answers and get* queries use workers.
 message_burst = 10
-message_workers = 32          # Separate workers for rate-limited requests; must be >= message_rps * 0.45
-class_weights = { deadline = 8, decision = 4, interactive = 2, background = 1 }
-chat_queue = 256
-raid_weight = 0.25
-max_retries = 4
-
-[guard]
-present_budget = "8s"
-backlog_cutoff = "9s"
-max_active_per_chat = 2000
-max_active_total = 100000
 
 [turnstile]
 site_key = ""                 # Required and public. Set it here. No environment override.
 secret = ""                   # Set YABOT_TURNSTILE_SECRET in .env.
-timeout = "5s"
-concurrency = 64
 
 [security]
 # Base64-encoded 32-byte key for cData and the UUIDv5 namespace.
@@ -69,8 +41,6 @@ initdata_max_age = "24h"
 [tenant]
 accept_new_chats = true
 idle_leave_after = "168h"
-probe_periodic = "24h"         # How often to check bot status and chat ownership.
-probe_periodic_rps = 0.2
 
 [maintainer]
 user_ids = []                 # Telegram user IDs allowed to access maintainer features.
@@ -79,6 +49,3 @@ user_ids = []                 # Telegram user IDs allowed to access maintainer f
 settings_audit = "2160h"
 dead_letter = "720h"
 removed_chat = "720h"
-
-[runtime]
-memory_limit_mib = 300         # A nonempty GOMEMLIMIT takes precedence.

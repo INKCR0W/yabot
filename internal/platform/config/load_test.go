@@ -50,8 +50,7 @@ hmac_key = %q
 	partial := fromEnv
 	partial.Telegram.PollTimeout = Duration(30 * time.Second)
 	partial.Telegram.Commands = false
-	partial.Sender.Reserved.Decision = 3
-	partial.Guard.MaxActivePerChat = 500
+	partial.Sender.MessageBurst = 3
 	partial.Maintainer.UserIDs = []int64{1, 9223372036854775807}
 
 	tests := []struct {
@@ -70,9 +69,7 @@ hmac_key = %q
 poll_timeout = "30s"
 commands = false
 [sender]
-reserved = { decision = 3 }
-[guard]
-max_active_per_chat = 500
+message_burst = 3
 [maintainer]
 user_ids = [1, 9223372036854775807]
 `,
@@ -84,9 +81,9 @@ user_ids = [1, 9223372036854775807]
 		{name: "nil env uses file secrets", input: fileTOML, want: fromFile},
 		{
 			name:      "unknown keys and validation",
-			input:     "[turnstile]\nsite_ky = 'test-site'\n[sender]\nreserved = { deadine = 3 }\n",
+			input:     "[turnstile]\nsite_ky = 'test-site'\n[sender]\nmessage_brust = 3\n",
 			lookupEnv: lookup,
-			wantErrs:  []string{"unknown TOML keys", "turnstile.site_ky", "sender.reserved.deadine", "turnstile.site_key"},
+			wantErrs:  []string{"unknown TOML keys", "turnstile.site_ky", "sender.message_brust", "turnstile.site_key"},
 		},
 		{
 			name:      "removed global rate",
@@ -119,10 +116,10 @@ user_ids = [1, 9223372036854775807]
 			wantErrs:  []string{"unknown TOML keys: sender.Reserved, sender.Reserved.deadline"},
 		},
 		{
-			name:      "case variant inline table key",
-			input:     requiredTOML + "[sender]\nreserved = { Deadline = 6, decision = 4 }\n",
+			name:      "removed tuning keys",
+			input:     requiredTOML + "[sender]\nworkers = 128\n[dispatch]\nshards = 4\n",
 			lookupEnv: lookup,
-			wantErrs:  []string{"unknown TOML keys: sender.reserved.Deadline"},
+			wantErrs:  []string{"unknown TOML keys: sender.workers, dispatch, dispatch.shards"},
 		},
 		{
 			name:      "literal dot in key",
