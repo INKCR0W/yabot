@@ -158,10 +158,10 @@ curl -i http://127.0.0.1:9090/healthz  # 健康状态
 
 ## 6. 升级与回滚
 
-`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版），首次部署的命令会把它换成你选的标签。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。升级时先记下当前镜像的 digest，回滚要用：
+`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版），首次部署的命令会把它换成你选的标签。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。升级时先记下正在运行的镜像的 digest，回滚要用（按容器查，不按标签查：上次 `pull` 成功但没 `up` 的话，标签已经指向新镜像）：
 
 ```sh
-docker inspect --format '{{index .RepoDigests 0}}' inkcrow/yabot:edge   # 标签换成你实际用的
+docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
 docker compose pull
 docker compose up -d
 docker compose logs --tail=100 -f

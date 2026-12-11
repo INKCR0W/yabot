@@ -158,10 +158,10 @@ A restart doesn't approve anything twice. If YaBot is down for too long, request
 
 ## 6. Upgrade and rollback
 
-`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default; the first-deployment steps replace it with the tag you chose. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. Before upgrading, compare your `config.toml` with the new `config.example.toml`. When upgrading, first note the current image digest; you need it to roll back:
+`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default; the first-deployment steps replace it with the tag you chose. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. Before upgrading, compare your `config.toml` with the new `config.example.toml`. When upgrading, first note the digest of the image that is running; you need it to roll back (look it up from the container, not the tag: if an earlier `pull` succeeded without an `up`, the tag already points at the new image):
 
 ```sh
-docker inspect --format '{{index .RepoDigests 0}}' inkcrow/yabot:edge   # use the tag you actually run
+docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
 docker compose pull
 docker compose up -d
 docker compose logs --tail=100 -f
