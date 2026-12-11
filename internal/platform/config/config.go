@@ -162,7 +162,6 @@ type MaintainerConfig struct {
 }
 
 type RetentionConfig struct {
-	GuardHistory  Duration `toml:"guard_history"`
 	SettingsAudit Duration `toml:"settings_audit"`
 	DeadLetter    Duration `toml:"dead_letter"`
 	RemovedChat   Duration `toml:"removed_chat"`
@@ -239,7 +238,6 @@ func Default() Config {
 		},
 		Maintainer: MaintainerConfig{UserIDs: []int64{}},
 		Retention: RetentionConfig{
-			GuardHistory:  Duration(720 * time.Hour),
 			SettingsAudit: Duration(2160 * time.Hour),
 			DeadLetter:    Duration(720 * time.Hour),
 			RemovedChat:   Duration(720 * time.Hour),

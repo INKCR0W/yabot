@@ -76,7 +76,6 @@ probe_periodic_rps = 0.2
 user_ids = []                 # Telegram user IDs allowed to access maintainer features.
 
 [retention]
-guard_history = "720h"        # Upper bound (24h-720h) for the per-group application history setting.
 settings_audit = "2160h"
 dead_letter = "720h"
 removed_chat = "720h"

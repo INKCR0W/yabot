@@ -172,7 +172,7 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 		Settings: h.registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: skew, Now: time.Now, Log: logger,
 		Metrics: h.metrics, Blacklisted: h.lists.Blacklisted, PublicBaseURL: e2eBaseURL, HMACKey: make([]byte, 32),
 		PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second, MaxActivePerChat: 20, MaxActiveTotal: 20,
-		RaidWeight: .25, HistoryRetention: 30 * 24 * time.Hour, VerifierResult: alerts.VerifierResult})
+		RaidWeight: .25, VerifierResult: alerts.VerifierResult})
 	checkFlow(t, err)
 	_, err = commands.New(commands.Deps{Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access,
 		Lists: h.lists, Settings: h.registry, Catalog: catalog, BotID: e2eBotID,

@@ -29,9 +29,6 @@ func (c *Config) Validate() error {
 	errs.positiveDuration("tenant.probe_periodic", c.Tenant.ProbePeriodic)
 	errs.positiveRate("tenant.probe_periodic_rps", c.Tenant.ProbePeriodicRPS)
 	errs.validateMaintainer(c.Maintainer)
-	// The cap bounds per-chat history choices of 1 to 30 days.
-	errs.require(c.Retention.GuardHistory.Std() >= 24*time.Hour && c.Retention.GuardHistory.Std() <= 720*time.Hour,
-		"retention.guard_history", "must be between 24h and 720h")
 	errs.positiveDuration("retention.settings_audit", c.Retention.SettingsAudit)
 	errs.positiveDuration("retention.dead_letter", c.Retention.DeadLetter)
 	errs.positiveDuration("retention.removed_chat", c.Retention.RemovedChat)

@@ -21,9 +21,9 @@ import (
 
 const day = 24 * time.Hour
 
-func newHistoryRuntime(t *testing.T, retention time.Duration) (*runtimeHarness, *store.Store) {
+func newHistoryRuntime(t *testing.T) (*runtimeHarness, *store.Store) {
 	t.Helper()
-	r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.HistoryRetention = retention })
+	r, db := newPrivacyRuntime(t, nil)
 	return r, db.Store
 }
 
@@ -67,7 +67,7 @@ func formatApplications(entries []contract.Application) []string {
 }
 
 func TestApplicationsPaging(t *testing.T) {
-	r, db := newHistoryRuntime(t, 30*day)
+	r, db := newHistoryRuntime(t)
 	const other = apiChat - 1
 	now := r.clock.Now()
 	at := func(d time.Duration) time.Time { return now.Add(-d) }
@@ -121,7 +121,7 @@ func TestApplicationsPaging(t *testing.T) {
 }
 
 func TestApplicationsCursorErrors(t *testing.T) {
-	r, _ := newHistoryRuntime(t, 30*day)
+	r, _ := newHistoryRuntime(t)
 	for _, before := range []string{"x", "1", "1.", ".1", "1.0", "-1.5", "01.5", "+1.5", "1.05", "1.5.6", "1.5 ", "1_000.5", "9223372036854775808.1"} {
 		if _, _, err := r.g.Applications(t.Context(), apiChat, before, 50); !errors.Is(err, contract.ErrInvalidCursor) {
 			t.Errorf("cursor %q returned %v, want ErrInvalidCursor", before, err)
@@ -157,7 +157,7 @@ func TestApplicationStatus(t *testing.T) {
 }
 
 func TestHistoryQueriesUseChatIndex(t *testing.T) {
-	_, db := newHistoryRuntime(t, 30*day)
+	_, db := newHistoryRuntime(t)
 	for _, tc := range []struct {
 		query string
 		args  []any
@@ -240,7 +240,6 @@ func (j historyJanitor) Register(name string, every time.Duration, run func(cont
 func TestHistorySweepPerChat(t *testing.T) {
 	jobs := make(historyJanitor)
 	r, privacyDB := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) {
-		d.HistoryRetention = 30 * day
 		d.Janitor = jobs
 	})
 	db := privacyDB.Store
@@ -293,7 +292,6 @@ func newSweepRuntime(t *testing.T, now func(func() time.Time) func() time.Time) 
 	t.Helper()
 	jobs := make(historyJanitor)
 	r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) {
-		d.HistoryRetention = 30 * day
 		d.Janitor = jobs
 		if now != nil {
 			d.Now = now(d.Now)
@@ -375,36 +373,8 @@ func TestHistorySweepCutoffBoundary(t *testing.T) {
 	}
 }
 
-func TestHistoryRetentionFollowsCap(t *testing.T) {
-	for _, tc := range []struct {
-		retention time.Duration
-		days      int
-	}{
-		{36 * time.Hour, 1},
-		{7 * day, 7},
-		{96 * time.Hour, 4},
-		{400 * time.Hour, 16},
-		{30 * day, 30},
-	} {
-		t.Run(tc.retention.String(), func(t *testing.T) {
-			r, db := newHistoryRuntime(t, tc.retention)
-			if got := r.g.RetentionDays(apiChat); got != tc.days {
-				t.Fatalf("RetentionDays = %d, want %d", got, tc.days)
-			}
-			now := r.clock.Now()
-			cutoff := time.Duration(tc.days) * day
-			seedHistory(t, db, apiChat, 1, ResultApproved, "", now.Add(-cutoff-time.Minute), now.Add(-cutoff-time.Minute))
-			seedHistory(t, db, apiChat, 2, ResultApproved, "", now.Add(-cutoff+time.Minute), now.Add(-cutoff+time.Minute))
-			sweepHistory(t, r.g.historySweeper())
-			if got := historyUsers(t, db, apiChat); !slices.Equal(got, []int64{2}) {
-				t.Errorf("kept users %v, want [2]", got)
-			}
-		})
-	}
-}
-
 func TestApplicantsMatchesActiveAndClosedApplicationsOfTheChat(t *testing.T) {
-	r, db := newHistoryRuntime(t, 30*day)
+	r, db := newHistoryRuntime(t)
 	const other = apiChat - 1
 	now := r.clock.Now()
 	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 1, now, "")))
@@ -429,7 +399,7 @@ func TestApplicantsMatchesActiveAndClosedApplicationsOfTheChat(t *testing.T) {
 }
 
 func TestApplicantsQueryUsesUserAndSessionKeys(t *testing.T) {
-	_, db := newHistoryRuntime(t, 30*day)
+	_, db := newHistoryRuntime(t)
 	args := []any{apiChat}
 	for id := range 20 {
 		args = append(args, id+1)

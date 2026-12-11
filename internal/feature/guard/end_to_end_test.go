@@ -217,7 +217,7 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 		Notifier: notifier, UserLanguage: func(int64) string { return "" },
 		Verifiers: guardVerifierRegistry(t, v), Skew: telegram.NewTimeSkew(nil, nil), Now: clock.Now,
 		PublicBaseURL: "https://guard.example/", HMACKey: make([]byte, 32), PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
-		MaxActivePerChat: 20, MaxActiveTotal: 20, RaidWeight: .25, HistoryRetention: 30 * 24 * time.Hour})
+		MaxActivePerChat: 20, MaxActiveTotal: 20, RaidWeight: .25})
 	requireE2E(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
 	defer cancel()

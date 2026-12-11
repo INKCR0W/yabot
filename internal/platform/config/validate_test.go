@@ -85,7 +85,6 @@ func TestValidateRejectsInvalidFields(t *testing.T) {
 		{"tenant.idle_leave_after", func(c *Config) { c.Tenant.IdleLeaveAfter = -1 }},
 		{"tenant.probe_periodic", func(c *Config) { c.Tenant.ProbePeriodic = 0 }},
 		{"tenant.probe_periodic_rps", func(c *Config) { c.Tenant.ProbePeriodicRPS = -1 }},
-		{"retention.guard_history", func(c *Config) { c.Retention.GuardHistory = 0 }},
 		{"retention.settings_audit", func(c *Config) { c.Retention.SettingsAudit = -1 }},
 		{"retention.dead_letter", func(c *Config) { c.Retention.DeadLetter = 0 }},
 		{"retention.removed_chat", func(c *Config) { c.Retention.RemovedChat = -1 }},
@@ -403,14 +402,6 @@ func TestValidateCrossChecks(t *testing.T) {
 		}, ""},
 		{"guard equal budget and cutoff", func(c *Config) { c.Guard.PresentBudget = c.Guard.BacklogCutoff }, "guard.present_budget: must be < guard.backlog_cutoff"},
 		{"guard cutoff exactly 10 seconds", func(c *Config) { c.Guard.BacklogCutoff = Duration(10 * time.Second) }, "guard.backlog_cutoff: must be < 10s"},
-		{"history retention exactly one day", func(c *Config) { c.Retention.GuardHistory = Duration(24 * time.Hour) }, ""},
-		{"history retention below one day", func(c *Config) {
-			c.Retention.GuardHistory = Duration(24*time.Hour - time.Nanosecond)
-		}, "retention.guard_history: must be between 24h and 720h"},
-		{"history retention exactly thirty days", func(c *Config) { c.Retention.GuardHistory = Duration(720 * time.Hour) }, ""},
-		{"history retention above thirty days", func(c *Config) {
-			c.Retention.GuardHistory = Duration(720*time.Hour + time.Nanosecond)
-		}, "retention.guard_history: must be between 24h and 720h"},
 		{"message workers exactly at message throughput minimum", func(c *Config) {
 			messageWorkersAtMinimum(c)
 			c.Sender.MessageRPS = 40
@@ -543,14 +534,13 @@ func TestValidateJoinsErrors(t *testing.T) {
 	c.Sender.Cap.Interactive = 81
 	c.Sender.Cap.Background = 81
 	c.Dispatch.TicketsPerShard++
-	c.Retention.GuardHistory = Duration(time.Minute)
 	err := c.Validate()
 	if err == nil {
 		t.Fatal("Validate accepted a configuration with multiple errors")
 	}
 	for _, field := range []string{
 		"telegram.token", "http.listen", "turnstile.site_key", "turnstile.secret", "security.hmac_key",
-		"sender.cap.interactive", "sender.cap.background", "store.write_queue", "retention.guard_history",
+		"sender.cap.interactive", "sender.cap.background", "store.write_queue",
 	} {
 		if !strings.Contains(err.Error(), field+": ") {
 			t.Errorf("missing %s error in %v", field, err)

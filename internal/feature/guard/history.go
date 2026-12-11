@@ -106,10 +106,10 @@ func (g *Guard) Applicants(ctx context.Context, chatID int64, userIDs []int64) (
 	return found, err
 }
 
-// RetentionDays is the chat's history setting capped by the configured retention.
+// RetentionDays is the chat's history setting.
 func (g *Guard) RetentionDays(chatID int64) int {
 	days, _ := strconv.Atoi(g.settings.Get(chatID).HistoryDays)
-	return min(days, int(g.deps.HistoryRetention/(24*time.Hour)))
+	return days
 }
 
 type historyCursor struct{ at, id int64 }

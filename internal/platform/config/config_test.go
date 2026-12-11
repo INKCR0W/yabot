@@ -70,7 +70,6 @@ func TestDefault(t *testing.T) {
 		{"tenant.probe_periodic", cfg.Tenant.ProbePeriodic.Std(), 24 * time.Hour},
 		{"tenant.probe_periodic_rps", cfg.Tenant.ProbePeriodicRPS, 0.2},
 		{"maintainer.user_ids", cfg.Maintainer.UserIDs, []int64{}},
-		{"retention.guard_history", cfg.Retention.GuardHistory.Std(), 720 * time.Hour},
 		{"retention.settings_audit", cfg.Retention.SettingsAudit.Std(), 2160 * time.Hour},
 		{"retention.dead_letter", cfg.Retention.DeadLetter.Std(), 720 * time.Hour},
 		{"retention.removed_chat", cfg.Retention.RemovedChat.Std(), 720 * time.Hour},

@@ -85,8 +85,6 @@ type Deps struct {
 	MaxActivePerChat int
 	MaxActiveTotal   int
 	RaidWeight       float64
-	// HistoryRetention caps every chat's history; config keeps it between 24h and 720h.
-	HistoryRetention time.Duration
 
 	// VerifierResult, when set, runs on the verification goroutine and must return quickly.
 	VerifierResult func(kind string, ok bool)
@@ -112,9 +110,6 @@ func New(d Deps) (*Guard, error) {
 	}
 	if len(d.HMACKey) != 32 {
 		return nil, errors.New("guard: HMAC key must be 32 bytes")
-	}
-	if d.HistoryRetention <= 0 {
-		return nil, errors.New("guard: history retention must be positive")
 	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
