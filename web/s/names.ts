@@ -13,23 +13,12 @@ export function namesPath(base: string, ids: readonly number[]) {
 // Rows that enter the view within this time share a request.
 const batchDelayMs = 100;
 
-// A request still unanswered after this is abandoned, so a hung one cannot hold the shared slot.
+// A request still unanswered after this is aborted, so a hung one cannot hold up the page's later batches.
 export const nameTimeoutMs = 10_000;
 
-const timedOut: APIResult<never> = { ok: false, status: 0, code: "timeout", message: "" };
-
-// One name request at a time across all pages, so names never crowd out list requests under the per-user rate
-// limit. Pages waiting for the slot are woken in order.
-let slotTaken = false;
-const waiting: (() => void)[] = [];
-
-function releaseSlot() {
-  slotTaken = false;
-  waiting.shift()?.();
-}
-
-// Requests each ID's name once. A failed or timed-out request, including 429, resolves its IDs as empty, so their
-// rows show the ID. A resolved name is empty when the server had none.
+// Requests each ID's name once, one request at a time per page. fetch must settle once its signal aborts. A failed
+// or timed-out request, including 429, resolves its IDs as empty, so their rows show the ID. A resolved name is empty
+// when the server had none.
 export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promise<APIResult<NamesResponse>>) {
   const names = signal<ReadonlyMap<number, PeerName>>(new Map());
   const requested = new Set<number>();
@@ -39,34 +28,20 @@ export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promi
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let observer: IntersectionObserver | undefined;
+  let inFlight: AbortController | undefined;
 
   async function flush() {
-    if (disposed || batches.length === 0) {
-      return;
-    }
-    if (slotTaken) {
-      if (!waiting.includes(wake)) {
-        waiting.push(wake);
-      }
+    if (disposed || inFlight || batches.length === 0) {
       return;
     }
     const ids = batches.shift()!;
-    slotTaken = true;
     const controller = new AbortController();
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<APIResult<NamesResponse>>(resolve => {
-      deadline = setTimeout(() => {
-        controller.abort();
-        resolve(timedOut);
-      }, nameTimeoutMs);
-    });
-    let result: APIResult<NamesResponse>;
-    try {
-      result = await Promise.race([fetch(ids, controller.signal), expired]);
-    } finally {
-      clearTimeout(deadline);
-      releaseSlot();
-    }
+    inFlight = controller;
+    // AbortSignal.timeout is missing from the oldest supported WebViews.
+    const deadline = setTimeout(() => controller.abort(), nameTimeoutMs);
+    const result = await fetch(ids, controller.signal);
+    clearTimeout(deadline);
+    inFlight = undefined;
     if (disposed) {
       return;
     }
@@ -77,10 +52,6 @@ export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promi
       next.set(id, { name: peer?.name ?? "", username: peer?.username ?? "" });
     }
     names.value = next;
-    void flush();
-  }
-
-  function wake() {
     void flush();
   }
 
@@ -125,10 +96,7 @@ export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promi
   function dispose() {
     disposed = true;
     clearTimeout(timer);
-    const at = waiting.indexOf(wake);
-    if (at >= 0) {
-      waiting.splice(at, 1);
-    }
+    inFlight?.abort();
     observer?.disconnect();
   }
 

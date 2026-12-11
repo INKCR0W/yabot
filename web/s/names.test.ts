@@ -7,26 +7,16 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 
-// The request slot is shared across pages, so a test must not leave a request in flight for the next one.
-const pending = new Set<(result: APIResult<NamesResponse>) => void>();
-
-afterEach(async () => {
-  for (const resolve of pending) {
-    resolve({ ok: false, status: 0, code: "network", message: "Gone." });
-  }
-  pending.clear();
-  await vi.runAllTimersAsync();
+afterEach(() => {
   vi.useRealTimers();
 });
 
+// Like the real request, an aborted call settles as a network failure.
 function server() {
   const calls: { ids: number[]; signal: AbortSignal; resolve: (result: APIResult<NamesResponse>) => void }[] = [];
   const fetch = (ids: number[], signal: AbortSignal) => new Promise<APIResult<NamesResponse>>(resolve => {
-    pending.add(resolve);
-    calls.push({ ids, signal, resolve: (result) => {
-      pending.delete(resolve);
-      resolve(result);
-    } });
+    signal.addEventListener("abort", () => resolve({ ok: false, status: 0, code: "network", message: "" }));
+    calls.push({ ids, signal, resolve });
   });
   return { calls, fetch };
 }
@@ -100,14 +90,16 @@ it("shows the ID for every row of a failed or partial request without asking aga
   expect(calls).toHaveLength(2);
 });
 
-it("ignores answers after dispose", async () => {
+it("aborts its request and ignores answers after dispose", async () => {
   const { calls, fetch } = server();
   const names = createNames(fetch);
   names.request(1);
   await vi.advanceTimersByTimeAsync(100);
-  names.dispose();
-  calls[0]!.resolve(named([1]));
   names.request(2);
+  names.dispose();
+  expect(calls[0]!.signal.aborted).toBe(true);
+  calls[0]!.resolve(named([1]));
+  names.request(3);
   await vi.runAllTimersAsync();
   expect(names.names.value.size).toBe(0);
   expect(calls).toHaveLength(1);
@@ -144,25 +136,6 @@ it("batches rows that arrive within 100 ms and sends a later row in the next bat
   expect(calls.map(call => call.ids)).toEqual([[1, 2], [3]]);
   calls[1]!.resolve(named([3]));
   await vi.runAllTimersAsync();
-});
-
-it("keeps one request in flight across pages and drops the answer for a page that was left", async () => {
-  const { calls, fetch } = server();
-  const lists = createNames(fetch);
-  lists.request(1);
-  await vi.advanceTimersByTimeAsync(100);
-  lists.dispose();
-  const applications = createNames(fetch);
-  applications.request(3);
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(calls.map(call => call.ids)).toEqual([[1]]);
-  calls[0]!.resolve(named([1]));
-  await vi.advanceTimersByTimeAsync(0);
-  expect(lists.names.value.size).toBe(0);
-  expect(calls.map(call => call.ids)).toEqual([[1], [3]]);
-  calls[1]!.resolve(named([3]));
-  await vi.runAllTimersAsync();
-  expect(applications.names.value.get(3)?.name).toBe("user 3");
 });
 
 class FakeObserver {
@@ -225,24 +198,6 @@ it("lets a row that arrives during a request wait out its batch window", async (
   expect(calls.map(call => call.ids)).toEqual([[1], [2, 3]]);
 });
 
-it("passes the slot on past a page that left while waiting for it", async () => {
-  const { calls, fetch } = server();
-  const first = createNames(fetch);
-  first.request(1);
-  await vi.advanceTimersByTimeAsync(100);
-  const left = createNames(fetch);
-  left.request(2);
-  await vi.advanceTimersByTimeAsync(100);
-  left.dispose();
-  const current = createNames(fetch);
-  current.request(3);
-  await vi.advanceTimersByTimeAsync(100);
-  expect(calls.map(call => call.ids)).toEqual([[1]]);
-  calls[0]!.resolve(named([1]));
-  await vi.advanceTimersByTimeAsync(0);
-  expect(calls.map(call => call.ids)).toEqual([[1], [3]]);
-});
-
 it("fixes a batch when its window ends and starts the next window for later rows", async () => {
   const { calls, fetch } = server();
   const names = createNames(fetch);
@@ -262,40 +217,17 @@ it("fixes a batch when its window ends and starts the next window for later rows
   expect(calls.map(call => call.ids)).toEqual([[1], [2], [3]]);
 });
 
-it("abandons a hung request after 10 seconds, shows the IDs and lets the next page ask", async () => {
+it("aborts a request still unanswered after 10 seconds, shows the IDs and sends the next batch", async () => {
   const { calls, fetch } = server();
-  const left = createNames(fetch);
-  left.request(1);
+  const names = createNames(fetch);
+  names.request(1);
   await vi.advanceTimersByTimeAsync(100);
-  const signal = calls[0]!.signal;
-  const next = createNames(fetch);
-  next.request(3);
+  names.request(3);
   await vi.advanceTimersByTimeAsync(nameTimeoutMs - 1);
   expect(calls).toHaveLength(1);
-  expect(signal.aborted).toBe(false);
+  expect(calls[0]!.signal.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
-  expect(signal.aborted).toBe(true);
-  expect(left.names.value.get(1)).toEqual({ name: "", username: "" });
+  expect(calls[0]!.signal.aborted).toBe(true);
+  expect(names.names.value.get(1)).toEqual({ name: "", username: "" });
   expect(calls.map(call => call.ids)).toEqual([[1], [3]]);
-});
-
-it("queues a page once for the slot however many of its batches wait", async () => {
-  const { calls, fetch } = server();
-  const first = createNames(fetch);
-  first.request(1);
-  await vi.advanceTimersByTimeAsync(100);
-  first.request(2);
-  await vi.advanceTimersByTimeAsync(100);
-  first.request(3);
-  await vi.advanceTimersByTimeAsync(100);
-  const second = createNames(fetch);
-  second.request(9);
-  await vi.advanceTimersByTimeAsync(100);
-  expect(calls.map(call => call.ids)).toEqual([[1]]);
-  for (const at of [0, 1, 2]) {
-    calls[at]!.resolve(named(calls[at]!.ids));
-    await vi.advanceTimersByTimeAsync(0);
-  }
-  // Pages take turns: the second page goes before the first page's remaining batch.
-  expect(calls.map(call => call.ids)).toEqual([[1], [2], [9], [3]]);
 });
