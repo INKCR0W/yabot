@@ -23,7 +23,7 @@ export const policy = {
     },
     retention: {
       heading: "保存的数据和期限",
-      intro: "以下为默认保留安排。运营者可以调整申请记录上限、审计、死信、退群或迁移数据、备份和日志的保留配置。数据库中按期清理的数据由后台任务分批删除。",
+      intro: "以下为默认保留安排。运营者可以调整审计、死信、退群或迁移数据、备份和日志的保留配置。数据库中按期清理的数据由后台任务分批删除。",
       categories: [
         {
           heading: "入群申请与活跃验证会话",
@@ -31,7 +31,7 @@ export const policy = {
         },
         {
           heading: "已结束的申请记录",
-          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因及验证方式，供群主查看并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天，实际期限取所选天数与运营者设置的上限（按整天向下取整）中的较短者。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。",
+          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因及验证方式，供群主查看并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。",
         },
         {
           heading: "私信验证",
@@ -122,7 +122,7 @@ export const policy = {
     },
     retention: {
       heading: "Data we keep and for how long",
-      intro: "The periods below are defaults. The operator can configure the cap on application history and the retention of settings audits, dead letters, data for groups the bot left or that migrated, backups, and logs. A background task removes expired database records in batches.",
+      intro: "The periods below are defaults. The operator can configure the retention of settings audits, dead letters, data for groups the bot left or that migrated, backups, and logs. A background task removes expired database records in batches.",
       categories: [
         {
           heading: "Join requests and active verification sessions",
@@ -130,7 +130,7 @@ export const policy = {
         },
         {
           heading: "Completed application records",
-          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason, and verification method. This supports request processing and lets the group owner review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. YaBot applies the shorter of the chosen period and the operator’s cap. The cap is rounded down to whole days. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed.",
+          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason, and verification method. This supports request processing and lets the group owner review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed.",
         },
         {
           heading: "Private chat verification",
