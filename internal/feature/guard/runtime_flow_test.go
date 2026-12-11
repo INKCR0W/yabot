@@ -336,9 +336,6 @@ func (view flowChatView) State(chat int64) (chats.ChatSnapshot, bool) {
 }
 
 func (flowChatView) Version() uint64 { return 0 }
-func (flowChatView) ChangesSince(uint64) ([]chats.Change, uint64, bool) {
-	return nil, 0, false
-}
 
 func TestRuntimeRemovedQueueOnlyRecordsOutcomeAndWatermark(t *testing.T) {
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Chats = flowChatView(chats.Removed) })

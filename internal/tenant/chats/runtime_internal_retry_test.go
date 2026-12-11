@@ -130,6 +130,7 @@ func TestRuntimeInternalWriteBackoffPreservesMailboxOrder(t *testing.T) {
 			}}
 		},
 	})
+	before := h.chats.Version()
 	h.chats.ReportMigrated(chatID, chatID-1)
 	h.tick()
 	h.barrier(chatID)
@@ -159,11 +160,9 @@ func TestRuntimeInternalWriteBackoffPreservesMailboxOrder(t *testing.T) {
 	if err := queued.Wait(runtimeWait); err != nil {
 		t.Fatalf("membership queued behind migration: %v", err)
 	}
-	version := h.chats.Version()
-	changes, _, full := h.chats.ChangesSince(version - 2)
-	if full || len(changes) != 2 || changes[0].ChatID != chatID || changes[1].ChatID != chatID ||
-		changes[0].State != Removed || changes[1].State != Onboarding {
-		t.Fatalf("replay and queued membership were applied out of order: %+v", changes)
+	if snapshot, version := h.snapshot(chatID), h.chats.Version(); snapshot.State != Onboarding || version != before+2 {
+		t.Fatalf("replay and queued membership gave state %s and version %d, want onboarding and %d",
+			snapshot.State, version, before+2)
 	}
 	if got := writes.Load(); got != 4 || h.water(chatID).ID != 2 {
 		t.Fatalf("replay and queued membership made %d writes, watermark = %d", got, h.water(chatID).ID)

@@ -243,11 +243,6 @@ func (c *recoverReplayChat) Version() uint64 {
 	return 2
 }
 
-func (c *recoverReplayChat) ChangesSince(version uint64) ([]chats.Change, uint64, bool) {
-	now := c.Version()
-	return nil, now, version != now
-}
-
 func TestRecoverMatrixWriteReplayReadsLatestInputs(t *testing.T) {
 	db := newRecoverMatrixStore(t)
 	db.failFirst.Store(true)

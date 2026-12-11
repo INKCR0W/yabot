@@ -156,9 +156,6 @@ func (c runtimeChats) State(chat int64) (chats.ChatSnapshot, bool) {
 }
 
 func (runtimeChats) Version() uint64 { return 0 }
-func (runtimeChats) ChangesSince(uint64) ([]chats.Change, uint64, bool) {
-	return nil, 0, false
-}
 
 func (c runtimeChats) ReportUnknown(chat int64) {
 	c.reports <- runtimeReport{kind: reportUnknown, chat: chat}

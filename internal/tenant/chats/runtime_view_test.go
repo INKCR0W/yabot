@@ -56,14 +56,14 @@ func TestRuntimeReporterDeduplicatesAndConsumesReportsOnTick(t *testing.T) {
 	}
 	h.tick()
 	h.settleEffects(oldID)
-	changes, now, full := h.chats.ChangesSince(before)
 	if got := h.snapshot(oldID); got.State != Removed || got.RemovedReason != RemovedMigrated || got.MigratedTo != newID {
 		t.Fatalf("migration report did not produce the first removal: %+v", got)
 	}
-	if _, ok := h.chats.State(newID); ok || full || now != before+1 || !slices.Equal(changes, []Change{
-		{Version: now, ChatID: oldID, State: Removed},
-	}) {
-		t.Fatalf("migration view delta = %v, %d, %v", changes, now, full)
+	if _, ok := h.chats.State(newID); ok {
+		t.Fatal("migration report created the destination chat")
+	}
+	if got := h.chats.Version(); got != before+1 {
+		t.Fatalf("view version after migration = %d, want %d", got, before+1)
 	}
 	for _, report := range []struct {
 		chatID int64
@@ -514,39 +514,6 @@ func TestRuntimeAdmissionSwitchRejectsJoinsAndProbeRecovery(t *testing.T) {
 	}
 }
 
-func TestRuntimeViewChangeRingReturnsNewestCompleteWindow(t *testing.T) {
-	t.Parallel()
-	var v view
-	snapshots := make([]Change, 0, 4097)
-	states := [...]ChatState{Active, Removed}
-	for i := range 4097 {
-		id := int64(-2004 - i%3)
-		state := states[i/3%2]
-		v.publish(&chatEntity{state: State{Record: Record{ChatID: id, State: state}}})
-		snapshots = append(snapshots, Change{Version: uint64(i + 1), ChatID: id, State: state})
-	}
-	if got := v.Version(); got != 4097 {
-		t.Fatalf("view version = %d, want 4097", got)
-	}
-	for _, version := range []uint64{0, 4098} {
-		if changes, now, full := v.ChangesSince(version); !full || now != 4097 || changes != nil {
-			t.Fatalf("unavailable view version %d returned %d changes, version %d, full %v", version, len(changes), now, full)
-		}
-	}
-	changes, now, full := v.ChangesSince(1)
-	if full || now != 4097 || len(changes) != 4096 {
-		t.Fatalf("boundary version returned %d changes, version %d, full %v", len(changes), now, full)
-	}
-	for i, got := range changes {
-		if want := snapshots[i+1]; got != want {
-			t.Fatalf("change %d = %+v, want %+v", i, got, want)
-		}
-	}
-	if delta, current, full := v.ChangesSince(now); delta != nil || current != now || full {
-		t.Fatalf("current version returned %v, %d, %v", delta, current, full)
-	}
-}
-
 func TestRuntimeViewCensusAndOwnershipTrackCommittedChanges(t *testing.T) {
 	t.Parallel()
 	const activeID, onboardingID, ownerID = -2010, -2011, 81
@@ -617,9 +584,8 @@ func TestRuntimeViewAndReporterWorkWithoutMetrics(t *testing.T) {
 	if got := h.snapshot(id); got.State != Removed || got.MigratedTo != id-1 {
 		t.Fatalf("migration without metrics = %+v", got)
 	}
-	if got, now, full := h.chats.ChangesSince(before); full || now != before+1 ||
-		!slices.Equal(got, []Change{{Version: now, ChatID: id, State: Removed}}) {
-		t.Fatalf("migration without metrics returned changes=%+v, version=%d, full=%v", got, now, full)
+	if got := h.chats.Version(); got != before+1 {
+		t.Fatalf("view version after migration without metrics = %d, want %d", got, before+1)
 	}
 	for i := range 10_001 {
 		h.chats.ReportUnknown(int64(-2100 - i))
@@ -680,6 +646,9 @@ func TestRuntimeClearAndRecreateNeverReusesMemberEpoch(t *testing.T) {
 	if _, ok := h.chats.State(chatID); ok {
 		t.Fatal("clear completion left a view entry")
 	}
+	if got := h.chats.Version(); got != beforeDelete+1 {
+		t.Fatalf("view version after deletion = %d, want %d", got, beforeDelete+1)
+	}
 	records := make(chan int, 1)
 	if err := h.dispatcher.Submit(keyOf(chatID), func(_ context.Context, sh *dispatch.Shard) {
 		records <- len(h.chats.local(sh).records)
@@ -701,9 +670,8 @@ func TestRuntimeClearAndRecreateNeverReusesMemberEpoch(t *testing.T) {
 	if active.Get() != 1 || removedCount.Get() != 0 || ownerMissing.Get() != 1 {
 		t.Fatal("deletion and reentry did not update the census and missing owner count")
 	}
-	changes, now, full := h.chats.ChangesSince(beforeDelete)
-	if full || len(changes) != 2 || changes[0].State != NoRecord || changes[1].State != Active || now != beforeDelete+2 {
-		t.Fatalf("delete/recreate changes = %v, %d, %v", changes, now, full)
+	if got := h.chats.Version(); got != beforeDelete+2 {
+		t.Fatalf("view version after reentry = %d, want %d", got, beforeDelete+2)
 	}
 }
 
@@ -754,9 +722,8 @@ func TestRuntimeClearPublishesDeletionAndSettlesInFlightProbe(t *testing.T) {
 			if err != nil || count != 0 {
 				t.Fatalf("cleared row count = %d (%v)", count, err)
 			}
-			changes, now, full := h.chats.ChangesSince(version)
-			if full || !slices.Equal(changes, []Change{{Version: version + 1, ChatID: chatID, State: NoRecord}}) || now != version+1 {
-				t.Fatalf("clear changes = %v, %d, %v", changes, now, full)
+			if got := h.chats.Version(); got != version+1 {
+				t.Fatalf("view version after clear = %d, want %d", got, version+1)
 			}
 			if tc.memoryFull {
 				pinned.Done(sender.DroppedResult(sender.Busy, sender.ErrBusy))

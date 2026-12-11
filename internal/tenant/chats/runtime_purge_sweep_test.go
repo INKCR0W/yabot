@@ -452,9 +452,7 @@ func TestRuntimePurgeOfRemovedChatSurvivesOwnerErasure(t *testing.T) {
 func assertPublishedClear(h *runtimeHarness, id int64, version uint64) {
 	h.t.Helper()
 	assertRuntimePurgeState(h, id, ChatSnapshot{}, false)
-	changes, now, full := h.chats.ChangesSince(version)
-	want := []Change{{ChatID: id, State: NoRecord, Version: version + 1}}
-	if full || now != version+1 || h.chats.Version() != now || !slices.Equal(changes, want) {
-		h.t.Fatalf("clear changes = %v, %d, %t, want %v", changes, now, full, want)
+	if got := h.chats.Version(); got != version+1 {
+		h.t.Fatalf("view version after clear = %d, want %d", got, version+1)
 	}
 }

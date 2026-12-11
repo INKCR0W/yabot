@@ -14,15 +14,11 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 )
 
-const (
-	changeCapacity = 4096
-	viewBuckets    = 256
-)
+const viewBuckets = 256
 
 type View interface {
 	State(chatID int64) (ChatSnapshot, bool)
 	Version() uint64
-	ChangesSince(version uint64) (changes []Change, now uint64, full bool)
 }
 
 // ChatSnapshot uses Unix seconds for times and zero for absent optional values.
@@ -48,13 +44,6 @@ type ChatSnapshot struct {
 	Watermark      dispatch.Order
 }
 
-// Change reports NoRecord when the chat row was deleted.
-type Change struct {
-	Version uint64
-	ChatID  int64
-	State   ChatState
-}
-
 type ChatRef struct {
 	ID            int64
 	Title         string
@@ -77,7 +66,6 @@ type view struct {
 	version atomic.Uint64
 
 	mu           sync.Mutex
-	changes      [changeCapacity]Change
 	stateCounts  map[ChatState]*metrics.Gauge
 	ownerMissing *metrics.Gauge
 }
@@ -107,23 +95,6 @@ func (v *view) lookup(chatID int64) (viewEntry, bool) {
 }
 
 func (v *view) Version() uint64 { return v.version.Load() }
-
-func (v *view) ChangesSince(version uint64) (changes []Change, now uint64, full bool) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	now = v.version.Load()
-	if version > now || now-version > changeCapacity {
-		return nil, now, true
-	}
-	if version == now {
-		return nil, now, false
-	}
-	changes = make([]Change, now-version)
-	for i := range changes {
-		changes[i] = v.changes[(version+uint64(i))%changeCapacity]
-	}
-	return changes, now, false
-}
 
 // OwnedBy scans the snapshot and sorts matching chats by ID in ascending order.
 func (v *view) OwnedBy(userID int64) []ChatRef {
@@ -199,9 +170,7 @@ func (v *view) publish(entity *chatEntity) {
 	}
 	bucket.Store(&newRows)
 	if prev.snapshot.State != record.State {
-		version := v.version.Load()
-		v.changes[version%changeCapacity] = Change{Version: version + 1, ChatID: record.ChatID, State: record.State}
-		v.version.Store(version + 1)
+		v.version.Add(1)
 	}
 	v.updateGauges(prev.snapshot, next.snapshot)
 }

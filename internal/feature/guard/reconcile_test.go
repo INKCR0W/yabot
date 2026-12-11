@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,8 +19,7 @@ import (
 type reconcileView struct {
 	mu      sync.Mutex
 	states  map[int64]chats.ChatState
-	base    uint64
-	changes []chats.Change
+	version uint64
 	sampled func(int64)
 }
 
@@ -38,69 +36,39 @@ func (v *reconcileView) State(chat int64) (chats.ChatSnapshot, bool) {
 func (v *reconcileView) Version() uint64 {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.base + uint64(len(v.changes))
-}
-
-func (v *reconcileView) ChangesSince(version uint64) ([]chats.Change, uint64, bool) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	now := v.base + uint64(len(v.changes))
-	if version < v.base || version > now {
-		return nil, now, true
-	}
-	return slices.Clone(v.changes[version-v.base:]), now, false
+	return v.version
 }
 
 func (v *reconcileView) set(chat int64, state chats.ChatState) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.states[chat] = state
-	v.changes = append(v.changes, chats.Change{Version: v.base + uint64(len(v.changes)) + 1, ChatID: chat, State: state})
-}
-
-func (v *reconcileView) discardChanges() {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.base += uint64(len(v.changes))
-	v.changes = nil
+	v.version++
 }
 
 func TestReconcileClosesRemovedChatAcrossShards(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		full bool
-	}{
-		{name: "changes"},
-		{name: "full", full: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			const removedChat, degradedChat = -10051, -10052
-			db := newGuardTestStore(t)
-			view := &reconcileView{states: make(map[int64]chats.ChatState)}
-			view.set(removedChat, chats.Active)
-			view.set(degradedChat, chats.Active)
-			r := newRuntime(t, func(d *Deps, dispatcher *dispatch.Deps) {
-				d.Store, d.Chats = db, view
-				dispatcher.Shards = 2
-			})
-			removed := reconcileKeysOnBothShards(t, r, removedChat)
-			unaffected := keyOf(degradedChat, 1)
-			seedReconcileSessions(t, db, r.clock.Now(), append(removed, unaffected)...)
-			startGuardForTest(t, r)
+	const removedChat, degradedChat = -10051, -10052
+	db := newGuardTestStore(t)
+	view := &reconcileView{states: make(map[int64]chats.ChatState)}
+	view.set(removedChat, chats.Active)
+	view.set(degradedChat, chats.Active)
+	r := newRuntime(t, func(d *Deps, dispatcher *dispatch.Deps) {
+		d.Store, d.Chats = db, view
+		dispatcher.Shards = 2
+	})
+	removed := reconcileKeysOnBothShards(t, r, removedChat)
+	unaffected := keyOf(degradedChat, 1)
+	seedReconcileSessions(t, db, r.clock.Now(), append(removed, unaffected)...)
+	startGuardForTest(t, r)
 
-			view.set(removedChat, chats.Removed)
-			view.set(degradedChat, chats.Degraded)
-			if tc.full {
-				view.discardChanges()
-			}
-			tickReconcile(t, r, db, removed...)
-			if got := readGuardSessions(t, db); len(got) != 1 || got[0].Chat != degradedChat || got[0].State != StatePresented {
-				t.Fatalf("sessions after state changes = %+v", got)
-			}
-			assertReconcileClosures(t, r, db, removed...)
-			assertFlowEmpty(t, r.sends)
-		})
+	view.set(removedChat, chats.Removed)
+	view.set(degradedChat, chats.Degraded)
+	tickReconcile(t, r, db, removed...)
+	if got := readGuardSessions(t, db); len(got) != 1 || got[0].Chat != degradedChat || got[0].State != StatePresented {
+		t.Fatalf("sessions after state changes = %+v", got)
 	}
+	assertReconcileClosures(t, r, db, removed...)
+	assertFlowEmpty(t, r.sends)
 }
 
 func TestReconcilePendingCreation(t *testing.T) {
