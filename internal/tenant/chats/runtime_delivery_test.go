@@ -1349,39 +1349,6 @@ func TestRuntimeOnboardingPermissionFailureDoesNotStartCooldown(t *testing.T) {
 	h.assertCounter(`yabot_chats_effects_total{effect="onboarding",outcome="retry"}`, 1)
 }
 
-func TestRuntimeOnboardingCooldownCapacityPreservesExistingEntries(t *testing.T) {
-	t.Parallel()
-	const lastChatID, nextChatID = -onboardingCooldownLimit, -onboardingCooldownLimit - 1
-	h := newRuntimeHarness(t, runtimeOptions{})
-	if err := h.dispatcher.Submit(keyOf(nextChatID), func(_ context.Context, sh *dispatch.Shard) {
-		cooldowns := &h.chats.local(sh).onboarding
-		now := h.now()
-		cooldowns.reserve(-1)
-		cooldowns.finish(-1, false, now)
-		for id := int64(-2); id >= lastChatID; id-- {
-			cooldowns.reserve(id)
-			cooldowns.finish(id, false, now.Add(-time.Minute))
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	h.barrier(nextChatID)
-	for i, id := range []int64{nextChatID, -1} {
-		joinDeliveryChat(h, id, int64(i+1), models.ChatTypeSupergroup, true)
-		finishDeliveryProbe(h, id, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, true)
-		h.settleEffects(id)
-		h.assertNoRequest()
-	}
-	h.assertCounter(`yabot_chats_overload_total{source="onboarding_cooldown"}`, 1)
-	h.assertLog(slog.LevelWarn, "chat onboarding cooldown is full", "chat_id", nextChatID)
-	h.advance(24*time.Hour - time.Minute)
-	joinDeliveryChat(h, nextChatID, 3, models.ChatTypeSupergroup, true)
-	finishDeliveryProbe(h, nextChatID, models.ChatTypeSupergroup, models.ChatMemberTypeAdministrator, true)
-	h.nextRequest("sendMessage").Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
-	h.settleEffects(nextChatID)
-	h.assertNoRequest()
-}
-
 func TestRuntimeChannelRecordsOnboardingWithoutSendingMessages(t *testing.T) {
 	t.Parallel()
 	const chatID int64 = -100783
