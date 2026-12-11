@@ -12,22 +12,16 @@ type PagerOptions<P, C> = {
   handled: (failure: Failure) => boolean;
 };
 
-// Loads a cursor-paged list one request at a time. A first page replaces what is shown, so a failed refresh keeps
-// the shown data and reports refreshError; a failed later page reports moreError with the cursor to retry.
+// Loads a cursor-paged list one request at a time; a load asked for while another runs is skipped. A first page
+// replaces what is shown, so a failed refresh keeps the shown data and reports refreshError; a failed later page
+// reports moreError with the cursor to retry.
 export function createPager<P, C>({ fetch, append, active, handled }: PagerOptions<P, C>) {
   const page = signal<P | undefined>(undefined);
   const loading = signal<"first" | "more" | undefined>(undefined);
   const firstError = signal<string | undefined>(undefined);
   const refreshError = signal<string | undefined>(undefined);
   const moreError = signal<{ message: string; cursor: C } | undefined>(undefined);
-  // A first-page refresh asked for while a later page loads; it runs once that load settles.
-  let refreshAfter = false;
-
   async function load(cursor: C | null) {
-    if (loading.value === "more" && cursor === null) {
-      refreshAfter = true;
-      return;
-    }
     if (loading.value || !active()) {
       return;
     }
@@ -40,10 +34,6 @@ export function createPager<P, C>({ fetch, append, active, handled }: PagerOptio
     const result = await fetch(cursor);
     loading.value = undefined;
     settle(cursor, result);
-    if (refreshAfter) {
-      refreshAfter = false;
-      void load(null);
-    }
   }
 
   function settle(cursor: C | null, result: APIResult<P>) {

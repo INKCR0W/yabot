@@ -100,19 +100,15 @@ it("leaves handled failures and results after leaving the page alone", async () 
   expect(calls).toHaveLength(2);
 });
 
-it("refreshes the first page once after a later page settles when asked during it", async () => {
+it("skips a refresh asked for while a later page loads", async () => {
   const { pager, calls } = await loaded([1], 1);
   const more = pager.load(1);
   void pager.load(null);
-  void pager.load(null);
-  expect(calls.map(call => call.cursor)).toEqual([null, 1]);
   calls[1]!.resolve(ok([2], null));
   await more;
-  expect(calls.map(call => call.cursor)).toEqual([null, 1, null]);
-  expect(pager.loading.value).toBe("first");
-  calls[2]!.resolve(ok([5], null));
-  await vi.waitFor(() => expect(pager.page.value).toEqual({ items: [5], next: null }));
-  expect(calls).toHaveLength(3);
+  await vi.waitFor(() => expect(pager.loading.value).toBeUndefined());
+  expect(calls.map(call => call.cursor)).toEqual([null, 1]);
+  expect(pager.page.value).toEqual({ items: [1, 2], next: null });
 });
 
 it("ignores a failure that arrives after the page was left", async () => {
@@ -136,17 +132,5 @@ it("clears a failed later page when a refresh brings a new first page", async ()
   calls[2]!.resolve(ok([5], 7));
   await refresh;
   expect(pager.moreError.value).toBeUndefined();
-  expect(pager.page.value).toEqual({ items: [5], next: 7 });
-});
-
-it("clears a later page that failed while a refresh waited for it", async () => {
-  const { pager, calls } = await loaded([1], 1);
-  const more = pager.load(1);
-  void pager.load(null);
-  calls[1]!.resolve(busy);
-  await more;
-  expect(pager.moreError.value).toEqual({ message: "Busy.", cursor: 1 });
-  calls[2]!.resolve(ok([5], 7));
-  await vi.waitFor(() => expect(pager.moreError.value).toBeUndefined());
   expect(pager.page.value).toEqual({ items: [5], next: 7 });
 });
