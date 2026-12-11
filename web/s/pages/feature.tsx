@@ -2,7 +2,6 @@ import { useComputed, useSignal } from "@preact/signals";
 import type { FieldError } from "../../shared/api";
 import { Banner } from "../components";
 import { errorKind } from "../errors";
-import { forgetChat } from "../last-seen";
 import { useMainButton } from "../main-button";
 import { initialForm, saveRequest } from "../patch";
 import type { SaveResponse } from "../patch";
@@ -37,8 +36,6 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
       { "If-Match": request.ifMatch },
     );
     saving.value = false;
-    // The group page would otherwise reopen this feature with the old values and etag.
-    forgetChat(chatID);
     if (result.ok) {
       form.value = initialForm(result.data);
       return;

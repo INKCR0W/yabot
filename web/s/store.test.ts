@@ -136,28 +136,18 @@ it("keeps the current data while refreshing and replaces it with the new result"
 });
 
 it.each([
+  ["the chat gone", { ok: false, status: 404, code: "not_found", message: "Not found." }],
   ["a busy server", busy],
-  ["a server error", { ok: false, status: 500, code: "internal", message: "Something went wrong." }],
   ["a network failure", network],
-] as const)("keeps the loaded data when a refresh fails on %s", async (_name, failure) => {
+] as const)("shows the error when a refresh finds %s", async (_name, failure) => {
   const { calls, fetch } = pending();
   const { load, refresh } = createLoad(fetch);
   calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
   await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
   void refresh();
   calls[1]!(failure);
-  await settled();
-  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
-});
-
-it("shows the error when a refresh finds the chat gone", async () => {
-  const { calls, fetch } = pending();
-  const { load, refresh } = createLoad(fetch);
-  calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
-  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
-  void refresh();
-  calls[1]!({ ok: false, status: 404, code: "not_found", message: "Not found." });
-  await vi.waitFor(() => expect(load.value).toEqual({ status: "error", message: "Not found.", httpStatus: 404 }));
+  await vi.waitFor(() =>
+    expect(load.value).toEqual({ status: "error", message: failure.message, httpStatus: failure.status }));
 });
 
 it("lets a refresh during the first load replace its result", async () => {
@@ -203,54 +193,6 @@ describe("delayed text", () => {
     dispose();
     expect(vi.getTimerCount()).toBe(0);
   });
-});
-
-it("shows the given data at once until the result replaces it", async () => {
-  const { calls, fetch } = pending();
-  const { load, checked } = createLoad(fetch, undefined, { chats: [1] });
-  expect(calls).toHaveLength(1);
-  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
-  expect(checked.value).toBe(false);
-  calls[0]!({ ok: true, status: 200, data: { chats: [1, 2] } });
-  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1, 2] } }));
-  expect(checked.value).toBe(true);
-});
-
-it.each([
-  ["a busy server", busy],
-  ["a network failure", network],
-] as const)("drops unchecked given data when the check fails on %s", async (_name, failure) => {
-  const { calls, fetch } = pending();
-  const { load, checked, reload } = createLoad(fetch, undefined, { chats: [1] });
-  calls[0]!(failure);
-  await vi.waitFor(() =>
-    expect(load.value).toEqual({ status: "error", message: failure.message, httpStatus: failure.status }));
-  expect(checked.value).toBe(false);
-  void reload();
-  calls[1]!({ ok: true, status: 200, data: { chats: [2] } });
-  await vi.waitFor(() => expect(checked.value).toBe(true));
-});
-
-it("keeps checked data when a later refresh fails on a busy server", async () => {
-  const { calls, fetch } = pending();
-  const { load, checked, refresh } = createLoad(fetch, undefined, { chats: [1] });
-  calls[0]!({ ok: true, status: 200, data: { chats: [2] } });
-  await vi.waitFor(() => expect(checked.value).toBe(true));
-  void refresh();
-  calls[1]!(busy);
-  await settled();
-  expect(load.value).toEqual({ status: "ready", data: { chats: [2] } });
-  expect(checked.value).toBe(true);
-});
-
-it("is checked from the start without shown data and not by a result it dropped", async () => {
-  expect(createLoad(pending().fetch).checked.value).toBe(true);
-  const { calls, fetch } = pending();
-  const { checked, dispose } = createLoad(fetch, undefined, { chats: [1] });
-  dispose();
-  calls[0]!({ ok: true, status: 200, data: { chats: [2] } });
-  await settled();
-  expect(checked.value).toBe(false);
 });
 
 it("turns a delay on once its time has passed, unless disposed", () => {

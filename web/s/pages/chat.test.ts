@@ -1,7 +1,6 @@
 import type { VNode } from "preact";
 import { afterEach, expect, it, vi } from "vitest";
 import { Cell } from "../components";
-import { forgetChat, lastSeen, rememberChat } from "../last-seen";
 import { settingsText } from "../text";
 import { ChatPage, combineChat } from "./chat";
 import { LoadError } from "./common";
@@ -51,7 +50,6 @@ function findAll(node: unknown, type: unknown): VNode<Record<string, unknown>>[]
 afterEach(() => {
   vi.unstubAllGlobals();
   hooks.slots = [];
-  forgetChat(1);
 });
 
 const detail = { id: 1, title: "Group", state: "active" as const, guard_assigned: true, summaries: [] };
@@ -93,37 +91,25 @@ it("reports the detail failure first when neither is forbidden", () => {
 it.each([
   ["detail", "/api/v1/chats/1"],
   ["settings", "/api/v1/chats/1/settings"],
-])("keeps the last group page locked and then drops it when the %s check fails", async (_name, failing) => {
-  const spec = { feature: "guard", title: "Guard", groups: [], fields: [], values: {}, etag: "\"e1\"" };
-  rememberChat(1, { detail, settings: { schema_version: 1, specs: [spec] } });
+])("shows the error page when the %s request fails", async (_name, failing) => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path === failing
     ? new Response(JSON.stringify({ error: busy }), { status: 503 })
     : new Response(JSON.stringify(path.endsWith("/settings") ? settings : detail), { status: 200 })));
 
-  const cells = findAll(renderChat(1), Cell);
-  const locked = cells.filter(cell => cell.props.title === spec.title || cell.props.title === settingsText().purgeChat);
-  expect(locked).toHaveLength(2);
-  expect(locked.every(cell => cell.props.disabled === true)).toBe(true);
-
+  expect(findAll(renderChat(1), Cell)).toHaveLength(0);
   await vi.waitFor(() => expect(findAll(renderChat(1), LoadError)).toHaveLength(1));
   expect(findAll(renderChat(1), LoadError)[0]!.props.message).toBe(busy.message);
   expect(findAll(renderChat(1), Cell)).toHaveLength(0);
-  expect(lastSeen(1)).toBeUndefined();
 });
 
-it("unlocks the last group page once both checks succeed", async () => {
+it("shows the settings once both requests succeed", async () => {
   const spec = { feature: "guard", title: "Guard", groups: [], fields: [], values: {}, etag: "\"e1\"" };
-  const fresh = { schema_version: 1, specs: [spec] };
-  rememberChat(1, { detail, settings: fresh });
   vi.stubGlobal("fetch", vi.fn(async (path: string) =>
-    new Response(JSON.stringify(path.endsWith("/settings") ? fresh : detail), { status: 200 })));
+    new Response(JSON.stringify(path.endsWith("/settings") ? { schema_version: 1, specs: [spec] } : detail), { status: 200 })));
 
   const entries = () => findAll(renderChat(1), Cell)
     .filter(cell => cell.props.title === spec.title || cell.props.title === settingsText().purgeChat);
-  expect(entries()).toHaveLength(2);
-  expect(entries().every(cell => cell.props.disabled === true)).toBe(true);
-
-  await vi.waitFor(() => expect(entries().every(cell => cell.props.disabled === false)).toBe(true));
-  expect(entries()).toHaveLength(2);
-  expect(lastSeen(1)).toEqual({ detail, settings: fresh });
+  expect(entries()).toHaveLength(0);
+  await vi.waitFor(() => expect(entries()).toHaveLength(2));
+  expect(entries().every(cell => !cell.props.disabled)).toBe(true);
 });

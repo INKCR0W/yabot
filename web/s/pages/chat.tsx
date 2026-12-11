@@ -5,7 +5,6 @@ import { tg } from "../../shared/tg";
 import { historyDays } from "../applications";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
-import { forgetChat, lastSeen, rememberChat } from "../last-seen";
 import type { SettingsResponse } from "../schema/types";
 import { call, chatPath, createDelayedText, useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
@@ -57,7 +56,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
   const purging = useSignal(false);
   const purgeError = useSignal("");
 
-  const { load, checked, reload, refresh } = useLoad<Loaded>(
+  const { load, reload, refresh } = useLoad<Loaded>(
     async () => combineChat(...await Promise.all([
       call<ChatDetail>("GET", chatPath(chatID)),
       call<SettingsResponse>("GET", chatPath(chatID, "/settings")),
@@ -70,7 +69,6 @@ export function ChatPage({ chatID }: { chatID: number }) {
       navigate({ type: "claim", chatID });
       return true;
     },
-    lastSeen<Loaded>(chatID),
   );
 
   // The owner may have changed the bot setup in Telegram meanwhile; the old content stays until the new one arrives.
@@ -91,7 +89,6 @@ export function ChatPage({ chatID }: { chatID: number }) {
     const result = await call("POST", chatPath(chatID, "/purge"), { confirm: title });
     purging.value = false;
     if (result.ok) {
-      forgetChat(chatID);
       navigate({ type: "finish", page: { kind: "purged" } });
     } else if (errorKind(result) === "forbidden") {
       navigate({ type: "claim", chatID });
@@ -105,11 +102,9 @@ export function ChatPage({ chatID }: { chatID: number }) {
     return <ChatLoading />;
   }
   if (state.status === "error") {
-    forgetChat(chatID);
     return <LoadError message={state.message} onRetry={reload} />;
   }
 
-  rememberChat(chatID, state.data);
   const { detail, settings } = state.data;
   const rightsOK = detail.state === "active";
   const days = historyDays(settings);
@@ -132,7 +127,6 @@ export function ChatPage({ chatID }: { chatID: number }) {
               title={spec.title}
               subtitle={lines.length > 0 ? lines.join(" · ") : undefined}
               chevron
-              disabled={!checked.value}
               onClick={() => navigate({ type: "push", page: { kind: "feature", chatID, spec } })}
             />
           );
@@ -147,7 +141,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "operators" } })} />
       </Section>
       <Section>
-        <Cell title={text.purgeChat} tone="danger" disabled={purging.value || !checked.value} onClick={() => void purge(detail.title)} />
+        <Cell title={text.purgeChat} tone="danger" disabled={purging.value} onClick={() => void purge(detail.title)} />
         {purgeError.value && <p class="settings-field-error" role="alert">{purgeError.value}</p>}
       </Section>
     </>
