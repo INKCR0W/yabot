@@ -212,9 +212,12 @@ func (kind checkKind) successOutcome(data chatMemberData) string {
 // observeCheckFailure leaves the user out: for a member check it can be a command target.
 func (z *Authz) observeCheckFailure(ctx context.Context, chatID int64, kind checkKind, outcome string, level slog.Level) {
 	z.countCheck(kind, outcome)
+	if z.deps.Log == nil {
+		return
+	}
 	message := "ownership check failed"
 	if kind == memberCheck {
 		message = "member check failed"
 	}
-	z.queueLog(ctx, level, message, "chat_id", chatID, "outcome", outcome)
+	z.deps.Log.Log(context.WithoutCancel(ctx), level, message, "chat_id", chatID, "outcome", outcome)
 }

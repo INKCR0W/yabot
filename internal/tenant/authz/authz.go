@@ -52,9 +52,8 @@ type Deps struct {
 		ReportMigrated(oldID, newID int64)
 	}
 	Sender interface{ Enqueue(sender.Request) error }
-	Log    interface {
-		// Enabled runs on the caller's path and must be non-blocking.
-		Enabled(context.Context, slog.Level) bool
+	// Log runs on shard and sender goroutines, so its handler must return promptly.
+	Log interface {
 		Log(context.Context, slog.Level, string, ...any)
 	}
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
@@ -64,7 +63,6 @@ type Deps struct {
 type Authz struct {
 	deps  Deps
 	edits singleflight.Group
-	logs  logQueue
 }
 
 func New(deps Deps) (*Authz, error) {
@@ -74,11 +72,7 @@ func New(deps Deps) (*Authz, error) {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	z := &Authz{deps: deps}
-	if deps.Log != nil {
-		z.logs.pending = make(chan logEntry, logQueueCapacity)
-	}
-	return z, nil
+	return &Authz{deps: deps}, nil
 }
 
 // Authorize reserves group for future permission rules.
@@ -168,8 +162,8 @@ func (z *Authz) observeDecision(ctx context.Context, userID, chatID int64, op Op
 		outcome = "canceled"
 	}
 	z.count(fmt.Sprintf(`yabot_authz_decisions_total{op=%q,outcome=%q}`, operation, outcome))
-	if err != nil && err != ErrUnavailable {
-		z.queueLog(ctx, slog.LevelInfo, "authorization denied", "user_id", userID, "chat_id", chatID,
+	if err != nil && err != ErrUnavailable && z.deps.Log != nil {
+		z.deps.Log.Log(context.WithoutCancel(ctx), slog.LevelInfo, "authorization denied", "user_id", userID, "chat_id", chatID,
 			"op", operation, "outcome", outcome)
 	}
 }

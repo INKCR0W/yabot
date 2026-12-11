@@ -246,7 +246,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	admin := obs.NewAdmin(obs.AdminDeps{Listen: cfg.Admin.Listen, Metrics: set, Health: a.health, Log: log, Fatal: a.fatal})
 
 	return []app.Component{
-		admin, db, d, tasks, authzCloser{access}, outbound,
+		admin, db, d, tasks, outbound,
 		lists, registry, preferences, view, maintainers, joins,
 		jobs, server, poller,
 		newBotSetup(a.client.Bot, catalog, cfg.Telegram.Commands, h.PublicBaseURL, log),
