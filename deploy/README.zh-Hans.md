@@ -158,9 +158,10 @@ curl -i http://127.0.0.1:9090/healthz  # 健康状态
 
 ## 6. 升级与回滚
 
-`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版），首次部署的命令会把它换成你选的标签。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。升级：
+`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版），首次部署的命令会把它换成你选的标签。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。升级时先记下当前镜像的 digest，回滚要用：
 
 ```sh
+docker inspect --format '{{index .RepoDigests 0}}' inkcrow/yabot:edge   # 标签换成你实际用的
 docker compose pull
 docker compose up -d
 docker compose logs --tail=100 -f
@@ -168,7 +169,7 @@ docker compose logs --tail=100 -f
 
 新版本要迁移数据库时（第一次部署的空库也算），store 会先做一份快照再迁移，日志里是带文件路径的 `store backup published`。快照在 `data/backup/`，文件名形如 `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 位十六进制>.db`。每个迁移完的组件记一条 `store component migrated`。上次升级中途失败、这次重试时，可能看到 `reusing store backup before migration`，表示沿用了上次的快照。
 
-回滚：把 `docker-compose.yml` 里的 `image` 改成旧版本号，再 `docker compose pull && docker compose up -d`。数据库结构没变的话，直接用现在的库启动就行。新版本改过数据库结构的话，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。
+回滚：把 `docker-compose.yml` 里的 `image` 改成升级前记下的 digest（形如 `inkcrow/yabot@sha256:…`；正式版也可以写旧版本号），再 `docker compose pull && docker compose up -d`。数据库结构没变的话，直接用现在的库启动就行。新版本改过数据库结构的话，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。
 
 迁移前快照放满 `store.backup_keep` 天（默认 7 天）后，会在每天备份时被删掉；短时间内连续升级多次，迁移前快照也只留最近 `store.backup_keep` 份。要回滚的话，尽快确认本地或异机上还有可用的迁移前快照。
 
@@ -202,7 +203,7 @@ chmod 0755 /usr/local/sbin/yabot-offsite-backup
 
 ### 恢复
 
-下面的脚本会用旧快照替换当前的库，所以不要在生产机上演练。演练用另一台机器、另一个子域名和一个测试 bot，不能用生产 token。这个子域名要加进 Turnstile widget 允许的 hostname，并作为演练机的 `http.public_base_url` 和 `turnstile.hostname`。
+下面的脚本会用旧快照替换当前的库，所以不要在生产机上演练。演练用另一台机器、另一个子域名和一个测试 bot，不能用生产 token。这个子域名要加进 Turnstile widget 允许的 hostname，并作为演练机的 `http.public_base_url` 和 `turnstile.hostname`。演练用从异机取回的快照，做完把演练机上的快照、`data/` 和移出来的旧库都删掉，里面是生产用户的数据。
 
 真正需要恢复时，在维护窗口里用 root 执行。挑一份和当前镜像版本兼容的快照，把下面的 `snapshot` 换成它的完整路径：
 
@@ -251,7 +252,7 @@ curl -i http://127.0.0.1:9090/healthz
 
 **store 故障。** 正常不会出现。写库连续 3 批失败会记 `store entered fault state`，进程以错误退出，由 Docker 重启。查之前的 `store batch failed`，看磁盘空间、`data/` 的属主和权限、磁盘 I/O，以及 `yabot_store_batch_aborts_total` 有没有在涨。
 
-**验证服务故障。** 验证服务本身出错（比如连不上 Cloudflare）时，YaBot 会推送给维护者，配了状态频道的也会发到频道；恢复后会发恢复通知。处理办法：用正式 widget 走一遍验证，查服务器到 Cloudflare 的网络。收不到推送时，查私聊和频道权限、`yabot_maintainer_alerts_total`，以及日志里的 `maintainer alert not delivered`、`maintainer alert dropped`。
+**验证服务故障。** 验证服务本身出错（比如连不上 Cloudflare）时，YaBot 会推送给维护者，配了状态频道的也会发到频道；恢复后会发恢复通知。处理办法：用正式 widget 走一遍验证，查服务器到 Cloudflare 的网络。收不到推送时，查「故障推送」里的「私信所有维护者」有没有关（关了就不发私信，也不会有投递失败的日志）、私聊和频道权限、`yabot_maintainer_alerts_total`，以及日志里的 `maintainer alert not delivered`、`maintainer alert dropped`。
 
 **时钟偏差。** `yabot_clock_skew_seconds` 的绝对值应该在 2 秒以内，超过会记 `Telegram clock skew exceeds threshold`。检查 NTP，同步系统时钟。
 
