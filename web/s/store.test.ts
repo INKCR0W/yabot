@@ -136,18 +136,28 @@ it("keeps the current data while refreshing and replaces it with the new result"
 });
 
 it.each([
-  ["the chat gone", { ok: false, status: 404, code: "not_found", message: "Not found." }],
   ["a busy server", busy],
+  ["a server error", { ok: false, status: 500, code: "internal", message: "Something went wrong." }],
   ["a network failure", network],
-] as const)("shows the error when a refresh finds %s", async (_name, failure) => {
+] as const)("keeps the loaded data when a refresh fails on %s", async (_name, failure) => {
   const { calls, fetch } = pending();
   const { load, refresh } = createLoad(fetch);
   calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
   await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
   void refresh();
   calls[1]!(failure);
-  await vi.waitFor(() =>
-    expect(load.value).toEqual({ status: "error", message: failure.message, httpStatus: failure.status }));
+  await settled();
+  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+});
+
+it("shows the error when a refresh finds the chat gone", async () => {
+  const { calls, fetch } = pending();
+  const { load, refresh } = createLoad(fetch);
+  calls[0]!({ ok: true, status: 200, data: { chats: [1] } });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "ready", data: { chats: [1] } }));
+  void refresh();
+  calls[1]!({ ok: false, status: 404, code: "not_found", message: "Not found." });
+  await vi.waitFor(() => expect(load.value).toEqual({ status: "error", message: "Not found.", httpStatus: 404 }));
 });
 
 it("lets a refresh during the first load replace its result", async () => {

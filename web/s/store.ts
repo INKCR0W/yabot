@@ -70,7 +70,8 @@ export type Load<T> =
 export type Failure = Extract<APIResult<never>, { ok: false }>;
 
 // Starts loading at once; only the newest load may act on its result, and none after dispose. A failure for which handled returns true
-// was taken care of by the page and leaves the state as it is. refresh keeps the current state on screen until its result arrives.
+// was taken care of by the page and leaves the state as it is. refresh keeps the current state on screen until its result arrives,
+// and keeps loaded data when the refresh fails on the network or a server error.
 export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (failure: Failure) => boolean) {
   const load = signal<Load<T>>({ status: "loading" });
   let latest = 0;
@@ -82,6 +83,9 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (fai
     }
     const result = await fetch();
     if (id !== latest || (!result.ok && handled?.(result))) {
+      return;
+    }
+    if (!result.ok && load.value.status === "ready" && (result.status === 0 || result.status >= 500)) {
       return;
     }
     load.value = result.ok
