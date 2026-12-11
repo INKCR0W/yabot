@@ -21,7 +21,7 @@ raid_rate_help = "A flood starts when the average number of join requests per se
 raid_policy = "During a flood of join requests"
 raid_policy_help = "Choose how to handle new requests during a flood. This setting also applies when the group reaches its verification limit, where \"Verify as usual\" sends requests for manual review."
 history_days = "Keep application history for"
-history_days_help = "Join request records older than this are deleted automatically. Records are never kept longer than the limit set by whoever runs this bot."
+history_days_help = "Join request records older than this are deleted automatically."
 
 [settings.groups]
 verification = "Verification"

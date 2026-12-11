@@ -21,7 +21,7 @@ raid_rate_help = "最近 10 秒内平均每秒入群申请数超过此阈值时�
 raid_policy = "入群申请激增时"
 raid_policy_help = "设置入群申请激增时如何处理新申请。本群达到验证人数上限时也按此设置处理，选择“照常验证”则交由管理员审核。"
 history_days = "申请记录保存时间"
-history_days_help = "超过这个时间的申请记录会自动删除；实际保存时间不超过部署者设置的上限。"
+history_days_help = "超过这个时间的申请记录会自动删除。"
 
 [settings.groups]
 verification = "验证流程"

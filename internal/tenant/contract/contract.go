@@ -38,7 +38,7 @@ type ApplicationLog interface {
 	// newest first by receive time; next is empty when there are no more.
 	// limit must be positive and bounds only the closed ones; the first page also holds every active one.
 	Applications(ctx context.Context, chatID int64, before string, limit int) (entries []Application, next string, err error)
-	// RetentionDays is the chat's effective history retention.
+	// RetentionDays is the chat's history retention setting.
 	RetentionDays(chatID int64) int
 	// Applicants returns, in no particular order, those of userIDs with an active application or a kept history
 	// record in the chat. userIDs must be distinct and few, such as one page of names.
