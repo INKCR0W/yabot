@@ -634,18 +634,20 @@ func TestGuardOpenWriteAdmissionFailureKeepsPresentationResultValid(t *testing.T
 
 func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T) {
 	for _, tc := range []struct {
-		name, code, phase, category, decision, result string
-		p0Completed                                   bool
+		name, code, phase, category, logCode, decision, result string
+		p0Completed                                            bool
 	}{
-		{"presenting", "600010", "challenge", "600", "decline", "declined", false},
-		{"presented", "script_load_failed", "load", "other", "queue", "queued", true},
-		{"unsupported", "unsupported", "load", "unsupported", "queue", "queued", true},
-		{"load_error", "load_error", "load", "load_error", "queue", "queued", true},
-		{"load_timeout", "load_timeout", "load", "load_timeout", "queue", "queued", true},
+		{"presenting", "600010", "challenge", "600", "600010", "decline", "declined", false},
+		{"presented", "script_load_failed", "load", "other", "other", "queue", "queued", true},
+		{"unsupported", "unsupported", "load", "unsupported", "unsupported", "queue", "queued", true},
+		{"load_error", "load_error", "load", "load_error", "load_error", "queue", "queued", true},
+		{"load_timeout", "load_timeout", "load", "load_timeout", "load_timeout", "queue", "queued", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r := newGuardAPITest(t)
+				r, logs := newTimerRuntime(t, func(d *Deps) {
+					d.Chats = guardAPITestChats{title: "Snapshot title"}
+				})
 				patchRuntimeSettings(t, r, apiChat, "on_client_fail", strconv.Quote(tc.decision))
 				receipt := r.accept(apiChat, apiUser, 1, apiQuery)
 				r.write().done(nil)
@@ -672,6 +674,7 @@ func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T)
 				assertGuardError(t, r.guardRoundTrip("report", apiQuery, r.clock.Now(), wrongAttempt), 409, "conflict")
 				assertNoRuntimeEffects(t, r)
 
+				logs.reset()
 				retry := r.startGuardRequest("report", apiQuery, body)
 				written := r.write()
 				synctest.Wait()
@@ -690,6 +693,15 @@ func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T)
 				counter := r.metrics.GetOrCreateCounter(`yabot_turnstile_client_errors_total{code="` + tc.category + `"}`)
 				if counter.Get() == 0 {
 					t.Fatalf("client errors with category %q were not counted", tc.category)
+				}
+				reports := logs.reports(t)
+				if len(reports) == 0 {
+					t.Fatal("client report was not logged")
+				}
+				for _, got := range reports {
+					if got.Code != tc.logCode || got.Phase != tc.phase {
+						t.Fatalf("report log code=%q phase=%q, want code=%q phase=%q", got.Code, got.Phase, tc.logCode, tc.phase)
+					}
 				}
 			})
 		})

@@ -66,6 +66,30 @@ func (l *timerLogs) events(t *testing.T) []timerLog {
 	return out
 }
 
+type reportLog struct {
+	Message string `json:"msg"`
+	Code    string `json:"code"`
+	Phase   string `json:"phase"`
+}
+
+// reports returns the client report logs written since the last reset.
+func (l *timerLogs) reports(t *testing.T) []reportLog {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []reportLog
+	for line := range bytes.Lines(l.buf.Bytes()) {
+		var entry reportLog
+		if err := json.Unmarshal(line, &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.Message == "guard challenge reported by client" {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
 func newTimerRuntime(t *testing.T, configure func(*Deps)) (*runtimeHarness, *timerLogs) {
 	t.Helper()
 	logs := new(timerLogs)
