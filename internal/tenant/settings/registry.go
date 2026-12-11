@@ -54,14 +54,13 @@ type Deps struct {
 }
 
 type Registry struct {
-	store     Store
-	catalog   Catalog
-	erasure   *erasure.Gate
-	log       *slog.Logger
-	now       func() time.Time
-	random    io.Reader
-	metrics   registryMetrics
-	patchLogs patchLogQueue
+	store   Store
+	catalog Catalog
+	erasure *erasure.Gate
+	log     *slog.Logger
+	now     func() time.Time
+	random  io.Reader
+	metrics registryMetrics
 
 	registration sync.Mutex
 	frozen       atomic.Bool
@@ -91,9 +90,6 @@ func New(d Deps) (*Registry, error) {
 	r := &Registry{
 		store: d.Store, catalog: d.Catalog, erasure: d.Erasure, log: d.Log, now: d.Now, random: d.ETagRandom,
 		metrics: newRegistryMetrics(d.Metrics), features: make(map[string]*registeredSpec),
-	}
-	if d.Log != nil {
-		r.patchLogs.pending = make(chan patchLogEntry, maxPendingPatchLogs)
 	}
 	d.Janitor.Register("settings_audit", time.Hour, func(ctx context.Context) (int, error) {
 		return r.sweepAudit(ctx, d.AuditRetention)
@@ -135,6 +131,8 @@ func (r *Registry) Start(ctx context.Context) error {
 	r.Freeze()
 	return r.Preload(ctx)
 }
+
+func (r *Registry) Stop(context.Context) error { return nil }
 
 // PermGroup returns false for an unregistered feature.
 func (r *Registry) PermGroup(feature string) (string, bool) {

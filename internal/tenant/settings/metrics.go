@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"errors"
-	"log/slog"
 
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/VictoriaMetrics/metrics"
@@ -15,7 +14,6 @@ type registryMetrics struct {
 	patchConflict *metrics.Counter
 	patchError    *metrics.Counter
 	patchRejected *metrics.Counter
-	logsDropped   *metrics.Counter
 	loadErrors    *metrics.Counter
 }
 
@@ -29,25 +27,8 @@ func newRegistryMetrics(set *metrics.Set) registryMetrics {
 		patchConflict: set.GetOrCreateCounter(`yabot_settings_patch_total{outcome="conflict"}`),
 		patchError:    set.GetOrCreateCounter(`yabot_settings_patch_total{outcome="error"}`),
 		patchRejected: set.GetOrCreateCounter(`yabot_settings_patch_total{outcome="rejected"}`),
-		logsDropped:   set.GetOrCreateCounter("yabot_settings_logs_dropped_total"),
 		loadErrors:    set.GetOrCreateCounter("yabot_settings_load_errors_total"),
 	}
-}
-
-func (r *Registry) reportPatch(ctx context.Context, chatID int64, feature string, err error) {
-	expected := r.countPatch(err)
-	if r.log == nil || err == nil {
-		return
-	}
-	level := slog.LevelError
-	if expected {
-		level = slog.LevelInfo
-	}
-	ctx = context.WithoutCancel(ctx)
-	if !r.log.Enabled(ctx, level) {
-		return
-	}
-	r.queuePatchLog(patchLogEntry{ctx: ctx, chatID: chatID, feature: feature, err: err, level: level})
 }
 
 func (r *Registry) countPatch(err error) (expected bool) {
