@@ -158,7 +158,7 @@ A restart doesn't approve anything twice. If YaBot is down for too long, request
 
 ## 6. Upgrade and rollback
 
-`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default; the first-deployment steps replace it with the tag you chose. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. Before upgrading, compare your `config.toml` with the new `config.example.toml`. When upgrading, first note the digest of the image that is running and back up `config.toml`; you need both to roll back (look the digest up from the container, not the tag: if an earlier `pull` succeeded without an `up`, the tag already points at the new image):
+`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default; the first-deployment steps replace it with the tag you chose. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. Before upgrading, note the digest of the image that is running (look it up from the container, not the tag: if an earlier `pull` succeeded without an `up`, the tag already points at the new image), then back up `config.toml`; you need both to roll back. Make the backup before you compare your config with the new `config.example.toml` and change it:
 
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
@@ -176,7 +176,7 @@ Pre-migration snapshots are deleted by the daily backup once they are `store.bac
 
 ## 7. Backup and restore
 
-YaBot takes a snapshot with `VACUUM INTO` once a day, and janitor checks every hour whether there is a recent one. Snapshots are in `/opt/yabot/data/backup/`, named by UTC time like `yabot-YYYYMMDDThhmmss.sssZ.db`. `store backup published` means the new snapshot is written. If the same run also logs `janitor task failed` with `"task":"backup"`, a later step such as deleting old snapshots failed, and the new snapshot can still be used to restore. If you see only that failure and no `store backup published`, the snapshot wasn't made; read the error.
+YaBot takes a snapshot with `VACUUM INTO` once a day, and janitor checks every hour whether there is a recent one. Snapshots are in `/opt/yabot/data/backup/`, named by UTC time like `yabot-YYYYMMDDThhmmss.sssZ.db`. `store backup published` means the new snapshot is written. If the same run also logs `janitor task failed` with `"task":"backup"`, a later step such as deleting old snapshots failed, and the new snapshot can still be used to restore. If you see only that failure and no `store backup published`, the snapshot wasn't confirmed as published; check the error.
 
 Local snapshots rotate by count. The default `store.backup_keep` is 7 snapshots, about 7 days in normal operation. If the service is down or backups keep failing, old snapshots stay longer.
 

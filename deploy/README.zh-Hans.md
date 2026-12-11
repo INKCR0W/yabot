@@ -158,7 +158,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康状态
 
 ## 6. 升级与回滚
 
-`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版），首次部署的命令会把它换成你选的标签。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级前对照新版的 `config.example.toml` 检查自己的 `config.toml`。升级时先记下正在运行的镜像的 digest，并备份 `config.toml`，回滚时要用（digest 按容器查，不按标签查：上次 `pull` 成功但没 `up` 的话，标签已经指向新镜像）：
+`docker-compose.yml` 里默认是 `inkcrow/yabot:latest`（最新正式版），首次部署的命令会把它换成你选的标签。也可以写具体版本，比如 `inkcrow/yabot:1.2.3`；`edge` 是 main 分支的最新构建。升级前先记下正在运行的镜像的 digest（按容器查，不按标签查：上次 `pull` 成功但没 `up` 的话，标签已经指向新镜像），再备份 `config.toml`，回滚时都要用。备份要在对照新版 `config.example.toml` 改配置之前做：
 
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
@@ -176,7 +176,7 @@ docker compose logs --tail=100 -f
 
 ## 7. 备份与恢复
 
-YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/opt/yabot/data/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。`store backup published` 表示新快照已经写好。同一次如果还有带 `"task":"backup"` 的 `janitor task failed`，是之后删旧快照这类步骤失败了，新快照照样能用来恢复；只有这条失败日志、没有 `store backup published`，就是快照没做成，看日志里的错误原因。
+YaBot 每天用 `VACUUM INTO` 做一次快照，janitor 每小时检查一次最近有没有快照。快照在 `/opt/yabot/data/backup/`，文件名是 UTC 时间，形如 `yabot-YYYYMMDDThhmmss.sssZ.db`。`store backup published` 表示新快照已经写好。同一次如果还有带 `"task":"backup"` 的 `janitor task failed`，是之后删旧快照这类步骤失败了，新快照照样能用来恢复；只有这条失败日志、没有 `store backup published`，说明这次快照没确认发布，按日志里的错误原因检查。
 
 本地快照按份数轮换，默认保留 `store.backup_keep` = 7 份，正常运行时大约 7 天。服务停着或备份连续失败时，旧快照会留得更久。
 
