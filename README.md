@@ -1,0 +1,55 @@
+# YaBot
+
+[简体中文](README.zh-Hans.md)
+
+A self-hosted Telegram bot for managing groups and channels, with join verification through Cloudflare Turnstile and a Mini App for group settings and lists.
+
+## Features
+
+- **Join verification**: handles join requests as the group's join request guard. Applicants open a verification page in Telegram, complete a Cloudflare Turnstile check, and are approved automatically. Requests that Telegram does not open a page for receive a verification link by private message.
+- **Per-group settings**: time limit, number of attempts, cooldown before reapplying, and whether failed, timed-out or unverifiable requests are declined or left for admins.
+- **Join request surges**: when requests exceed a threshold, new ones are verified as usual, left for admins, or declined, as configured.
+- **Mini App**: group owners check the bot's rights and status, change settings, view the join request history, and manage the blacklist and command allowlist.
+- **Moderation commands**: `/ban` adds a user to the group blacklist and removes them from the group; `/unban` removes them from the blacklist. Access can be limited to the owner and admins with ban rights, or to the owner only; users on the command allowlist are always allowed.
+- **Maintainer tools**: view all groups, manage a global blacklist (which can ban whole groups), send announcements to all group owners and a status channel, and receive alerts when the verification service fails.
+- **Data deletion**: users can delete their own data, and group owners can delete their group's data.
+- **Languages**: interface and messages in Chinese and English.
+
+## Quick start
+
+YaBot is published as the Docker image `inkcrow/yabot` and deployed with Docker Compose. It requires a domain, an HTTPS reverse proxy and a Cloudflare Turnstile widget.
+
+See the [deployment guide](deploy/README.md) for the full steps.
+
+## Privacy
+
+Once deployed, the built-in privacy policy is served at `https://<your-domain>/s/privacy`. It describes what is stored, for how long, and how to delete it.
+
+YaBot stores only the data it needs to run. It does not keep group message content, does not write user IPs, names, usernames or profile photos to its database, and looks names up from Telegram when they are displayed.
+
+## Development
+
+Requires Go (version in `go.mod`), Node.js and pnpm.
+
+```sh
+# Backend
+go build ./...
+go vet ./...
+go test -race ./...
+
+# Mini App
+pnpm install
+pnpm test
+pnpm build
+```
+
+> [!NOTE]
+> `pnpm build` writes the Mini App to `internal/platform/miniapp/static/dist`. This directory is committed, so commit the build output together with any frontend change.
+
+## Feedback
+
+Report bugs and suggestions in [GitHub Issues](https://github.com/INKCR0W/yabot/issues).
+
+## License
+
+[AGPL-3.0](LICENSE)

@@ -1,32 +1,32 @@
-# YaBot operations guide
+# Deploying YaBot
 
 [简体中文](README.zh-Hans.md)
 
-YaBot ships as the Docker image `inkcrow/yabot`. On the server, one directory is one instance: config, secrets, database and backups all live there, and the container only runs the program. The examples use `/opt/yabot`; replace `yabot.example.com` with your own domain everywhere.
+YaBot is deployed with Docker Compose from the image `inkcrow/yabot`. Each instance lives in one directory that holds its config, secrets, database and backups. This guide uses `/opt/yabot`; replace `yabot.example.com` with your domain.
 
-## 1. Before going live
+## Prerequisites
 
-- [ ] Docker and the Compose plugin are installed (`docker compose version` prints a version).
-- [ ] You have a web server that can do HTTPS reverse proxying, such as OpenResty in 1Panel, Nginx in aaPanel (BT), or a plain Nginx (section 3).
-- [ ] BotFather is set up as in section 2.
-- [ ] A production Turnstile widget exists in Cloudflare with your domain as its hostname. `http.public_base_url` and the widget must use the same domain. Cloudflare's public test keys fail the backend's binding check, so use the site key and secret of a real widget.
-- [ ] DNS points to the server, and inbound TCP 80 and 443 are open. If the domain is on Cloudflare, DNS only (grey cloud) is the simplest. To use the proxy (orange cloud), set up the real client IP as in section 3; otherwise every client IP YaBot sees is a Cloudflare node, and per-IP rate limiting lumps many users into one bucket. After installing, open `https://yabot.example.com/s/` and check that the page loads with a valid certificate.
-- [ ] Off-site backup sync is set up (section 7): the daily snapshots actually reach the other machine, and you have done one restore drill on another machine.
-- [ ] Maintainer Telegram user IDs are in `maintainer.user_ids`. Each maintainer has to send the bot `/start` in a private chat once, or the bot cannot message them. To use a status channel, first make the bot a channel admin (post messages and invite users), then set the channel under "Service alerts" in the Mini App.
-- [ ] One bot token runs exactly one instance, test machines included (section 9).
+- A Linux server with Docker and the Compose plugin (`docker compose version` prints a version), with inbound TCP 80 and 443 open.
+- A domain pointing to the server, and a web server on the same machine that can act as an HTTPS reverse proxy (Nginx, 1Panel or aaPanel).
+- A bot created in BotFather and its token.
+- A Cloudflare account for the Turnstile widget.
+- An off-site backup target, such as SFTP on another machine or S3-compatible storage without versioning.
 
-## 2. BotFather
+> [!WARNING]
+> One bot token can run only one instance, including test environments. If two instances use the same token, Telegram returns 409 and the instances keep knocking each other out. When moving to a new server, run `docker compose down` on the old one before starting the new one.
 
-- [ ] Turn on Guard Mode, Allow Groups and Group Privacy.
-- [ ] Set the Main Mini App URL to `https://yabot.example.com/s/`.
-- [ ] Set default admin rights to invite users and restrict members (`invite_users`, `restrict_members`). YaBot also sets this on every start.
-- [ ] Set the privacy policy link to `https://yabot.example.com/s/privacy`. That built-in page is the full policy: the configurable retention defaults, how to delete personal and group data, and the limits on deletion for backup restores and service logs. The operator sets log retention on the host (section 4); this guide recommends 30 days. If you enable off-site backups, keep them for 7 days as this guide requires. Raise privacy questions through [repository issues](https://github.com/INKCR0W/yabot/issues).
-- [ ] Leave Inline, Secretary, Bot-to-Bot, Threaded, Guest and Bot Management off.
-- [ ] Remove leftover command menus (below).
+## Installation
 
-YaBot manages 4 command menus: `/start` in the `all_private_chats` scope, `/ban` and `/unban` in the `all_chat_administrators` scope, each in the default language (empty `language_code`) and `zh`. With `telegram.commands = true` it writes these 4; with `false` it deletes these 4.
+### 1. Configure BotFather
 
-YaBot leaves menus in other scopes and languages alone. If this token had menus set elsewhere before, delete them yourself with their original scope and language. The script below prompts for the token (input is hidden), so the token stays out of shell history and process arguments. Write one line per leftover menu, following the examples, with its scope (`default`, `chat`, `chat_administrators`, `chat_member`, other languages and so on) and group ID; `chat_member` also needs the user ID. Success prints `"ok":true`; failure prints Telegram's reason.
+1. Turn on Guard Mode, Allow Groups and Group Privacy.
+2. Set the Main Mini App URL to `https://yabot.example.com/s/`.
+3. Set the privacy policy link to `https://yabot.example.com/s/privacy` (YaBot's built-in full privacy policy).
+4. Set the default admin rights to `invite_users` and `restrict_members` (YaBot also sets them on every start).
+5. Keep Inline, Secretary, Bot-to-Bot, Threaded, Guest and Bot Management off.
+6. Remove command menus previously set for this token.
+
+With `telegram.commands = true` (the default), YaBot maintains the `/start` menu for private chats and the `/ban`, `/unban` menu for group admins. Old menus in other scopes or languages must be deleted by hand. The script below prompts for the token (input is hidden). Add one line per old menu with its scope, group ID and language, following the examples; success prints `"ok":true`.
 
 ```bash
 (
@@ -44,57 +44,16 @@ YaBot leaves menus in other scopes and languages alone. If this token had menus 
 )
 ```
 
-## 3. Reverse proxy and HTTPS
+### 2. Create a Turnstile widget
 
-YaBot listens only on `127.0.0.1:8080`. Your web server handles HTTPS and forwards to it. Any web server works as long as it meets four conditions:
+Create a production Turnstile widget in Cloudflare with your domain as its hostname (the same domain as `http.public_base_url`), and note the site key and secret.
 
-1. **It runs on the same machine and forwards to `http://127.0.0.1:8080`.** YaBot only trusts proxy headers that come from 127.0.0.1. If your panel runs Nginx in a container that does not use the host network, its 127.0.0.1 is the container itself and you get 502 forever.
-2. **It appends the client IP to `X-Forwarded-For`.** YaBot takes the rightmost value of this header as the client IP for rate limiting. Set it explicitly: if you don't, Nginx passes the client's own header through unchanged and the IP can be forged.
-3. **It serves HTTPS to the outside.** Telegram only opens Mini Apps over https.
-4. **Its access log leaves out the request target and the referrer.** Private verification links carry a `?t=` ticket. A default access log (Nginx's `combined` format, for example) stores it with the full request line, and older or third-party pages may also send it in `Referer`. Use a log format for this site without `$request` and `$http_referer` (log `$uri` for the path), or turn the access log off.
+> [!NOTE]
+> Cloudflare's public test keys fail the backend check. Use a production widget.
 
-Plain Nginx:
+### 3. Download the files
 
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:8080;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    access_log off;   # request lines can carry a ?t= ticket
-}
-```
-
-Don't add gzip or rewrite `Content-Security-Policy`; YaBot handles compression and security headers itself.
-
-- **1Panel**: Websites → Create website → Reverse proxy. Use your domain as the primary domain and `http://127.0.0.1:8080` as the proxy address. Then request a certificate and turn on HTTPS in the site's HTTPS settings.
-- **aaPanel (BT)**: Website → Add site (enter the domain, no database or FTP), then add an entry under the site's "Reverse proxy" with target URL `http://127.0.0.1:8080`. Under "SSL", request a Let's Encrypt certificate and force HTTPS.
-
-Afterwards open the config the panel generated and check that the `X-Forwarded-For` line is there (either `$proxy_add_x_forwarded_for` or `$remote_addr` is fine).
-
-### With the Cloudflare proxy (orange cloud)
-
-With the proxy on, the server is reached by Cloudflare nodes, so Nginx has to restore the client IP from `CF-Connecting-IP` first. Add all of Cloudflare's IP ranges in the site's server block (go by https://www.cloudflare.com/ips/ and follow it when it changes), and set the proxy's `X-Forwarded-For` to `$remote_addr`:
-
-```nginx
-set_real_ip_from 173.245.48.0/20;   # one line per Cloudflare range, IPv4 and IPv6
-set_real_ip_from 2400:cb00::/32;
-real_ip_header CF-Connecting-IP;
-
-location / {
-    proxy_pass http://127.0.0.1:8080;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    access_log off;   # request lines can carry a ?t= ticket
-}
-```
-
-Because only Cloudflare's ranges are trusted, someone connecting to the server directly can't forge the header. Ideally also restrict ports 80 and 443 to those ranges in the firewall. For the certificate you can use a Cloudflare origin certificate (the private key is shown only once, at creation, so save it then) with SSL/TLS mode set to Full (strict), or have the panel get a Let's Encrypt certificate through DNS validation with a Cloudflare API token.
-
-## 4. First deployment
-
-Run as root on the server (`sudo -i`). `ref` picks the branch or tag the files come from, and `tag` the image; they must match. The default pair is the main branch with the `edge` image (no release has been published yet). Once releases exist, use a release tag with its image, for example `ref=v1.2.3 tag=1.2.3`. The block stops at the first failed step and does nothing if `.env` already exists:
+Run the following as root (`sudo -i`). `ref` selects the branch or tag to download from and `tag` selects the image version; they must match. The default is the main branch with the `edge` image; once releases are published, use a pair such as `ref=v1.2.3 tag=1.2.3`.
 
 ```sh
 install -d -m 0750 /opt/yabot
@@ -116,21 +75,96 @@ cd /opt/yabot
 )
 ```
 
-`data/` must belong to 65532, the non-root user YaBot runs as inside the image. The block changes `image` in `docker-compose.yml` from the default `latest` (the newest release) to `inkcrow/yabot:$tag`. Keep files and image on the same version: YaBot rejects config keys it doesn't know at startup, so a `main` config on a release image, or an older release config on a newer image that changed keys, won't start.
+The script stops at the first failed step and does nothing if `.env` already exists. `data/` is owned by 65532, the non-root user YaBot runs as inside the image. The image in `docker-compose.yml` defaults to `latest` (the newest release); the script replaces it with `tag`.
 
-Then edit two files (`nano .env`, `nano config.toml`):
+> [!NOTE]
+> The config file and the image must come from the same version. YaBot refuses to start on config keys it does not recognize.
 
-- `.env`: `YABOT_TELEGRAM_TOKEN`, `YABOT_TURNSTILE_SECRET`, and `YABOT_HMAC_KEY` (the string `openssl` printed above; keep a copy somewhere else, you need it to move or restore). Log times follow the host time zone; to use another one, add a line such as `TZ=Asia/Shanghai` to `.env`.
-- `config.toml`: `http.public_base_url`, `turnstile.site_key`, `maintainer.user_ids`.
+### 4. Fill in the configuration
 
-Start it one of two ways:
+In `.env`:
 
-- **In 1Panel**: Containers → Compose → Create → choose by path, and pick `/opt/yabot/docker-compose.yml`. From then on you can start, stop and read logs in 1Panel.
-- **On the command line**: run `docker compose up -d` in `/opt/yabot`.
+| Variable | Description |
+| --- | --- |
+| `YABOT_TELEGRAM_TOKEN` | Bot token |
+| `YABOT_TURNSTILE_SECRET` | Turnstile secret |
+| `YABOT_HMAC_KEY` | The string printed by `openssl` in the previous step. Keep a separate copy; it is needed to migrate or restore |
+| `TZ` (optional) | Time zone for log times, such as `Asia/Shanghai`. Defaults to the host time zone |
 
-Manage each instance one way only. If both start a container, the later one can't get the data directory lock and keeps restarting.
+In `config.toml`:
 
-Finally, set log retention on the host. Logs carry `user_id` and `chat_id` and are cleared according to the host's retention settings. The commands below set this guide's recommended 30 days, for every service on the machine.
+| Key | Description |
+| --- | --- |
+| `http.public_base_url` | `https://yabot.example.com` |
+| `turnstile.site_key` | Turnstile site key |
+| `maintainer.user_ids` | Telegram user IDs of the maintainers |
+
+Leave the other keys at their defaults; the comments in the file describe them.
+
+> [!NOTE]
+> Each maintainer must send `/start` to the bot in a private chat once, or they will not receive alerts. To use a status channel, make the bot a channel admin (post messages and invite users), then set the channel under "Service alerts" in the Mini App.
+
+### 5. Configure the reverse proxy
+
+YaBot listens only on `127.0.0.1:8080`; the web server provides HTTPS. The reverse proxy must:
+
+- Run on the same machine and forward to `http://127.0.0.1:8080` (YaBot only trusts proxy headers from 127.0.0.1).
+- Set `X-Forwarded-For $proxy_add_x_forwarded_for` explicitly (otherwise clients can forge their IP and per-IP rate limiting stops working).
+- Serve HTTPS (Telegram opens Mini Apps only over https).
+- Keep `$request` and `$http_referer` out of the access log (private verification links carry a `?t=` ticket). The simplest option is `access_log off;`.
+- Not enable gzip or change `Content-Security-Policy` (YaBot handles both).
+
+Nginx example:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    access_log off;   # request lines can carry a ?t= ticket
+}
+```
+
+In 1Panel or aaPanel, create a reverse proxy site targeting `http://127.0.0.1:8080`, request a certificate and enable HTTPS, then check that the generated config contains `X-Forwarded-For` and that the access log is off.
+
+> [!NOTE]
+> If the panel's Nginx runs in a container without host networking, its 127.0.0.1 is the container itself and every request returns 502.
+
+#### Cloudflare proxy (orange cloud)
+
+DNS only (grey cloud) is recommended. With the proxy on, you must restore the real client IP in the server block; otherwise every client IP YaBot sees is a Cloudflare node and per-IP rate limiting puts many users in one bucket. Take the ranges from <https://www.cloudflare.com/ips/>, add both IPv4 and IPv6, and keep them up to date.
+
+```nginx
+set_real_ip_from 173.245.48.0/20;   # one line per Cloudflare range
+set_real_ip_from 2400:cb00::/32;
+real_ip_header CF-Connecting-IP;
+# in location, use: proxy_set_header X-Forwarded-For $remote_addr;
+```
+
+### 6. Start and verify
+
+In `/opt/yabot`, run:
+
+```sh
+docker compose up -d
+curl -i http://127.0.0.1:9090/healthz
+```
+
+`/healthz` should return 200 with `"healthy":true`. Alternatively, import `/opt/yabot/docker-compose.yml` in 1Panel under Containers → Compose → Create → choose by path.
+
+> [!NOTE]
+> Manage each instance one way only. If the command line and 1Panel each start a container, the later one cannot get the data directory lock and keeps restarting.
+
+After starting:
+
+1. Open `https://yabot.example.com/s/` and check that the page loads with a valid certificate.
+2. Add the bot to a test group as an admin and assign it as the group's join request guard in the group settings.
+3. Send a join request from another account and complete verification. The installation works once the request is approved.
+
+### 7. Set log retention
+
+Container logs go to journald and contain `user_id` and `chat_id`. The privacy policy assumes 30 days of retention. Set it on the host (this applies to every service on the machine):
 
 ```sh
 install -d /etc/systemd/journald.conf.d
@@ -138,80 +172,91 @@ printf '[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\n' > /etc/systemd/jour
 systemctl restart systemd-journald
 ```
 
-On systems with rsyslog (Ubuntu, for example) the same logs also go to `/var/log/syslog`, so its logrotate cycle must be 30 days or shorter too.
+> [!NOTE]
+> On systems with rsyslog (Ubuntu, for example) logs also go to `/var/log/syslog`; its logrotate cycle must not exceed 30 days either.
 
-## 5. Start, stop and logs
+### 8. Configure off-site backup
 
-Run these in `/opt/yabot` (or use the matching buttons on the 1Panel compose page):
+YaBot takes a daily snapshot with `VACUUM INTO` in `data/backup/`, logs `store backup published`, and keeps `store.backup_keep` snapshots locally (default 7).
+
+> [!WARNING]
+> Off-site sync is required. The privacy policy promises 7 days of backup retention, so the remote must keep only 7 days as well. Sync only the snapshots, never the live `data/yabot.db` and its `-wal` and `-shm` files.
+
+The remote must preserve file modification times and delete without a recycle bin. For Google Drive, add `--drive-use-trash=false` to `rclone delete`; for SFTP, set `known_hosts_file` during configuration.
+
+1. As root, run `rclone config` to configure the remote.
+2. Create the sync script and run it once by hand to confirm that files reach the remote. Replace `backup-remote:yabot` with your remote and path (for S3, `remote:bucket/prefix`).
+
+   ```sh
+   cat > /usr/local/sbin/yabot-offsite-backup <<'EOF'
+   #!/bin/sh
+   rclone copy /opt/yabot/data/backup backup-remote:yabot --include 'yabot-*.db' --max-age 6d
+   copied=$?
+   rclone delete backup-remote:yabot --include 'yabot-*.db' --min-age 6d || exit 1
+   exit $copied
+   EOF
+   chmod 0755 /usr/local/sbin/yabot-offsite-backup
+   /usr/local/sbin/yabot-offsite-backup
+   ```
+
+3. Run `crontab -e` and add a daily job: `0 4 * * * /usr/local/sbin/yabot-offsite-backup`. The PATH in cron is usually only `/usr/bin:/bin`; if rclone is elsewhere, use its full path in the script (`command -v rclone` shows it).
+4. Check the dates of the newest and oldest remote snapshots regularly (cron failures are not reported).
+5. Before going live, run one drill as described in [Restore](#restore).
+
+## Operations
+
+### Common commands
+
+In `/opt/yabot`:
 
 ```sh
 docker compose up -d                   # start; also after editing .env or docker-compose.yml
 docker compose restart                 # restart; after editing config.toml
 docker compose stop                    # stop
 docker compose logs --tail=100 -f      # logs
-curl -i http://127.0.0.1:9090/healthz  # health
+curl -i http://127.0.0.1:9090/healthz  # health check
 ```
 
-A `config.toml` change takes effect on `restart` as long as the file is edited in place (with `nano`, for example); if your editor replaces the file (`sed -i`, some panel editors), use `docker compose up -d --force-recreate`. `.env` is read only when the container is created, so after changing it run `up -d`.
+> [!NOTE]
+> - After editing `config.toml` in place (with `nano`, for example), run `restart`. If the file was replaced (`sed -i`, some panel editors), run `docker compose up -d --force-recreate`.
+> - `.env` is read only when the container is created; run `docker compose up -d` after changing it.
+> - A restart never approves a request twice. After a long outage, requests past their handling window are left for group admins to approve by hand.
 
-A restart doesn't approve anything twice. If YaBot is down for too long, requests past their handling window are recorded as missed and left for group admins to approve by hand. When startup fails, use `docker compose logs` to find the first error of that run.
+### Upgrade
 
-## 6. Upgrade and rollback
+1. Record the digest of the running image and back up the config (both are needed to roll back). Look the digest up from the container, because after a `pull` without `up` the tag already points to the new image.
 
-`docker-compose.yml` uses `inkcrow/yabot:latest` (the latest release) by default; the first-deployment steps replace it with the tag you chose. You can pin a version instead, such as `inkcrow/yabot:1.2.3`; `edge` is the latest build of the main branch. Before upgrading, note the digest of the image that is running (look it up from the container, not the tag: if an earlier `pull` succeeded without an `up`, the tag already points at the new image), then back up `config.toml`; you need both to roll back. Make the backup before you compare your config with the new `config.example.toml` and change it:
+   ```sh
+   docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
+   cp config.toml config.toml.bak
+   ```
 
-```sh
-docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
-cp config.toml config.toml.bak
-```
+2. Update `config.toml` against the new version's `deploy/config.example.toml`. When switching versions, also change `image` in `docker-compose.yml`.
+3. Pull and start the new version:
 
-After the backup, update `config.toml` against the new example, then upgrade:
+   ```sh
+   docker compose pull
+   docker compose up -d
+   docker compose logs --tail=100 -f
+   ```
 
-```sh
-docker compose pull
-docker compose up -d
-docker compose logs --tail=100 -f
-```
+When a new version migrates the database, it first takes a snapshot `data/backup/yabot-premigrate-*.db` automatically.
 
-When a new version migrates the database (an empty database on first deployment counts too), store takes a snapshot first. The log shows `store backup published` with the file path; the snapshot is in `data/backup/`, named like `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 hex digits>.db`. Each migrated component logs `store component migrated`.
+### Rollback
 
-To roll back, change `image` in `docker-compose.yml` to the digest you noted before upgrading (like `inkcrow/yabot@sha256:…`; for a release, the old version number also works), put `config.toml.bak` back as `config.toml` (if you changed the config to match the new example, the old image doesn't know the new keys and fails with `unknown TOML keys`), and run `docker compose pull && docker compose up -d`. If the schema didn't change, the old version just starts on the current database. If the new version changed the database schema, the old version refuses to start, logging `store migration component … binary knows version …`. In that case set `image` and `pull` first, then run the restore script in section 7 with that pre-migration snapshot (`data/backup/yabot-premigrate-*.db`); the script's final `up -d` starts the old version. If there are several pre-migration snapshots for that upgrade, use the earliest one. Don't reverse the order: if you restore first and change the version afterwards, the new version migrates the snapshot again. Data written after the snapshot is lost.
+1. Set `image` in `docker-compose.yml` to the digest recorded before the upgrade (like `inkcrow/yabot@sha256:…`).
+2. Run `cp config.toml.bak config.toml` (the old image does not recognize new config keys and fails with `unknown TOML keys`).
+3. Run `docker compose pull && docker compose up -d`.
+4. If the old version refuses to start with `store migration component … binary knows version …` in the log, the new version changed the database schema. Use the [restore](#restore) script to put back the pre-migration snapshot `yabot-premigrate-*.db`; if this upgrade created several, use the earliest.
 
-Pre-migration snapshots are deleted by the daily backup once they are `store.backup_keep` days old (default 7); after several upgrades in a short time, only the latest `store.backup_keep` of them are kept. If you need to roll back, check soon that a usable pre-migration snapshot is still there, locally or off-site.
-
-## 7. Backup and restore
-
-YaBot takes a snapshot with `VACUUM INTO` once a day, and janitor checks every hour whether there is a recent one. Snapshots are in `/opt/yabot/data/backup/`, named by UTC time like `yabot-YYYYMMDDThhmmss.sssZ.db`. `store backup published` means the new snapshot is written. If the same run also logs `janitor task failed` with `"task":"backup"`, a later step such as deleting old snapshots failed, and the new snapshot can still be used to restore. If you see only that failure and no `store backup published`, the snapshot wasn't confirmed as published; check the error.
-
-Local snapshots rotate by count. The default `store.backup_keep` is 7 snapshots, about 7 days in normal operation. If the service is down or backups keep failing, old snapshots stay longer.
-
-### Off-site sync
-
-Sync only the snapshots in the backup directory, never the live `data/yabot.db` and its `-wal` and `-shm`. Off-site snapshots must also be deleted after 7 days to match the privacy page.
-
-Each day, the rclone script below copies new snapshots and then deletes remote snapshots older than 6 days. `backup-remote:yabot` is an example; use your own remote and path, and for S3 write `remote:bucket/prefix`. The remote must keep file modification times and delete without a recycle bin, such as SFTP to another machine (set `known_hosts_file` when configuring, so the host key is checked) or S3-compatible storage without versioning. Otherwise cleanup may measure snapshot age from the upload time, or deleted files can still be recovered from the bin. For Google Drive, add `--drive-use-trash=false` to `rclone delete`.
-
-The backup directory is readable only by root, so run as root: configure the remote with `rclone config`, create the script, run it once by hand, and check that files arrive on the remote without errors. The PATH in cron is usually just `/usr/bin:/bin`; if rclone lives elsewhere, use its full path in the script (`command -v rclone` shows it).
-
-```sh
-cat > /usr/local/sbin/yabot-offsite-backup <<'EOF'
-#!/bin/sh
-rclone copy /opt/yabot/data/backup backup-remote:yabot --include 'yabot-*.db' --max-age 6d
-copied=$?
-rclone delete backup-remote:yabot --include 'yabot-*.db' --min-age 6d || exit 1
-exit $copied
-EOF
-chmod 0755 /usr/local/sbin/yabot-offsite-backup
-/usr/local/sbin/yabot-offsite-backup
-```
-
-Then add a line with `crontab -e` to run it at 4 a.m. daily: `0 4 * * * /usr/local/sbin/yabot-offsite-backup`. Nobody tells you when cron fails, so regularly check the dates of the newest and oldest remote snapshots.
+> [!WARNING]
+> - Change `image` before restoring the snapshot. In the reverse order, the new version migrates the snapshot again.
+> - Data written after the snapshot is lost.
+> - Pre-migration snapshots are also pruned by `store.backup_keep` (default 7). Roll back as soon as possible.
 
 ### Restore
 
-The script below replaces the current database with an old snapshot, so don't drill on the production machine. Drill on another machine with another subdomain and a test bot; never use the production token. Add that subdomain to the Turnstile widget's allowed hostnames and use it as the drill machine's `http.public_base_url`. Drill with a snapshot fetched from the off-site backup, and afterwards run `docker compose down` on the drill machine, then delete the snapshot, `data/` and the moved-out old database there; they hold production user data. Ideally destroy the drill machine afterwards; if you keep it for reuse, its host logs also hold production group and applicant IDs, so apply the log retention from section 4.
-
-For a real restore, run as root during a maintenance window. Pick a snapshot compatible with the current image version and put its full path in `snapshot`:
+Run as root during a maintenance window, with `snapshot` set to the snapshot to use (a file in `data/backup/` or one fetched from off-site):
 
 ```sh
 (
@@ -229,25 +274,26 @@ For a real restore, run as root during a maintenance window. Pick a snapshot com
 )
 ```
 
-Move the old database out together with `-wal` and `-shm`. If you only replace `yabot.db`, the leftover WAL gets applied to the restored database.
+The script moves the old database out together with `-wal` and `-shm` (if only `yabot.db` is replaced, the leftover WAL is applied to the restored database).
 
-After startup, check health; you want HTTP 200 and `"healthy":true`:
+After restoring:
 
-```sh
-curl -i http://127.0.0.1:9090/healthz
-```
+1. Run `curl -i http://127.0.0.1:9090/healthz` and confirm it returns 200.
+2. Send a join request in a test group from another account and complete verification. The restore is complete only when the request is approved (`/healthz` reflects only the process and database).
+3. Delete the moved-out database `/opt/yabot/restore-old.*`. It contains user data and is not covered by retention cleanup.
+4. Handle deleted data that the snapshot brought back:
+   - Users who deleted their personal data after the snapshot must select "Delete my data" again.
+   - Bot no longer in the group: YaBot clears the group's data automatically once it confirms it has left.
+   - Bot still in the group (for example, added back after the deletion): the owner must select "Delete group data" again.
 
-A healthy `/healthz` only means the process and database are fine, not that join requests are coming in. Finish by sending a join request from a spare account in a test group and completing verification; the restore counts as successful only when it is approved. Once you're sure, delete the old database you moved out (`/opt/yabot/restore-old.*`). It contains user data, isn't covered by retention cleanup, and stays forever if left there.
+> [!WARNING]
+> Do not drill restores on the production server. Use another machine, a test bot (never the production token) and a subdomain; add the subdomain to the Turnstile widget's hostnames and use it as the drill machine's `http.public_base_url`. After the drill, run `docker compose down`, then delete the snapshot, `data/` and the moved-out database (they contain production user data).
 
-Whether for disaster recovery or an upgrade rollback, restoring a snapshot brings back data deleted after the snapshot was taken:
+## Troubleshooting
 
-- Users who deleted their personal data after the snapshot need to select "Delete my data" again.
-- If deleted group data comes back and YaBot is no longer in that group, YaBot removes the group from the management interface once it confirms it has left, and a background task normally clears the group's data after the retention period for groups YaBot has left (30 days by default).
-- If deleted group data comes back and YaBot is still in that group (for example, it was added back after the deletion), the data is kept as in normal use, and the group owner needs to select "Delete group data" again.
+### Signals
 
-## 8. Signals to watch
-
-There is no alerting system and the admin port is local only, so you have to log in and look. Counters reset on every restart; to see growth, compare two readings from the same run.
+YaBot has no alerting system, and the admin port listens only locally. Use the commands below to read metrics, logs and health. Counters reset on every restart; to measure growth, compare two readings from the same run.
 
 ```sh
 curl -s http://127.0.0.1:9090/metrics |
@@ -256,26 +302,20 @@ docker compose logs --tail=100
 curl -i http://127.0.0.1:9090/healthz
 ```
 
-**Store fault.** Should never happen. After 3 failed write batches in a row YaBot logs `store entered fault state` and exits with an error, and Docker restarts it. Look at the preceding `store batch failed` lines, disk space, the owner and mode of `data/`, disk I/O, and whether `yabot_store_batch_aborts_total` is growing.
+| Signal | Symptom | Action |
+| --- | --- | --- |
+| Store fault | Log shows `store entered fault state`, preceded by `store batch failed`; `yabot_store_batch_aborts_total` grows. The process exits and Docker restarts it | Check disk space, the owner and permissions of `data/`, and disk I/O |
+| Verifier fault | Maintainers receive an alert (and the status channel, if configured); a recovery notice follows | Complete a verification with the production widget and check the network from the server to Cloudflare. If alerts do not arrive, check whether "Message all maintainers" under "Service alerts" is off, private chat and channel permissions, `yabot_maintainer_alerts_total`, and `maintainer alert not delivered` or `maintainer alert dropped` in the log |
+| Clock skew | `yabot_clock_skew_seconds` beyond 2 seconds either way; log shows `Telegram clock skew exceeds threshold` | Check NTP and sync the system clock |
+| Global 429 pause | `yabot_sender_gate_paused{scope="global"}` is 1; `/healthz` returns 503 with `degraded: sender globally paused until …` | Do not restart; it recovers when the pause ends. If it recurs, watch `outcome="retry"` in `yabot_sender_requests_total` and reduce outgoing requests |
+| Dead letters | `yabot_ingress_dead_letters_total` grows; log shows `update moved to dead letter` | Find the cause from the update type and error in the log, and check the affected requests in Telegram. Dead letters are kept for 30 days by default |
 
-**Verifier fault.** When the verification service itself fails (Cloudflare unreachable, for example), YaBot messages the maintainers, and the status channel too if one is set; a recovery message follows when it works again. To handle it, run a verification with the real widget and check the network from the server to Cloudflare. If alerts don't arrive, check whether "Message all maintainers" under "Service alerts" is off, private chat and channel permissions, `yabot_maintainer_alerts_total`, and `maintainer alert not delivered` or `maintainer alert dropped` in the log.
+### Common problems
 
-**Clock skew.** `yabot_clock_skew_seconds` should stay within 2 seconds either way; beyond that YaBot logs `Telegram clock skew exceeds threshold`. Check NTP and sync the system clock.
-
-**Global 429 pause.** `yabot_sender_gate_paused{scope="global"}` is normally 0. It becomes 1 when Telegram asks for a wait longer than 30 seconds, or when all three kinds of Telegram methods (join request approval, sending messages, everything else) are paused. During that time `/healthz` returns 503 with `degraded: sender globally paused until …`. The service is still running and returns to 200 by itself when the pause ends, so don't restart for this. If it keeps happening, watch `outcome="retry"` in `yabot_sender_requests_total` (429, 5xx and network errors all count there) and find ways to send fewer requests.
-
-**Dead letters.** `yabot_ingress_dead_letters_total` normally doesn't grow. If it does, read `update moved to dead letter` in the log, which has the update type and error; find which handler or which data keeps failing, and check the affected requests in Telegram. Dead letters are kept for 30 days by default.
-
-## 9. Instances and tokens
-
-**One token, one instance.** A second instance on the same `data/` can't get the lock on `data/yabot.lock` and exits. With the same token on another machine (or another directory), both poll for updates, Telegram returns 409, and YaBot exits on 409. But Docker starts it again, so the two instances keep knocking each other out until you stop one by hand. When moving to another machine, run `docker compose down` on the old one first, then start the new one.
-
-## 10. Troubleshooting
-
-- **getMe returns 401 or 404**: 401 means the token is wrong; check `.env`. 404 means the token is malformed or `telegram.api_server` is wrong (default `https://api.telegram.org`). Run `docker compose up -d` after fixing.
-- **Turnstile reports a hostname mismatch**: the widget's domain and the domain in `http.public_base_url` must match, and the site key and secret must come from the same real widget.
-- **The page shows 502**: YaBot isn't running (`docker compose ps`), or the proxy can't reach `127.0.0.1:8080` (section 3, item 1).
-- **No join requests after a restore or restart**: `/healthz` is fine but the log keeps saying `retry deleting Telegram webhook`, so ingress hasn't started polling; check the network to Telegram.
-- **The Mini App won't open**: check DNS, the certificate and the Main Mini App URL in BotFather. Open `https://yabot.example.com/s/` directly; if that fails, look at the proxy and YaBot logs.
-- **Database permission errors on startup**: `data/` and everything in it must belong to 65532 (`chown -R 65532:65532 /opt/yabot/data`).
-- **The bot gets no join requests, or requests don't show the verification page**: check that Guard Mode is on, the group has assigned this bot as its join request guard, the test invite link requires approval, the bot is a group admin with invite users and restrict members rights, getMe returns `"supports_join_request_queries":true`, and there is no 409 in the log.
+- **getMe returns 401 or 404**: 401 means the token is wrong; check `.env`. 404 means the token is malformed or `telegram.api_server` is wrong (default `https://api.telegram.org`). Run `docker compose up -d` after fixing it.
+- **Turnstile reports a hostname mismatch**: The widget's domain must match the domain in `http.public_base_url`, and the site key and secret must come from the same production widget.
+- **The page returns 502**: YaBot is not running (check with `docker compose ps`), or the reverse proxy cannot reach `127.0.0.1:8080`.
+- **No join requests after a restore or restart**: If `/healthz` is healthy but the log keeps showing `retry deleting Telegram webhook`, YaBot has not started polling yet. Check the network from the server to Telegram.
+- **The Mini App does not open**: Check DNS, the certificate and the Main Mini App URL in BotFather. Open `https://yabot.example.com/s/` directly; if it fails, check the reverse proxy and YaBot logs.
+- **Database permission errors on startup**: `data/` and its files must be owned by 65532: `chown -R 65532:65532 /opt/yabot/data`.
+- **No join requests, or requests do not show the verification page**: Confirm that Guard Mode is on; the group has assigned this bot as its join request guard; the test invite link requires approval; the bot is a group admin with invite users and restrict members rights; getMe returns `"supports_join_request_queries":true`; and the log shows no 409.
