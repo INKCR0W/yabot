@@ -1,11 +1,12 @@
 import type { VNode } from "preact";
 import { afterEach, expect, it, vi } from "vitest";
+import { tg } from "../../shared/tg";
 import { Cell } from "../components";
 import { settingsText } from "../text";
 import { ChatPage, combineChat } from "./chat";
-import { LoadError } from "./common";
+import { LoadError, PageTitle } from "./common";
 
-// Renders a page by calling it, keeping memoized values and signals between calls in hook order.
+// Renders a page by calling it, keeping memoized values and signals between calls in hook order; effects run once, as on mount.
 const hooks = vi.hoisted(() => {
   const state = {
     slots: [] as unknown[],
@@ -23,7 +24,7 @@ const hooks = vi.hoisted(() => {
 vi.mock("preact/hooks", async original => ({
   ...await original<typeof import("preact/hooks")>(),
   useMemo: (create: () => unknown) => hooks.slot(create),
-  useEffect: () => {},
+  useEffect: (effect: () => unknown) => void hooks.slot(effect),
   useContext: () => 0,
 }));
 vi.mock("@preact/signals", async original => {
@@ -49,6 +50,7 @@ function findAll(node: unknown, type: unknown): VNode<Record<string, unknown>>[]
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   hooks.slots = [];
 });
 
@@ -112,4 +114,41 @@ it("shows the settings once both requests succeed", async () => {
   expect(entries()).toHaveLength(0);
   await vi.waitFor(() => expect(entries()).toHaveLength(2));
   expect(entries().every(cell => !cell.props.disabled)).toBe(true);
+});
+
+it.each([
+  ["a server error", () => new Response(JSON.stringify({ error: busy }), { status: 503 })],
+  ["no network", () => { throw new TypeError("Failed to fetch"); }],
+] as const)("refreshes the group when the app returns and keeps it on %s", async (_name, failure) => {
+  let activated = () => {};
+  vi.spyOn(tg, "onActivated").mockImplementation(listener => {
+    activated = listener;
+    return () => {};
+  });
+  let title = detail.title;
+  let failing = false;
+  const fetch = vi.fn(async (path: string) => {
+    if (path.endsWith("/settings")) {
+      return new Response(JSON.stringify(settings), { status: 200 });
+    }
+    return failing ? failure() : new Response(JSON.stringify({ ...detail, title }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const detailCalls = () => fetch.mock.calls.filter(([path]) => path === "/api/v1/chats/1").length;
+  const shownTitle = () => findAll(renderChat(1), PageTitle)[0]?.props.children;
+
+  await vi.waitFor(() => expect(shownTitle()).toBe(detail.title));
+  expect(detailCalls()).toBe(1);
+
+  title = "Renamed";
+  activated();
+  expect(detailCalls()).toBe(2);
+  await vi.waitFor(() => expect(shownTitle()).toBe("Renamed"));
+
+  failing = true;
+  activated();
+  expect(detailCalls()).toBe(3);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  expect(findAll(renderChat(1), LoadError)).toHaveLength(0);
+  expect(shownTitle()).toBe("Renamed");
 });
