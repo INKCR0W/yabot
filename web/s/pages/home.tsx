@@ -3,14 +3,14 @@ import { ChatListCell } from "../components/chat-list-cell";
 import { ListSkeleton } from "../components/loading";
 import { GroupIcon } from "../icons";
 import { choiceLabel } from "../language";
-import { takeMyChats } from "../my-chats";
+import { loadMyChats } from "../my-chats";
 import { useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError } from "./common";
 
 export function HomePage() {
   const text = settingsText();
-  const { load, reload } = useLoad(takeMyChats, "home");
+  const { load, reload } = useLoad(loadMyChats, "home");
   const navigate = useNavigate();
 
   const state = load.value;
