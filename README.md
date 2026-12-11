@@ -8,7 +8,7 @@ A self-hosted Telegram bot for managing groups and channels, with join verificat
 
 - **Join verification**: handles join requests as the group's join request guard. Applicants open a verification page in Telegram, complete a Cloudflare Turnstile check, and are approved automatically. Requests that Telegram does not open a page for receive a verification link by private message.
 - **Per-group settings**: time limit, number of attempts, cooldown before reapplying, and whether failed, timed-out or unverifiable requests are declined or left for admins.
-- **Join request surges**: when requests exceed a threshold, new ones are verified as usual, left for admins, or declined, as configured.
+- **Join request surges**: when requests exceed a threshold, new ones are verified as usual, left for admins, declined, or ignored, as configured.
 - **Mini App**: group owners check the bot's rights and status, change settings, view the join request history, and manage the blacklist and command allowlist.
 - **Moderation commands**: `/ban` adds a user to the group blacklist and removes them from the group; `/unban` removes them from the blacklist. Access can be limited to the owner and admins with ban rights, or to the owner only; users on the command allowlist are always allowed.
 - **Maintainer tools**: view all groups, manage a global blacklist (which can ban whole groups), send announcements to all group owners and a status channel, and receive alerts when the verification service fails.

@@ -11,7 +11,7 @@ services:
       - ./data:/var/lib/yabot
       # Log times follow the host time zone. Set TZ in .env to use another one.
       - /etc/localtime:/etc/localtime:ro
-    # Shutdown is sequential, with up to 10 seconds for each of 16 components; most stop at once.
+    # Shutdown is sequential, with up to 10 seconds for each of 15 components; most stop at once.
     stop_grace_period: 170s
     read_only: true
     # SQLite can spill temporary data outside the database directory.
