@@ -1,12 +1,10 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -55,8 +53,6 @@ func TestMigrateAppliesComponentsOnce(t *testing.T) {
 	snapshot := openMigrationSnapshot(t, filepath.Join(s.BackupDir(), name))
 	assertMigrationTable(t, snapshot, "schema_migrations", false)
 	assertMigrationTable(t, snapshot, "items", false)
-	assertUpgradeBackup(t, snapshot, "")
-	assertUpgradeBackup(t, s.Read(), "")
 
 	mustMigrate(t, s, sets...)
 	if got := assertMigrationRecords(t, s.Read(), versions...); !slices.Equal(got, records) {
@@ -86,7 +82,6 @@ func TestMigrateBacksUpDataWithoutMigrationHistory(t *testing.T) {
 	assertBackupIDs(t, path, 42)
 	snapshot := openMigrationSnapshot(t, path)
 	assertMigrationTable(t, snapshot, "schema_migrations", false)
-	assertUpgradeBackup(t, snapshot, "")
 }
 
 func TestMigrateRejectsInvalidSetsBeforeChangingDatabase(t *testing.T) {
@@ -153,7 +148,8 @@ func TestMigrateRejectsNewerOrUnknownComponents(t *testing.T) {
 
 func TestMigrateRollsBackOnlyFailedComponentAndCanResume(t *testing.T) {
 	deps := newTestDeps(t)
-	deps.Now = backupTestTime
+	stamp := backupTestTime()
+	deps.Now = func() time.Time { return stamp }
 	s := openTestStore(t, t.Context(), deps)
 	committed := []Migration{{Component: "zeta", Version: 1, SQL: `CREATE TABLE completed (id INTEGER PRIMARY KEY)`}}
 	failing := []Migration{
@@ -167,17 +163,34 @@ func TestMigrateRollsBackOnlyFailedComponentAndCanResume(t *testing.T) {
 	assertMigrationTable(t, s.Read(), "completed", true)
 	assertMigrationTable(t, s.Read(), "items", false)
 	assertMigrationTable(t, s.Read(), "later_items", false)
-	name := findMigrationSnapshot(t, s.BackupDir(), backupTestTime())
+	name := findMigrationSnapshot(t, s.BackupDir(), stamp)
 	assertMigrationBackupNames(t, s.BackupDir(), name)
-	assertUpgradeBackup(t, s.Read(), name)
 
+	if _, err := s.write.ExecContext(t.Context(), `CREATE TABLE store_upgrade (
+		id INTEGER PRIMARY KEY CHECK (id = 1), target TEXT NOT NULL, backup TEXT NOT NULL, started_at INTEGER NOT NULL
+	)`); err != nil {
+		t.Fatalf("create legacy upgrade table: %v", err)
+	}
+	_, target, _ := parseBackupName(name)
+	if _, err := s.write.ExecContext(t.Context(), `INSERT INTO store_upgrade VALUES (1, ?, ?, ?)`,
+		target, name, stamp.UnixMilli()); err != nil {
+		t.Fatalf("record legacy upgrade marker: %v", err)
+	}
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatalf("stop store before retry: %v", err)
+	}
+	s = openTestStore(t, t.Context(), deps)
+	stamp = stamp.Add(time.Second)
 	failing[1].SQL = `INSERT INTO items VALUES (7); INSERT INTO items VALUES (8);`
 	mustMigrate(t, s, committed, failing, later)
 	assertMigrationRecords(t, s.Read(), migrationVersion{"alpha", 1}, migrationVersion{"alpha", 2}, migrationVersion{"beta", 1}, migrationVersion{"zeta", 1})
 	assertMigrationTable(t, s.Read(), "later_items", true)
 	assertBatchIDs(t, s, 7, 8)
-	assertMigrationBackupNames(t, s.BackupDir(), name)
-	assertUpgradeBackup(t, s.Read(), "")
+	dir := s.BackupDir()
+	retry := findMigrationSnapshot(t, dir, stamp)
+	assertMigrationBackupNames(t, dir, name, retry)
+	assertMigrationTable(t, openMigrationSnapshot(t, filepath.Join(dir, name)), "completed", false)
+	assertMigrationRecords(t, openMigrationSnapshot(t, filepath.Join(dir, retry)), migrationVersion{"zeta", 1})
 }
 
 func TestMigratePreservesConstraintErrorAfterRollback(t *testing.T) {
@@ -390,109 +403,6 @@ func TestMigrateKeepsSnapshotBeforeAllComponentUpgrades(t *testing.T) {
 	assertMigrationBackupNames(t, s.BackupDir(), name)
 }
 
-func TestMigrateReusesSnapshotAcrossPartialUpgradeRestarts(t *testing.T) {
-	ctx := t.Context()
-	deps := newTestDeps(t)
-	deps.BackupKeep = 2
-	stamp := backupTestTime()
-	deps.Now = func() time.Time { return stamp }
-	var log bytes.Buffer
-	deps.Log = slog.New(slog.NewTextHandler(&log, nil))
-	s := openTestStore(t, ctx, deps)
-	dir := s.BackupDir()
-	initial, upgrade := migrationUpgradeSteps()
-	flags := failingFlagsUpgrade()
-	mustMigrate(t, s, initial, flags[:1])
-	first := findMigrationSnapshot(t, dir, stamp)
-	stamp = stamp.Add(time.Second)
-	assertMigrationErrorContains(t, s.Migrate(ctx, upgrade, flags), "flags", "version 2", "missing_table")
-	name := findMigrationSnapshot(t, dir, stamp)
-	assertUpgradeBackup(t, s.Read(), name)
-
-	for attempt := 0; attempt <= deps.BackupKeep; attempt++ {
-		if err := s.Stop(ctx); err != nil {
-			t.Fatalf("stop store before retry %d: %v", attempt+1, err)
-		}
-		stamp = stamp.Add(time.Second)
-		log.Reset()
-		s = openTestStore(t, ctx, deps)
-		assertMigrationErrorContains(t, s.Migrate(ctx, upgrade, flags), "flags", "version 2", "missing_table")
-		if !slices.ContainsFunc(strings.Split(log.String(), "\n"), func(line string) bool {
-			return strings.Contains(line, "level=INFO ") && strings.Contains(line, "reusing") && strings.Contains(line, name)
-		}) {
-			t.Errorf("retry %d did not log reuse of %q at Info level: %s", attempt+1, name, &log)
-		}
-	}
-	assertMigrationBackupNames(t, dir, first, name)
-	assertUpgradeBackup(t, s.Read(), name)
-	assertMigrationRecords(t, s.Read(), migrationVersion{"flags", 1}, migrationVersion{"items", 1}, migrationVersion{"items", 2})
-	assertMigrationTable(t, s.Read(), "upgraded_items", true)
-	assertMigrationTable(t, s.Read(), "upgraded_flags", false)
-
-	snapshot := openMigrationSnapshot(t, filepath.Join(dir, name))
-	assertMigrationRecords(t, snapshot, migrationVersion{"flags", 1}, migrationVersion{"items", 1})
-	assertMigrationTable(t, snapshot, "upgraded_items", false)
-	assertMigrationTable(t, snapshot, "upgraded_flags", false)
-	assertUpgradeBackup(t, snapshot, "")
-
-	flags[1].SQL = "CREATE TABLE upgraded_flags (id INTEGER PRIMARY KEY)"
-	mustMigrate(t, s, upgrade, flags)
-	assertMigrationRecords(t, s.Read(), migrationVersion{"flags", 1}, migrationVersion{"flags", 2}, migrationVersion{"items", 1}, migrationVersion{"items", 2})
-	assertUpgradeBackup(t, s.Read(), "")
-	assertMigrationBackupNames(t, dir, first, name)
-}
-
-func TestMigrateCreatesNewSnapshotAfterRestoringDifferentTarget(t *testing.T) {
-	ctx := t.Context()
-	deps := newTestDeps(t)
-	deps.BackupKeep = 3
-	stamp := backupTestTime()
-	deps.Now = func() time.Time { return stamp }
-	s := openTestStore(t, ctx, deps)
-	dir := s.BackupDir()
-	initial, upgrade := migrationUpgradeSteps()
-	flags := failingFlagsUpgrade()
-	mustMigrate(t, s, initial, flags[:1])
-	upgrade[1].SQL += `; INSERT INTO items VALUES (42)`
-	stamp = stamp.Add(time.Second)
-	assertMigrationErrorContains(t, s.Migrate(ctx, upgrade, flags), "flags", "version 2", "missing_table")
-	targetA := findMigrationSnapshot(t, dir, stamp)
-	assertUpgradeBackup(t, s.Read(), targetA)
-
-	flags[1].SQL = "CREATE TABLE upgraded_flags (id INTEGER PRIMARY KEY)"
-	targetBFlags := append(slices.Clone(flags), Migration{Component: "flags", Version: 3, SQL: "INSERT INTO upgraded_flags VALUES (1)"})
-	stamp = stamp.Add(time.Second)
-	mustMigrate(t, s, upgrade, targetBFlags)
-	targetB := findMigrationSnapshot(t, dir, stamp)
-	path := filepath.Join(dir, targetB)
-	t.Run("snapshot has no upgrade marker", func(t *testing.T) {
-		assertUpgradeBackup(t, openMigrationSnapshot(t, path), "")
-	})
-
-	if err := s.Stop(ctx); err != nil {
-		t.Fatalf("stop store before restore: %v", err)
-	}
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read snapshot for restore: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(deps.Dir, "yabot.db"), contents, 0600); err != nil {
-		t.Fatalf("restore database: %v", err)
-	}
-
-	if _, err := os.Stat(filepath.Join(dir, targetA)); err != nil {
-		t.Fatalf("check original target A snapshot still exists: %v", err)
-	}
-	stamp = stamp.Add(time.Second)
-	s = openTestStore(t, ctx, deps)
-	mustMigrate(t, s, upgrade, flags)
-	retry := findMigrationSnapshot(t, dir, stamp)
-	assertMigrationBackupNames(t, dir, targetA, targetB, retry)
-	assertBackupIDs(t, filepath.Join(dir, targetA))
-	assertBackupIDs(t, filepath.Join(dir, retry), 42)
-	assertMigrationRecords(t, s.Read(), migrationVersion{"flags", 1}, migrationVersion{"flags", 2}, migrationVersion{"items", 1}, migrationVersion{"items", 2})
-}
-
 func TestMigrateCreatesNewSnapshotAfterRestoringSameTarget(t *testing.T) {
 	ctx := t.Context()
 	deps := newTestDeps(t)
@@ -551,90 +461,6 @@ func TestMigrateCreatesNewSnapshotAfterRestoringSameTarget(t *testing.T) {
 	assertBackupIDs(t, filepath.Join(dir, newSnapshot), recoveredItemID)
 	assertMigrationRecords(t, s.Read(), migrationVersion{"flags", 1}, migrationVersion{"flags", 2}, migrationVersion{"items", 1}, migrationVersion{"items", 2})
 	assertBatchIDs(t, s, 2, recoveredItemID)
-}
-
-func TestMigrateRecreatesMissingMarkedSnapshot(t *testing.T) {
-	deps := newTestDeps(t)
-	stamp := backupTestTime()
-	deps.Now = func() time.Time { return stamp }
-	s := openTestStore(t, t.Context(), deps)
-	dir := s.BackupDir()
-	initial, upgrade := migrationUpgradeSteps()
-	flags := failingFlagsUpgrade()
-	mustMigrate(t, s, initial, flags[:1])
-	baseline := findMigrationSnapshot(t, dir, stamp)
-	stamp = stamp.Add(time.Second)
-	assertMigrationErrorContains(t, s.Migrate(t.Context(), upgrade, flags), "flags", "version 2", "missing_table")
-	first := findMigrationSnapshot(t, dir, stamp)
-	assertUpgradeBackup(t, s.Read(), first)
-	if err := os.Remove(filepath.Join(dir, first)); err != nil {
-		t.Fatalf("remove marked snapshot: %v", err)
-	}
-
-	stamp = stamp.Add(time.Second)
-	assertMigrationErrorContains(t, s.Migrate(t.Context(), upgrade, flags), "flags", "version 2", "missing_table")
-	second := findMigrationSnapshot(t, dir, stamp)
-	assertMigrationBackupNames(t, dir, baseline, second)
-	assertUpgradeBackup(t, s.Read(), second)
-	snapshot := openMigrationSnapshot(t, filepath.Join(dir, second))
-	assertUpgradeBackup(t, snapshot, "")
-	assertMigrationRecords(t, snapshot, migrationVersion{"flags", 1}, migrationVersion{"items", 1}, migrationVersion{"items", 2})
-}
-
-func TestMigrateRotationKeepsMarkedSnapshot(t *testing.T) {
-	deps := newTestDeps(t)
-	stamp := backupTestTime()
-	deps.Now = func() time.Time { return stamp }
-	deps.BackupKeep = 1
-	s := openTestStore(t, t.Context(), deps)
-	dir := s.BackupDir()
-	initial, upgrade := migrationUpgradeSteps()
-	flags := failingFlagsUpgrade()
-	mustMigrate(t, s, initial, flags[:1])
-	stamp = stamp.Add(time.Second)
-	assertMigrationErrorContains(t, s.Migrate(t.Context(), upgrade, flags), "flags", "version 2", "missing_table")
-	marked := findMigrationSnapshot(t, dir, stamp)
-	newer := strings.Replace(marked, "20261125", "20261126", 1)
-	if err := os.WriteFile(filepath.Join(dir, newer), nil, 0600); err != nil {
-		t.Fatalf("write newer snapshot fixture: %v", err)
-	}
-
-	assertMigrationErrorContains(t, s.Migrate(t.Context(), upgrade, flags), "flags", "version 2", "missing_table")
-	assertMigrationBackupNames(t, dir, marked)
-	assertUpgradeBackup(t, s.Read(), marked)
-	assertMigrationRecords(t, openMigrationSnapshot(t, filepath.Join(dir, marked)), migrationVersion{"flags", 1}, migrationVersion{"items", 1})
-}
-
-func TestMigrateClearsMarkerAfterFinalComponentCommitted(t *testing.T) {
-	s := openTestStore(t, t.Context(), newTestDeps(t))
-	initial, upgrade := migrationUpgradeSteps()
-	mustMigrate(t, s, initial)
-	mustMigrate(t, s, upgrade)
-	names := backupTestEntries(t, s.BackupDir())
-	if len(names) != 2 {
-		t.Fatalf("backup directory entries = %v, want two snapshots", names)
-	}
-	if _, err := s.write.ExecContext(t.Context(), `INSERT INTO store_upgrade (id, target, backup, started_at) VALUES (1, ?, ?, ?)`,
-		"0123456789ab", names[1], time.Now().UnixMilli()); err != nil {
-		t.Fatalf("simulate interruption before clearing upgrade marker: %v", err)
-	}
-
-	mustMigrate(t, s, upgrade)
-	assertUpgradeBackup(t, s.Read(), "")
-	assertMigrationBackupNames(t, s.BackupDir(), names...)
-}
-
-func TestMigrateAddsMarkerTableToExistingDatabase(t *testing.T) {
-	s := openTestStore(t, t.Context(), newTestDeps(t))
-	initial, upgrade := migrationUpgradeSteps()
-	mustMigrate(t, s, initial)
-	if _, err := s.write.ExecContext(t.Context(), "DROP TABLE store_upgrade"); err != nil {
-		t.Fatalf("simulate database created before upgrade tracking: %v", err)
-	}
-
-	mustMigrate(t, s, upgrade)
-	assertMigrationRecords(t, s.Read(), migrationVersion{"items", 1}, migrationVersion{"items", 2})
-	assertUpgradeBackup(t, s.Read(), "")
 }
 
 func TestMigrateRotatesOnlyPremigrationSnapshots(t *testing.T) {
@@ -1029,19 +855,6 @@ func assertMigrationTable(t *testing.T, db *sql.DB, name string, want bool) {
 	}
 	if exists != want {
 		t.Errorf("table %q exists = %t, want %t", name, exists, want)
-	}
-}
-
-func assertUpgradeBackup(t *testing.T, db *sql.DB, want string) {
-	t.Helper()
-	var backup string
-	err := db.QueryRowContext(t.Context(), "SELECT backup FROM store_upgrade").Scan(&backup)
-	if want == "" {
-		if !errors.Is(err, sql.ErrNoRows) {
-			t.Fatalf("upgrade marker backup = %q, error = %v, want no marker", backup, err)
-		}
-	} else if err != nil || backup != want {
-		t.Fatalf("upgrade marker backup = %q, error = %v, want %q", backup, err, want)
 	}
 }
 

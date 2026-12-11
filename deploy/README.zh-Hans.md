@@ -173,9 +173,9 @@ docker compose up -d
 docker compose logs --tail=100 -f
 ```
 
-新版本要迁移数据库时（第一次部署的空库也算），store 会先做一份快照再迁移，日志里是带文件路径的 `store backup published`。快照在 `data/backup/`，文件名形如 `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 位十六进制>.db`。每个迁移完的组件记一条 `store component migrated`。上次升级中途失败、这次重试时，可能看到 `reusing store backup before migration`，表示沿用了上次的快照。
+新版本要迁移数据库时（第一次部署的空库也算），store 会先做一份快照再迁移，日志里是带文件路径的 `store backup published`。快照在 `data/backup/`，文件名形如 `yabot-premigrate-YYYYMMDDThhmmss.sssZ-<12 位十六进制>.db`。每个迁移完的组件记一条 `store component migrated`。
 
-回滚：把 `docker-compose.yml` 里的 `image` 改成升级前记下的 digest（形如 `inkcrow/yabot@sha256:…`；正式版也可以写旧版本号），把 `config.toml.bak` 换回 `config.toml`（升级时按新示例改过配置的话，旧镜像不认识新配置项，会报 `unknown TOML keys` 起不来），再 `docker compose pull && docker compose up -d`。数据库结构没变的话，直接用现在的库启动就行。新版本改过数据库结构的话，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。
+回滚：把 `docker-compose.yml` 里的 `image` 改成升级前记下的 digest（形如 `inkcrow/yabot@sha256:…`；正式版也可以写旧版本号），把 `config.toml.bak` 换回 `config.toml`（升级时按新示例改过配置的话，旧镜像不认识新配置项，会报 `unknown TOML keys` 起不来），再 `docker compose pull && docker compose up -d`。数据库结构没变的话，直接用现在的库启动就行。新版本改过数据库结构的话，旧版本会拒绝启动，日志里是 `store migration component … binary knows version …`。这时先改好 `image` 并 `pull`，再按第 7 节的恢复脚本换回那份迁移前快照（`data/backup/yabot-premigrate-*.db`），脚本最后的 `up -d` 启动的就是旧版本。这次升级有多张迁移前快照时，用最早那张。顺序不能反：先恢复、后改版本的话，新版本会把快照再迁移一遍。快照之后写入的数据会丢掉。
 
 迁移前快照放满 `store.backup_keep` 天（默认 7 天）后，会在每天备份时被删掉；短时间内连续升级多次，迁移前快照也只留最近 `store.backup_keep` 份。要回滚的话，尽快确认本地或异机上还有可用的迁移前快照。
 

@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,18 +27,6 @@ type Migration struct {
 type migrationComponent struct {
 	name       string
 	migrations []Migration
-}
-
-const createUpgradeTable = `CREATE TABLE IF NOT EXISTS main.store_upgrade (
-	id INTEGER PRIMARY KEY CHECK (id = 1),
-	target TEXT NOT NULL,
-	backup TEXT NOT NULL,
-	started_at INTEGER NOT NULL
-)`
-
-type upgradeMarker struct {
-	target string
-	backup string
 }
 
 // Migrate applies registered components between Open and Start, committing each component independently.
@@ -68,18 +55,8 @@ func (s *Store) Migrate(ctx context.Context, sets ...[]Migration) error {
 	needsMigration := slices.ContainsFunc(components, func(component migrationComponent) bool {
 		return current[component.name] < len(component.migrations)
 	})
-	var marker *upgradeMarker
-	if hasTable || needsMigration {
-		if _, err := s.write.ExecContext(ctx, createUpgradeTable); err != nil {
-			return fmt.Errorf("create store upgrade table: %w", err)
-		}
-		marker, err = readUpgradeMarker(ctx, s.write)
-		if err != nil {
-			return err
-		}
-	}
 	if needsMigration {
-		if err := s.prepareUpgrade(ctx, migrationTarget(components), marker); err != nil {
+		if err := s.backupBeforeMigration(ctx, migrationTarget(components)); err != nil {
 			return fmt.Errorf("back up store before migration: %w", err)
 		}
 	}
@@ -94,32 +71,10 @@ func (s *Store) Migrate(ctx context.Context, sets ...[]Migration) error {
 		hasTable = true
 		s.log.Info("store component migrated", "component", component.name, "from_version", from, "to_version", len(component.migrations))
 	}
-	if marker != nil || needsMigration {
-		return s.clearUpgradeMarker(ctx)
-	}
 	return nil
 }
 
-func readUpgradeMarker(ctx context.Context, db *sql.DB) (*upgradeMarker, error) {
-	var marker upgradeMarker
-	err := db.QueryRowContext(ctx, `SELECT target, backup FROM main.store_upgrade WHERE id = 1`).Scan(&marker.target, &marker.backup)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read store upgrade marker: %w", err)
-	}
-	return &marker, nil
-}
-
-func (s *Store) clearUpgradeMarker(ctx context.Context) error {
-	if _, err := s.write.ExecContext(ctx, `DELETE FROM main.store_upgrade WHERE id = 1`); err != nil {
-		return fmt.Errorf("clear store upgrade marker: %w", err)
-	}
-	return nil
-}
-
-func (s *Store) prepareUpgrade(ctx context.Context, target string, marker *upgradeMarker) error {
+func (s *Store) backupBeforeMigration(ctx context.Context, target string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -129,52 +84,13 @@ func (s *Store) prepareUpgrade(ctx context.Context, target string, marker *upgra
 	if err != nil {
 		return err
 	}
-	path, err := markedBackupPath(dir, target, marker)
-	if err != nil {
-		return err
-	}
-	if path != "" {
-		s.log.Info("reusing store backup before migration", "path", path, "target", target)
-		_, err := pruneBackups(files.preMigration, dir, marker.backup, s.backupKeep)
-		return err
-	}
-	// Commit the deletion before VACUUM INTO can copy a stale marker into the snapshot.
-	if marker != nil {
-		if err := s.clearUpgradeMarker(ctx); err != nil {
-			return err
-		}
-	}
 	path, size, err := s.createBackup(ctx, dir, target)
 	if err != nil {
 		return err
 	}
-	name := filepath.Base(path)
-	if _, err := s.write.ExecContext(ctx, `INSERT INTO main.store_upgrade (id, target, backup, started_at)
-		VALUES (1, ?, ?, ?)`,
-		target, name, time.Now().UnixMilli()); err != nil {
-		return fmt.Errorf("record store upgrade marker: %w", err)
-	}
-	deleted, err := pruneBackups(files.preMigration, dir, name, s.backupKeep)
+	deleted, err := pruneBackups(files.preMigration, dir, filepath.Base(path), s.backupKeep)
 	s.log.Info("store backup published", "path", path, "size_bytes", size, "duration", time.Since(start), "deleted", deleted)
 	return err
-}
-
-func markedBackupPath(dir, target string, marker *upgradeMarker) (string, error) {
-	if marker == nil || marker.target != target || !filepath.IsLocal(marker.backup) || filepath.Base(marker.backup) != marker.backup {
-		return "", nil
-	}
-	path := filepath.Join(dir, marker.backup)
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("check marked store backup %q: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", nil
-	}
-	return path, nil
 }
 
 func (s *Store) beginMigration() error {
