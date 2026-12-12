@@ -432,25 +432,11 @@ func TestReadRecentHistoryDeliversRowsBeforeCorruption(t *testing.T) {
 	}
 }
 
-func TestSessionWritesUsePreparedStatementsWhenOffered(t *testing.T) {
-	prepared := newSessionWrites(newGuardTestStore(t))
-	for _, e := range []execer{prepared.upsert, prepared.delete, prepared.history} {
-		if _, ok := e.(*store.Statement); !ok {
-			t.Errorf("write with a real store uses %T, want a prepared statement", e)
-		}
-	}
-	plain := newSessionWrites(struct{}{})
-	for _, e := range []execer{plain.upsert, plain.delete, plain.history} {
-		if _, ok := e.(plainExec); !ok {
-			t.Errorf("write with a plain store uses %T, want plain SQL", e)
-		}
-	}
-}
-
 func TestGuardWritesWithPreparedStatementsOfItsStore(t *testing.T) {
 	db := newGuardTestStore(t)
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Store = db })
-	if _, ok := r.g.writes.upsert.(*store.Statement); !ok {
-		t.Errorf("guard writes with %T, want a prepared statement of its store", r.g.writes.upsert)
+	if r.g.writes.upsert != db.Statement(upsertSession) || r.g.writes.delete != db.Statement(deleteSessionSQL) ||
+		r.g.writes.history != db.Statement(insertHistorySQL) {
+		t.Error("guard did not use its store's session and history statements")
 	}
 }

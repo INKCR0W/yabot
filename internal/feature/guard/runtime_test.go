@@ -2,7 +2,6 @@ package guard
 
 import (
 	"context"
-	"database/sql"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -81,11 +80,10 @@ func (f *runtimeFault) take() error {
 }
 
 type runtimeStore struct {
+	*store.Store
 	runtimeFault
 	writes chan runtimeWrite
 }
-
-func (*runtimeStore) Read() *sql.DB { panic("runtime store has no database") }
 
 func (s *runtimeStore) Write(op store.Op, done func(error)) error {
 	if err := s.take(); err != nil {
@@ -179,13 +177,14 @@ func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHar
 	t.Helper()
 	r := &runtimeHarness{t: t, clock: scheduler.NewFakeClock(time.Unix(1_800_000_000, 0)), metrics: metrics.NewSet(),
 		writes: make(chan runtimeWrite, 64), sends: make(chan sender.Request, 64), reports: make(chan runtimeReport, 64), timers: make(chan time.Time, 64)}
-	r.store, r.sender = &runtimeStore{writes: r.writes}, &runtimeSender{sends: r.sends}
+	registry, db := newGuardSettingsRegistry(t)
+	r.store, r.sender = &runtimeStore{Store: db, writes: r.writes}, &runtimeSender{sends: r.sends}
 	var verifiers verifier.Registry
 	if err := verifiers.Register(runtimeVerifier{}); err != nil {
 		t.Fatal(err)
 	}
 	chatView := runtimeChats{reports: r.reports}
-	d := Deps{Store: r.store, Sender: r.sender, Chats: chatView, Reporter: chatView, Settings: newGuardSettingsRegistry(t),
+	d := Deps{Store: r.store, Sender: r.sender, Chats: chatView, Reporter: chatView, Settings: registry,
 		Notifier:     noticeSink(func(notify.Notice) {}),
 		UserLanguage: func(int64) string { return "" }, Catalog: i18n.New(i18n.Deps{}), Verifiers: &verifiers,
 		Now: r.clock.Now, Skew: telegram.NewTimeSkew(nil, nil),

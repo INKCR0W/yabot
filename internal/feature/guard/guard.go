@@ -28,6 +28,7 @@ const SpaceGuard dispatch.Space = 2
 const joinRoute = "chat_join_request"
 
 type guardStore interface {
+	Statement(string) *store.Statement
 	Read() *sql.DB
 	Write(store.Op, func(error)) error
 	WriteWait(context.Context, store.Op) error

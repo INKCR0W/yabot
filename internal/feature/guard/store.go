@@ -61,34 +61,15 @@ const insertHistorySQL = `INSERT INTO guard_history
     (chat_id, user_id, query_hash, req_date, update_id, result, reason, recv_at, deadline, deciding_since, closed_at, mode)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-type execer interface {
-	Exec(tx *sql.Tx, args ...any) (sql.Result, error)
-}
-
-type plainExec string
-
-func (q plainExec) Exec(tx *sql.Tx, args ...any) (sql.Result, error) {
-	return tx.Exec(string(q), args...)
-}
-
-// sessionWrites builds the session and history write operations.
-// A store that offers prepared statements gets them; any other store runs the plain SQL.
 type sessionWrites struct {
-	upsert, delete, history execer
+	upsert, delete, history *store.Statement
 }
 
-func newSessionWrites(db any) sessionWrites {
-	prepared, ok := db.(interface{ Statement(string) *store.Statement })
-	statement := func(query string) execer {
-		if ok {
-			return prepared.Statement(query)
-		}
-		return plainExec(query)
-	}
+func newSessionWrites(db guardStore) sessionWrites {
 	return sessionWrites{
-		upsert:  statement(upsertSession),
-		delete:  statement(deleteSessionSQL),
-		history: statement(insertHistorySQL),
+		upsert:  db.Statement(upsertSession),
+		delete:  db.Statement(deleteSessionSQL),
+		history: db.Statement(insertHistorySQL),
 	}
 }
 

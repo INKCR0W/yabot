@@ -11,12 +11,13 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
+	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
 func TestGuardSettingsRender(t *testing.T) {
-	registry := newGuardSettingsRegistry(t)
+	registry, _ := newGuardSettingsRegistry(t)
 	handle, err := registerSettings(registry, []string{"test", "turnstile"})
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +110,7 @@ func TestGuardSettingsRender(t *testing.T) {
 }
 
 func TestGuardSettingsWithoutTurnstile(t *testing.T) {
-	registry := newGuardSettingsRegistry(t)
+	registry, _ := newGuardSettingsRegistry(t)
 	handle, err := registerSettings(registry, []string{"first", "second"})
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +122,7 @@ func TestGuardSettingsWithoutTurnstile(t *testing.T) {
 }
 
 func TestGuardSettingsPatchValidation(t *testing.T) {
-	registry := newGuardSettingsRegistry(t)
+	registry, _ := newGuardSettingsRegistry(t)
 	handle, err := registerSettings(registry, []string{"turnstile", "test"})
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +186,7 @@ func TestGuardSettingsPatchValidation(t *testing.T) {
 }
 
 func TestGuardSettingsKeepsFailurePoliciesIndependent(t *testing.T) {
-	registry := newGuardSettingsRegistry(t)
+	registry, _ := newGuardSettingsRegistry(t)
 	handle, err := registerSettings(registry, []string{"turnstile"})
 	if err != nil {
 		t.Fatal(err)
@@ -222,20 +223,21 @@ func TestGuardSettingsKeepsFailurePoliciesIndependent(t *testing.T) {
 	}
 }
 
-func newGuardSettingsRegistry(t *testing.T) *settings.Registry {
+func newGuardSettingsRegistry(t *testing.T) (*settings.Registry, *store.Store) {
 	t.Helper()
 	catalog := i18n.New(i18n.Deps{})
 	if err := catalog.Register("guard", guardTranslations); err != nil {
 		t.Fatal(err)
 	}
+	db := newGuardTestStore(t, settings.Migrations())
 	registry, err := settings.New(settings.Deps{
-		Store: newGuardTestStore(t, settings.Migrations()), Catalog: catalog,
+		Store: db, Catalog: catalog,
 		Janitor: janitor.New(janitor.Deps{}), Erasure: erasure.New(), AuditRetention: 90 * 24 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return registry
+	return registry, db
 }
 
 func checkGuardTranslation(t *testing.T, key, label string) {
