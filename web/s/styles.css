@@ -198,6 +198,11 @@ button.settings-cell:active {
   white-space: nowrap;
 }
 
+.settings-read-only ~ .settings-section .settings-select-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .settings-select-chevron {
   display: flex;
   flex: none;
@@ -523,6 +528,7 @@ button.settings-cell:active {
 
 .settings-name-id {
   color: var(--c-sub);
+  white-space: normal;
 }
 
 .settings-slow-hint {
@@ -695,11 +701,11 @@ button.settings-cell:active {
 
 .settings-badge {
   display: inline-block;
+  max-width: 100%;
   padding: 0.0625rem 0.4375rem;
   border: 0.0625rem solid currentColor;
   border-radius: 0.5625rem;
   font-size: 0.75rem;
-  white-space: nowrap;
 }
 
 .settings-badge[data-tone="ok"] {

@@ -273,7 +273,7 @@ function PeerList({ path, peersPath, namesPath: namesBase, title, chatID }: List
           <button class="settings-peer-action" type="submit" disabled={addID === undefined}>{text.add}</button>
         </form>
         {ref && !preview && <Cell title={<span role="status">{text.peerLookupPending}</span>} />}
-        {readyPeer && <Cell title={peerTitle(readyPeer)} subtitle={peerDetails} ellipsis />}
+        {readyPeer && <Cell title={peerTitle(readyPeer)} subtitle={peerDetails} ellipsis={Boolean(readyPeer.name)} />}
         {preview?.kind === "missing" && <Cell title={text.peerNotFound} />}
         {message && <p class="settings-field-error" id={errorID} role="alert">{message}</p>}
       </Section>
@@ -295,7 +295,7 @@ function PeerList({ path, peersPath, namesPath: namesBase, title, chatID }: List
                       class={entered.value === entry.id ? "settings-peer-row settings-row-enter" : "settings-peer-row"}
                       title={needsName(entry, scope) ? <NameTitle id={entry.id} names={names} /> : row.title}
                       subtitle={row.subtitle}
-                      ellipsis
+                      ellipsis={Boolean(entry.title || name?.name)}
                       value={<button class="settings-peer-action" type="button" data-tone="danger" disabled={busy}
                         aria-label={text.removePeerLabel(label)} onClick={() => removePeer(entry)}>{text.remove}</button>}
                     />
