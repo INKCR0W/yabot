@@ -62,7 +62,6 @@
 
 @media (min-width: 400px) {
   .verify .card {
-    margin-inline: 12px;
     padding-inline: 16px;
     border: 1px solid var(--c-sep);
   }

@@ -18,7 +18,7 @@ export function SkeletonRows({ rows, badge }: { rows: number; badge?: boolean })
   return (
     <>
       {Array.from({ length: rows }, (_, index) => (
-        <div class="settings-cell settings-skeleton-row" key={index} aria-hidden="true">
+        <div class="settings-cell" key={index} aria-hidden="true">
           <span class="settings-cell-main">
             <span class="settings-cell-title"><Bar width={`${50 + (index % 3) * 8}%`} /></span>
             <span class="settings-cell-subtitle"><Bar width={`${30 + (index % 2) * 10}%`} /></span>
@@ -55,7 +55,7 @@ export function ListSkeleton({ rows, badge, avatar, header, shown }: ListSkeleto
       <div class="settings-section-card">
         {avatar
           ? Array.from({ length: rows }, (_, index) => (
-            <div class="settings-cell settings-skeleton-row" key={index} aria-hidden="true">
+            <div class="settings-cell" key={index} aria-hidden="true">
               <span class="settings-bar settings-bar-avatar" />
               <span class="settings-cell-main">
                 <span class="settings-cell-title"><Bar width={`${55 + (index % 2) * 10}%`} /></span>

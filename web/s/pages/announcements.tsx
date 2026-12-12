@@ -157,7 +157,6 @@ export function AnnouncementsPage() {
       <Section header={text.newAnnouncement}>
         <TextArea
           label={text.newAnnouncement}
-          hideLabel
           value={announcement.value}
           placeholder={text.announcementPlaceholder}
           maxLength={announcementLimit}

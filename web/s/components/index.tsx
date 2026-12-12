@@ -151,41 +151,36 @@ export function DurationSelect({ value, saved, min, max, step, lang = language()
   return <MenuSelect {...control} value={String(value)} options={options} onChange={(option) => onChange(Number(option))} />;
 }
 
-type TextFieldProps = ControlProps & {
+type TextFieldProps = {
   label: string;
-  hideLabel?: boolean;
+  disabled?: boolean;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   maxLength?: number;
   error?: string;
-  inputMode?: string;
 };
 
 function TextField({
-  id, describedBy, invalid, disabled, label, hideLabel, value, onChange, placeholder, maxLength, error, inputMode, multiline,
+  disabled, label, value, onChange, placeholder, maxLength, error, multiline,
 }: TextFieldProps & { multiline?: boolean }) {
-  const localID = useId();
-  const fieldID = id ?? localID;
+  const fieldID = useId();
   const errorID = error ? `${fieldID}-error` : undefined;
   const counterID = maxLength !== undefined ? `${fieldID}-counter` : undefined;
-  const description = [describedBy, errorID, counterID].filter(Boolean).join(" ") || undefined;
+  const description = [errorID, counterID].filter(Boolean).join(" ") || undefined;
   const props = {
-    id: fieldID,
     value,
     disabled,
     placeholder,
     maxLength,
-    inputMode,
-    "aria-label": hideLabel ? label : undefined,
+    "aria-label": label,
     "aria-describedby": description,
-    "aria-invalid": invalid || Boolean(error) || undefined,
+    "aria-invalid": error ? true : undefined,
     onInput: (event: TargetedEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange(event.currentTarget.value),
   };
 
   return (
     <div class="settings-text-field">
-      {!hideLabel && <label class="settings-text-label" htmlFor={fieldID}>{label}</label>}
       {multiline
         ? <textarea class="settings-text-area" {...props} />
         : <input class="settings-text-input" type="text" {...props} />}

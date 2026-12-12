@@ -1,6 +1,6 @@
 import type { APIResult } from "../shared/api";
 import { setLanguagePreference } from "../shared/lang";
-import { start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
+import { mainAction, start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
 
 export type WidgetEvent = Extract<Event, { type: "token" | "widget-ready" | "widget-failed" }>;
 
@@ -66,6 +66,9 @@ export function run(deps: Deps): (event: Event) => void {
 
   const apply = ([next, effects]: [State, Effect[]]) => {
     state = next;
+    if (state.screen === "passed" || mainAction(state) === "close") {
+      clearInterval(ticker);
+    }
     deps.show(state);
     effects.forEach(perform);
   };
@@ -74,8 +77,8 @@ export function run(deps: Deps): (event: Event) => void {
     apply(step(state, event));
   }
 
+  const ticker = setInterval(() => dispatch({ type: "tick", nowMs: Date.now() }), tickMs);
   apply(start(Date.now()));
-  setInterval(() => dispatch({ type: "tick", nowMs: Date.now() }), tickMs);
   return dispatch;
 }
 

@@ -177,7 +177,6 @@ function AlertsForm({ data, onForbidden }: { data: Alerts; onForbidden: (message
       <Section header={text.statusChannel} footer={channelTitle ? `${channelTitle} · ${text.channelFooter}` : text.channelFooter}>
         <TextInput
           label={text.statusChannel}
-          hideLabel
           value={form.value.status_channel}
           placeholder={text.channelPlaceholder}
           disabled={saving.value}

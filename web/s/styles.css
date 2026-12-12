@@ -56,15 +56,13 @@ button.settings-cell:active {
 
 .settings-cell + .settings-cell,
 .settings-field-error + .settings-cell,
-.settings-field + .settings-field,
-.settings-text-field + .settings-text-field {
+.settings-field + .settings-field {
   position: relative;
 }
 
 .settings-cell + .settings-cell::before,
 .settings-field-error + .settings-cell::before,
-.settings-field + .settings-field::before,
-.settings-text-field + .settings-text-field::before {
+.settings-field + .settings-field::before {
   position: absolute;
   inset: 0 0 auto 1rem;
   border-top: 0.03125rem solid var(--c-sep);
@@ -330,12 +328,6 @@ button.settings-cell:active {
 
 .settings-text-field {
   padding: 0.625rem 1rem;
-}
-
-.settings-text-label {
-  display: block;
-  margin-bottom: 0.25rem;
-  overflow-wrap: anywhere;
 }
 
 .settings-text-input,

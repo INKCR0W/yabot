@@ -39,7 +39,7 @@ function setup(responses: Partial<Record<Call["route"], APIResult<unknown>[]>>, 
       retry: vi.fn(),
       drop: vi.fn(),
     },
-    show: (state) => states.push(state),
+    show: vi.fn((state: State) => states.push(state)),
     close: vi.fn(),
   };
   const dispatch = run(deps);
@@ -47,6 +47,21 @@ function setup(responses: Partial<Record<Call["route"], APIResult<unknown>[]>>, 
 }
 
 const ok = (data: unknown): APIResult<unknown> => ({ ok: true, status: 200, data });
+
+it.each([
+  ["result", ok({ state: "closed", result: "declined" })],
+  ["deciding", ok({ state: "deciding" })],
+  ["reopen", { ok: false, status: 401, code: "unauthorized", message: "Reopen" }],
+  ["error", { ok: false, status: 404, code: "not_found", message: "Ended" }],
+] as const)("stops updating the %s screen after open", async (screen, response) => {
+  const app = setup({ open: [response] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.last().screen).toBe(screen);
+  vi.mocked(app.deps.show).mockClear();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(app.deps.show).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 describe("busy requests", () => {
   const busy = { ok: false, status: 503, code: "busy", message: "Busy" } as const;
@@ -164,6 +179,9 @@ it("closes the app 1.5 seconds after passing", async () => {
 
   await vi.advanceTimersByTimeAsync(1);
   expect(app.deps.close).toHaveBeenCalledOnce();
+  vi.mocked(app.deps.show).mockClear();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(app.deps.show).not.toHaveBeenCalled();
 });
 
 it("opens again when the countdown reaches zero and shows the returned result", async () => {
