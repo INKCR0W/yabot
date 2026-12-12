@@ -7,7 +7,7 @@ type Options = {
   cData: string;
   theme: "light" | "dark";
   language: string;
-  size: "flexible";
+  size: "normal";
   retry: "never";
   "refresh-expired": "auto";
   callback(token: string): void;
@@ -79,7 +79,7 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
         cData: site.cdata,
         theme: theme(),
         language: language() === "zh" ? "zh-cn" : "en",
-        size: "flexible",
+        size: "normal",
         // Failures are counted by the page, so Turnstile must not retry on its own.
         retry: "never",
         "refresh-expired": "auto",

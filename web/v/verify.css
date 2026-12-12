@@ -1,9 +1,6 @@
 /*
- * Turnstile's flexible size needs at least 300px, which limits the card margin, card padding, tray border
- * and tray padding on narrow screens. They add up per side to 10px below 352px, 26px from 352px, 29px from
- * 360px, 35px from 375px, 43px from 390px and 51px from 412px. Container queries
- * measure the width left by a desktop scrollbar, which media queries ignore. Under 320px Turnstile is cut off;
- * accepted.
+ * Turnstile is always 300px wide: a stretched widget gets a fractional width under Windows display scaling
+ * and loses its right border. Container queries measure the width left by a desktop scrollbar.
  */
 /* Keeps the card margin inside the full-height page instead of adding a scrollbar. */
 .app.verify {
@@ -29,7 +26,8 @@
 }
 
 .verify .tray {
-  margin-top: 20px;
+  width: fit-content;
+  margin: 20px auto 0;
   padding: 5px;
   border: 1px solid var(--c-sep);
   border-radius: 12px;
@@ -37,6 +35,7 @@
 }
 
 .verify .tray > div {
+  width: 300px;
   min-height: 65px;
 }
 
@@ -50,51 +49,16 @@
 @container (min-width: 352px) {
   .verify .card {
     margin-inline: 12px;
-    padding-inline: 8px;
   }
-}
 
-@container (min-width: 360px) {
   .verify .tray {
     padding: 8px;
   }
 }
 
 @container (min-width: 375px) {
-  .verify .card {
-    padding-inline: 10px;
-  }
-
-  .verify .tray {
-    padding: 12px;
-  }
-}
-
-@container (min-width: 390px) {
-  .verify .card {
-    padding-inline: 16px;
-  }
-
-  .verify .center {
-    padding-inline: 8px;
-  }
-
   .verify .tray {
     padding: 14px;
-  }
-}
-
-@container (min-width: 412px) {
-  .verify .card {
-    padding-inline: 20px;
-  }
-
-  .verify .center {
-    padding-inline: 4px;
-  }
-
-  .verify .tray {
-    padding: 18px;
   }
 }
 
