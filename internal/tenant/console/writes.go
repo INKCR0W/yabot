@@ -136,7 +136,7 @@ func (c *Console) deleteUser(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, 0, errBadRequest, nil)
 		return
 	}
-	ctx := r.Context()
+	ctx := context.WithoutCancel(r.Context())
 	identity, _ := api.IdentityFrom(ctx)
 	end := c.deps.Erasure.Begin(identity.UserID)
 	defer end()

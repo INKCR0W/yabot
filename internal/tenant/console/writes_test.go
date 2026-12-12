@@ -560,3 +560,36 @@ func (f eraseFunc) DeleteUser(ctx context.Context, userID int64) error { return 
 type failingEraseFunc func(context.Context, int64) error
 
 func (f failingEraseFunc) DeleteUser(ctx context.Context, userID int64) error { return f(ctx, userID) }
+
+func TestDeleteUserContinuesAfterDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls []int
+	f := newReadFixture(t, func(d *Deps) {
+		d.UserErasers = nil
+		for i := range 3 {
+			d.UserErasers = append(d.UserErasers, eraseFunc(func(eraseCtx context.Context, uid int64) error {
+				if i == 0 {
+					cancel()
+				}
+				if d.Erasure.Clean(uid, d.Erasure.Mark()) {
+					t.Errorf("gate inactive during eraser %d", i)
+				}
+				calls = append(calls, i)
+				return eraseCtx.Err()
+			}))
+		}
+	})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, deleteURL, strings.NewReader(`{"confirm":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", signedAuthorization(otherUserID, "en", f.now))
+	w := httptest.NewRecorder()
+	f.server.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !slices.Equal(calls, []int{0, 1, 2}) {
+		t.Errorf("status = %d, erasers = %v, want 200 and [0 1 2]", w.Code, calls)
+	}
+	gate := f.console.deps.Erasure
+	if !gate.Clean(otherUserID, gate.Mark()) {
+		t.Error("gate still active after erasure")
+	}
+}
