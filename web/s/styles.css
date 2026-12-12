@@ -668,6 +668,124 @@ button.settings-cell:active {
   white-space: nowrap;
 }
 
+.settings-bar.stats-placeholder {
+  display: block;
+  width: 100%;
+  height: 10.3125rem;
+  border-radius: 0.75rem;
+}
+
+.stats-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.875rem 1rem 0.75rem;
+}
+
+.stats-headline {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.stats-label {
+  color: var(--c-sub);
+  font-size: 0.875rem;
+}
+
+.stats-value {
+  margin-top: 0.125rem;
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.stats-chart {
+  display: flex;
+  flex: 1;
+  min-width: min(100%, 9.25rem);
+  max-width: 12.25rem;
+  margin: -0.25rem -0.25rem 0 auto;
+}
+
+.stats-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem 0 0;
+  border: 0;
+  background: none;
+  color: var(--c-hint);
+  cursor: pointer;
+}
+
+.stats-day:last-child {
+  flex-basis: 1rem;
+}
+
+.stats-track {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 3.5rem;
+  border-bottom: 0.0625rem solid var(--c-sep);
+}
+
+.stats-bar {
+  width: 0.875rem;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: var(--c-accent);
+  opacity: 0.35;
+}
+
+.stats-day[aria-pressed="true"] .stats-bar {
+  opacity: 1;
+}
+
+.stats-weekday {
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.stats-day[aria-pressed="true"] .stats-weekday {
+  color: var(--c-text);
+}
+
+.stats-totals {
+  position: relative;
+  display: flex;
+  margin: 0;
+  padding: 0.625rem 1rem 0.75rem;
+}
+
+.stats-totals::before {
+  position: absolute;
+  inset: 0 0 auto 1rem;
+  border-top: 0.03125rem solid var(--c-sep);
+  content: "";
+}
+
+.stats-totals > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stats-totals dt {
+  color: var(--c-sub);
+  font-size: 0.8125rem;
+}
+
+.stats-totals dd {
+  margin: 0.0625rem 0 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
 .settings-cell-subtitle [data-tone="danger"] {
   color: var(--c-danger);
 }
@@ -797,6 +915,17 @@ button.settings-cell:active {
 }
 
 @media (forced-colors: active) {
+  .stats-bar {
+    forced-color-adjust: none;
+    background: ButtonText;
+    opacity: 1;
+  }
+
+  .stats-day[aria-pressed="true"] {
+    outline: 0.125rem solid Highlight;
+    outline-offset: -0.125rem;
+  }
+
   .settings-switch::before {
     outline: 1px solid ButtonText;
   }

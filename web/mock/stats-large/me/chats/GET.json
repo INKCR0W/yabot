@@ -1,0 +1,27 @@
+{
+  "status": 200,
+  "body": {
+    "chats": [
+      {
+        "id": -1001234567891,
+        "title": "周末摄影小组（器材交流与约拍总群）",
+        "type": "supergroup",
+        "state": "degraded",
+        "guard_assigned": false
+      }
+    ],
+    "maintainer": false,
+    "language": "",
+    "stats": {
+      "days": [
+        {"date": "2026-12-05", "approved": 120, "declined": 1204, "queued": 100},
+        {"date": "2026-12-06", "approved": 350, "declined": 352, "queued": 260},
+        {"date": "2026-12-07", "approved": 210, "declined": 90, "queued": 120},
+        {"date": "2026-12-08", "approved": 200, "declined": 27, "queued": 370},
+        {"date": "2026-12-09", "approved": 280, "declined": 86, "queued": 55},
+        {"date": "2026-12-10", "approved": 86, "declined": 411, "queued": 102},
+        {"date": "2026-12-11", "approved": 294, "declined": 12844, "queued": 1300}
+      ]
+    }
+  }
+}

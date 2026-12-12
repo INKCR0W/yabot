@@ -1,0 +1,27 @@
+{
+  "status": 200,
+  "body": {
+    "chats": [
+      {
+        "id": -1001234567891,
+        "title": "周末摄影小组",
+        "type": "supergroup",
+        "state": "degraded",
+        "guard_assigned": false
+      }
+    ],
+    "maintainer": false,
+    "language": "",
+    "stats": {
+      "days": [
+        {"date": "2026-12-05", "approved": 0, "declined": 0, "queued": 0},
+        {"date": "2026-12-06", "approved": 0, "declined": 0, "queued": 0},
+        {"date": "2026-12-07", "approved": 0, "declined": 0, "queued": 0},
+        {"date": "2026-12-08", "approved": 0, "declined": 0, "queued": 0},
+        {"date": "2026-12-09", "approved": 0, "declined": 0, "queued": 0},
+        {"date": "2026-12-10", "approved": 0, "declined": 0, "queued": 0},
+        {"date": "2026-12-11", "approved": 0, "declined": 0, "queued": 0}
+      ]
+    }
+  }
+}

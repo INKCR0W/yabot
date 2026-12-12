@@ -2,9 +2,15 @@ import { signal } from "@preact/signals";
 import type { ChatEntry } from "./components/chat-list-cell";
 import { withLanguage } from "./language";
 import type { LanguageChoice } from "./language";
+import type { DailyStats } from "./stats";
 import { call } from "./store";
 
-export type MyChats = { chats: ChatEntry[]; maintainer: boolean; language?: LanguageChoice };
+export type MyChats = {
+  chats: ChatEntry[];
+  maintainer: boolean;
+  language?: LanguageChoice;
+  stats?: { days: DailyStats[] };
+};
 
 export function loadMyChats() {
   return call<MyChats>("GET", "/api/v1/me/chats").then(withLanguage);
