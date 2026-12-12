@@ -9,6 +9,8 @@ export type Call =
   | { route: "submit"; attempt: number; token: string }
   | { route: "report"; attempt: number; code: string; phase: "load" | "challenge" };
 
+type BusyRetry = { call: Call; count: number };
+
 type Session = {
   title: string;
   attempt: number;
@@ -27,6 +29,7 @@ export type State = {
   isClientFail?: boolean;
   error?: { status: number; message: string };
   failed?: Call;
+  busyRetry?: BusyRetry;
   widget: "none" | "loading" | "ready";
   // A token was handed out, so the widget must be reset before it can produce another one.
   isTokenUsed: boolean;
@@ -47,6 +50,7 @@ export type Event =
 
 export type Effect =
   | { type: "call"; call: Call }
+  | { type: "retry-later"; retry: BusyRetry; delayMs: number }
   | { type: "render-widget"; site: Site }
   | { type: "reset-widget" }
   | { type: "retry-widget" }
@@ -70,6 +74,7 @@ type OpenData = {
 type ResultData = { result?: string; attempt: number };
 
 const outcomes: readonly string[] = ["approved", "declined", "queued", "expired", "error"];
+const busyDelaysMs = [1000, 2000];
 
 export function toOutcome(value: unknown): Outcome {
   return typeof value === "string" && outcomes.includes(value) ? value as Outcome : "error";
@@ -154,7 +159,15 @@ function onFailure(state: State, failed: Call, response: Extract<APIResult<unkno
 }
 
 function onResponse(state: State, sent: Call, response: APIResult<unknown>, nowMs: number): Step {
-  state = { ...state, nowMs };
+  if (!response.ok && response.status === 503) {
+    const count = state.busyRetry?.count ?? 0;
+    const delayMs = busyDelaysMs[count];
+    if (delayMs !== undefined) {
+      const retry = { call: sent, count: count + 1 };
+      return [{ ...state, nowMs, busyRetry: retry }, [{ type: "retry-later", retry, delayMs }]];
+    }
+  }
+  state = { ...state, nowMs, busyRetry: undefined };
   if (!response.ok) {
     return onFailure(state, sent, response);
   }
@@ -224,7 +237,7 @@ export function step(state: State, event: Event): Step {
       if (state.screen !== "error" || !state.failed) {
         return [state, []];
       }
-      return call(state, state.failed);
+      return call(state, state.failed.route === "submit" ? { route: "open" } : state.failed);
   }
 }
 

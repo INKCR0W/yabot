@@ -137,15 +137,16 @@ describe("submit", () => {
     expect(next).toEqual([{ type: "reset-widget" }]);
   });
 
-  it.each([429, 503])("offers to repeat the same submit after %i", (status) => {
-    const [state, effects] = run([...submitted, respond(submit, fail(status))]);
-    expect(state).toMatchObject({ screen: "error", error: { status, message: `message ${status}` }, failed: submit });
+  it("reopens on manual retry after 429 and resets the used widget", () => {
+    const [state, effects] = run([...submitted, respond(submit, fail(429))]);
+    expect(state).toMatchObject({ screen: "error", error: { status: 429, message: "message 429" } });
     expect(effects).toEqual([]);
     expect(mainAction(state)).toBe("retry");
 
     const [again, next] = step(state, { type: "retry" });
-    expect(again.screen).toBe("checking");
-    expect(next).toEqual([{ type: "call", call: submit }]);
+    expect(again.screen).toBe("loading");
+    expect(next).toEqual([{ type: "call", call: open }]);
+    expect(step(again, respond(open, ok(presented())))[1]).toEqual([{ type: "reset-widget" }]);
   });
 
   it.each([404, 400, 500, 0])("shows a closing error page for %i", (status) => {
@@ -163,8 +164,9 @@ describe("submit", () => {
 });
 
 describe("open errors", () => {
-  it.each([429, 503])("offers to repeat open after %i", (status) => {
-    const [state] = run([respond(open, fail(status))]);
+  it("offers to repeat open after 429", () => {
+    const [state, effects] = run([respond(open, fail(429))]);
+    expect(effects).toEqual([]);
     expect(state).toMatchObject({ screen: "error", failed: open });
     expect(step(state, { type: "retry" })).toEqual([expect.objectContaining({ screen: "loading" }), [{ type: "call", call: open }]]);
   });
@@ -237,20 +239,17 @@ describe("widget failures", () => {
   it("ignores the load timeout once the widget rendered", () => {
     expect(run([...ready, { type: "load-timeout" }])[1]).toEqual([]);
   });
-
-  it("ignores widget failures after giving up", () => {
-    const [state] = run([...ready, { type: "widget-failed", code: "unsupported", phase: "load" }, respond(
-      { route: "report", attempt: 1, code: "unsupported", phase: "load" },
-      fail(503),
-    )]);
-    expect(step(state, { type: "widget-failed", code: "1", phase: "challenge" })[1]).toEqual([]);
-    expect(step(state, { type: "load-timeout" })[1]).toEqual([]);
-  });
 });
 
 describe("report", () => {
   const sent: Call = { route: "report", attempt: 1, code: "load_timeout", phase: "load" };
   const reported: Event[] = [respond(open, ok(presented())), { type: "load-timeout" }];
+
+  it("ignores widget failures after giving up", () => {
+    const [state] = run([...reported, respond(sent, fail(503))]);
+    expect(step(state, { type: "widget-failed", code: "1", phase: "challenge" })[1]).toEqual([]);
+    expect(step(state, { type: "load-timeout" })[1]).toEqual([]);
+  });
 
   it.each(["declined", "queued"])("shows the client failure page for %s", (result) => {
     const [state] = run([...reported, respond(sent, ok({ result }))]);
@@ -289,8 +288,9 @@ describe("report", () => {
     expect(state).toMatchObject({ screen: "result", result: "queued" });
   });
 
-  it("repeats the same report after 503", () => {
-    const [state] = run([...reported, respond(sent, fail(503))]);
+  it("offers to repeat the same report after 429", () => {
+    const [state, effects] = run([...reported, respond(sent, fail(429))]);
+    expect(effects).toEqual([]);
     expect(step(state, { type: "retry" })[1]).toEqual([{ type: "call", call: sent }]);
   });
 });

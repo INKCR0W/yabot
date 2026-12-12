@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { APIResult } from "../shared/api";
 import { language, setLanguagePreference } from "../shared/lang";
 import { requestBody, run, type Deps, type WidgetEvent } from "./app";
-import type { Call, State } from "./machine";
+import { mainAction, type Call, type State } from "./machine";
 import { createWidget, loadTurnstile, type Turnstile } from "./turnstile";
 
 const site = { site_key: "1x00000000000000000000AA", action: "guard", cdata: "abc" };
@@ -42,11 +42,100 @@ function setup(responses: Partial<Record<Call["route"], APIResult<unknown>[]>>, 
     show: (state) => states.push(state),
     close: vi.fn(),
   };
-  run(deps);
-  return { calls, deps, last: () => states.at(-1)!, emit: (event: WidgetEvent) => emit(event) };
+  const dispatch = run(deps);
+  return { calls, deps, dispatch, last: () => states.at(-1)!, emit: (event: WidgetEvent) => emit(event) };
 }
 
 const ok = (data: unknown): APIResult<unknown> => ({ ok: true, status: 200, data });
+
+describe("busy requests", () => {
+  const busy = { ok: false, status: 503, code: "busy", message: "Busy" } as const;
+  const open: Call = { route: "open" };
+  const submit: Call = { route: "submit", attempt: 1, token: "first" };
+  const report: Call = { route: "report", attempt: 1, code: "load_timeout", phase: "load" };
+
+  it.each([open, submit, report])("retries $route after one and two seconds before offering manual retry", async call => {
+    const failures = [busy, busy, busy];
+    const app = setup({
+      open: call.route === "open" ? [...failures, ok(presented)] : [ok(presented), ok(presented)],
+      submit: [...failures, ok({ result: "approved" })],
+      report: [...failures, ok({ result: "queued" })],
+    }, call.route !== "report");
+    await vi.advanceTimersByTimeAsync(0);
+    if (call.route === "submit") {
+      app.emit({ type: "token", token: call.token });
+    } else if (call.route === "report") {
+      app.dispatch({ type: "load-timeout" });
+    }
+
+    const expected = call.route === "open" ? [open] : [open, call];
+    for (const delayMs of [1000, 2000]) {
+      await vi.advanceTimersByTimeAsync(delayMs - 1);
+      expect(app.calls).toEqual(expected);
+      expect(app.last().screen).toBe(call.route === "open" ? "loading" : "checking");
+      expect(mainAction(app.last())).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expected.push(call);
+      expect(app.calls).toEqual(expected);
+    }
+    expect(app.last()).toMatchObject({ screen: "error", error: { status: 503, message: "Busy" } });
+    expect(mainAction(app.last())).toBe("retry");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(app.calls).toEqual(expected);
+
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.calls).toEqual([...expected, call.route === "report" ? report : open]);
+    if (call.route === "submit") {
+      expect(app.deps.widget.reset).toHaveBeenCalledOnce();
+      app.emit({ type: "token", token: "fresh" });
+      expect(app.calls.at(-1)).toEqual({ ...submit, token: "fresh" });
+    }
+  });
+
+  it("starts a new retry budget after manual retry and after a successful open", async () => {
+    const app = setup({
+      open: [busy, busy, busy, busy, busy, ok(presented)],
+      submit: [busy, busy, ok({ result: "approved" })],
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(app.last().screen).toBe("challenge");
+    app.emit({ type: "token", token: "first" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(app.last().screen).toBe("passed");
+  });
+
+  it("gives open both retries after a busy submit ends in a conflict", async () => {
+    const conflict = { ok: false, status: 409, code: "conflict", message: "Conflict" } as const;
+    const app = setup({
+      open: [ok(presented), busy, busy, ok(presented)],
+      submit: [busy, conflict],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    app.emit({ type: "token", token: "first" });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(app.calls).toEqual([open, submit, submit, open]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(app.calls).toEqual([open, submit, submit, open, open]);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(app.last().screen).toBe("loading");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(app.calls).toEqual([open, submit, submit, open, open, open]);
+    expect(app.last().screen).toBe("challenge");
+  });
+
+  it("ignores a pending retry when the page has moved on", async () => {
+    const app = setup({ open: [busy, ok(presented)] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.last().screen).toBe("loading");
+    app.dispatch({ type: "response", call: open, response: ok({ state: "closed", result: "expired" }), nowMs: 0 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(app.calls).toEqual([open]);
+    expect(app.last().screen).toBe("result");
+  });
+});
 
 it("reports load_timeout when the widget is not ready within 15 seconds", async () => {
   const app = setup({ open: [ok({ ...presented, remaining_sec: 60 })], report: [ok({ result: "queued" })] }, false);

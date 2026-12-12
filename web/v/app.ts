@@ -34,6 +34,13 @@ export function run(deps: Deps): (event: Event) => void {
           dispatch({ type: "response", call: effect.call, response, nowMs: Date.now() });
         });
         return;
+      case "retry-later":
+        setTimeout(() => {
+          if (state.busyRetry === effect.retry) {
+            perform({ type: "call", call: effect.retry.call });
+          }
+        }, effect.delayMs);
+        return;
       case "render-widget":
         deps.widget.render(effect.site, dispatch);
         return;
