@@ -473,3 +473,51 @@ func TestPatchCanceledBeforeSubmission(t *testing.T) {
 		t.Fatalf("canceled Patch = %v, want cancellation with no write", err)
 	}
 }
+
+func TestPatchLimitsAuditPerChat(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		old      int
+		rollback bool
+	}{
+		{"at limit", 499, false},
+		{"over limit", 500, false},
+		{"existing backlog", 503, false},
+		{"rollback", 500, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, h, s := newSampleRegistry(t, nil)
+			seedPrivacyAudit(t, s, 2, 20, 1, 1)
+			seedPrivacyAudit(t, s, 1, 10, 1, tc.old)
+			if tc.rollback {
+				privacyExec(t, s, `CREATE TRIGGER reject_trim AFTER DELETE ON settings_audit
+                    BEGIN SELECT RAISE(ABORT, 'trim failed'); END`)
+			}
+			_, err := h.Patch(t.Context(), 1, Actor{}, parsePatch(t, `{"enabled":true}`), defaultETag, alwaysValid)
+			if tc.rollback {
+				if err == nil || !strings.Contains(err.Error(), "trim failed") {
+					t.Fatalf("patch error = %v, want trim failure", err)
+				}
+				if h.Get(1).Enabled || countRows(t, s, `SELECT count(*) FROM chat_settings`) != 0 {
+					t.Error("failed patch changed settings")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if got := countRows(t, s, `SELECT count(*) FROM settings_audit WHERE chat_id=2 AND actor=20`); got != 1 {
+				t.Errorf("other chat has %d audit rows, want 1", got)
+			}
+			last := tc.old + 2
+			if tc.rollback {
+				last--
+			}
+			var count, firstID, lastID int
+			if err := s.Read().QueryRowContext(t.Context(), `SELECT count(*),min(id),max(id) FROM settings_audit WHERE chat_id=1`).Scan(&count, &firstID, &lastID); err != nil {
+				t.Fatal(err)
+			}
+			if count != 500 || firstID != last-499 || lastID != last {
+				t.Errorf("audit has %d rows [%d,%d], want 500 [%d,%d]", count, firstID, lastID, last-499, last)
+			}
+		})
+	}
+}

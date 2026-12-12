@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	invalidValueKey = "settings.error.invalid_value"
-	unknownKeyKey   = "settings.error.unknown_key"
+	auditRowsPerChat = 500
+	invalidValueKey  = "settings.error.invalid_value"
+	unknownKeyKey    = "settings.error.unknown_key"
 )
 
 // Patch panics if valid is nil. Patch checks valid on entry and again in the write
@@ -224,6 +225,11 @@ func persistPatch(tx *sql.Tx, key rowKey, version int, current, next entry, data
 	if _, err := tx.Exec(`INSERT INTO settings_audit (chat_id, feature, actor, diff, created_at)
 		VALUES (?, ?, ?, ?, ?)`, key.chatID, key.feature, actorID, string(diff), updatedAt); err != nil {
 		return fmt.Errorf("append settings audit: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM settings_audit WHERE chat_id = ? AND id <= (
+		SELECT id FROM settings_audit WHERE chat_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
+	)`, key.chatID, key.chatID, auditRowsPerChat); err != nil {
+		return fmt.Errorf("trim settings audit: %w", err)
 	}
 	return nil
 }
