@@ -238,7 +238,6 @@ type Effect interface{ isEffect() }
 
 type Persist struct{ Record Record }
 type DeleteRecord struct{ ChatID int64 }
-type UpdateWatermark struct{ Order dispatch.Order }
 
 // StartProbe reserves no in-flight slot until the runtime calls BeginProbe.
 type StartProbe struct {
@@ -295,7 +294,6 @@ type Metric struct {
 
 func (Persist) isEffect()           {}
 func (DeleteRecord) isEffect()      {}
-func (UpdateWatermark) isEffect()   {}
 func (StartProbe) isEffect()        {}
 func (OnboardingMessage) isEffect() {}
 func (DowngradeMessage) isEffect()  {}
@@ -355,30 +353,19 @@ func Step(state State, event Event, now time.Time, policy Policy) Decision {
 	if s.next.Record.State != NoRecord && s.next.Record != state.Record {
 		s.effects = append([]Effect{Persist{Record: s.next.Record}}, s.effects...)
 	}
-	if advancesVersion(event, s.effects, state.Record, s.next.Record, s.newEpoch) {
+	if s.advancesVersion(event, state) {
 		s.next.Version++
 	}
 	return Decision{Next: s.next, Effects: s.effects, NewMemberEpoch: s.newEpoch, Stale: s.stale}
 }
 
-func advancesVersion(event Event, effects []Effect, before, after Record, newEpoch bool) bool {
+func (s *step) advancesVersion(event Event, before State) bool {
 	switch event.(type) {
 	case ProbeTriggered, ProbeFinished:
 		return false
 	}
-	if newEpoch {
-		return true
-	}
-	for _, effect := range effects {
-		switch effect.(type) {
-		case Persist:
-			before.PurgeRequested, before.PurgeAfter = after.PurgeRequested, after.PurgeAfter
-			return before != after
-		case DeleteRecord, UpdateWatermark:
-			return true
-		}
-	}
-	return false
+	before.Record.PurgeRequested, before.Record.PurgeAfter = s.next.Record.PurgeRequested, s.next.Record.PurgeAfter
+	return s.newEpoch || before.Record != s.next.Record || before.MemoryWatermark != s.next.MemoryWatermark
 }
 
 type step struct {

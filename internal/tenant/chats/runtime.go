@@ -459,7 +459,6 @@ func requeue(sh *dispatch.Shard, k dispatch.Key, entity *chatEntity, item dispat
 func (c *Chats) runEffects(ctx context.Context, sh *dispatch.Shard, k dispatch.Key, entity *chatEntity, work *eventWork, effects []Effect, attempt int) bool {
 	for i, effect := range effects {
 		switch effect := effect.(type) {
-		case UpdateWatermark:
 		case Metric:
 			c.observeMetric(k.A, effect)
 		case Reply:

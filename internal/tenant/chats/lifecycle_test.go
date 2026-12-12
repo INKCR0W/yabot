@@ -118,9 +118,6 @@ func TestMemberUpdateWatermarkAndRollback(t *testing.T) {
 	if d.Next.Record.State != chats.NoRecord || d.Stale || d.Next.MemoryWatermark != leave.Order {
 		t.Fatalf("unexpected recordless departure decision %+v", d)
 	}
-	if effect := lifecycleRequire[chats.UpdateWatermark](t, d); effect.Order != leave.Order {
-		t.Fatalf("watermark effect has order %+v", effect.Order)
-	}
 	lifecycleForbid[chats.Persist](t, d)
 	s = d.Next
 	join := lifecycleUpdate(11, models.ChatMemberTypeLeft, models.ChatMemberTypeAdministrator, chats.InviteUsers)
@@ -512,7 +509,7 @@ func TestAdmissionDisabledKeepsWatermarkWithoutAcceptingChat(t *testing.T) {
 			}
 			if state == chats.NoRecord {
 				lifecycleForbid[chats.Persist](t, d)
-				if water := lifecycleRequire[chats.UpdateWatermark](t, d); water.Order != join.Order {
+				if d.Next.MemoryWatermark != join.Order {
 					t.Fatalf("reject lost in-memory watermark %+v", d)
 				}
 			} else {

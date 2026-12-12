@@ -119,7 +119,6 @@ func (s *step) memberUpdate(event MemberUpdate) bool {
 	s.applyMembership(event, after, reason)
 	if record.State == NoRecord {
 		s.next.MemoryWatermark = event.Order
-		s.effects = append([]Effect{UpdateWatermark{Order: event.Order}}, s.effects...)
 	} else {
 		record.Watermark = event.Order
 	}

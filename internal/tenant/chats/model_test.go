@@ -85,11 +85,12 @@ func (m referenceChat) snapshot() modelSnapshot {
 
 func (m *referenceChat) apply(event chats.Event, now time.Time) ([]string, bool) {
 	wasRemoved := m.status == chats.Removed
+	watermark := m.watermark
 	effects, stale := m.applyEvent(event, now)
 	_, isProbe := event.(chats.ProbeFinished)
 	leave, isLeave := event.(chats.LeaveFinished)
 	if !isProbe && !(isLeave && leave.Source == chats.LeaveIdle && wasRemoved) &&
-		(slices.Contains(effects, "persist") || slices.Contains(effects, "memory-watermark") || slices.Contains(effects, "delete")) {
+		(slices.Contains(effects, "persist") || m.watermark != watermark || slices.Contains(effects, "delete")) {
 		m.version++
 	}
 	if m.offeredProbe != "" {
@@ -182,7 +183,7 @@ func (m *referenceChat) memberUpdate(event chats.MemberUpdate, now time.Time) ([
 	previous := m.status
 	incoming := referenceMembershipStatus(event.New)
 	if previous == chats.NoRecord && incoming == chats.Removed {
-		return []string{"memory-watermark"}, false
+		return nil, false
 	}
 	effects := []string{"persist"}
 	if previous != incoming {
@@ -615,8 +616,6 @@ func modelEffectKinds(effects []chats.Effect) []string {
 		switch effect := effect.(type) {
 		case chats.Persist:
 			kinds = append(kinds, "persist")
-		case chats.UpdateWatermark:
-			kinds = append(kinds, "memory-watermark")
 		case chats.DeleteRecord:
 			kinds = append(kinds, "delete")
 		case chats.StartProbe:

@@ -105,7 +105,6 @@ func TestRecordlessDepartureDiscardsOlderRecoveryProbe(t *testing.T) {
 
 	left := lifecycleUpdate(1, models.ChatMemberTypeMember, models.ChatMemberTypeLeft, 0)
 	departure := chats.Step(state, left, now.Add(time.Second), policy)
-	lifecycleRequire[chats.UpdateWatermark](t, departure)
 	lifecycleForbid[chats.Persist](t, departure)
 	if departure.Next.MemoryWatermark != left.Order || departure.Next.Version != state.Version+1 {
 		t.Fatalf("departure lost recordless facts: %+v", departure)

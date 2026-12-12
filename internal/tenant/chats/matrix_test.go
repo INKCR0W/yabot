@@ -131,7 +131,7 @@ func TestMemberUpdateStateMatrix(t *testing.T) {
 				if from == chats.NoRecord && tc.state == chats.Removed {
 					matrixPersist(t, decision, false)
 					if got != before.Record || decision.Next.MemoryWatermark != wantOrder || decision.Next.Version != before.Version+1 || decision.NewMemberEpoch ||
-						len(decision.Effects) != 1 || decision.Effects[0] != (chats.UpdateWatermark{Order: wantOrder}) {
+						len(decision.Effects) != 0 {
 						t.Fatalf("departure for an unknown chat must only advance the memory watermark: %+v", decision)
 					}
 					return
