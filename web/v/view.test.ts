@@ -1,8 +1,17 @@
 import { expect, it } from "vitest";
+import { copies } from "./copy";
 import { start } from "./machine";
 import { formatRemaining } from "./view";
 
 const site = { site_key: "key", action: "guard", cdata: "abc" };
+
+it.each([
+  ["zh", "入群验证", "加入「Go」"],
+  ["en", "Verify to join", "Join “Go”"],
+] as const)("shows a generic %s heading when the group title is empty", (lang, generic, named) => {
+  expect(copies[lang].join("")).toBe(generic);
+  expect(copies[lang].join("Go")).toBe(named);
+});
 
 it.each([
   [60_000, "1:00"],

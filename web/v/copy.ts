@@ -1,6 +1,7 @@
 import type { Outcome } from "./machine";
 
 export type Copy = {
+  loading: string;
   join: (title: string) => string;
   hint: string;
   retryHint: string;
@@ -22,7 +23,8 @@ export type Copy = {
 
 export const copies: Record<"zh" | "en", Copy> = {
   zh: {
-    join: (title) => `加入「${title}」`,
+    loading: "正在加载验证页面",
+    join: (title) => title ? `加入「${title}」` : "入群验证",
     hint: "完成验证后，申请会自动通过。",
     retryHint: "未通过，请重试。",
     attempt: (attempt, max) => `第 ${attempt}/${max} 次 · `,
@@ -50,7 +52,8 @@ export const copies: Record<"zh" | "en", Copy> = {
     retry: "重试",
   },
   en: {
-    join: (title) => `Join “${title}”`,
+    loading: "Loading verification…",
+    join: (title) => title ? `Join “${title}”` : "Verify to join",
     hint: "Complete the check and your request will be approved.",
     retryHint: "Not passed. Try again.",
     attempt: (attempt, max) => `Attempt ${attempt}/${max} · `,

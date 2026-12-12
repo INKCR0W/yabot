@@ -76,7 +76,12 @@ function status(state: State, copy: Copy): (string | HTMLElement)[] {
 function body(state: State, copy: Copy): HTMLElement[] {
   switch (state.screen) {
     case "loading":
-      return [element("div", "skel wide"), element("div", "skel"), element("div", "skel short")];
+      return [
+        element("span", "visually-hidden", copy.loading),
+        element("div", "skel wide"),
+        element("div", "skel"),
+        element("div", "skel short"),
+      ];
     case "challenge":
       return challenge(state, copy);
     case "checking":

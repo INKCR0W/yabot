@@ -95,10 +95,14 @@
   line-height: 1.45;
 }
 
+.verify .title + .hint,
+.verify .countdown {
+  color: var(--c-text);
+}
+
 .verify .hint.danger {
   color: var(--c-danger);
 }
-
 
 .verify .countdown {
   margin-top: 10px;
@@ -203,6 +207,14 @@
   background: none;
   color: var(--c-link);
   cursor: pointer;
+}
+
+.verify .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .verify .skel,
