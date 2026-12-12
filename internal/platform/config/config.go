@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -61,6 +62,7 @@ type Config struct {
 	Security   SecurityConfig   `toml:"security"`
 	Tenant     TenantConfig     `toml:"tenant"`
 	Maintainer MaintainerConfig `toml:"maintainer"`
+	Stats      StatsConfig      `toml:"stats"`
 	Retention  RetentionConfig  `toml:"retention"`
 }
 
@@ -149,6 +151,21 @@ type MaintainerConfig struct {
 	UserIDs []int64 `toml:"user_ids"`
 }
 
+type StatsConfig struct {
+	Timezone string `toml:"timezone"`
+}
+
+func (c StatsConfig) Location() (*time.Location, error) {
+	if c.Timezone == "" || c.Timezone == "Local" {
+		return nil, errors.New("stats.timezone: must be an IANA time zone")
+	}
+	loc, err := time.LoadLocation(c.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("stats.timezone: %w", err)
+	}
+	return loc, nil
+}
+
 type RetentionConfig struct {
 	SettingsAudit Duration `toml:"settings_audit"`
 	DeadLetter    Duration `toml:"dead_letter"`
@@ -180,6 +197,7 @@ func Default() Config {
 		Security:   SecurityConfig{InitDataMaxAge: Duration(24 * time.Hour)},
 		Tenant:     TenantConfig{AcceptNewChats: true, IdleLeaveAfter: Duration(168 * time.Hour)},
 		Maintainer: MaintainerConfig{UserIDs: []int64{}},
+		Stats:      StatsConfig{Timezone: "UTC"},
 		Retention: RetentionConfig{
 			SettingsAudit: Duration(2160 * time.Hour),
 			DeadLetter:    Duration(720 * time.Hour),

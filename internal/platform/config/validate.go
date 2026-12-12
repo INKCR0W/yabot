@@ -26,6 +26,9 @@ func (c *Config) Validate() error {
 	errs.validateSecurity(c.Security)
 	errs.positiveDuration("tenant.idle_leave_after", c.Tenant.IdleLeaveAfter)
 	errs.validateMaintainer(c.Maintainer)
+	if _, err := c.Stats.Location(); err != nil {
+		errs = append(errs, err)
+	}
 	errs.positiveDuration("retention.settings_audit", c.Retention.SettingsAudit)
 	errs.positiveDuration("retention.dead_letter", c.Retention.DeadLetter)
 	errs.positiveDuration("retention.removed_chat", c.Retention.RemovedChat)

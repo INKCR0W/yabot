@@ -194,6 +194,10 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	miniApp.Mount(maintainers)
 
+	statsLocation, err := cfg.Stats.Location()
+	if err != nil {
+		return nil, err
+	}
 	joins, err := guard.New(guard.Deps{
 		API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound, Scheduler: tasks,
 		Chats: view, Reporter: view, Notifier: notifier, UserLanguage: preferences.Language,
@@ -201,7 +205,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		Log: log, Metrics: set, Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL, HMACKey: hmacKey,
 		PresentBudget: config.GuardPresentBudget, BacklogCutoff: config.GuardBacklogCutoff,
 		MaxActivePerChat: config.GuardMaxActivePerChat, MaxActiveTotal: config.GuardMaxActiveTotal, RaidWeight: config.SenderRaidWeight,
-		VerifierResult: maintainers.VerifierResult,
+		StatsLocation: statsLocation, VerifierResult: maintainers.VerifierResult,
 	})
 	if err != nil {
 		return nil, err

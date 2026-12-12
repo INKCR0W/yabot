@@ -19,12 +19,21 @@ import (
 
 const guardTestWait = 10 * time.Second
 
+func newSessionWrites(db guardStore) sessionWrites {
+	return prepareSessionWrites(db, time.UTC)
+}
+
 func newGuardTestStore(t *testing.T, extra ...[]store.Migration) *store.Store {
 	t.Helper()
 	return openGuardTestStore(t, storetest.TempDir(t), extra...)
 }
 
 func openGuardTestStore(t *testing.T, dir string, extra ...[]store.Migration) *store.Store {
+	t.Helper()
+	return openGuardSchema(t, dir, append([][]store.Migration{Migrations()}, extra...)...)
+}
+
+func openGuardSchema(t *testing.T, dir string, sets ...[]store.Migration) *store.Store {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), guardTestWait)
 	defer cancel()
@@ -43,7 +52,7 @@ func openGuardTestStore(t *testing.T, dir string, extra ...[]store.Migration) *s
 			t.Error(err)
 		}
 	})
-	if err := db.Migrate(ctx, append([][]store.Migration{Migrations()}, extra...)...); err != nil {
+	if err := db.Migrate(ctx, sets...); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Start(ctx); err != nil {
@@ -238,6 +247,7 @@ func TestSupersedeOpReplacesActiveRowAndRecordsPreviousRequest(t *testing.T) {
 		ReqDate: old.ReqDate + 1, UpdateID: 2, RecvAt: at.Add(time.Second), PresentBy: at.Add(time.Second)}
 	writeGuardOp(t, db, newSessionWrites(db).upsertOp(old))
 	writeGuardOp(t, db, newSessionWrites(db).supersedeOp(old, next, next.RecvAt))
+	checkDaily(t, db)
 	if got := readGuardSessions(t, db); !slices.Equal(got, []Session{next}) {
 		t.Fatalf("sessions = %+v, want %+v", got, next)
 	}

@@ -75,6 +75,7 @@ type Deps struct {
 		Age(time.Time, int64) time.Duration
 	}
 	Now           func() time.Time
+	StatsLocation *time.Location
 	Log           *slog.Logger
 	Metrics       *metrics.Set
 	Blacklisted   func(chatID, userID int64) bool
@@ -109,6 +110,9 @@ func New(d Deps) (*Guard, error) {
 		d.Notifier == nil || d.UserLanguage == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
 		return nil, errors.New("guard: missing required dependency")
 	}
+	if d.StatsLocation == nil {
+		return nil, errors.New("guard: missing statistics time zone")
+	}
 	if len(d.HMACKey) != 32 {
 		return nil, errors.New("guard: HMAC key must be 32 bytes")
 	}
@@ -126,7 +130,7 @@ func New(d Deps) (*Guard, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &Guard{deps: d, writes: newSessionWrites(d.Store), settings: handle, webApp: strings.TrimSuffix(d.PublicBaseURL, "/") + "/v/",
+	g := &Guard{deps: d, writes: prepareSessionWrites(d.Store, d.StatsLocation), settings: handle, webApp: strings.TrimSuffix(d.PublicBaseURL, "/") + "/v/",
 		shards: dispatch.NewLocal(d.Dispatcher, newShardState), raid: newRaidMeter(d.Now),
 		quota: sessionQuota{maxChat: d.MaxActivePerChat, maxTotal: d.MaxActiveTotal, chats: make(map[int64]int)},
 	}

@@ -39,6 +39,7 @@ func TestDefault(t *testing.T) {
 		{"tenant.accept_new_chats", cfg.Tenant.AcceptNewChats, true},
 		{"tenant.idle_leave_after", cfg.Tenant.IdleLeaveAfter.Std(), 168 * time.Hour},
 		{"maintainer.user_ids", cfg.Maintainer.UserIDs, []int64{}},
+		{"stats.timezone", cfg.Stats.Timezone, "UTC"},
 		{"retention.settings_audit", cfg.Retention.SettingsAudit.Std(), 2160 * time.Hour},
 		{"retention.dead_letter", cfg.Retention.DeadLetter.Std(), 720 * time.Hour},
 		{"retention.removed_chat", cfg.Retention.RemovedChat.Std(), 720 * time.Hour},

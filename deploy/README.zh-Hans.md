@@ -96,6 +96,7 @@ cd /opt/yabot
 | `http.public_base_url` | `https://yabot.example.com` |
 | `turnstile.site_key` | Turnstile site key |
 | `maintainer.user_ids` | 维护者的 Telegram 用户 ID |
+| `stats.timezone` | 验证统计按此 IANA 时区划分日期，例如 `Asia/Singapore`。默认为 `UTC`，修改只影响之后的计数。 |
 
 其余配置项保持默认即可，说明见文件内注释。
 

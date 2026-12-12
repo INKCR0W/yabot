@@ -29,6 +29,7 @@ func Migrations() []store.Migration {
 		{Component: "guard", Version: 1, SQL: schemaSQL},
 		{Component: "guard", Version: 2, SQL: historyIndexSQL},
 		{Component: "guard", Version: 3, SQL: privateModeSQL},
+		{Component: "guard", Version: 4, SQL: dailySchemaSQL},
 	}
 }
 
@@ -62,14 +63,17 @@ const insertHistorySQL = `INSERT INTO guard_history
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 type sessionWrites struct {
-	upsert, delete, history *store.Statement
+	upsert, delete, history, daily *store.Statement
+	location                       *time.Location
 }
 
-func newSessionWrites(db guardStore) sessionWrites {
+func prepareSessionWrites(db guardStore, loc *time.Location) sessionWrites {
 	return sessionWrites{
-		upsert:  db.Statement(upsertSession),
-		delete:  db.Statement(deleteSessionSQL),
-		history: db.Statement(insertHistorySQL),
+		upsert:   db.Statement(upsertSession),
+		delete:   db.Statement(deleteSessionSQL),
+		history:  db.Statement(insertHistorySQL),
+		daily:    db.Statement(incrementDailySQL),
+		location: loc,
 	}
 }
 
@@ -107,7 +111,10 @@ func (w sessionWrites) insertHistory(tx *sql.Tx, s Session, result Result, close
 	hash := hashQuery(s.QueryID)
 	_, err := w.history.Exec(tx, s.Chat, s.User, hash[:], s.ReqDate, s.UpdateID, result, s.Reason,
 		storedTime(s.RecvAt), storedTime(s.Deadline), storedTime(s.DecidingSince), storedTime(closedAt), s.Mode)
-	return err
+	if err != nil {
+		return err
+	}
+	return w.countDaily(tx, s.Chat, result, closedAt)
 }
 
 func storedTime(t time.Time) sql.NullInt64 {
@@ -254,13 +261,20 @@ const purgeChatHistorySQL = `DELETE FROM guard_history WHERE id IN (
     SELECT id FROM guard_history WHERE chat_id = ? LIMIT ?
 )`
 
-// deleteChatBatch deletes up to 500 rows across both tables. Read deleted after a successful commit.
+// Read deleted after a successful commit.
 func deleteChatBatch(chatID int64, deleted *int) store.Op {
 	return func(tx *sql.Tx) error {
 		var err error
 		*deleted, err = deleteBatch(tx, `DELETE FROM guard_sessions WHERE rowid IN (
     SELECT rowid FROM guard_sessions WHERE chat_id = ? LIMIT ?
 )`, purgeChatHistorySQL, chatID)
+		if err != nil || *deleted == privacyBatchRows {
+			return err
+		}
+		daily, err := affectedRows(tx.Exec(`DELETE FROM guard_daily WHERE (chat_id, day) IN (
+    SELECT chat_id, day FROM guard_daily WHERE chat_id = ? LIMIT ?
+)`, chatID, privacyBatchRows-*deleted))
+		*deleted += daily
 		return err
 	}
 }

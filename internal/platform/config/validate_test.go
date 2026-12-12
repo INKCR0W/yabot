@@ -66,6 +66,10 @@ func TestValidateFieldBoundaries(t *testing.T) {
 		change func(*Config)
 		want   string
 	}{
+		{"empty statistics zone", func(c *Config) { c.Stats.Timezone = "" }, "stats.timezone:"},
+		{"host statistics zone", func(c *Config) { c.Stats.Timezone = "Local" }, "stats.timezone:"},
+		{"unknown statistics zone", func(c *Config) { c.Stats.Timezone = "Invalid/Zone" }, "stats.timezone:"},
+		{"named statistics zone", func(c *Config) { c.Stats.Timezone = "Asia/Singapore" }, ""},
 		{"poll exactly 50 seconds", func(c *Config) { c.Telegram.PollTimeout = Duration(50 * time.Second) }, ""},
 		{"poll above 50 seconds", func(c *Config) { c.Telegram.PollTimeout = Duration(51 * time.Second) }, "telegram.poll_timeout: must be <= 50s"},
 		{"poll fractional seconds", func(c *Config) { c.Telegram.PollTimeout = Duration(1500 * time.Millisecond) }, "telegram.poll_timeout: must be a whole number of seconds"},

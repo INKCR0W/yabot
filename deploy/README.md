@@ -99,6 +99,7 @@ In `config.toml`:
 | `http.public_base_url` | `https://yabot.example.com` |
 | `turnstile.site_key` | Turnstile site key |
 | `maintainer.user_ids` | Telegram user IDs of the maintainers |
+| `stats.timezone` | IANA time zone for daily verification counts, such as `Asia/Singapore`. Defaults to `UTC`. Changes apply only to new counts. |
 
 Leave the other keys at their defaults; the comments in the file describe them.
 

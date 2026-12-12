@@ -45,6 +45,9 @@ idle_leave_after = "168h"
 [maintainer]
 user_ids = []                 # Telegram user IDs allowed to access maintainer features.
 
+[stats]
+timezone = "UTC"              # IANA time zone that decides when a day starts in the statistics.
+
 [retention]
 settings_audit = "2160h"
 dead_letter = "720h"
