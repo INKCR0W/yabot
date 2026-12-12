@@ -164,7 +164,7 @@ func TestFallbackReusesPrivatePayloadAndSilencesGroup(t *testing.T) {
 		return nil
 	})})
 	button := models.InlineKeyboardButton{Text: "Restore permissions", URL: "https://t.me/YaBot?startgroup"}
-	const message = "<b>North &amp; South</b> lost the Invite Users permission."
+	const message = "<b>North &amp; South https://example.org</b> lost the Invite Users permission."
 	notice := Notice{ChatID: -101, OwnerID: 12, Kind: "permission_lost", Text: message,
 		Buttons: [][]models.InlineKeyboardButton{{button}}}
 	n.Send(notice)
@@ -202,6 +202,9 @@ func TestFallbackReusesPrivatePayloadAndSilencesGroup(t *testing.T) {
 			t.Fatalf("payload count = %d, want %d: %v", len(payloads), i+1, err)
 		}
 		payload := payloads[i]
+		if got := payload["link_preview_options"]; got != `{"is_disabled":true}` {
+			t.Errorf("link_preview_options for %d = %q, want previews disabled", target, got)
+		}
 		if payload["chat_id"] != strconv.FormatInt(target, 10) || payload["text"] != message || payload["parse_mode"] != "HTML" {
 			t.Fatalf("payload for %d = %v", target, payload)
 		}

@@ -105,7 +105,8 @@ func TestPrivateCooldownNoticePrecedesTheDecline(t *testing.T) {
 	notice := takeCooldownNotice(t, p.runtimeHarness, apiUser)
 	assertFlowRequest(t, notice, "sendMessage", sender.Background, apiUser, p.clock.Now().Add(2*time.Second), map[string][]string{
 		"chat_id": {"70"}, "parse_mode": {"HTML"},
-		"text": {"你之前申请加入 <b>&lt;ops&gt; &amp; team</b> 时没有通过验证，目前处于冷却期。请在 10 分钟后重新申请。"},
+		"link_preview_options": {`{"is_disabled":true}`},
+		"text":                 {"你之前申请加入 <b>&lt;ops&gt; &amp; team</b> 时没有通过验证，目前处于冷却期。请在 10 分钟后重新申请。"},
 	})
 	notice.Done(flowResult(telegram.OK, telegram.ReasonNone))
 	decline := p.send()

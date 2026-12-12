@@ -137,6 +137,7 @@ func (n *Notifier) sendGroup(notice Notice) {
 func (n *Notifier) enqueue(notice Notice, targetID int64, silent bool, done func(sender.Result)) {
 	params := bot.SendMessageParams{
 		ChatID: targetID, Text: notice.Text, ParseMode: models.ParseModeHTML, DisableNotification: silent,
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: new(true)},
 	}
 	if len(notice.Buttons) != 0 {
 		params.ReplyMarkup = models.InlineKeyboardMarkup{InlineKeyboard: notice.Buttons}

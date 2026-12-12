@@ -140,6 +140,9 @@ func callPrivateMessage(t *testing.T, req sender.Request) privateMessageCall {
 			t.Errorf("Telegram call = %s, want sendMessage", request.URL.Path)
 		}
 		form := request.MultipartForm.Value
+		if got := request.Form.Get("link_preview_options"); got != `{"is_disabled":true}` {
+			t.Errorf("verification link_preview_options = %q, want previews disabled", got)
+		}
 		call.chatID, call.text, call.parseMode = form["chat_id"][0], form["text"][0], form["parse_mode"][0]
 		var markup models.InlineKeyboardMarkup
 		if err := json.Unmarshal([]byte(form["reply_markup"][0]), &markup); err != nil {

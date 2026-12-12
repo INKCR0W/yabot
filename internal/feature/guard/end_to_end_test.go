@@ -98,7 +98,8 @@ func TestGuardEndToEnd(t *testing.T) {
 					r.clock.Advance(time.Second)
 					requireE2E(t, r.accept(apiChat, apiUser, 2, nextQuery).Wait(runtimeWait))
 					assertE2ECall(t, takeRuntime(t, r.botCalls), "/bot123456:fake/sendMessage", url.Values{"chat_id": {"70"}, "parse_mode": {"HTML"},
-						"text": {"You did not pass verification for an earlier request to join <b>Verification group</b>, so a cooldown is in effect. Please request again in 10 min."}})
+						"link_preview_options": {`{"is_disabled":true}`},
+						"text":                 {"You did not pass verification for an earlier request to join <b>Verification group</b>, so a cooldown is in effect. Please request again in 10 min."}})
 					r.answer(nextQuery, "decline")
 					want = append(want, e2eHistory(nextQuery, 2, r.clock.Now(), ResultDeclined, ReasonCooldown))
 				}

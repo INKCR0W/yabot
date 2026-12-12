@@ -66,7 +66,8 @@ func (g *Guard) privateMessage(s sendEffect, lang string) *bot.SendMessageParams
 	link := g.webApp + "?t=" + g.ticket(s.Chat, s.User, s.QueryID)
 	return &bot.SendMessageParams{
 		ChatID: s.UserChatID, ParseMode: models.ParseModeHTML,
-		Text: g.deps.Catalog.HTML(lang, "guard.private.message", i18n.Args{"title": chat.Title, "minutes": strconv.Itoa(ceilMinutes(timeout))}),
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: new(true)},
+		Text:               g.deps.Catalog.HTML(lang, "guard.private.message", i18n.Args{"title": chat.Title, "minutes": strconv.Itoa(ceilMinutes(timeout))}),
 		ReplyMarkup: models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 			{Text: g.deps.Catalog.T(lang, "guard.private.button", nil), WebApp: &models.WebAppInfo{URL: link}},
 		}}},
@@ -77,6 +78,7 @@ func (g *Guard) cooldownMessage(s sendEffect, lang string) *bot.SendMessageParam
 	chat, _ := g.deps.Chats.State(s.Chat)
 	return &bot.SendMessageParams{
 		ChatID: s.UserChatID, ParseMode: models.ParseModeHTML,
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: new(true)},
 		Text: g.deps.Catalog.HTML(i18n.Resolve(g.deps.UserLanguage(s.User), lang), "guard.private.cooldown",
 			i18n.Args{"title": chat.Title, "minutes": strconv.Itoa(int(s.RetryMinutes))}),
 	}
