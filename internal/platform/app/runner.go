@@ -31,7 +31,6 @@ type Runner struct {
 	hasRun      atomic.Bool
 	fatal       atomic.Pointer[fatalReport]
 	fatalCause  chan error
-	ignored     atomic.Int64
 }
 
 type fatalReport struct {
@@ -49,7 +48,6 @@ func NewRunner(log *slog.Logger) *Runner {
 
 // Fatal can be obtained before building components and called concurrently at any time.
 // The first report through shutdown is returned by Run. Reports are logged asynchronously at Error level.
-// Ignored reports are grouped in the logs with counts and one example per group.
 func (r *Runner) Fatal() Fatal {
 	return func(component string, err error) {
 		if r.fatal.CompareAndSwap(nil, &fatalReport{component, err}) {
@@ -57,18 +55,7 @@ func (r *Runner) Fatal() Fatal {
 			go r.log.Error("component reported a fatal error", "component", component, "error", err)
 			return
 		}
-		// Count reports while one goroutine logs, even if the handler is slow.
-		if r.ignored.Add(1) == 1 {
-			go r.logIgnoredFatals(component, err)
-		}
-	}
-}
-
-func (r *Runner) logIgnoredFatals(component string, err error) {
-	count := r.ignored.Load()
-	r.log.Error("ignored fatal reports", "count", count, "example_component", component, "example_error", err)
-	for count = r.ignored.Add(-count); count > 0; count = r.ignored.Add(-count) {
-		r.log.Error("ignored additional fatal reports", "count", count)
+		go r.log.Error("ignored fatal reports", "count", 1, "example_component", component, "example_error", err)
 	}
 }
 
