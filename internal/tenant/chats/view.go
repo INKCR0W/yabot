@@ -197,7 +197,7 @@ func (v *view) updateGauges(prev, next ChatSnapshot) {
 	}
 }
 
-func (v *view) nextPeriodic(after int64, now time.Time, interval time.Duration) (int64, bool) {
+func (v *view) nextPeriodic(after int64, now time.Time) (int64, bool) {
 	nowUnix := now.Unix()
 	var first, later int64
 	var haveFirst, haveLater bool
@@ -208,7 +208,7 @@ func (v *view) nextPeriodic(after int64, now time.Time, interval time.Duration) 
 		}
 		for id, entry := range *rows {
 			snapshot := entry.snapshot
-			if !snapshot.State.canProbePeriodically(snapshot.PurgeAfter, nowUnix) || within(now, entry.lastProbe, interval) {
+			if !snapshot.State.canProbePeriodically(snapshot.PurgeAfter, nowUnix) || within(now, entry.lastProbe, periodicProbeInterval) {
 				continue
 			}
 			if !haveFirst || id < first {

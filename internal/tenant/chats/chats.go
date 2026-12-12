@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -93,8 +92,6 @@ type Deps struct {
 	AcceptNewChats   bool
 	RemovedRetention time.Duration
 	IdleLeaveAfter   time.Duration
-	ProbePeriodic    time.Duration
-	ProbePeriodicRPS float64
 	// PurgeLeaveEvery defaults to five minutes when zero, otherwise it must be at least one second.
 	PurgeLeaveEvery time.Duration
 }
@@ -102,25 +99,24 @@ type Deps struct {
 type Chats struct {
 	view
 	maintenance
-	store         Store
-	dispatch      Dispatcher
-	sender        Sender
-	notifier      Notifier
-	banned        func(int64) bool
-	purgers       []contract.ChatPurger
-	catalog       Catalog
-	userLanguage  func(int64) string
-	erasure       *erasure.Gate
-	log           *slog.Logger
-	metrics       *metrics.Set
-	now           func() time.Time
-	botID         int64
-	botUsername   string
-	policy        Policy
-	probePeriodic time.Duration
-	shards        sync.Map
-	ready         atomic.Bool
-	reports       reportQueue
+	store        Store
+	dispatch     Dispatcher
+	sender       Sender
+	notifier     Notifier
+	banned       func(int64) bool
+	purgers      []contract.ChatPurger
+	catalog      Catalog
+	userLanguage func(int64) string
+	erasure      *erasure.Gate
+	log          *slog.Logger
+	metrics      *metrics.Set
+	now          func() time.Time
+	botID        int64
+	botUsername  string
+	policy       Policy
+	shards       sync.Map
+	ready        atomic.Bool
+	reports      reportQueue
 }
 
 var (
@@ -131,6 +127,8 @@ var (
 
 //go:embed en.toml zh-Hans.toml
 var chatTranslations embed.FS
+
+const periodicProbeInterval = 24 * time.Hour
 
 func New(d Deps) (*Chats, error) {
 	if d.Store == nil || d.Dispatcher == nil || d.Router == nil || d.Sender == nil || d.Notifier == nil ||
@@ -143,18 +141,15 @@ func New(d Deps) (*Chats, error) {
 	if d.BotID <= 0 || !validUsername(d.BotUsername) {
 		return nil, errors.New("chats: a bot ID and username are required")
 	}
-	removed, idle, periodic := d.RemovedRetention, d.IdleLeaveAfter, d.ProbePeriodic
+	removed, idle := d.RemovedRetention, d.IdleLeaveAfter
 	if removed == 0 {
 		removed = 30 * 24 * time.Hour
 	}
 	if idle == 0 {
 		idle = 7 * 24 * time.Hour
 	}
-	if periodic == 0 {
-		periodic = 24 * time.Hour
-	}
-	if removed < time.Second || idle < time.Second || periodic < time.Second {
-		return nil, errors.New("chats: retention and probe intervals must be at least one second")
+	if removed < time.Second || idle < time.Second {
+		return nil, errors.New("chats: retention and idle intervals must be at least one second")
 	}
 	purgeLeaveEvery := d.PurgeLeaveEvery
 	if purgeLeaveEvery == 0 {
@@ -162,14 +157,6 @@ func New(d Deps) (*Chats, error) {
 	}
 	if purgeLeaveEvery < time.Second {
 		return nil, errors.New("chats: purge leave interval must be at least one second")
-	}
-	rps := d.ProbePeriodicRPS
-	if rps == 0 {
-		rps = 0.2
-	}
-	interval := math.Ceil(float64(time.Second) / rps)
-	if !(interval >= 1 && interval < float64(math.MaxInt64)) {
-		return nil, errors.New("chats: invalid periodic probe rate")
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -185,9 +172,8 @@ func New(d Deps) (*Chats, error) {
 		banned: d.Banned, userLanguage: d.UserLanguage,
 		purgers: append([]contract.ChatPurger(nil), d.Purgers...),
 		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername,
-		policy:        Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},
-		probePeriodic: periodic,
-		reports:       reportQueue{entries: make(map[reportKey]reportEntry)},
+		policy:  Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},
+		reports: reportQueue{entries: make(map[reportKey]reportEntry)},
 	}
 	c.view.init(d.Metrics)
 	if d.Metrics != nil {
@@ -204,7 +190,7 @@ func New(d Deps) (*Chats, error) {
 		Key:    func(u *models.Update) dispatch.Key { return keyOf(u.MyChatMember.Chat.ID) },
 		Handle: c.handleMemberUpdate,
 	})
-	d.Janitor.Register("chats_probe", time.Duration(interval), c.periodicProbe)
+	d.Janitor.Register("chats_probe", 5*time.Second, c.periodicProbe)
 	d.Janitor.Register("chats_idle", time.Hour, c.idleSweep)
 	d.Janitor.Register("chats_purge", time.Minute, c.purgeSweep)
 	d.Janitor.Register("chats_purge_leave", purgeLeaveEvery, c.purgeLeaveSweep)

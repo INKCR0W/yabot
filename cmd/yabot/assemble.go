@@ -145,7 +145,6 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		UserLanguage: preferences.Language, Erasure: gate, Log: log, Metrics: set,
 		BotID: a.me.ID, BotUsername: a.me.Username, AcceptNewChats: cfg.Tenant.AcceptNewChats,
 		RemovedRetention: cfg.Retention.RemovedChat.Std(), IdleLeaveAfter: cfg.Tenant.IdleLeaveAfter.Std(),
-		ProbePeriodic: config.TenantProbePeriodic, ProbePeriodicRPS: config.TenantProbePeriodicRPS,
 	})
 	if err != nil {
 		return nil, err

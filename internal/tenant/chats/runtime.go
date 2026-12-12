@@ -219,7 +219,7 @@ func (c *Chats) runEvent(ctx context.Context, sh *dispatch.Shard, k dispatch.Key
 	case ProbeTriggered:
 		switch ev.Trigger {
 		case ProbePeriodic:
-			if within(now, entity.state.Probe.LastStarted, c.probePeriodic) {
+			if within(now, entity.state.Probe.LastStarted, periodicProbeInterval) {
 				return
 			}
 		case ProbePurge:

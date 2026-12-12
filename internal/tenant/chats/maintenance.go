@@ -34,7 +34,7 @@ func (c *Chats) periodicProbe(ctx context.Context) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	id, ok := c.nextPeriodic(c.periodicAfter, c.now(), c.probePeriodic)
+	id, ok := c.nextPeriodic(c.periodicAfter, c.now())
 	if !ok {
 		return 0, nil
 	}

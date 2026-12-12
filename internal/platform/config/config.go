@@ -46,9 +46,6 @@ const (
 	TurnstileTimeout     = 5 * time.Second
 	TurnstileConcurrency = 64
 
-	TenantProbePeriodic    = 24 * time.Hour
-	TenantProbePeriodicRPS = 0.2
-
 	// MemoryLimitBytes applies unless GOMEMLIMIT is set.
 	MemoryLimitBytes = 300 << 20
 )

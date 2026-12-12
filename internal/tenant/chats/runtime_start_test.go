@@ -295,7 +295,7 @@ func TestRuntimeDefaultIntervalsAndLogging(t *testing.T) {
 				idle, h.now().Add(-7*24*time.Hour+time.Second).Unix())
 		},
 		configure: func(d *runtimeDeps) {
-			d.RemovedRetention, d.IdleLeaveAfter, d.ProbePeriodic, d.ProbePeriodicRPS = 0, 0, 0, 0
+			d.RemovedRetention, d.IdleLeaveAfter = 0, 0
 			d.Log = nil
 		},
 	})

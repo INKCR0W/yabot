@@ -297,7 +297,6 @@ func newRuntimeHarness(t *testing.T, opts runtimeOptions) *runtimeHarness {
 		UserLanguage: h.userLanguage, Erasure: h.erasure, Catalog: h.catalog, Metrics: h.metrics, Log: logger, Now: h.now,
 		BotID: runtimeBotID, BotUsername: "ExampleGuardBot",
 		AcceptNewChats: true, RemovedRetention: 720 * time.Hour, IdleLeaveAfter: 168 * time.Hour,
-		ProbePeriodic: 24 * time.Hour, ProbePeriodicRPS: 0.2,
 	}}
 	if opts.configure != nil {
 		opts.configure(&deps)
