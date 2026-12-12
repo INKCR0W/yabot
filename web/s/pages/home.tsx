@@ -1,4 +1,6 @@
 import { useSignal } from "@preact/signals";
+import { useEffect } from "preact/hooks";
+import { tg } from "../../shared/tg";
 import { Cell, FullPage, Section } from "../components";
 import { ChatListCell } from "../components/chat-list-cell";
 import { ListSkeleton } from "../components/loading";
@@ -64,8 +66,10 @@ function StatsCard({ days }: { days: DailyStats[] }) {
 
 export function HomePage() {
   const text = settingsText();
-  const { load, reload } = useLoad(loadMyChats, "home");
+  const { load, reload, refresh } = useLoad(loadMyChats, "home");
   const navigate = useNavigate();
+
+  useEffect(() => tg.onActivated(() => void refresh()), []);
 
   const state = load.value;
   if (state.status === "loading") {
