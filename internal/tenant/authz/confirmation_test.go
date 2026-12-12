@@ -372,7 +372,6 @@ func TestNonOKChecksAreUnavailable(t *testing.T) {
 		{"forbidden", sender.Result{Outcome: telegram.Outcome{Class: telegram.Forbidden}}, "forbidden", "INFO"},
 		{"permission", sender.Result{Outcome: telegram.Outcome{Class: telegram.Permission}}, "permission", "INFO"},
 		{"missing migration target", sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated}}, "fatal", "ERROR"},
-		{"fatal", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}}, "fatal", "ERROR"},
 		{"fatal attempt logged by sender", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}, Attempts: 1}, "fatal", "INFO"},
 		{"conflict", sender.Result{Outcome: telegram.Outcome{Class: telegram.Conflict}}, "conflict", "ERROR"},
 		{"unauthorized", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unauthorized}}, "unauthorized", "ERROR"},
@@ -492,7 +491,6 @@ func TestRejectedOwnerCheckLogsSafeOutcome(t *testing.T) {
 		level   string
 	}{
 		{sender.ErrBusy, "busy", "INFO"},
-		{sender.ErrWouldMiss, "would_miss", "INFO"},
 		{sender.ErrClosed, "shutdown", "INFO"},
 		{errors.New("private request data"), "enqueue_error", "ERROR"},
 	} {

@@ -152,8 +152,6 @@ func rejectedCheck(err error) (string, slog.Level) {
 	switch {
 	case errors.Is(err, sender.ErrBusy):
 		return "busy", slog.LevelInfo
-	case errors.Is(err, sender.ErrWouldMiss):
-		return "would_miss", slog.LevelInfo
 	case errors.Is(err, sender.ErrClosed):
 		return "shutdown", slog.LevelInfo
 	default:
@@ -167,11 +165,8 @@ func confirmationFailure(result sender.Result) (string, slog.Level) {
 	}
 	switch result.Outcome.Class {
 	case telegram.Fatal:
-		if result.Attempts > 0 {
-			// The sender already logged the failed attempt at Error.
-			return result.Outcome.Class.String(), slog.LevelInfo
-		}
-		return result.Outcome.Class.String(), slog.LevelError
+		// The sender already logged the failed attempt at Error.
+		return result.Outcome.Class.String(), slog.LevelInfo
 	case telegram.Unknown, telegram.Unauthorized, telegram.Conflict:
 		return result.Outcome.Class.String(), slog.LevelError
 	case telegram.Done:

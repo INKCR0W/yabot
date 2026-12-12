@@ -12,7 +12,6 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
@@ -68,15 +67,6 @@ func classifyError(err error) errorResponse {
 		// The writer already logs the failure that caused the abort or fault.
 		return errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelInfo}
 	}
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		return errorResponse{http.StatusBadRequest, api.CodeBadRequest, slog.LevelInfo}
-	}
-	if failure, ok := errors.AsType[*telegram.Error](err); ok {
-		switch failure.Outcome.Class {
-		case telegram.Retry, telegram.Permission, telegram.Done, telegram.Forbidden, telegram.Migrated:
-			return errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelInfo}
-		}
-	}
 	return errorResponse{http.StatusServiceUnavailable, api.CodeBusy, slog.LevelError}
 }
 
@@ -121,7 +111,6 @@ func appendUnexpectedErrorDetails(attrs []any, err error) []any {
 	var (
 		operation *store.OpError
 		driver    *sqlite.Error
-		failure   *telegram.Error
 	)
 	switch {
 	case errors.As(err, &operation) && operation != nil:
@@ -132,8 +121,6 @@ func appendUnexpectedErrorDetails(attrs []any, err error) []any {
 		return append(attrs, "cause_type", fmt.Sprintf("%T", operation))
 	case errors.As(err, &driver) && driver != nil:
 		return append(attrs, "store_category", "sqlite", "cause_type", fmt.Sprintf("%T", driver), "sqlite_code", driver.Code())
-	case errors.As(err, &failure) && failure != nil:
-		return append(attrs, "cause_type", fmt.Sprintf("%T", failure), "telegram_class", failure.Outcome.Class.String())
 	default:
 		return attrs
 	}

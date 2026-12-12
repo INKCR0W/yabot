@@ -132,7 +132,6 @@ func TestMemberSenderFailures(t *testing.T) {
 		{"missing migration target", sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated}}, "fatal", "ERROR"},
 		{"conflict", sender.Result{Outcome: telegram.Outcome{Class: telegram.Conflict}}, "conflict", "ERROR"},
 		{"unauthorized", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unauthorized}}, "unauthorized", "ERROR"},
-		{"fatal", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}}, "fatal", "ERROR"},
 		{"fatal attempt logged by sender", sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}, Attempts: 1}, "fatal", "INFO"},
 		{"unknown", sender.Result{Outcome: telegram.Outcome{Class: telegram.Unknown}}, "unknown", "ERROR"},
 	} {
@@ -183,7 +182,6 @@ func TestMemberEnqueueRejections(t *testing.T) {
 		level   string
 	}{
 		{sender.ErrBusy, "busy", "INFO"},
-		{sender.ErrWouldMiss, "would_miss", "INFO"},
 		{sender.ErrClosed, "shutdown", "INFO"},
 		{errors.New(private), "enqueue_error", "ERROR"},
 	} {

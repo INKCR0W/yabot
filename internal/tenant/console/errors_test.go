@@ -13,7 +13,6 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
@@ -33,15 +32,6 @@ func TestClassifyError(t *testing.T) {
 		{"bot not administrator", authz.ErrBotNotAdmin, 403, "bot_not_admin", slog.LevelInfo},
 		{"ownership check unavailable", authz.ErrUnavailable, 503, "busy", slog.LevelInfo},
 		{"chats busy", chats.ErrBusy, 503, "busy", slog.LevelInfo},
-		{"telegram retry", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Retry}}, 503, "busy", slog.LevelInfo},
-		{"telegram permission", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Permission}}, 503, "busy", slog.LevelInfo},
-		{"telegram done", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Done}}, 503, "busy", slog.LevelInfo},
-		{"telegram forbidden", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Forbidden}}, 503, "busy", slog.LevelInfo},
-		{"telegram migrated", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Migrated}}, 503, "busy", slog.LevelInfo},
-		{"telegram fatal", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Fatal}}, 503, "busy", slog.LevelError},
-		{"telegram unauthorized", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Unauthorized}}, 503, "busy", slog.LevelError},
-		{"telegram conflict", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Conflict}}, 503, "busy", slog.LevelError},
-		{"telegram unknown", &telegram.Error{}, 503, "busy", slog.LevelError},
 		{"store busy", store.ErrBusy, 503, "busy", slog.LevelInfo},
 		{"store batch aborted", store.ErrAborted, 503, "busy", slog.LevelInfo},
 		{"store closing", store.ErrClosed, 503, "busy", slog.LevelInfo},
@@ -59,7 +49,6 @@ func TestClassifyError(t *testing.T) {
 		{"invalid chat id", errBadRequest, 400, "bad_request", slog.LevelInfo},
 		{"malformed JSON body", fmt.Errorf("decode body: %w", errBadRequest), 400, "bad_request", slog.LevelInfo},
 		{"null body", fmt.Errorf("null body: %w", errBadRequest), 400, "bad_request", slog.LevelInfo},
-		{"body too large", &http.MaxBytesError{Limit: 64 << 10}, 400, "bad_request", slog.LevelInfo},
 		{"missing If-Match", fmt.Errorf("missing If-Match: %w", errBadRequest), 400, "bad_request", slog.LevelInfo},
 		{"unexpected", errors.New("unclassified error"), 503, "busy", slog.LevelError},
 	} {
@@ -104,12 +93,6 @@ func TestUnexpectedErrorsLogSafeDiagnostics(t *testing.T) {
 		{"direct SQLite failure", driverErr, map[string]string{
 			"store_category": `"sqlite"`, "cause_type": `"*sqlite.Error"`, "sqlite_code": "1",
 		}},
-		{"Telegram fatal", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Fatal}, Err: errors.New(privateText)}, map[string]string{
-			"telegram_class": `"fatal"`, "cause_type": `"*telegram.Error"`,
-		}},
-		{"Telegram unauthorized", &telegram.Error{Outcome: telegram.Outcome{Class: telegram.Unauthorized}, Err: errors.New(privateText)}, map[string]string{
-			"telegram_class": `"unauthorized"`, "cause_type": `"*telegram.Error"`,
-		}},
 		{"unknown failure", errors.New(privateText), nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -126,7 +109,7 @@ func TestUnexpectedErrorsLogSafeDiagnostics(t *testing.T) {
 			if got := string(record["level"]); got != `"ERROR"` {
 				t.Errorf("level = %s, want ERROR", got)
 			}
-			for _, field := range []string{"cause_type", "store_category", "sqlite_code", "telegram_class"} {
+			for _, field := range []string{"cause_type", "store_category", "sqlite_code"} {
 				if got, want := string(record[field]), test.want[field]; got != want {
 					t.Errorf("%s = %q, want %q", field, got, want)
 				}
