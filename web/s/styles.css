@@ -670,6 +670,7 @@ button.settings-cell:active {
 
 .settings-bar.stats-placeholder {
   display: block;
+  background: var(--c-card);
   width: 100%;
   height: 10.3125rem;
   border-radius: 0.75rem;
