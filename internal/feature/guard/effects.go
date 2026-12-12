@@ -155,7 +155,7 @@ func (g *Guard) botCall(s sendEffect, lang string) func(context.Context, *bot.Bo
 		message := build(s, lang)
 		return func(ctx context.Context, b *bot.Bot) error {
 			_, err := b.SendMessage(ctx, message)
-			return err
+			return telegram.SafeError(err, b.Token())
 		}
 	}
 	return func(ctx context.Context, b *bot.Bot) error {
@@ -173,6 +173,6 @@ func (g *Guard) botCall(s sendEffect, lang string) func(context.Context, *bot.Bo
 		default:
 			return errors.New("guard: unknown delivery method")
 		}
-		return err
+		return telegram.SafeError(err, b.Token())
 	}
 }
