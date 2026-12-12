@@ -43,7 +43,7 @@ export const policy = {
         },
         {
           heading: "群设置与设置审计",
-          body: "群设置保存设置值、更新者 ID（有记录时）和更新时间，供机器人按群运行。设置保留到修改或随群数据清除。设置修改记录保存变更内容、时间和操作者 ID（有记录时），用于查阅设置变更，默认保留 90 天。",
+          body: "群设置保存设置值、更新者 ID（有记录时）和更新时间，供机器人按群运行。设置保留到修改或随群数据清除。设置修改记录保存变更内容、时间和操作者 ID（有记录时），用于查阅设置变更，默认保留 90 天，每个群最多保留最近 500 条。",
         },
         {
           heading: "黑名单与命令白名单",
@@ -95,6 +95,7 @@ export const policy = {
         "灾难恢复或版本升级回滚时，从快照恢复数据库会带回快照之后已删除的数据。YaBot 无法自动重做快照之后发生的删除。恢复时被替换下来的旧数据库由运营者核对恢复结果后删除。",
         "若你在快照之后删除过个人数据，恢复后需要重新删除。若恢复带回了已删除的群数据且 YaBot 已不在该群，YaBot 核实退群状态后，该群将从管理入口移除。后台通常按退群后的保留期（默认 30 天）清理该群的数据。",
         "断电可能使最后提交的删除回滚。",
+        "删除后，旧内容可能仍留在服务器数据库文件的空闲空间里，直到被新数据覆盖。YaBot 不再读取这些内容，之后生成的快照也不包含它们。",
       ],
     },
   },
@@ -142,7 +143,7 @@ export const policy = {
         },
         {
           heading: "Group settings and settings audits",
-          body: "Group settings record the selected values, the ID of the person who last updated them when available, and the update time so YaBot can apply each group’s choices. Settings are kept until changed or cleared with the group’s data. The settings audit records the changes, the time, and the actor’s ID when available so changes can be reviewed. The default audit retention is 90 days.",
+          body: "Group settings record the selected values, the ID of the person who last updated them when available, and the update time so YaBot can apply each group’s choices. Settings are kept until changed or cleared with the group’s data. The settings audit records the changes, the time, and the actor’s ID when available so changes can be reviewed. Audit entries are kept for 90 days by default. The audit log is limited to the 500 most recent entries per group.",
         },
         {
           heading: "Blacklists and command allowlists",
@@ -203,6 +204,7 @@ export const policy = {
         "Restoring the database from a snapshot for disaster recovery or rollback after a version upgrade brings back data deleted after the snapshot was taken. YaBot cannot automatically repeat deletions made after that snapshot. The operator deletes the old database after verifying the restore.",
         "If you deleted personal data after the snapshot was taken, you need to delete it again after the restore. If the restore brings back deleted group data and YaBot is already out of the group, the group is removed from the management interface once YaBot confirms it is out. A background task normally clears the group’s data under the retention period for groups YaBot has left, which defaults to 30 days.",
         "A power outage can roll back the most recently committed deletion.",
+        "Deleted data may remain in unused space in the database file on the server until new data overwrites it. YaBot no longer reads this data, and subsequent snapshots do not include it.",
       ],
     },
   },
