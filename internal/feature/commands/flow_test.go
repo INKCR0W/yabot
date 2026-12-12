@@ -10,10 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +26,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -123,7 +121,7 @@ func testPrivateStart(t *testing.T, telegram, wantText, wantButton string, prefe
 func TestBanThenUnbanWithSQLite(t *testing.T) {
 	for _, access := range []string{"admins", "owner"} {
 		t.Run(access, func(t *testing.T) {
-			dir := flowStoreDir(t)
+			dir := storetest.TempDir(t)
 			synctest.Test(t, func(t *testing.T) { testBanThenUnbanWithSQLite(t, dir, access) })
 		})
 	}
@@ -339,7 +337,7 @@ func TestBanReportsUnconfirmedRemovalAfterLostResponse(t *testing.T) {
 		{"ban_button", `已把 <a href="tg://user?id=72">72</a> 加入黑名单，但没能确认是否移出群，请到成员列表核对。`},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
-			dir := flowStoreDir(t)
+			dir := storetest.TempDir(t)
 			synctest.Test(t, func(t *testing.T) {
 				db, lists := newFlowDatabase(t, dir)
 				s, calls := newFlowSender(t, func(context.Context) error { return io.ErrUnexpectedEOF })
@@ -986,29 +984,6 @@ func assertNoFlowValue[T any](t *testing.T, ch <-chan T) {
 		t.Errorf("unexpected event: %+v", value)
 	default:
 	}
-}
-
-func flowStoreDir(t *testing.T) string {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "store")
-	if runtime.GOOS == "windows" {
-		t.Cleanup(func() {
-			// SQLite sidecar deletion can still be pending after the store closes.
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				err := os.RemoveAll(dir)
-				if err == nil {
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Errorf("remove SQLite test data: %v", err)
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		})
-	}
-	return dir
 }
 
 func newFlowDatabase(t *testing.T, dir string) (*store.Store, *peerlist.Lists) {

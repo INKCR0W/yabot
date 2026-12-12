@@ -15,6 +15,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/feature/commands"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
@@ -36,7 +37,7 @@ func TestButtonPermissionAcrossAccessModes(t *testing.T) {
 	}
 	for _, access := range []string{"admins", "owner"} {
 		t.Run(access, func(t *testing.T) {
-			dir := flowStoreDir(t)
+			dir := storetest.TempDir(t)
 			synctest.Test(t, func(t *testing.T) {
 				db, lists := newFlowDatabase(t, dir)
 				view := newFlowView()
@@ -98,7 +99,7 @@ func TestButtonPermissionAcrossAccessModes(t *testing.T) {
 }
 
 func TestAnonymousOwnerConfirmsBanAndRemovesItWithSQLite(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db, lists := newFlowDatabase(t, dir)
 		view := newFlowView()
@@ -351,7 +352,7 @@ func TestCancelThenConfirmSurvivesExpiredAnswerAndDeletedMessage(t *testing.T) {
 }
 
 func TestButtonStaleWriteKeepsConfirmationClickable(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db, lists := newFlowDatabase(t, dir)
 		view := newFlowView()

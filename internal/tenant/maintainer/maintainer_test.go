@@ -12,10 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +25,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/maintainer"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
@@ -161,7 +159,7 @@ func newFixture(t *testing.T) *fixture {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var err error
 	f.store, err = store.Open(t.Context(), store.Deps{
-		Dir: storeDir(t), CacheKiB: 1024, WriteQueue: 8, CheckpointInterval: time.Hour,
+		Dir: storetest.TempDir(t), CacheKiB: 1024, WriteQueue: 8, CheckpointInterval: time.Hour,
 		BackupKeep: 1, Log: logger, Metrics: f.metrics, Health: healthStub{},
 		Fatal: func(component string, err error) { t.Errorf("%s: %v", component, err) },
 	})
@@ -197,29 +195,6 @@ func newFixture(t *testing.T) *fixture {
 		Log:          f.log, Metrics: f.metrics, Now: func() time.Time { return clock },
 	}
 	return f
-}
-
-func storeDir(t *testing.T) string {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "store")
-	if runtime.GOOS == "windows" {
-		t.Cleanup(func() {
-			// SQLite sidecar deletion can remain pending after the store closes.
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				err := os.RemoveAll(dir)
-				if err == nil {
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Errorf("remove SQLite test data: %v", err)
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		})
-	}
-	return dir
 }
 
 func (f *fixture) mount(t *testing.T) {

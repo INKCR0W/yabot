@@ -5,9 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"math"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -16,33 +13,11 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/VictoriaMetrics/metrics"
 )
-
-func newStoreDir(t *testing.T) string {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "store")
-	if runtime.GOOS == "windows" {
-		t.Cleanup(func() {
-			// SQLite sidecar deletion can still be pending after the store closes.
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				err := os.RemoveAll(dir)
-				if err == nil {
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Errorf("remove SQLite test data: %v", err)
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		})
-	}
-	return dir
-}
 
 func openStore(t *testing.T, dir string) *store.Store {
 	t.Helper()
@@ -139,7 +114,7 @@ func assertPeer(t *testing.T, lists *peerlist.Lists, chatID, peerID int64, wantB
 
 func TestMembershipSurvivesRestart(t *testing.T) {
 	const chat, otherChat = int64(-100), int64(-200)
-	dir := newStoreDir(t)
+	dir := storetest.TempDir(t)
 	s := openStore(t, dir)
 	lists := startLists(t, s, nil)
 	addPeer(t, lists, peerlist.Blacklist, chat, 1)
@@ -202,7 +177,7 @@ func TestMembershipSurvivesRestart(t *testing.T) {
 
 func TestListCapacityAndIdempotency(t *testing.T) {
 	const chat = int64(-100)
-	s := openStore(t, newStoreDir(t))
+	s := openStore(t, storetest.TempDir(t))
 	for _, kind := range []peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
 		seedPeers(t, s, kind, chat, 999)
 	}
@@ -253,7 +228,7 @@ func TestListCapacityAndIdempotency(t *testing.T) {
 
 func TestStaleWritesLeaveListsUnchanged(t *testing.T) {
 	const chat = int64(-100)
-	s := openStore(t, newStoreDir(t))
+	s := openStore(t, storetest.TempDir(t))
 	seedPeers(t, s, peerlist.Blacklist, chat, 1000)
 	lists := startLists(t, s, nil)
 	invalid := func() bool { return false }
@@ -295,7 +270,7 @@ func TestCommitFailureLeavesListsUnchanged(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := openStore(t, newStoreDir(t))
+			s := openStore(t, storetest.TempDir(t))
 			seedPeers(t, s, peerlist.Blacklist, chat, 1)
 			lists := startLists(t, s, nil)
 			execSQL(t, s, `CREATE TABLE parent (id INTEGER PRIMARY KEY);
@@ -327,7 +302,7 @@ func TestPageBoundariesAndSignedOrder(t *testing.T) {
 		{name: "one extra", rows: 51, first: 50, next: 48, more: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := openStore(t, newStoreDir(t))
+			s := openStore(t, storetest.TempDir(t))
 			if tc.rows != 0 {
 				seedPeers(t, s, peerlist.Blacklist, peerlist.Global, tc.rows-2)
 				execSQL(t, s, `INSERT INTO peer_lists VALUES ('blacklist', 0, -1, 123), ('blacklist', 0, -2, 123)`)
@@ -368,7 +343,7 @@ func TestPurgeChatRemovesOnlyCommittedBatchRows(t *testing.T) {
 		{name: "abort between batches", abortAt: 2, wantRemaining: 101, wantErr: contract.ErrAborted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := openStore(t, newStoreDir(t))
+			s := openStore(t, storetest.TempDir(t))
 			seedPeers(t, s, peerlist.Blacklist, chat, 400)
 			seedPeers(t, s, peerlist.Operators, chat, 201)
 			seedPeers(t, s, peerlist.Blacklist, otherChat, 1)
@@ -438,7 +413,7 @@ func TestWritesCheckValidityInTransaction(t *testing.T) {
 		}, contract.ErrAborted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := openStore(t, newStoreDir(t))
+			s := openStore(t, storetest.TempDir(t))
 			seedPeers(t, s, peerlist.Blacklist, chat, 1)
 			revoked := false
 			lists := startLists(t, hookedStore{Store: s, beforeWrite: func() { revoked = true }}, nil)
@@ -453,7 +428,7 @@ func TestWritesCheckValidityInTransaction(t *testing.T) {
 
 func TestWriterPublishesMembership(t *testing.T) {
 	const chat = int64(-100)
-	s := openStore(t, newStoreDir(t))
+	s := openStore(t, storetest.TempDir(t))
 	var published []bool
 	var lists *peerlist.Lists
 	lists = startLists(t, hookedStore{Store: s, settled: func() {
@@ -494,7 +469,7 @@ func TestWriterPublishesMembership(t *testing.T) {
 }
 
 func TestCanceledAddSkipsEnqueue(t *testing.T) {
-	s := openStore(t, newStoreDir(t))
+	s := openStore(t, storetest.TempDir(t))
 	lists := startLists(t, hookedStore{Store: s, beforeWrite: func() { t.Error("canceled Add was enqueued") }}, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -504,7 +479,7 @@ func TestCanceledAddSkipsEnqueue(t *testing.T) {
 }
 
 func TestAcceptedAddWaitsForCallbackAfterCancellation(t *testing.T) {
-	dir := newStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		s := openStore(t, dir)
 		committed, callback := make(chan struct{}), make(chan struct{})

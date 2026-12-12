@@ -4,9 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -15,6 +12,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/VictoriaMetrics/metrics"
 )
 
@@ -40,7 +38,7 @@ func TestSweep(t *testing.T) {
 		{name: "rollback failed batch", initial: 450, failBatch: 2, want: 100, wantErr: delErr, wantBatches: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := sweepDataDir(t)
+			dir := storetest.TempDir(t)
 			synctest.Test(t, func(t *testing.T) {
 				s := openSweepStore(t, dir, tc.initial)
 				defer stopSweepStore(t, s)
@@ -73,7 +71,7 @@ func TestSweep(t *testing.T) {
 }
 
 func TestSweepCanceledWhileQueued(t *testing.T) {
-	dir := sweepDataDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		s := openSweepStore(t, dir, 30)
 		defer stopSweepStore(t, s)
@@ -159,29 +157,6 @@ func stopSweepStore(t *testing.T, s *store.Store) {
 	if err := s.Stop(context.Background()); err != nil {
 		t.Errorf("stop store: %v", err)
 	}
-}
-
-func sweepDataDir(t *testing.T) string {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "store")
-	if runtime.GOOS == "windows" {
-		// Windows may briefly report deleted SQLite WAL and SHM files as present.
-		t.Cleanup(func() {
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				err := os.RemoveAll(dir)
-				if err == nil {
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Errorf("remove store data directory: %v", err)
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		})
-	}
-	return dir
 }
 
 func deleteSweepRows(tx *sql.Tx, limit int) (int, error) {

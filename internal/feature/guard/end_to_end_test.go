@@ -28,6 +28,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/scheduler"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
@@ -59,7 +60,7 @@ func TestGuardEndToEnd(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				db := newGuardE2EStore(t, guardTestStoreDir(t))
+				db := newGuardE2EStore(t, storetest.TempDir(t))
 				r := startGuardE2E(t, db, tc.cdata, false)
 				attempts := 3
 				if tc.cdata == "" {
@@ -111,7 +112,7 @@ func TestGuardEndToEnd(t *testing.T) {
 
 func TestGuardEndToEndRecoversUndeliveredApproval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		dir := guardTestStoreDir(t)
+		dir := storetest.TempDir(t)
 		db := newGuardE2EStore(t, dir)
 		r := startGuardE2E(t, db, e2eCData, true)
 		at := r.clock.Now()

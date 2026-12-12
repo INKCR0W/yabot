@@ -2,15 +2,13 @@ package settings
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/VictoriaMetrics/metrics"
 )
@@ -30,23 +28,7 @@ func (j *testJanitor) Register(name string, every time.Duration, run func(contex
 func newTestRegistry(t *testing.T, setup func(*Deps)) (*Registry, *store.Store) {
 	t.Helper()
 	ctx := t.Context()
-	dir := filepath.Join(t.TempDir(), "store")
-	if runtime.GOOS == "windows" {
-		t.Cleanup(func() {
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				err := os.RemoveAll(dir)
-				if err == nil {
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Errorf("remove SQLite test data: %v", err)
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		})
-	}
+	dir := storetest.TempDir(t)
 	set := metrics.NewSet()
 	s, err := store.Open(ctx, store.Deps{
 		Dir: dir, CacheKiB: 8000, WriteQueue: testStoreWriteQueueCapacity, CheckpointInterval: time.Hour, BackupKeep: 7,

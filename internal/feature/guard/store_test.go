@@ -5,9 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"math"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +13,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/VictoriaMetrics/metrics"
 )
 
@@ -23,30 +21,7 @@ const guardTestWait = 10 * time.Second
 
 func newGuardTestStore(t *testing.T, extra ...[]store.Migration) *store.Store {
 	t.Helper()
-	return openGuardTestStore(t, guardTestStoreDir(t), extra...)
-}
-
-func guardTestStoreDir(t *testing.T) string {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "store")
-	if runtime.GOOS == "windows" {
-		t.Cleanup(func() {
-			// SQLite's sidecar files can still be pending deletion when Stop returns.
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				err := os.RemoveAll(dir)
-				if err == nil {
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Errorf("remove SQLite test data: %v", err)
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		})
-	}
-	return dir
+	return openGuardTestStore(t, storetest.TempDir(t), extra...)
 }
 
 func openGuardTestStore(t *testing.T, dir string, extra ...[]store.Migration) *store.Store {
@@ -145,7 +120,7 @@ func TestSessionsRoundTripAndUpsert(t *testing.T) {
 }
 
 func TestPrivateModeMigrationKeepsExistingRowsAsQuery(t *testing.T) {
-	dir := guardTestStoreDir(t)
+	dir := storetest.TempDir(t)
 	at := time.UnixMilli(1712345678123).UTC()
 	s := Session{Chat: -10020, User: 17, QueryID: "before upgrade", State: StatePresented, Opened: true, ReqDate: 1712345678,
 		UpdateID: 3, RecvAt: at, PresentBy: at, Deadline: at.Add(time.Minute), Seq: 2}

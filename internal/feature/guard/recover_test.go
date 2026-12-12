@@ -13,6 +13,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
 
@@ -94,7 +95,7 @@ func TestRecoverMergesHistoryByOrderAndCooldownByClosure(t *testing.T) {
 }
 
 func TestRecoverAfterRestartReplaysApprovalAndRestoresClosedRequests(t *testing.T) {
-	dir := guardTestStoreDir(t)
+	dir := storetest.TempDir(t)
 	var unsent, closed, declined Session
 	if !t.Run("before stop", func(t *testing.T) {
 		db := openGuardTestStore(t, dir)

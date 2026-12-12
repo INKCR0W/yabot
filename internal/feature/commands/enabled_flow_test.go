@@ -13,12 +13,13 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/feature/commands"
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 )
 
 const flowCreator = `{"ok":true,"result":{"status":"creator","user":{"id":41}}}`
 
 func TestDisabledCommandsIgnoreGroupButKeepPrivateStart(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db, lists := newFlowDatabase(t, dir)
 		view := newFlowView()
@@ -67,7 +68,7 @@ func TestDisabledCommandsIgnoreGroupButKeepPrivateStart(t *testing.T) {
 }
 
 func TestDisablingCommandsBeforeTheWriteStopsTheBan(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db, lists := newFlowDatabase(t, dir)
 		view := newFlowView()
@@ -98,7 +99,7 @@ func TestDisablingCommandsBeforeTheWriteStopsTheBan(t *testing.T) {
 }
 
 func TestDisablingCommandsSkipsQueuedButtonsAndAnonymousCommands(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db, lists := newFlowDatabase(t, dir)
 		view := newFlowView()
@@ -137,7 +138,7 @@ func TestDisablingCommandsSkipsQueuedButtonsAndAnonymousCommands(t *testing.T) {
 }
 
 func TestButtonPressedWhileOffStaysIgnoredAfterSwitchingOn(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db, lists := newFlowDatabase(t, dir)
 		view := newFlowView()
@@ -179,7 +180,7 @@ func TestButtonPressedWhileOffStaysIgnoredAfterSwitchingOn(t *testing.T) {
 }
 
 func TestCommandsEnabledByDefaultForStoredSettingsWithoutTheKey(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db, lists := newFlowDatabase(t, dir)
 		view := newFlowView()
@@ -213,7 +214,7 @@ func TestCommandsEnabledByDefaultForStoredSettingsWithoutTheKey(t *testing.T) {
 }
 
 func TestSummaryShowsAccessOrOff(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db, lists := newFlowDatabase(t, dir)
 		view := newFlowView()

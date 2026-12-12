@@ -4,9 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,12 +14,13 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/prefs"
 )
 
 func TestLanguagePersistsAndPreloads(t *testing.T) {
-	db := openStore(t, storeDir(t))
+	db := openStore(t, storetest.TempDir(t))
 	gate := erasure.New()
 	preferences := startPrefs(t, db, gate)
 
@@ -49,7 +47,7 @@ func TestLanguagePersistsAndPreloads(t *testing.T) {
 }
 
 func TestWriteFailureKeepsCommittedPreference(t *testing.T) {
-	db := openStore(t, storeDir(t))
+	db := openStore(t, storetest.TempDir(t))
 	preferences := startPrefs(t, db, erasure.New())
 	setLanguage(t, preferences, 42, "zh")
 	err := db.WriteWait(t.Context(), func(tx *sql.Tx) error {
@@ -72,7 +70,7 @@ func TestWriteFailureKeepsCommittedPreference(t *testing.T) {
 }
 
 func TestDeleteUserRemovesOnlyTheirPreference(t *testing.T) {
-	db := openStore(t, storeDir(t))
+	db := openStore(t, storetest.TempDir(t))
 	gate := erasure.New()
 	preferences := startPrefs(t, db, gate)
 	setLanguage(t, preferences, 42, "zh")
@@ -96,7 +94,7 @@ func TestDeleteUserRemovesOnlyTheirPreference(t *testing.T) {
 }
 
 func TestSetLanguageRejectsWritesDuringErasure(t *testing.T) {
-	db := openStore(t, storeDir(t))
+	db := openStore(t, storetest.TempDir(t))
 	gate := erasure.New()
 	preferences := startPrefs(t, db, gate)
 	end := gate.Begin(42)
@@ -112,7 +110,7 @@ func TestSetLanguageRejectsWritesDuringErasure(t *testing.T) {
 }
 
 func TestCanceledEraseWaitsForAcceptedWrite(t *testing.T) {
-	dir := storeDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		db := openStore(t, dir)
 		gate := erasure.New()
@@ -150,7 +148,7 @@ func TestCanceledEraseWaitsForAcceptedWrite(t *testing.T) {
 }
 
 func TestSetLanguageQueuedBeforeErasureIsRejected(t *testing.T) {
-	db := openStore(t, storeDir(t))
+	db := openStore(t, storetest.TempDir(t))
 	gate := erasure.New()
 	entered, release := make(chan struct{}), make(chan struct{})
 	preferences := startPrefs(t, &pausedFirstWrite{Store: db, entered: entered, release: release}, gate)
@@ -205,7 +203,7 @@ func (p pausedCallback) Write(op store.Op, done func(error)) error {
 }
 
 func TestConcurrentLanguageReadsAndWritesMatchStore(t *testing.T) {
-	db := openStore(t, storeDir(t))
+	db := openStore(t, storetest.TempDir(t))
 	preferences := startPrefs(t, db, erasure.New())
 	setLanguage(t, preferences, 42, "en")
 
@@ -234,29 +232,6 @@ func TestConcurrentLanguageReadsAndWritesMatchStore(t *testing.T) {
 	close(start)
 	workers.Wait()
 	assertLanguage(t, preferences, 42, persistedLanguage(t, db, 42))
-}
-
-func storeDir(t *testing.T) string {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "store")
-	if runtime.GOOS == "windows" {
-		t.Cleanup(func() {
-			// SQLite sidecar deletion may still be pending after the store closes.
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				err := os.RemoveAll(dir)
-				if err == nil {
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Errorf("remove SQLite test data: %v", err)
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		})
-	}
-	return dir
 }
 
 func openStore(t *testing.T, dir string) *store.Store {

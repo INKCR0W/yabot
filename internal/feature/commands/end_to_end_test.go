@@ -14,11 +14,12 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
 func TestEndToEndChatMessagesDoNotDelayJoinRequests(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		h := startE2E(t, dir, e2eGroup)
 		const query = "chat-and-join"
@@ -47,7 +48,7 @@ func TestEndToEndChatMessagesDoNotDelayJoinRequests(t *testing.T) {
 }
 
 func TestEndToEndBannedUserIsDeclinedOnNextJoinRequest(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		h := startE2E(t, dir, e2eGroup)
 		const target int64 = 72
@@ -77,7 +78,7 @@ func TestEndToEndBannedUserIsDeclinedOnNextJoinRequest(t *testing.T) {
 }
 
 func TestEndToEndAnonymousBanNeedsConfirmationByAnAdmin(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		h := startE2E(t, dir, e2eGroup)
 		h.feed(h.message(e2eGroup, 101, e2eUser(e2eAnonymous), "/ban 123", `,"sender_chat":`+e2eChat(e2eGroup)))
@@ -161,7 +162,7 @@ func assertE2EAnswered(t *testing.T, call e2eCall) {
 }
 
 func TestEndToEndBannedChatIsLeftAgainOnRejoin(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		h := startE2E(t, dir, e2eOtherGroup)
 		const chat = "-1002"
@@ -195,7 +196,7 @@ func TestEndToEndBannedChatIsLeftAgainOnRejoin(t *testing.T) {
 }
 
 func TestEndToEndVerifierOutageAlertsAndRecovery(t *testing.T) {
-	dir := flowStoreDir(t)
+	dir := storetest.TempDir(t)
 	synctest.Test(t, func(t *testing.T) {
 		h := startE2E(t, dir, e2eGroup)
 		channel := strconv.FormatInt(e2eChannel, 10)
