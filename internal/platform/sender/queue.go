@@ -58,9 +58,6 @@ type chatQueue struct {
 }
 
 func newQueue(chatCap int, classWeights [Background + 1]int) *queue {
-	if chatCap <= 0 {
-		panic("sender: chat capacity must be positive")
-	}
 	q := &queue{
 		current: Deadline,
 		chatCap: chatCap,
@@ -68,9 +65,6 @@ func newQueue(chatCap int, classWeights [Background + 1]int) *queue {
 		weights: make(map[int64]*chatWeight),
 	}
 	for class := Deadline; class <= Background; class++ {
-		if classWeights[class] <= 0 {
-			panic("sender: class weights must be positive")
-		}
 		q.classes[class].quantum = classWeights[class]
 		q.classes[class].chats = make(map[int64]*chatQueue)
 	}

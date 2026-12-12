@@ -30,14 +30,12 @@ func classifyMethod(method string) methodClass {
 // Join-request methods, answerCallbackQuery and get* queries are exempt: Telegram may count admin
 // writes such as banChatMember toward the same global limit as messages, but a button answer sends
 // no message and would expire while queued behind them.
-func rateLimited(method string) bool {
-	return classifyMethod(method) != methodJoinRequest && method != "answerCallbackQuery" && !strings.HasPrefix(method, "get")
+func (class methodClass) rateLimited(method string) bool {
+	return class != methodJoinRequest && method != "answerCallbackQuery" && !strings.HasPrefix(method, "get")
 }
 
-// methodInfo also returns the metric label. It names only the methods listed here, so an unlisted
-// message method such as sendPoll is labeled other but still handled as a message.
-func methodInfo(method string) (methodClass, string) {
-	class := classifyMethod(method)
+// Unlisted methods use a bounded label regardless of their scheduling class.
+func methodLabel(method string) string {
 	switch method {
 	case "sendChatJoinRequestWebApp", "answerChatJoinRequestQuery", "approveChatJoinRequest", "declineChatJoinRequest",
 		"sendMessage", "editMessageText", "editMessageReplyMarkup", "editMessageCaption", "editMessageMedia",
@@ -45,9 +43,9 @@ func methodInfo(method string) (methodClass, string) {
 		"sendMediaGroup", "copyMessage", "forwardMessage",
 		"getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage",
 		"banChatMember", "unbanChatMember", "answerCallbackQuery":
-		return class, method
+		return method
 	}
-	return class, "other"
+	return "other"
 }
 
 type chatBucketKind uint8

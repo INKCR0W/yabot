@@ -212,7 +212,8 @@ func (s *Sender) Enqueue(r Request) error {
 		return ErrClosed
 	}
 	now := time.Now()
-	entry := &item{request: r, method: classifyMethod(r.Method), limited: rateLimited(r.Method), enqueuedAt: now}
+	method := classifyMethod(r.Method)
+	entry := &item{request: r, method: method, limited: method.rateLimited(r.Method), enqueuedAt: now}
 	if r.Class == Deadline && s.wouldMiss(now, entry) {
 		s.metrics.countDrop(r.Class, "would_miss")
 		return ErrWouldMiss
@@ -236,7 +237,8 @@ func (s *Sender) WouldMiss(class Class, chatID int64, method string, deadline ti
 	if !class.valid() || deadline.IsZero() {
 		return false
 	}
-	entry := &item{request: Request{Class: class, ChatID: chatID, Deadline: deadline}, method: classifyMethod(method), limited: rateLimited(method)}
+	kind := classifyMethod(method)
+	entry := &item{request: Request{Class: class, ChatID: chatID, Deadline: deadline}, method: kind, limited: kind.rateLimited(method)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.wouldMiss(time.Now(), entry)

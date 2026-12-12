@@ -62,7 +62,7 @@ func TestRateLimited(t *testing.T) {
 		"banChatMember", "unbanChatMember", "restrictChatMember", "deleteMessage",
 		"leaveChat", "pinChatMessage", "setMyCommands", "unknownMethod",
 	} {
-		if !rateLimited(method) {
+		if !classifyMethod(method).rateLimited(method) {
 			t.Errorf("rateLimited(%q) = false, want true", method)
 		}
 	}
@@ -70,7 +70,7 @@ func TestRateLimited(t *testing.T) {
 		"sendChatJoinRequestWebApp", "answerChatJoinRequestQuery", "approveChatJoinRequest", "declineChatJoinRequest",
 		"answerCallbackQuery", "getChat", "getChatMember", "getChatAdministrators", "getMe",
 	} {
-		if rateLimited(method) {
+		if classifyMethod(method).rateLimited(method) {
 			t.Errorf("rateLimited(%q) = true, want false", method)
 		}
 	}

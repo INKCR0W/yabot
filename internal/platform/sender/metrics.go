@@ -57,7 +57,7 @@ func (m *senderMetrics) setGate(counts gateCounts) {
 
 func (m *senderMetrics) countAttempt(r Request, outcome telegram.Class) {
 	if m.set != nil {
-		_, label := methodInfo(r.Method)
+		label := methodLabel(r.Method)
 		m.set.GetOrCreateCounter(`yabot_sender_requests_total{method="` + label + `",class="` +
 			r.Class.String() + `",outcome="` + outcome.String() + `"}`).Inc()
 	}
