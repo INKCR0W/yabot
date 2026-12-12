@@ -48,6 +48,7 @@ export function AnnouncementsPage() {
   const awaitingProgress = useSignal(false);
   const submission = useSignal<"idle" | "confirming" | "sending">("idle");
   const announcement = useSignal("");
+  const isResultUnknown = useSignal(false);
   const banner = useSignal("");
   const fieldError = useSignal("");
 
@@ -106,22 +107,25 @@ export function AnnouncementsPage() {
       return;
     }
     submission.value = "sending";
+    isResultUnknown.value = false;
     fieldError.value = "";
     banner.value = "";
     const result = await call("POST", path, { text: value });
     if (!isTop(origin)) {
       return;
     }
-    if (result.ok) {
+    if (result.ok || result.status === 409 || result.status === 0 || result.status >= 500) {
+      if (result.ok) {
+        announcement.value = "";
+      } else if (result.status === 409) {
+        fieldError.value = result.message;
+      } else {
+        isResultUnknown.value = true;
+      }
       awaitingProgress.value = true;
-      announcement.value = "";
       void refresh();
     } else if (result.status === 403) {
       load.value = { status: "error", message: result.message, forbidden: true };
-    } else if (result.status === 409) {
-      fieldError.value = result.message;
-      awaitingProgress.value = true;
-      void refresh();
     } else {
       banner.value = result.message;
     }
@@ -144,11 +148,12 @@ export function AnnouncementsPage() {
       ? <MaintainerDenied message={state.message} />
       : <LoadError message={state.message} onRetry={retry} />;
   }
+  const message = isResultUnknown.value ? text.announcementUnknown : banner.value;
   return (
     <>
-      {banner.value && <Banner message={banner.value} />}
+      {message && <Banner message={message} />}
       <PageTitle>{text.announcements}</PageTitle>
-      {state.progress && <AnnouncementProgress progress={state.progress} />}
+      {!awaitingProgress.value && state.progress && <AnnouncementProgress progress={state.progress} />}
       <Section header={text.newAnnouncement}>
         <TextArea
           label={text.newAnnouncement}
@@ -160,6 +165,7 @@ export function AnnouncementsPage() {
           error={isRunning() ? fieldError.value : ""}
           onChange={value => {
             announcement.value = value;
+            isResultUnknown.value = false;
             fieldError.value = "";
           }}
         />
