@@ -1,14 +1,15 @@
 import { useSignal } from "@preact/signals";
-import { useEffect } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import { historyDays } from "../applications";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
 import type { SettingsResponse } from "../schema/types";
+import { formatCount } from "../stats";
 import { call, chatPath, useDelay, useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
-import { LoadError, PageTitle } from "./common";
+import { LoadError } from "./common";
 
 type Summary = { feature: string; title: string; lines: string[] };
 type ChatDetail = {
@@ -16,6 +17,8 @@ type ChatDetail = {
   title: string;
   state: "active" | "degraded";
   guard_assigned: boolean;
+  blocked_total: number;
+  blocked_today: number;
   summaries: Summary[];
 };
 type Loaded = { detail: ChatDetail; settings: SettingsResponse };
@@ -54,12 +57,27 @@ export function ChatPage({ chatID }: { chatID: number }) {
   const navigate = useNavigate();
   const purging = useSignal(false);
   const purgeError = useSignal("");
+  const members = useSignal<number | undefined>(undefined);
+  const memberRequest = useRef<AbortController | undefined>(undefined);
+
+  async function loadMembers() {
+    memberRequest.current?.abort();
+    const controller = new AbortController();
+    memberRequest.current = controller;
+    const result = await call<{ count: number }>("GET", chatPath(chatID, "/members"), undefined, undefined, controller.signal);
+    if (!controller.signal.aborted) {
+      members.value = result.ok ? result.data.count : undefined;
+    }
+  }
 
   const { load, reload, refresh } = useLoad<Loaded>(
-    async () => combineChat(...await Promise.all([
-      call<ChatDetail>("GET", chatPath(chatID)),
-      call<SettingsResponse>("GET", chatPath(chatID, "/settings")),
-    ])),
+    async () => {
+      void loadMembers();
+      return combineChat(...await Promise.all([
+        call<ChatDetail>("GET", chatPath(chatID)),
+        call<SettingsResponse>("GET", chatPath(chatID, "/settings")),
+      ]));
+    },
     chatID,
     failure => {
       if (errorKind(failure) !== "forbidden") {
@@ -71,7 +89,13 @@ export function ChatPage({ chatID }: { chatID: number }) {
   );
 
   // The owner may have changed the bot setup in Telegram meanwhile; the old content stays until the new one arrives.
-  useEffect(() => tg.onActivated(() => void refresh()), [chatID]);
+  useEffect(() => {
+    const unsubscribe = tg.onActivated(() => void refresh());
+    return () => {
+      unsubscribe();
+      memberRequest.current?.abort();
+    };
+  }, [chatID]);
 
   async function purge(title: string) {
     const confirmed = await tg.showPopup({
@@ -101,7 +125,10 @@ export function ChatPage({ chatID }: { chatID: number }) {
     return <ChatLoading />;
   }
   if (state.status === "error") {
-    return <LoadError message={state.message} onRetry={reload} />;
+    return <LoadError message={state.message} onRetry={() => {
+      members.value = undefined;
+      void reload();
+    }} />;
   }
 
   const { detail, settings } = state.data;
@@ -109,13 +136,20 @@ export function ChatPage({ chatID }: { chatID: number }) {
   const days = historyDays(settings);
   return (
     <>
-      <PageTitle>{detail.title}</PageTitle>
-      <Section header={text.status} footer={text.guardDelay}>
-        <Cell title={text.botRights} value={<Badge ok={rightsOK}>{rightsOK ? text.rightsOK : text.rightsMissing}</Badge>} />
-        <Cell
-          title={text.guardBot}
-          value={<Badge ok={detail.guard_assigned}>{detail.guard_assigned ? text.assigned : text.unassigned}</Badge>}
-        />
+      <Section>
+        <div class="chat-card">
+          <h1 class="chat-card-title settings-ellipsis">{detail.title}</h1>
+          <div class="chat-card-id">{detail.id}</div>
+          <div class="chat-card-badges">
+            <Badge ok={rightsOK}>{rightsOK ? text.rightsOK : text.rightsMissing}</Badge>
+            <Badge ok={detail.guard_assigned}>{detail.guard_assigned ? text.assigned : text.unassigned}</Badge>
+          </div>
+        </div>
+        <dl class="stats-totals">
+          <div><dt>{text.members}</dt><dd>{members.value === undefined ? "–" : formatCount(members.value)}</dd></div>
+          <div><dt>{text.blockedTotal}</dt><dd>{formatCount(detail.blocked_total)}</dd></div>
+          <div><dt>{text.blockedToday}</dt><dd>{formatCount(detail.blocked_today)}</dd></div>
+        </dl>
       </Section>
       <Section header={text.settings}>
         {settings.specs.map(spec => {

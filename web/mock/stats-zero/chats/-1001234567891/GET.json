@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "body": {
+    "id": -1001234567891,
+    "title": "周末摄影小组",
+    "state": "degraded",
+    "guard_assigned": false,
+    "blocked_total": 0,
+    "blocked_today": 0,
+    "summaries": [
+      { "feature": "guard", "title": "入群验证", "lines": ["Turnstile", "限时 5 分钟"] }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "status": 200,
+  "body": {
+    "schema_version": 1,
+    "specs": [
+      {
+        "feature": "guard",
+        "title": "入群验证",
+        "groups": [],
+        "fields": [],
+        "values": { "history_days": "30" },
+        "etag": "\"guard\""
+      }
+    ]
+  }
+}

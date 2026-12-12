@@ -4,7 +4,7 @@ import { tg } from "../../shared/tg";
 import { Cell } from "../components";
 import { settingsText } from "../text";
 import { ChatPage, combineChat } from "./chat";
-import { LoadError, PageTitle } from "./common";
+import { LoadError } from "./common";
 
 // Renders a page by calling it, keeping memoized values and signals between calls in hook order; effects run once, as on mount.
 const hooks = vi.hoisted(() => {
@@ -24,6 +24,7 @@ const hooks = vi.hoisted(() => {
 vi.mock("preact/hooks", async original => ({
   ...await original<typeof import("preact/hooks")>(),
   useMemo: (create: () => unknown) => hooks.slot(create),
+  useRef: (current: unknown) => hooks.slot(() => ({ current })),
   useEffect: (effect: () => unknown) => void hooks.slot(effect),
   useContext: () => 0,
 }));
@@ -54,7 +55,10 @@ afterEach(() => {
   hooks.slots = [];
 });
 
-const detail = { id: 1, title: "Group", state: "active" as const, guard_assigned: true, summaries: [] };
+const detail = {
+  id: 1, title: "Group", state: "active" as const, guard_assigned: true, summaries: [],
+  blocked_total: 1204, blocked_today: 8,
+};
 const settings = { schema_version: 1, specs: [] };
 const forbidden = { ok: false, status: 403, code: "forbidden", message: "Access denied." } as const;
 const notAdmin = { ok: false, status: 403, code: "bot_not_admin", message: "The bot is not an admin." } as const;
@@ -94,9 +98,15 @@ it.each([
   ["detail", "/api/v1/chats/1"],
   ["settings", "/api/v1/chats/1/settings"],
 ])("shows the error page when the %s request fails", async (_name, failing) => {
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === failing
-    ? new Response(JSON.stringify({ error: busy }), { status: 503 })
-    : new Response(JSON.stringify(path.endsWith("/settings") ? settings : detail), { status: 200 })));
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path === failing) {
+      return Response.json({ error: busy }, { status: 503 });
+    }
+    if (path.endsWith("/members")) {
+      return Response.json({ count: 40 });
+    }
+    return Response.json(path.endsWith("/settings") ? settings : detail);
+  }));
 
   expect(findAll(renderChat(1), Cell)).toHaveLength(0);
   await vi.waitFor(() => expect(findAll(renderChat(1), LoadError)).toHaveLength(1));
@@ -104,17 +114,30 @@ it.each([
   expect(findAll(renderChat(1), Cell)).toHaveLength(0);
 });
 
-it("shows the settings once both requests succeed", async () => {
+it("shows the settings before the member count arrives", async () => {
   const spec = { feature: "guard", title: "Guard", groups: [], fields: [], values: {}, etag: "\"e1\"" };
-  vi.stubGlobal("fetch", vi.fn(async (path: string) =>
-    new Response(JSON.stringify(path.endsWith("/settings") ? { schema_version: 1, specs: [spec] } : detail), { status: 200 })));
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/members")) {
+      return pending;
+    }
+    return Response.json(path.endsWith("/settings") ? { schema_version: 1, specs: [spec] } : detail);
+  }));
 
   const entries = () => findAll(renderChat(1), Cell)
     .filter(cell => cell.props.title === spec.title || cell.props.title === settingsText().purgeChat);
   expect(entries()).toHaveLength(0);
   await vi.waitFor(() => expect(entries()).toHaveLength(2));
   expect(entries().every(cell => !cell.props.disabled)).toBe(true);
+  expect(counts()).toEqual(["–", "1,204", "8"]);
+  finish(Response.json({ count: 0 }));
+  await vi.waitFor(() => expect(counts()).toEqual(["0", "1,204", "8"]));
 });
+
+function counts() {
+  return findAll(renderChat(1), "dd").map(node => node.props.children);
+}
 
 it.each([
   ["a server error", () => new Response(JSON.stringify({ error: busy }), { status: 503 })],
@@ -125,30 +148,34 @@ it.each([
     activated = listener;
     return () => {};
   });
-  let title = detail.title;
+  let group = detail;
+  let count = 4878;
   let failing = false;
   const fetch = vi.fn(async (path: string) => {
     if (path.endsWith("/settings")) {
       return new Response(JSON.stringify(settings), { status: 200 });
     }
-    return failing ? failure() : new Response(JSON.stringify({ ...detail, title }), { status: 200 });
+    return failing ? failure() : Response.json(path.endsWith("/members") ? { count } : group);
   });
   vi.stubGlobal("fetch", fetch);
   const detailCalls = () => fetch.mock.calls.filter(([path]) => path === "/api/v1/chats/1").length;
-  const shownTitle = () => findAll(renderChat(1), PageTitle)[0]?.props.children;
+  const shownTitle = () => findAll(renderChat(1), "h1")[0]?.props.children;
 
   await vi.waitFor(() => expect(shownTitle()).toBe(detail.title));
   expect(detailCalls()).toBe(1);
 
-  title = "Renamed";
+  group = { ...detail, title: "Renamed", blocked_total: 1205, blocked_today: 9 };
+  count = 4879;
   activated();
   expect(detailCalls()).toBe(2);
+  expect(counts()).toEqual(["4,878", "1,204", "8"]);
   await vi.waitFor(() => expect(shownTitle()).toBe("Renamed"));
+  expect(counts()).toEqual(["4,879", "1,205", "9"]);
 
   failing = true;
   activated();
   expect(detailCalls()).toBe(3);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await vi.waitFor(() => expect(counts()).toEqual(["–", "1,205", "9"]));
   expect(findAll(renderChat(1), LoadError)).toHaveLength(0);
   expect(shownTitle()).toBe("Renamed");
 });

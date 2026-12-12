@@ -14,6 +14,8 @@
       "change_info": false
     },
     "guard_assigned": false,
+    "blocked_total": 0,
+    "blocked_today": 0,
     "summaries": [
       {
         "feature": "guard",
