@@ -281,11 +281,15 @@ func (r *modelRecord) checked(view Session) {
 	case verifier.Retry:
 		r.useAttempt = true
 		switch {
-		case !r.input.at.Before(view.Deadline):
+		case !r.input.event.CheckedAt.Before(view.Deadline):
 			r.timeout(view, true)
 		case int(view.Attempts)+1 < policy.MaxAttempts:
-			r.state = StatePresented
-			r.save = true
+			if r.input.at.Before(view.Deadline) {
+				r.state = StatePresented
+				r.save = true
+			} else {
+				r.timeout(view, true)
+			}
 		case r.input.event.VerifierError:
 			r.decideShown(policy.OnClientFail, ReasonVerifierError)
 		default:
@@ -690,7 +694,11 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 		Timeout: time.Duration(1+rng.IntN(9)) * time.Second, MaxAttempts: 1 + rng.IntN(5),
 		OnFail: choices[rng.IntN(2)], OnTimeout: choices[rng.IntN(2)], OnClientFail: choices[rng.IntN(2)],
 	}
-	return modelInput{event: event, at: modelRandomTime(rng, state, previous), policy: policy}
+	at := modelRandomTime(rng, state, previous)
+	if kind == eventCheckResult {
+		event.CheckedAt = at.Add(-time.Duration(rng.IntN(3)) * time.Millisecond)
+	}
+	return modelInput{event: event, at: at, policy: policy}
 }
 
 func modelRandomTime(rng *rand.Rand, state Session, previous time.Time) time.Time {

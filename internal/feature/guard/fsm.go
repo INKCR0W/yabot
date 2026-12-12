@@ -42,6 +42,7 @@ type event struct {
 	Attempt       int
 	SendResult    sender.Result
 	CheckOutcome  verifier.Outcome
+	CheckedAt     time.Time
 	VerifierError bool
 	ChatRemoved   bool // Chat state at recovery.
 	// Superseded replaces the result of a private decision the executor did not send because a later
@@ -302,13 +303,15 @@ func handleCheck(s Session, ev event, now time.Time, p policy) (Session, []effec
 		s, effects = decideShown(s, p.OnFail, ReasonVerifyFailed, now)
 	case verifier.Retry:
 		s.Attempts++
+		attemptsLeft := int(s.Attempts) < p.MaxAttempts
 		switch {
-		case !now.Before(s.Deadline):
+		// Expiry may already have fired while the check was in flight.
+		case !ev.CheckedAt.Before(s.Deadline), attemptsLeft && !now.Before(s.Deadline):
 			if unopenedAmbiguous(s) {
 				return expire(s, now, p)
 			}
 			s, effects = decideShown(s, p.OnTimeout, ReasonTimeout, now)
-		case int(s.Attempts) >= p.MaxAttempts:
+		case !attemptsLeft:
 			if ev.VerifierError {
 				s, effects = decideShown(s, p.OnClientFail, ReasonVerifierError, now)
 			} else {

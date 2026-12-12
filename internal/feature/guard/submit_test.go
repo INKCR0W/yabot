@@ -398,6 +398,54 @@ func TestSubmitLastAttemptUsesTheFailurePolicyForTheCheckResult(t *testing.T) {
 	}
 }
 
+func TestSubmitLastCheckFinishingAtOrAfterDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		lateBy time.Duration
+		panics bool
+	}{
+		{"retry_at_deadline", 0, false},
+		{"retry_after_deadline", time.Millisecond, false},
+		{"panic_at_deadline", 0, true},
+		{"panic_after_deadline", time.Millisecond, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newGuardTestStore(t)
+			entered := make(chan struct{})
+			release := make(chan struct{}, 1)
+			defer close(release)
+			r := newSubmitRuntime(t, func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+				close(entered)
+				<-release
+				if tc.panics {
+					panic("injected check panic")
+				}
+				return verifier.Retry, nil
+			})
+			patchRuntimeSettings(t, r, apiChat, "max_attempts", "1")
+			patchRuntimeSettings(t, r, apiChat, "on_fail", `"decline"`)
+			patchRuntimeSettings(t, r, apiChat, "on_client_fail", `"decline"`)
+			patchRuntimeSettings(t, r, apiChat, "on_timeout", `"queue"`)
+			prepareSubmit(t, r, submitQuery, 1, true)
+			deadline := r.clock.Now().Add(5 * time.Minute)
+			waitTimer(t, r, deadline)
+			r.clock.Advance(5*time.Minute - time.Second)
+			reply := requestSubmit(r, t.Context(), submitQuery, submitFirst)
+			takeRuntime(t, entered)
+			fireTimer(t, r, keyOf(apiChat, apiUser), deadline)
+			r.clock.Advance(tc.lateBy)
+			release <- struct{}{}
+			commitFlowWrite(t, db, r.write())
+			assertGuardJSON(t, takeRuntime(t, reply), http.StatusOK, `{"result":"queued"}`)
+			rows := readGuardSessions(t, db)
+			if len(rows) != 1 || rows[0].Decision != DecisionQueue || rows[0].Reason != ReasonTimeout {
+				t.Fatalf("stored sessions = %+v, want queue for timeout", rows)
+			}
+			assertSubmitTicketsReturned(t, r, 8)
+		})
+	}
+}
+
 func TestSubmitCheckDeadlineReturnsRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		elapsed := make(chan time.Duration, 1)
@@ -702,6 +750,59 @@ func TestSubmitDuringRecoveredExpiry(t *testing.T) {
 				synctest.Wait()
 				assertNoRuntimeEffects(t, r)
 				assertSubmitTicketsReturned(t, r, 8)
+			})
+		})
+	}
+}
+
+func TestSubmitCheckReplayAcrossDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		maxAttempts string
+		err         error
+		timeout     string
+		reason      Reason
+		cooldown    bool
+	}{
+		{"attempts_exhausted", "1", nil, `"queue"`, ReasonAttemptsExhausted, true},
+		{"verifier_error", "1", errors.New("check unavailable"), `"decline"`, ReasonVerifierError, false},
+		{"attempts_remaining", "2", nil, `"decline"`, ReasonTimeout, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				db := newGuardTestStore(t)
+				r := newSubmitRuntime(t, func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+					return verifier.Retry, tc.err
+				})
+				patchRuntimeSettings(t, r, apiChat, "max_attempts", tc.maxAttempts)
+				patchRuntimeSettings(t, r, apiChat, "on_timeout", tc.timeout)
+				prepareSubmit(t, r, submitQuery, 1, true)
+				deadline := r.clock.Now().Add(5 * time.Minute)
+				waitTimer(t, r, deadline)
+				r.clock.Advance(5*time.Minute - time.Second)
+				reply := requestSubmit(r, t.Context(), submitQuery, submitFirst)
+				r.write().done(store.ErrAborted)
+				assertSubmitPending(t, reply)
+				r.advance(2 * time.Second)
+				if at := takeRuntime(t, r.timers); !at.Equal(deadline) {
+					t.Fatalf("expiry fired for %v, want %v", at, deadline)
+				}
+				commitFlowWrite(t, db, r.write())
+				assertGuardJSON(t, takeRuntime(t, reply), http.StatusOK, `{"result":"declined"}`)
+				rows := readGuardSessions(t, db)
+				if len(rows) != 1 || rows[0].Decision != DecisionDecline || rows[0].Reason != tc.reason ||
+					!rows[0].DecidingSince.Equal(r.clock.Now()) {
+					t.Errorf("replayed decision = %+v, want decline for %s at %v", rows, tc.reason, r.clock.Now())
+				}
+				passDisplayDelay(t, r)
+				r.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
+				commitFlowWrite(t, db, r.write())
+				synctest.Wait()
+				recent, ok := recoveredRecent(t, r, Session{Chat: apiChat, User: apiUser}, r.clock.Now())
+				if !ok || recent.Result != ResultDeclined || !recent.DeclinedAt.IsZero() != tc.cooldown {
+					t.Fatalf("result = %s, declined at %v, want cooldown=%t", recent.Result, recent.DeclinedAt, tc.cooldown)
+				}
+				assertNoRuntimeEffects(t, r)
 			})
 		})
 	}

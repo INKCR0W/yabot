@@ -639,7 +639,7 @@ func TestStepInflightExpiryWaitsForCurrentCheck(t *testing.T) {
 				t.Fatalf("expiry while check is inflight produced effects: %+v", observed)
 			}
 			ev := stepTestEvent(eventCheckResult, got)
-			ev.CheckOutcome = tc.outcome
+			ev.CheckOutcome, ev.CheckedAt = tc.outcome, now
 			next, effects := step(got, ev, now, p)
 			observed = inspectStepEffects(t, effects)
 			if tc.shown {
@@ -661,6 +661,39 @@ func TestStepInflightExpiryWaitsForCurrentCheck(t *testing.T) {
 	}
 }
 
+func TestStepRetryAfterInflightExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		delay     time.Duration
+		ambiguous bool
+	}{
+		{"at_deadline", 0, false},
+		{"after_deadline", time.Millisecond, false},
+		{"unopened", time.Millisecond, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, deadline, p := stepTestSession(StateVerifying)
+			s.P0Ambiguous = tc.ambiguous
+			check := stepTestEvent(eventCheckResult, s)
+			check.CheckOutcome, check.CheckedAt = verifier.Retry, deadline.Add(-time.Millisecond)
+			waiting, effects := step(s, stepTestEvent(eventExpire, s), deadline, p)
+			requireStepIgnored(t, s, waiting, inspectStepEffects(t, effects))
+
+			now := deadline.Add(tc.delay)
+			next, effects := step(waiting, check, now, p)
+			got := inspectStepEffects(t, effects)
+			if tc.ambiguous {
+				requireStepClosed(t, waiting, next, now, got, ResultMissed)
+				return
+			}
+			if got.reply == nil || got.reply.Kind != replyCheck || got.reply.Result != "queued" || got.reply.Attempt != 0 {
+				t.Fatalf("state = %s, reply = %+v, want timeout queue", next.State, got.reply)
+			}
+			requireStepShownDecision(t, waiting, next, now, p, DecisionQueue, ReasonTimeout, got)
+		})
+	}
+}
+
 func TestStepAttemptLimitUsesCurrentFailurePolicy(t *testing.T) {
 	for _, serviceError := range []bool{false, true} {
 		for _, onFail := range []Decision{DecisionDecline, DecisionQueue} {
@@ -671,7 +704,7 @@ func TestStepAttemptLimitUsesCurrentFailurePolicy(t *testing.T) {
 					s.Attempts = 1
 					p.MaxAttempts, p.OnFail, p.OnClientFail = 2, onFail, onClientFail
 					ev := stepTestEvent(eventCheckResult, s)
-					ev.CheckOutcome, ev.VerifierError = verifier.Retry, serviceError
+					ev.CheckOutcome, ev.VerifierError, ev.CheckedAt = verifier.Retry, serviceError, now
 					got, effects := step(s, ev, now, p)
 					observed := inspectStepEffects(t, effects)
 					decision, reason := onFail, ReasonAttemptsExhausted
@@ -693,7 +726,7 @@ func TestStepCheckRetryPreservesDeadlineAndRepliesWithNextAttempt(t *testing.T) 
 	s, now, p := stepTestSession(StateVerifying)
 	s.Deadline = now.Add(time.Nanosecond)
 	ev := stepTestEvent(eventCheckResult, s)
-	ev.CheckOutcome, ev.VerifierError = verifier.Retry, true
+	ev.CheckOutcome, ev.VerifierError, ev.CheckedAt = verifier.Retry, true, now
 	got, effects := step(s, ev, now, p)
 	observed := inspectStepEffects(t, effects)
 	want := s
@@ -714,7 +747,7 @@ func TestStepLateRetryUsesAmbiguousPresentationExpiry(t *testing.T) {
 	s, now, p := stepTestSession(StateVerifying)
 	s.P0Ambiguous = true
 	ev := stepTestEvent(eventCheckResult, s)
-	ev.CheckOutcome = verifier.Retry
+	ev.CheckOutcome, ev.CheckedAt = verifier.Retry, now
 	got, effects := step(s, ev, now, p)
 	requireStepClosed(t, s, got, now, inspectStepEffects(t, effects), ResultMissed)
 	if got.Attempts != s.Attempts+1 || got.Deadline != s.Deadline {

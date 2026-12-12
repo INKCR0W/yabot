@@ -61,6 +61,7 @@ func (g *Guard) submit(ctx context.Context, w *eventWork, payload json.RawMessag
 		CheckOutcome: verifier.Retry, VerifierError: true}
 	returned := false
 	defer func() {
+		ev.CheckedAt = g.deps.Now()
 		if !returned {
 			recover()
 			g.observe(source, "check_panic", slog.LevelError)
