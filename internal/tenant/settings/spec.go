@@ -107,14 +107,6 @@ func jsonFieldIndexes(typ reflect.Type) map[string]int {
 		if !field.IsExported() || !tagged || tag == "-" {
 			continue
 		}
-		switch field.Type.Kind() {
-		case reflect.Bool, reflect.String,
-			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
-			reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
-		default:
-			panic(fmt.Sprintf("settings: struct field %q must be scalar", field.Name))
-		}
 		name, options, _ := strings.Cut(tag, ",")
 		if name == "" || slices.Contains(strings.Split(options, ","), "string") {
 			panic(fmt.Sprintf("settings: struct field %q requires an explicit JSON key and an unquoted scalar", field.Name))
@@ -131,12 +123,10 @@ func cloneField(field Field) Field {
 	field.Default = bytes.Clone(field.Default)
 	field.Options = slices.Clone(field.Options)
 	if field.Min != nil {
-		minimum := *field.Min
-		field.Min = &minimum
+		field.Min = new(*field.Min)
 	}
 	if field.Max != nil {
-		maximum := *field.Max
-		field.Max = &maximum
+		field.Max = new(*field.Max)
 	}
 	if field.VisibleIf != nil {
 		field.VisibleIf = &Cond{

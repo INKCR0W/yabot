@@ -2,12 +2,12 @@ package settings
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math"
 	"reflect"
@@ -61,7 +61,7 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 		return PatchResult{ETag: current.etag, Values: values, Fields: fields}, nil
 	}
 
-	next, err := r.nextEntry(current, value)
+	next, err := nextEntry(current, value)
 	if err != nil {
 		return PatchResult{}, err
 	}
@@ -188,14 +188,12 @@ func validatePatch(validate func(any) []FieldError, value any) (fields []FieldEr
 	return validate(value), nil
 }
 
-func (r *Registry) nextEntry(current entry, value any) (entry, error) {
+func nextEntry(current entry, value any) (entry, error) {
 	if current.rev == math.MaxInt64 {
 		return entry{}, errors.New("settings revision limit exhausted")
 	}
 	var random [16]byte
-	if _, err := io.ReadFull(r.random, random[:]); err != nil {
-		return entry{}, fmt.Errorf("generate settings etag: %w", err)
-	}
+	rand.Read(random[:])
 	etag := `"` + hex.EncodeToString(random[:]) + `"`
 	return entry{value: value, rev: current.rev + 1, etag: etag}, nil
 }

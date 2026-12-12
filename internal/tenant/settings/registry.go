@@ -2,13 +2,11 @@ package settings
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"reflect"
@@ -49,8 +47,6 @@ type Deps struct {
 	Metrics        *metrics.Set
 	Log            *slog.Logger
 	Now            func() time.Time
-	// ETagRandom defaults to crypto/rand.Reader and must support concurrent use.
-	ETagRandom io.Reader
 }
 
 type Registry struct {
@@ -59,7 +55,6 @@ type Registry struct {
 	erasure *erasure.Gate
 	log     *slog.Logger
 	now     func() time.Time
-	random  io.Reader
 	metrics registryMetrics
 
 	registration sync.Mutex
@@ -81,14 +76,11 @@ func New(d Deps) (*Registry, error) {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	if d.ETagRandom == nil {
-		d.ETagRandom = rand.Reader
-	}
 	if err := d.Catalog.Register("settings", translations); err != nil {
 		return nil, fmt.Errorf("register settings translations: %w", err)
 	}
 	r := &Registry{
-		store: d.Store, catalog: d.Catalog, erasure: d.Erasure, log: d.Log, now: d.Now, random: d.ETagRandom,
+		store: d.Store, catalog: d.Catalog, erasure: d.Erasure, log: d.Log, now: d.Now,
 		metrics: newRegistryMetrics(d.Metrics), features: make(map[string]*registeredSpec),
 	}
 	d.Janitor.Register("settings_audit", time.Hour, func(ctx context.Context) (int, error) {

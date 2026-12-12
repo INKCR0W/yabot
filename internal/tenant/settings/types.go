@@ -20,15 +20,10 @@ var (
 type FieldType string
 
 const (
-	FieldBool       FieldType = "bool"
-	FieldInt        FieldType = "int"
-	FieldEnum       FieldType = "enum"
-	FieldDuration   FieldType = "duration"
-	FieldText       FieldType = "text"
-	FieldStringList FieldType = "string_list"
-	FieldMultiEnum  FieldType = "multi_enum"
-	FieldInfo       FieldType = "info"
-	FieldPermRule   FieldType = "perm_rule"
+	FieldBool     FieldType = "bool"
+	FieldInt      FieldType = "int"
+	FieldEnum     FieldType = "enum"
+	FieldDuration FieldType = "duration"
 )
 
 type Field struct {

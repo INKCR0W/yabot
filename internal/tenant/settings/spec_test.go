@@ -201,7 +201,7 @@ func TestCompileSpecRejectsInconsistencies(t *testing.T) {
 		{name: "int requires signed int", typ: fieldType(1, reflect.TypeFor[uint64]())},
 		{name: "enum requires string", typ: fieldType(2, reflect.TypeFor[namedString]())},
 		{name: "duration requires seconds", typ: fieldType(3, reflect.TypeFor[int64]())},
-		{name: "reserved field type", edit: func(s *Spec) { s.Fields[2].Type = FieldText }},
+		{name: "reserved field type", edit: func(s *Spec) { s.Fields[2].Type = "text" }},
 		{name: "malformed default", edit: func(s *Spec) { s.Fields[0].Default = json.RawMessage("tru") }},
 		{name: "wrong default type", edit: func(s *Spec) { s.Fields[0].Default = json.RawMessage("1") }},
 		{name: "out of range default", edit: func(s *Spec) { s.Fields[1].Default = json.RawMessage("9") }},

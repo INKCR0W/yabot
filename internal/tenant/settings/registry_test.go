@@ -2,11 +2,9 @@ package settings
 
 import (
 	"context"
-	"encoding/binary"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,14 +25,6 @@ type testJanitor struct {
 
 func (j *testJanitor) Register(name string, every time.Duration, run func(context.Context) (int, error)) {
 	j.name, j.every, j.run = name, every, run
-}
-
-type testETagSource struct{ seq atomic.Uint64 }
-
-func (r *testETagSource) Read(p []byte) (int, error) {
-	var tag [16]byte
-	binary.BigEndian.PutUint64(tag[8:], r.seq.Add(1))
-	return copy(p, tag[:]), nil
 }
 
 func newTestRegistry(t *testing.T, setup func(*Deps)) (*Registry, *store.Store) {
@@ -78,7 +68,7 @@ func newTestRegistry(t *testing.T, setup func(*Deps)) (*Registry, *store.Store) 
 	}
 	deps := Deps{
 		Store: s, Catalog: i18n.New(i18n.Deps{}), Janitor: &testJanitor{}, Erasure: erasure.New(),
-		AuditRetention: 90 * 24 * time.Hour, Metrics: set, ETagRandom: &testETagSource{},
+		AuditRetention: 90 * 24 * time.Hour, Metrics: set,
 	}
 	if setup != nil {
 		setup(&deps)
