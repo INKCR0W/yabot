@@ -73,7 +73,6 @@ func (g *Guard) privateMessage(s sendEffect, lang string) *bot.SendMessageParams
 	}
 }
 
-// cooldownMessage tells the applicant when the cooldown ends.
 func (g *Guard) cooldownMessage(s sendEffect, lang string) *bot.SendMessageParams {
 	chat, _ := g.deps.Chats.State(s.Chat)
 	return &bot.SendMessageParams{

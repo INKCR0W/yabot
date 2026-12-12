@@ -18,8 +18,7 @@ func takeCooldownNotice(t *testing.T, r *runtimeHarness, user int64) sender.Requ
 	req := r.send()
 	if req.Method != "sendMessage" || req.Class != sender.Background || req.ChatID != user || !req.NoRetry ||
 		!req.Deadline.Equal(r.clock.Now().Add(2*time.Second)) {
-		req.Done(runtimeShutdownResult())
-		t.Fatalf("cooldown notice = %s %v to %d until %v, retry disabled = %t", req.Method, req.Class, req.ChatID, req.Deadline, req.NoRetry)
+		t.Errorf("cooldown notice = %s %v to %d until %v, retry disabled = %t", req.Method, req.Class, req.ChatID, req.Deadline, req.NoRetry)
 	}
 	return req
 }
@@ -29,7 +28,6 @@ func finishCooldownNotice(t *testing.T, r *runtimeHarness, user int64) {
 	takeCooldownNotice(t, r, user).Done(flowResult(telegram.OK, telegram.ReasonNone))
 }
 
-// declineByTimeout runs one application into a timeout, which starts a cooldown.
 func (p *privateRuntime) declineByTimeout(t *testing.T, update int64, query string) {
 	t.Helper()
 	p.applyQuery(t, update, query)
