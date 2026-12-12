@@ -26,7 +26,6 @@ export function Section({ header, footer, children }: SectionProps) {
 
 type CellProps = {
   class?: string;
-  leading?: ComponentChildren;
   title: ComponentChildren;
   subtitle?: ComponentChildren;
   value?: ComponentChildren;
@@ -39,11 +38,10 @@ type CellProps = {
   onClick?: () => void;
 };
 
-export function Cell({ class: className, leading, title, subtitle, value, chevron, ellipsis, tone, disabled, current, onClick }: CellProps) {
+export function Cell({ class: className, title, subtitle, value, chevron, ellipsis, tone, disabled, current, onClick }: CellProps) {
   const classes = className ? `settings-cell ${className}` : "settings-cell";
   const contents = (
     <>
-      {leading}
       <span class="settings-cell-main">
         <span class={ellipsis ? "settings-cell-title settings-ellipsis" : "settings-cell-title"} data-tone={tone}>
           {title}

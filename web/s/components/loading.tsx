@@ -33,13 +33,12 @@ export function SkeletonRows({ rows, badge }: { rows: number; badge?: boolean })
 type ListSkeletonProps = {
   rows: number;
   badge?: boolean;
-  avatar?: boolean;
   header?: string;
   // Set once the skeleton has been on screen, so the content that replaces it can fade in.
   shown?: { current: boolean };
 };
 
-export function ListSkeleton({ rows, badge, avatar, header, shown }: ListSkeletonProps) {
+export function ListSkeleton({ rows, badge, header, shown }: ListSkeletonProps) {
   const text = settingsText();
   const visible = useDelay(skeletonDelayMs);
   const slow = useDelay(slowDelayMs);
@@ -53,17 +52,7 @@ export function ListSkeleton({ rows, badge, avatar, header, shown }: ListSkeleto
     <section class="settings-section" role="status" aria-label={text.loading}>
       <h2 class="settings-section-header">{header ?? <Bar class="settings-bar-header" />}</h2>
       <div class="settings-section-card">
-        {avatar
-          ? Array.from({ length: rows }, (_, index) => (
-            <div class="settings-cell" key={index} aria-hidden="true">
-              <span class="settings-bar settings-bar-avatar" />
-              <span class="settings-cell-main">
-                <span class="settings-cell-title"><Bar width={`${55 + (index % 2) * 10}%`} /></span>
-                <span class="settings-cell-subtitle"><Bar width="30%" /></span>
-              </span>
-            </div>
-          ))
-          : <SkeletonRows rows={rows} badge={badge} />}
+        <SkeletonRows rows={rows} badge={badge} />
       </div>
       {slow.value && <p class="settings-slow-hint">{text.stillLoading}</p>}
     </section>

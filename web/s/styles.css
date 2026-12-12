@@ -512,13 +512,6 @@ button.settings-cell:active {
   border-radius: 0.625rem;
 }
 
-.settings-bar.settings-bar-avatar {
-  flex: none;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 50%;
-}
-
 .settings-name-id {
   color: var(--c-sub);
   white-space: normal;
@@ -673,19 +666,6 @@ button.settings-cell:active {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.settings-avatar {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 50%;
-  background: var(--c-btn);
-  color: var(--c-btn-text);
-  font-size: 0.9375rem;
-  font-weight: 600;
 }
 
 .settings-cell-subtitle [data-tone="danger"] {

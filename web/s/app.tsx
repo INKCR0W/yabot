@@ -119,7 +119,7 @@ export function App() {
   const top = pages[pages.length - 1]!;
   if (starting.value) {
     // The saved language is not applied yet, so the group list skeleton has no header text.
-    return <main class="app">{top.page.kind === "home" ? <ListSkeleton rows={4} avatar /> : <Skeleton rows={3} />}</main>;
+    return <main class="app">{top.page.kind === "home" ? <ListSkeleton rows={4} /> : <Skeleton rows={3} />}</main>;
   }
   return (
     <main class="app">

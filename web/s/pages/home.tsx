@@ -15,7 +15,7 @@ export function HomePage() {
 
   const state = load.value;
   if (state.status === "loading") {
-    return <ListSkeleton rows={4} avatar header={text.myChats} />;
+    return <ListSkeleton rows={4} header={text.myChats} />;
   }
   if (state.status === "error") {
     return <LoadError message={state.message} onRetry={reload} />;

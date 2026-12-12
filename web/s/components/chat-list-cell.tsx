@@ -21,10 +21,6 @@ function chatStatus(chat: ChatEntry, text: SettingsText): { line: string; warn: 
   }
 }
 
-function initial(title: string) {
-  return (Array.from(title.trim())[0] ?? "#").toUpperCase();
-}
-
 export function ChatListCell({ chat, ownerKnown, onClick }: {
   chat: ChatEntry;
   ownerKnown?: boolean;
@@ -34,7 +30,6 @@ export function ChatListCell({ chat, ownerKnown, onClick }: {
   const status = chatStatus(chat, text);
   return (
     <Cell
-      leading={<span class="settings-avatar" aria-hidden="true">{initial(chat.title)}</span>}
       title={chat.title}
       ellipsis
       subtitle={
