@@ -3,6 +3,7 @@ package obs
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -21,9 +22,10 @@ func TestHealthCheck(t *testing.T) {
 		check func() error
 	}
 	cases := []struct {
-		name   string
-		checks []registration
-		want   Report
+		name      string
+		checks    []registration
+		wantOrder []string
+		want      Report
 	}{
 		{
 			name: "empty",
@@ -37,30 +39,31 @@ func TestHealthCheck(t *testing.T) {
 		{
 			name:   "one failure",
 			checks: []registration{{"store", func() error { return errors.New("unavailable") }}},
-			want:   Report{Failures: []Failure{{Name: "store", Error: "unavailable"}}},
+			want:   Report{Failures: map[string]string{"store": "unavailable"}},
 		},
 		{
 			name:   "failure with empty message",
 			checks: []registration{{"store", func() error { return errors.New("") }}},
-			want:   Report{Failures: []Failure{{Name: "store"}}},
+			want:   Report{Failures: map[string]string{"store": ""}},
 		},
 		{
 			name:   "panic while formatting error",
 			checks: []registration{{"store", func() error { return malformedHealthError{} }}},
-			want:   Report{Failures: []Failure{{Name: "store", Error: "check panicked: cannot format error"}}},
+			want:   Report{Failures: map[string]string{"store": "check panicked: cannot format error"}},
 		},
 		{
-			name: "sorted failures after panic",
+			name: "failures after panic",
 			checks: []registration{
 				{"store", func() error { return errors.New("unavailable") }},
 				{"dispatch", func() error { return nil }},
 				{"ingress", func() error { panic("unexpected") }},
 				{"sender", func() error { return errors.New("stalled") }},
 			},
-			want: Report{Failures: []Failure{
-				{Name: "ingress", Error: "check panicked: unexpected"},
-				{Name: "sender", Error: "stalled"},
-				{Name: "store", Error: "unavailable"},
+			wantOrder: []string{"dispatch", "ingress", "sender", "store"},
+			want: Report{Failures: map[string]string{
+				"ingress": "check panicked: unexpected",
+				"sender":  "stalled",
+				"store":   "unavailable",
 			}},
 		},
 	}
@@ -68,11 +71,18 @@ func TestHealthCheck(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var health Health
+			var order []string
 			for _, entry := range tc.checks {
-				health.Register(entry.name, entry.check)
+				health.Register(entry.name, func() error {
+					order = append(order, entry.name)
+					return entry.check()
+				})
 			}
 			got := health.Check()
-			if got.Healthy != tc.want.Healthy || !slices.Equal(got.Failures, tc.want.Failures) {
+			if tc.wantOrder != nil && !slices.Equal(order, tc.wantOrder) {
+				t.Errorf("check order = %v, want %v", order, tc.wantOrder)
+			}
+			if got.Healthy != tc.want.Healthy || !maps.Equal(got.Failures, tc.want.Failures) {
 				t.Fatalf("Check() = %+v, want %+v", got, tc.want)
 			}
 		})
@@ -138,8 +148,8 @@ func TestHealthRegisterWhileChecking(t *testing.T) {
 	if got := <-report; !got.Healthy || len(got.Failures) != 0 {
 		t.Fatalf("in-flight Check() = %+v, want healthy", got)
 	}
-	want := []Failure{{Name: "new", Error: "unavailable"}}
-	if got := health.Check(); got.Healthy || !slices.Equal(got.Failures, want) {
+	want := map[string]string{"new": "unavailable"}
+	if got := health.Check(); got.Healthy || !maps.Equal(got.Failures, want) {
 		t.Fatalf("next Check() = %+v, want failures %+v", got, want)
 	}
 }
@@ -158,9 +168,8 @@ func TestHealthConcurrentRegisterAndCheck(t *testing.T) {
 				name := fmt.Sprintf("check-%d-%d", worker, index)
 				health.Register(name, func() error { return checkErr })
 				report := health.Check()
-				want := Failure{Name: name, Error: checkErr.Error()}
-				if report.Healthy || !slices.Contains(report.Failures, want) {
-					t.Errorf("Check() is missing the registered failure %+v", want)
+				if report.Healthy || report.Failures[name] != checkErr.Error() {
+					t.Errorf("Check() is missing the registered failure for %q", name)
 					return
 				}
 			}

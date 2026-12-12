@@ -16,7 +16,6 @@ import (
 	"github.com/VictoriaMetrics/metrics"
 )
 
-// Leave most of the process's one-second exit budget to other components.
 const adminShutdownGracePeriod = 500 * time.Millisecond
 
 type AdminDeps struct {
@@ -94,7 +93,7 @@ func (a *Admin) Start(ctx context.Context) error {
 		// Release Stop before calling Fatal so the callback can stop the server.
 		close(done)
 		if !errors.Is(err, http.ErrServerClosed) {
-			a.reportFatal(fmt.Errorf("serve admin server: %w", err))
+			a.deps.Fatal(a.Name(), fmt.Errorf("serve admin server: %w", err))
 		}
 	}()
 	a.mu.Unlock()
@@ -137,10 +136,6 @@ func (a *Admin) Addr() net.Addr {
 	return a.addr
 }
 
-func (a *Admin) reportFatal(err error) {
-	a.deps.Fatal(a.Name(), err)
-}
-
 func (a *Admin) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", a.writeMetrics)
@@ -163,19 +158,12 @@ func (a *Admin) writeMetrics(w http.ResponseWriter, _ *http.Request) {
 
 func (a *Admin) writeHealth(w http.ResponseWriter, r *http.Request) {
 	report := a.deps.Health.Check()
-	response := struct {
-		Healthy  bool              `json:"healthy"`
-		Failures map[string]string `json:"failures"`
-	}{Healthy: report.Healthy, Failures: make(map[string]string, len(report.Failures))}
-	for _, failure := range report.Failures {
-		response.Failures[failure.Name] = failure.Error
-	}
 
 	w.Header().Set("Content-Type", "application/json")
-	if !response.Healthy {
+	if !report.Healthy {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	if err := json.NewEncoder(w).Encode(response); err != nil {
+	if err := json.NewEncoder(w).Encode(report); err != nil {
 		a.deps.Log.InfoContext(r.Context(), "write admin health response", "error", err)
 	}
 }

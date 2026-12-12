@@ -14,13 +14,8 @@ type Health struct {
 }
 
 type Report struct {
-	Healthy  bool
-	Failures []Failure
-}
-
-type Failure struct {
-	Name  string
-	Error string
+	Healthy  bool              `json:"healthy"`
+	Failures map[string]string `json:"failures"`
 }
 
 func NewHealth() *Health {
@@ -45,7 +40,7 @@ func (h *Health) Register(name string, check func() error) {
 	h.checks[name] = check
 }
 
-// Check evaluates a snapshot of registered checks and orders failures by name.
+// Check evaluates a snapshot of registered checks in name order.
 func (h *Health) Check() Report {
 	h.mu.RLock()
 	checks := make(map[string]func() error, len(h.checks))
@@ -53,10 +48,10 @@ func (h *Health) Check() Report {
 	maps.Copy(checks, h.checks)
 	h.mu.RUnlock()
 
-	var failures []Failure
+	failures := make(map[string]string)
 	for _, name := range slices.Sorted(maps.Keys(checks)) {
 		if message, failed := runHealthCheck(checks[name]); failed {
-			failures = append(failures, Failure{Name: name, Error: message})
+			failures[name] = message
 		}
 	}
 	return Report{Healthy: len(failures) == 0, Failures: failures}
