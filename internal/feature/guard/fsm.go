@@ -44,10 +44,8 @@ type event struct {
 	CheckOutcome  verifier.Outcome
 	CheckedAt     time.Time
 	VerifierError bool
-	ChatRemoved   bool // Chat state at recovery.
-	// Superseded replaces the result of a private decision the executor did not send because a later
-	// application from the same user is known; Telegram would apply the decision to that one.
-	Superseded bool
+	ChatRemoved   bool   // Chat state at recovery.
+	SkippedResult Result // Closure when a private decision was withheld before sending.
 }
 
 // effect has exactly one payload. Execute Persist first and run the remaining effects only

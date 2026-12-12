@@ -34,7 +34,7 @@ type privateChats struct {
 }
 
 func (c privateChats) State(chat int64) (chats.ChatSnapshot, bool) {
-	return chats.ChatSnapshot{ChatID: chat, State: chats.Active, Title: privateTitle, OwnerID: 41, GuardAssigned: !c.unassigned.Load()}, true
+	return chats.ChatSnapshot{ChatID: chat, State: chats.Active, Title: privateTitle, OwnerID: 41, GuardKnown: true, GuardAssigned: !c.unassigned.Load()}, true
 }
 
 type privateRuntime struct {
@@ -722,6 +722,101 @@ func TestPrivateDecisionsSkipTheDeliveryPrediction(t *testing.T) {
 			tc.set(&f)
 			if got, calls, _ := f.decide(in); got.outcome != applicationCreate || slices.Contains(calls, "would_miss") {
 				t.Fatalf("outcome = %v after %v, want a session without a delivery prediction", got.outcome, calls)
+			}
+		})
+	}
+}
+
+func TestPrivateDecisionAfterReassignment(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outcome verifier.Outcome
+		reason  Reason
+	}{
+		{"approval", verifier.Pass, ReasonVerified},
+		{"delayed_decline", verifier.Fail, ReasonVerifyFailed},
+		{"retry", verifier.Pass, ReasonVerified},
+		{"recovery", 0, ReasonBlacklisted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPrivateRuntime(t, func(d *Deps) {
+				d.Verifiers = guardVerifierRegistry(t, apiVerifier{check: func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+					return tc.outcome, nil
+				}})
+			})
+			var ticket string
+			var submitted <-chan *httptest.ResponseRecorder
+			if tc.name == "recovery" {
+				now := p.clock.Now()
+				s := recoverySession(now, apiChat, apiUser, 1)
+				s.Mode, s.UserChatID, s.QueryID = ModePrivate, apiUser, "pm_recovered"
+				s.State, s.Decision, s.Reason = StateDeciding, DecisionDecline, tc.reason
+				s.Deadline, s.DecidingSince = time.Time{}, now
+				writeRecoverySessions(t, p.db.Store, s)
+				ticket = p.g.ticket(s.Chat, s.User, s.QueryID)
+				p.unassigned.Store(true)
+				startGuardForTest(t, p.runtimeHarness)
+			} else {
+				ticket = p.presentPrivate(t)
+				p.unassigned.Store(tc.name == "approval")
+				submitted = p.startRequest("submit", apiUser, `{"attempt":1,"payload":{},"ticket":"`+ticket+`"}`)
+				p.db.awaitCommit(t)
+				switch tc.name {
+				case "delayed_decline":
+					assertGuardJSON(t, takeRuntime(t, submitted), http.StatusOK, `{"result":"declined"}`)
+					p.unassigned.Store(true)
+					passDisplayDelay(t, p.runtimeHarness)
+				case "retry":
+					out := p.send()
+					advanceFlowTimer(t, p.runtimeHarness, p.clock.Now().Add(approvalWait))
+					assertGuardJSON(t, takeRuntime(t, submitted), http.StatusOK, `{"result":"processing"}`)
+					out.Done(flowResult(telegram.Retry, telegram.ReasonNone))
+					p.unassigned.Store(true)
+					advanceFlowTimer(t, p.runtimeHarness, p.clock.Now().Add(30*time.Second))
+				}
+			}
+			select {
+			case out := <-p.sends:
+				out.Done(runtimeShutdownResult())
+				t.Fatalf("sent %s after reassignment", out.Method)
+			case err := <-p.db.commits:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(runtimeWait):
+				t.Fatal("private decision did not settle")
+			}
+			if tc.name == "approval" {
+				assertGuardJSON(t, takeRuntime(t, submitted), http.StatusOK, `{"result":"queued"}`)
+			}
+			assertGuardJSON(t, p.request("open", apiUser, ticketBody(ticket)), http.StatusOK,
+				openJSON(StateClosed, `"queued"`, privateTitle, 0, 0, 3, ""))
+			entries, _, err := p.g.Applications(t.Context(), apiChat, "", 50)
+			if err != nil || len(entries) != 1 || entries[0].Status != "queued" ||
+				entries[0].Reason != string(tc.reason) || entries[0].Mode != "private" {
+				t.Fatalf("applications after reassignment = %+v, %v", entries, err)
+			}
+			assertFlowEmpty(t, p.sends)
+			p.assertQuotaFree(t)
+		})
+	}
+}
+
+func TestPrivateDecisionWithUnknownAssignment(t *testing.T) {
+	for _, state := range []chats.ChatState{chats.NoRecord, chats.Active} {
+		t.Run(string(state), func(t *testing.T) {
+			p := newPrivateRuntime(t, func(d *Deps) { d.Chats = flowChatView(state) })
+			now := p.clock.Now()
+			s := recoverySession(now, apiChat, apiUser, 1)
+			s.Mode, s.UserChatID, s.QueryID = ModePrivate, apiUser, "pm_unknown"
+			s.State, s.Decision, s.Reason, s.DecidingSince = StateDeciding, DecisionApprove, ReasonVerified, now
+			writeRecoverySessions(t, p.db.Store, s)
+			startGuardForTest(t, p.runtimeHarness)
+			out := p.send()
+			out.Done(flowResult(telegram.OK, telegram.ReasonNone))
+			p.db.awaitCommit(t)
+			if result, _, _ := p.history(t); out.Method != approveMethod || result != ResultApproved {
+				t.Fatalf("sent %s, result = %s", out.Method, result)
 			}
 		})
 	}

@@ -117,8 +117,8 @@ func handleP0(s Session, r sender.Result, now time.Time, p policy) (Session, []e
 }
 
 func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
-	if ev.Superseded {
-		return closeSession(s, ResultSuperseded, now)
+	if ev.SkippedResult != "" {
+		return closeSession(s, ev.SkippedResult, now)
 	}
 	r := ev.SendResult
 	d := classifyDelivery(r)

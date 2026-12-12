@@ -78,12 +78,17 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 		ev := event{Kind: kind, QueryID: s.QueryID, Seq: s.Seq, SendResult: result}
 		sh.DeferInternal(k, g.item(&eventWork{source: source, event: ev}))
 	}
-	// A private decision names only the chat and user, so each attempt is checked against the latest
-	// application here; the sender must not repeat it on its own.
+	// A private decision names only the chat and user. Each attempt must recheck the application and assignment.
 	checked := s.Order != (dispatch.Order{})
 	if checked {
+		var skipped Result
 		if later, ok := g.shards.Get(sh).recent.get(k, g.deps.Now()); ok && later.Order.After(s.Order) {
-			ev := event{Kind: eventAnswerResult, QueryID: s.QueryID, Seq: s.Seq, Superseded: true}
+			skipped = ResultSuperseded
+		} else if chat, ok := g.deps.Chats.State(s.Chat); ok && chat.GuardKnown && !chat.GuardAssigned {
+			skipped = ResultQueued
+		}
+		if skipped != "" {
+			ev := event{Kind: eventAnswerResult, QueryID: s.QueryID, Seq: s.Seq, SkippedResult: skipped}
 			sh.DeferInternal(k, g.item(&eventWork{source: source, event: ev}))
 			return
 		}
