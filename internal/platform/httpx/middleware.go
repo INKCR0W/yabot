@@ -18,10 +18,9 @@ import (
 type contextKey uint8
 
 const (
-	idKey contextKey = iota
-	responseKey
-	requestIDHeader  = "X-Request-Id"
-	requestBodyLimit = 64 << 10
+	idKey            contextKey = 0
+	requestIDHeader             = "X-Request-Id"
+	requestBodyLimit            = 64 << 10
 )
 
 // RequestID returns the generated request ID, or an empty string outside the middleware.
@@ -89,7 +88,7 @@ func (s *Server) logAccess(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		begin := s.deps.Now()
 		response := w.(*responseWriter)
-		ctx := context.WithValue(r.Context(), responseKey, response)
+		ctx := r.Context()
 		method := logMethod(r.Method)
 		completed := false
 		logRequest := func() {
@@ -123,7 +122,7 @@ func (s *Server) logAccess(next http.Handler) http.Handler {
 				response.finish = logRequest
 			}
 		}()
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r)
 		completed = true
 	})
 }

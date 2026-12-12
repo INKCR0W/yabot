@@ -132,9 +132,7 @@ func (s *Server) Handle(pattern string, h http.Handler) {
 		panic("cannot register a nil HTTP handler")
 	}
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		if response, ok := r.Context().Value(responseKey).(*responseWriter); ok {
-			response.route = r.Pattern
-		}
+		w.(*responseWriter).route = r.Pattern
 		h.ServeHTTP(w, r)
 	})
 }

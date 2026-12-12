@@ -1,7 +1,6 @@
 package httpx
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"net"
@@ -66,45 +65,23 @@ func (w *responseWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (w *responseWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
-
-func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
-	if err == nil {
-		w.body = nil
-	}
-	return conn, rw, err
-}
-
 func (w *responseWriter) Flush() {
 	w.FlushError()
 }
 
 func (w *responseWriter) FlushError() error {
-	writer := w.ResponseWriter
-	for {
-		switch f := writer.(type) {
-		case interface{ FlushError() error }, http.Flusher:
-			w.closeUnreadBody()
-			err := http.NewResponseController(writer).Flush()
-			if errors.Is(err, http.ErrNotSupported) {
-				return err
-			}
-			if w.status == 0 {
-				w.status = http.StatusOK
-			}
-			if err != nil {
-				w.server.stats.writeErrors.Inc()
-			}
-			return err
-		case interface{ Unwrap() http.ResponseWriter }:
-			writer = f.Unwrap()
-		default:
-			return http.ErrNotSupported
-		}
+	w.closeUnreadBody()
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if errors.Is(err, http.ErrNotSupported) {
+		return err
 	}
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if err != nil {
+		w.server.stats.writeErrors.Inc()
+	}
+	return err
 }
 
 func (w *responseWriter) closeUnreadBody() {
