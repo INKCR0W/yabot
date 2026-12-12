@@ -36,7 +36,7 @@
   align-items: center;
   gap: 0.75rem;
   width: 100%;
-  min-height: 3rem;
+  min-height: max(48px, 3rem);
   padding: 0.125rem 1rem;
   border: 0;
   background: none;
@@ -122,8 +122,8 @@ button.settings-cell:active {
 
 .settings-switch {
   position: relative;
-  width: 2.875rem;
-  min-height: 2.75rem;
+  width: max(44px, 2.875rem);
+  min-height: var(--control-height);
   padding: 0;
   border: 0;
   background: none;
@@ -160,7 +160,7 @@ button.settings-cell:active {
 }
 
 .settings-switch[aria-checked="true"]::after {
-  inset-inline-start: 1.25rem;
+  inset-inline-start: calc(100% - 1.625rem);
 }
 
 .settings-select {
@@ -174,7 +174,8 @@ button.settings-cell:active {
   align-items: center;
   gap: 0.25rem;
   max-width: 100%;
-  min-height: 2.75rem;
+  min-width: 44px;
+  min-height: var(--control-height);
   padding: 0 0.25rem 0 0.5rem;
   border: 0;
   border-radius: 0.625rem;
@@ -205,8 +206,8 @@ button.settings-cell:active {
 .settings-menu {
   position: fixed;
   z-index: 10;
-  min-width: 11rem;
-  max-width: calc(100vw - 1rem);
+  min-width: min(11rem, 100vw - 16px);
+  max-width: calc(100vw - 16px);
   max-height: min(20rem, calc(100vh - 1rem));
   padding: 0.25rem;
   border: 0.0625rem solid var(--c-sep);
@@ -232,7 +233,7 @@ button.settings-cell:active {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 2.75rem;
+  min-height: var(--control-height);
   padding: 0.375rem 0.75rem 0.375rem 0.5rem;
   border-radius: 0.5rem;
   cursor: pointer;
@@ -260,7 +261,8 @@ button.settings-cell:active {
 
 .settings-stepper button,
 .settings-stepper input {
-  min-height: 2.75rem;
+  min-width: 44px;
+  min-height: var(--control-height);
   padding: 0;
   border: 0;
   background: none;
@@ -269,17 +271,16 @@ button.settings-cell:active {
 
 .settings-stepper button {
   display: grid;
-  flex: 0 0 2.75rem;
+  flex: 0 0 44px;
   place-items: center;
   color: var(--c-link);
 }
 
 .settings-stepper input {
   width: 2.75rem;
-  min-width: 0;
   border-inline: 0.0625rem solid var(--c-hint);
   color: var(--c-text);
-  font-size: 1rem;
+  font-size: max(16px, 1rem);
   font-variant-numeric: tabular-nums;
 }
 
@@ -287,7 +288,7 @@ button.settings-cell:active {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-height: 3rem;
+  min-height: max(48px, 3rem);
   padding: 0.25rem 1rem;
 }
 
@@ -300,7 +301,7 @@ button.settings-cell:active {
 .settings-field-control {
   flex: none;
   min-width: 0;
-  max-width: 65%;
+  max-width: max(132px, 65%);
   color: var(--c-hint);
 }
 
@@ -336,13 +337,13 @@ button.settings-cell:active {
 .settings-text-area {
   display: block;
   width: 100%;
-  min-height: 2.75rem;
+  min-height: var(--control-height);
   padding: 0.5rem 0.625rem;
   border: 0.0625rem solid var(--c-hint);
   border-radius: 0.625rem;
   background: var(--c-card);
   color: var(--c-text);
-  font-size: 1rem;
+  font-size: max(16px, 1rem);
 }
 
 .settings-text-area {
@@ -377,7 +378,7 @@ button.settings-cell:active {
 
 .settings-peer-input-row .settings-text-input {
   flex: 1;
-  min-width: 0;
+  min-width: 44px;
 }
 
 .settings-peer-input-row .settings-text-input::placeholder {
@@ -391,8 +392,8 @@ button.settings-cell:active {
 
 .settings-peer-action {
   flex: none;
-  min-width: 2.75rem;
-  min-height: 2.75rem;
+  min-width: var(--control-height);
+  min-height: var(--control-height);
   padding: 0;
   border: 0;
   border-radius: 0.625rem;
@@ -555,7 +556,7 @@ button.settings-cell:active {
   justify-content: space-between;
   gap: 0.75rem;
   width: calc(100% - 1.5rem);
-  min-height: 2.75rem;
+  min-height: var(--control-height);
   margin: 0.625rem 0.75rem 0;
   padding: 0.5rem 0.875rem;
   border: 0;
@@ -756,6 +757,7 @@ button.settings-cell:active {
 }
 
 .app {
+  --control-height: max(44px, 2.75rem);
   display: flow-root;
   overflow-x: clip;
 }
