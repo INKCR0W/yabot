@@ -188,11 +188,7 @@ func (c *Chats) sendLeave(sh *dispatch.Shard, k dispatch.Key, ticket dispatch.Ti
 			c.count(`yabot_chats_overload_total{source="sender_queue"}`)
 			return false
 		}
-		reason := sender.Busy
-		if trackFlight && errors.Is(err, sender.ErrClosed) {
-			reason = sender.Shutdown
-		}
-		request.Done(sender.DroppedResult(reason, err))
+		request.Done(sender.RejectedResult(err))
 	}
 	if trackFlight {
 		local.updateLeaveFlights(flight, 1)
@@ -231,12 +227,7 @@ func (c *Chats) sendOnboarding(sh *dispatch.Shard, k dispatch.Key, ticket dispat
 			_, err := b.SendMessage(ctx, &message)
 			return telegram.SafeError(err, b.Token())
 		},
-	}, func(result sender.Result) {
-		if result.Dropped == sender.Busy && errors.Is(result.Err, sender.ErrClosed) {
-			result.Dropped = sender.Shutdown
-		}
-		done(result)
-	}, done)
+	}, done, done)
 }
 
 func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.SendMessageParams {
@@ -306,7 +297,7 @@ func (c *Chats) enqueueMigrationResult(sh *dispatch.Shard, k dispatch.Key, resul
 func (c *Chats) enqueueTelegram(request sender.Request, done, failure func(sender.Result)) {
 	request = telegramRequest(request, done, failure)
 	if err := c.submitTelegram(request); err != nil {
-		request.Done(sender.DroppedResult(sender.Busy, err))
+		request.Done(sender.RejectedResult(err))
 	}
 }
 

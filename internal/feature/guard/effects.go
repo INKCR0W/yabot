@@ -94,7 +94,7 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 		}
 	}
 	if s.RetryMinutes != 0 && !g.shards.Get(sh).takeCooldownNotice(g.deps.Now()) {
-		complete(sh, syntheticDelivery(sender.ErrBusy))
+		complete(sh, sender.RejectedResult(sender.ErrBusy))
 		return
 	}
 	admit := sh.Admit
@@ -104,7 +104,7 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 	}
 	ticket, ok := admit()
 	if !ok {
-		complete(sh, syntheticDelivery(sender.ErrBusy))
+		complete(sh, sender.RejectedResult(sender.ErrBusy))
 		return
 	}
 	handedOff := false
@@ -125,25 +125,10 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 	if err != nil {
 		ticket.Cancel()
 		handedOff = true
-		complete(sh, syntheticDelivery(err))
+		complete(sh, sender.RejectedResult(err))
 		return
 	}
 	handedOff = true
-}
-
-func syntheticDelivery(err error) sender.Result {
-	r := sender.Result{Outcome: telegram.Outcome{Class: telegram.Retry}}
-	switch {
-	case errors.Is(err, sender.ErrBusy):
-		r.Dropped = sender.Busy
-	case errors.Is(err, sender.ErrWouldMiss):
-		r.Dropped = sender.Expired
-	case errors.Is(err, sender.ErrClosed):
-		r.Dropped = sender.Shutdown
-	default:
-		r.Outcome.Class = telegram.Fatal
-	}
-	return r
 }
 
 func (g *Guard) botCall(s sendEffect, lang string) func(context.Context, *bot.Bot) error {

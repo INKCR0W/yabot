@@ -605,7 +605,7 @@ func TestPrivateDecisionRetriesWhenTheSenderCannotDeliver(t *testing.T) {
 		Decision: DecisionDecline, Reason: ReasonBlacklisted, DecidingSince: now, Seq: 2}
 	for name, result := range map[string]sender.Result{
 		"retry": flowResult(telegram.Retry, telegram.ReasonNone),
-		"busy":  syntheticDelivery(sender.ErrBusy),
+		"busy":  sender.RejectedResult(sender.ErrBusy),
 	} {
 		next, effects := step(s, event{Kind: eventFallbackResult, QueryID: s.QueryID, Seq: s.Seq, SendResult: result}, now, policy{})
 		retry := scheduleAtEffect{Kind: eventResend, At: now.Add(decisionRetryDelay), QueryID: s.QueryID, Seq: s.Seq}
@@ -618,7 +618,7 @@ func TestPrivateDecisionRetriesWhenTheSenderCannotDeliver(t *testing.T) {
 func TestPrivateBlacklistDeclineIsSentAgainAfterTheSenderCannotDeliver(t *testing.T) {
 	for name, result := range map[string]sender.Result{
 		"retry": flowResult(telegram.Retry, telegram.ReasonNone),
-		"busy":  syntheticDelivery(sender.ErrBusy),
+		"busy":  sender.RejectedResult(sender.ErrBusy),
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPrivateRuntime(t, func(d *Deps) { d.Blacklisted = func(int64, int64) bool { return true } })

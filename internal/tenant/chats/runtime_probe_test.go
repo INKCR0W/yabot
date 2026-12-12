@@ -257,6 +257,26 @@ func TestRuntimeProbeChainAndGuardVisibility(t *testing.T) {
 	}
 }
 
+func TestRuntimeProbeAndRejectedLeaveRecordClosedSender(t *testing.T) {
+	t.Parallel()
+	const id, rejectedID = -10071, -10072
+	h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) { d.AcceptNewChats = false }})
+	h.sender.stop()
+	h.chats.ReportUnknown(id)
+	h.tick()
+	h.settleEffects(id)
+	h.assertProbeTicket(0)
+	h.assertProbeOutcome(id, ProbeUnknown, "shutdown", slog.LevelInfo)
+	h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="busy"}`, 0)
+
+	joinDeliveryChat(h, rejectedID, 1, models.ChatTypeSupergroup, true)
+	h.settleEffects(rejectedID)
+	h.assertProbeTicket(0)
+	h.assertCounter(`yabot_chats_effects_total{effect="leave_outcome",outcome="shutdown"}`, 1)
+	h.assertCounter(`yabot_chats_effects_total{effect="leave_outcome",outcome="busy"}`, 0)
+	assertRuntimePurgeState(h, rejectedID, ChatSnapshot{}, false)
+}
+
 func TestRuntimeProbeStopsOnPartialFailure(t *testing.T) {
 	t.Parallel()
 	const id = -10071

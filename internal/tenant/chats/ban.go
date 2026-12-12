@@ -72,14 +72,7 @@ func (c *Chats) sendBannedLeave(sh *dispatch.Shard, key dispatch.Key) {
 	}
 	if err := c.sender.Enqueue(request); err != nil {
 		ticket.Cancel()
-		result := sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}, Err: err}
-		switch {
-		case errors.Is(err, sender.ErrBusy):
-			result = sender.DroppedResult(sender.Busy, err)
-		case errors.Is(err, sender.ErrClosed):
-			result = sender.DroppedResult(sender.Shutdown, err)
-		}
-		c.observeBannedLeave(key.A, result)
+		c.observeBannedLeave(key.A, sender.RejectedResult(err))
 	}
 }
 

@@ -247,7 +247,7 @@ func TestResentDecisionResultsLogTheApplication(t *testing.T) {
 	passDisplayDelay(t, r)
 	logs.reset()
 
-	r.send().Done(syntheticDelivery(sender.ErrBusy))
+	r.send().Done(sender.RejectedResult(sender.ErrBusy))
 	r.flush(k)
 	busy := timerLog{Message: "guard event", Metric: "yabot_guard_answer_result_total", Reason: "busy",
 		ChatID: apiChat, UserID: apiUser, Query: obs.QueryTag(apiQuery), UpdateID: 6}
@@ -261,7 +261,7 @@ func TestResentDecisionResultsLogTheApplication(t *testing.T) {
 	if again.Method != answerMethod {
 		t.Fatalf("retry = %s, want the answer again", again.Method)
 	}
-	again.Done(syntheticDelivery(sender.ErrBusy))
+	again.Done(sender.RejectedResult(sender.ErrBusy))
 	r.flush(k)
 	if got, want := logs.events(t), []timerLog{busy}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("logs after the retried answer = %+v, want %+v", got, want)
@@ -280,7 +280,7 @@ func TestResentPrivateDecisionResultsLogTheApplication(t *testing.T) {
 	assertApplicationsAck(t, receipt)
 	var query string
 	p.onShard(k, func(sh *dispatch.Shard) { query = p.g.shards.Get(sh).sessions[k].QueryID })
-	p.send().Done(syntheticDelivery(sender.ErrBusy))
+	p.send().Done(sender.RejectedResult(sender.ErrBusy))
 	p.flush(k)
 	logs.reset()
 
@@ -289,7 +289,7 @@ func TestResentPrivateDecisionResultsLogTheApplication(t *testing.T) {
 	if again.Method != declineMethod {
 		t.Fatalf("retry = %s, want the decline again", again.Method)
 	}
-	again.Done(syntheticDelivery(sender.ErrBusy))
+	again.Done(sender.RejectedResult(sender.ErrBusy))
 	p.flush(k)
 	want := []timerLog{{Message: "guard event", Metric: "yabot_guard_answer_result_total", Reason: "busy",
 		ChatID: apiChat, UserID: apiUser, Query: obs.QueryTag(query), UpdateID: 7}}

@@ -11,10 +11,15 @@ import (
 func Call(q interface{ Enqueue(Request) error }, r Request) Result {
 	done := make(chan Result, 1)
 	r.Done = func(result Result) { done <- result }
-	err := q.Enqueue(r)
+	if err := q.Enqueue(r); err != nil {
+		return RejectedResult(err)
+	}
+	return <-done
+}
+
+// RejectedResult maps a non-nil Enqueue error to a result with zero attempts.
+func RejectedResult(err error) Result {
 	switch {
-	case err == nil:
-		return <-done
 	case errors.Is(err, ErrBusy):
 		return DroppedResult(Busy, err)
 	case errors.Is(err, ErrWouldMiss):

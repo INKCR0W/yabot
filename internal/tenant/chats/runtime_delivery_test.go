@@ -33,12 +33,6 @@ type deliveredMessage struct {
 	Markup    models.InlineKeyboardMarkup `json:"reply_markup"`
 }
 
-type deliveryPanicError struct{}
-
-func (deliveryPanicError) Error() string { return "injected sender result error" }
-
-func (deliveryPanicError) Is(error) bool { panic("injected sender completion panic") }
-
 const runtimeRetryLeaveEnvelope = `{"ok":false,"error_code":500,"description":"upstream unavailable"}`
 
 func TestRuntimeGroupOnboardingDelivery(t *testing.T) {
@@ -47,6 +41,7 @@ func TestRuntimeGroupOnboardingDelivery(t *testing.T) {
 		name    string
 		result  sender.Result
 		english bool
+		panics  bool
 		outcome string
 		level   slog.Level
 	}{
@@ -55,11 +50,20 @@ func TestRuntimeGroupOnboardingDelivery(t *testing.T) {
 		{name: "shutdown", result: sender.DroppedResult(sender.Shutdown, sender.ErrClosed), english: true, outcome: "shutdown"},
 		{name: "busy", result: sender.DroppedResult(sender.Busy, sender.ErrBusy), outcome: "busy"},
 		{name: "expiry keeps its own reason", result: sender.DroppedResult(sender.Expired, sender.ErrClosed), outcome: "expired"},
-		{name: "completion panic", result: sender.DroppedResult(sender.Busy, deliveryPanicError{}), outcome: "fatal", level: slog.LevelError},
+		{name: "completion panic", panics: true, outcome: "fatal", level: slog.LevelError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const chatID int64 = -100781
-			h := newRuntimeHarness(t, runtimeOptions{tickets: 1})
+			var panicOnce atomic.Bool
+			h := newRuntimeHarness(t, runtimeOptions{tickets: 1, configure: func(d *runtimeDeps) {
+				now := d.Now
+				d.Now = func() time.Time {
+					if panicOnce.Swap(false) {
+						panic("injected sender completion panic")
+					}
+					return now()
+				}
+			}})
 			if tc.english {
 				// The adder's preference wins over their zh-CN Telegram language.
 				h.languages.Store(int64(83), "en")
@@ -70,6 +74,7 @@ func TestRuntimeGroupOnboardingDelivery(t *testing.T) {
 			if !request.NoRetry {
 				t.Fatal("onboarding message can retry")
 			}
+			panicOnce.Store(tc.panics)
 			message := captureDelivery(h, request, tc.result)
 			assertDelivery(t, message, chatID, tc.english)
 			h.settleEffects(chatID)
