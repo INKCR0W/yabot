@@ -41,6 +41,7 @@ unavailable = "Please try again later."
 ban_removed = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist and removed them from the group.'
 ban_absent = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist. They are already outside the group.'
 ban_not_removed = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist, but could not remove them from the group.'
+ban_unconfirmed = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist, but could not confirm they were removed from the group. Please check the member list.'
 ban_no_permission = 'Added <a href="tg://user?id={id}">{id}</a> to the blacklist, but I need permission to ban users to remove them.'
 unban_removed = 'Removed <a href="tg://user?id={id}">{id}</a> from this group’s blacklist.'
 not_listed = '<a href="tg://user?id={id}">{id}</a> is not on this group’s blacklist.'

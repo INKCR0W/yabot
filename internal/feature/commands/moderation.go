@@ -131,16 +131,19 @@ func (c *Commands) kick(ctx context.Context, chatID int64, chatType models.ChatT
 			return err
 		}
 	}
-	outcome := c.interactive(ctx, chatID, method, call)
-	switch outcome.Class {
+	result := c.interactive(ctx, chatID, method, call)
+	switch result.Outcome.Class {
 	case telegram.OK:
 		return resultBanRemoved
 	case telegram.Permission:
 		return resultBanNoPermission
 	case telegram.Done:
-		if outcome.Reason == telegram.UserMissing {
+		if result.Outcome.Reason == telegram.UserMissing {
 			return resultBanAbsent
 		}
+	}
+	if result.Ambiguous {
+		return resultBanUnconfirmed
 	}
 	return resultBanNotRemoved
 }

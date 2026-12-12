@@ -26,6 +26,7 @@ const (
 	resultBanRemoved          commandResult = "ban_removed"
 	resultBanAbsent           commandResult = "ban_absent"
 	resultBanNotRemoved       commandResult = "ban_not_removed"
+	resultBanUnconfirmed      commandResult = "ban_unconfirmed"
 	resultBanNoPermission     commandResult = "ban_no_permission"
 	resultUnbanRemoved        commandResult = "unban_removed"
 	resultNotListed           commandResult = "not_listed"
@@ -37,7 +38,7 @@ func (r commandResult) outcome() string {
 		return "usage"
 	case resultBanRemoved, resultBanAbsent, resultUnbanRemoved:
 		return "ok"
-	case resultBanNotRemoved, resultBanNoPermission:
+	case resultBanNotRemoved, resultBanUnconfirmed, resultBanNoPermission:
 		return "not_removed"
 	default:
 		return string(r)
@@ -142,7 +143,7 @@ func (c *Commands) resultMarkup(lang string, result commandResult, targetID int6
 	}
 	closeButton := c.callbackButton(lang, "ok", string(closeCommand))
 	switch result {
-	case resultBanRemoved, resultBanAbsent, resultBanNotRemoved, resultBanNoPermission:
+	case resultBanRemoved, resultBanAbsent, resultBanNotRemoved, resultBanUnconfirmed, resultBanNoPermission:
 		return inlineKeyboard(c.callbackButton(lang, "remove", targetButtonData(unbanCommand, targetID)), closeButton)
 	default:
 		return inlineKeyboard(closeButton)
@@ -188,26 +189,26 @@ func (c *Commands) reply(ctx context.Context, m messageCommand, text string, mar
 		ParseMode: models.ParseModeHTML, DisableNotification: true, ReplyMarkup: markup,
 		ReplyParameters: &models.ReplyParameters{MessageID: m.messageID, AllowSendingWithoutReply: true},
 	}
-	outcome := c.interactive(ctx, m.chatID, "sendMessage", func(ctx context.Context, b *bot.Bot) error {
+	result := c.interactive(ctx, m.chatID, "sendMessage", func(ctx context.Context, b *bot.Bot) error {
 		_, err := b.SendMessage(ctx, &params)
 		return err
 	})
-	return outcome.Class == telegram.OK
+	return result.Outcome.Class == telegram.OK
 }
 
-func (c *Commands) interactive(ctx context.Context, chatID int64, method string, call func(context.Context, *bot.Bot) error) telegram.Outcome {
+func (c *Commands) interactive(ctx context.Context, chatID int64, method string, call func(context.Context, *bot.Bot) error) sender.Result {
 	timeout := outboundTimeout
 	if method == "answerCallbackQuery" {
 		timeout = answerTimeout
 	}
 	deadline, ok := c.outboundDeadline(ctx, timeout)
 	if !ok {
-		return telegram.Outcome{Class: telegram.Retry}
+		return sender.Result{Outcome: telegram.Outcome{Class: telegram.Retry}}
 	}
 	return sender.Call(c.deps.Sender, sender.Request{
 		Class: sender.Interactive, ChatID: chatID, Method: method, Deadline: deadline, NoRetry: true,
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			return telegram.SafeError(call(ctx, b), b.Token())
 		},
-	}).Outcome
+	})
 }

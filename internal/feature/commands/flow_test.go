@@ -330,6 +330,50 @@ func TestBanKickMethodAndMissingPermissionReply(t *testing.T) {
 	}
 }
 
+func TestBanReportsUnconfirmedRemovalAfterLostResponse(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    string
+	}{
+		{"ban", `Added <a href="tg://user?id=72">72</a> to the blacklist, but could not confirm they were removed from the group. Please check the member list.`},
+		{"ban_button", `已把 <a href="tg://user?id=72">72</a> 加入黑名单，但没能确认是否移出群，请到成员列表核对。`},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			dir := flowStoreDir(t)
+			synctest.Test(t, func(t *testing.T) {
+				db, lists := newFlowDatabase(t, dir)
+				s, calls := newFlowSender(t, func(context.Context) error { return io.ErrUnexpectedEOF })
+				view := newFlowView()
+				f := startCommandFlow(t, 1, db, commands.Deps{
+					Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: lists,
+				})
+				startFlowSender(t, s)
+				if tc.command == "ban_button" {
+					f.acceptButton(200, flowOperator, "confirm", "ban:72")
+				} else {
+					f.accept(flowChat, 101, "/ban 72")
+				}
+				assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+				if tc.command == "ban_button" {
+					assertButtonFlowAnswer(t, takeFlow(t, calls), "confirm", false)
+				}
+				assertFlowCall(t, takeFlow(t, calls), "getChatMember", "72")
+				assertFlowCall(t, takeFlow(t, calls), "unbanChatMember", "72")
+				reply := takeFlow(t, calls)
+				if tc.command == "ban_button" {
+					assertButtonFlowEdit(t, reply, 200, tc.want, "unban:72", "close")
+				} else if got := assertFlowReply(t, reply, 101, "unban:72", "close"); got != tc.want {
+					t.Errorf("reply = %q, want %q", got, tc.want)
+				}
+				synctest.Wait()
+				assertFlowBlacklist(t, lists, true)
+				assertNoFlowValue(t, calls)
+				f.assertOutcomes(map[string]uint64{flowMetric(tc.command, "not_removed"): 1})
+			})
+		})
+	}
+}
+
 func TestFailedCommandCallsKeepTokenOutOfLogs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var senderLogs, commandLogs bytes.Buffer

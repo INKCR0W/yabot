@@ -41,6 +41,7 @@ unavailable = "请稍后再试。"
 ban_removed = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单并移出群。'
 ban_absent = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单，该用户已不在群里。'
 ban_not_removed = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单，但未能将其移出群。'
+ban_unconfirmed = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单，但没能确认是否移出群，请到成员列表核对。'
 ban_no_permission = '已把 <a href="tg://user?id={id}">{id}</a> 加入黑名单，但我缺少封禁权限，未能将其移出群。'
 unban_removed = '已把 <a href="tg://user?id={id}">{id}</a> 移出本群黑名单。'
 not_listed = '<a href="tg://user?id={id}">{id}</a> 不在本群黑名单中。'
