@@ -72,7 +72,8 @@ Run the following as root (`sudo -i`). `ref` selects the branch or tag to downlo
   env=$(curl -fsSL "$base/env.example")
   (umask 077; printf '%s\n' "$env" > .env)
   openssl rand -base64 32
-) && cd /opt/yabot
+)
+cd /opt/yabot
 ```
 
 The script stops at the first failed step and does nothing if `.env` already exists. `data/` is owned by 65532, the non-root user YaBot runs as inside the image. The image in `docker-compose.yml` defaults to `latest` (the newest release); the script replaces it with `tag`.
