@@ -459,6 +459,7 @@ button.settings-cell:active {
 }
 
 .settings-banner {
+  scroll-margin-top: var(--tg-content-safe-area-inset-top, env(safe-area-inset-top, 0px));
   margin: 0.75rem 0.75rem 0;
   padding: 0.625rem 0.875rem;
   border-radius: 0.75rem;

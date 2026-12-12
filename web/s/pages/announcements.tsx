@@ -151,7 +151,7 @@ export function AnnouncementsPage() {
   const message = isResultUnknown.value ? text.announcementUnknown : banner.value;
   return (
     <>
-      {message && <Banner message={message} />}
+      {message && <Banner message={message} reveal={isResultUnknown.value} />}
       <PageTitle>{text.announcements}</PageTitle>
       {!awaitingProgress.value && state.progress && <AnnouncementProgress progress={state.progress} />}
       <Section header={text.newAnnouncement}>

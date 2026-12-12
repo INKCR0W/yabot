@@ -159,7 +159,7 @@ function AlertsForm({ data, onForbidden }: { data: Alerts; onForbidden: (message
   const channelTitle = saved.value.status_channel?.title;
   return (
     <>
-      {banner.value && <Banner message={banner.value} />}
+      {banner.value && <Banner message={banner.value} reveal />}
       <PageTitle>{text.alerts}</PageTitle>
       <Section header={text.alertRecipients}>
         <Cell

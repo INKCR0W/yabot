@@ -203,8 +203,12 @@ export function TextArea(props: TextFieldProps) {
   return <TextField {...props} multiline />;
 }
 
-export function Banner({ message }: { message: string }) {
-  return <div class="settings-banner" role="alert">{message}</div>;
+function revealBanner(element: HTMLDivElement | null) {
+  element?.scrollIntoView({ block: "nearest" });
+}
+
+export function Banner({ message, reveal }: { message: string; reveal?: boolean }) {
+  return <div class="settings-banner" role="alert" ref={reveal ? revealBanner : undefined}>{message}</div>;
 }
 
 export function Skeleton({ rows = 3, lang }: { rows?: number; lang?: Language }) {

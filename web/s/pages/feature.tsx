@@ -58,7 +58,7 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
 
   return (
     <>
-      {banner.value && <Banner message={banner.value} />}
+      {banner.value && <Banner message={banner.value} reveal />}
       <PageTitle>{spec.title}</PageTitle>
       <SpecForm
         spec={spec}
