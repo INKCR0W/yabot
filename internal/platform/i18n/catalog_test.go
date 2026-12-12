@@ -40,25 +40,21 @@ func TestRegisterLanguageFiles(t *testing.T) {
 		key  string
 		args i18n.Args
 		want string
-		has  bool
 	}{
-		{"nested English", i18n.En, "sample.welcome.title", nil, "Welcome", true},
-		{"nested Chinese", i18n.ZhHans, "sample.welcome.title", nil, "欢迎", true},
-		{"deep English", i18n.En, "sample.welcome.notice.message", i18n.Args{"name": "Lee", "chat": "Go"}, "Welcome to Go, <b>Lee</b>!", true},
-		{"deep Chinese", i18n.ZhHans, "sample.welcome.notice.message", i18n.Args{"name": "小李", "chat": "Go"}, "<b>小李</b>，欢迎来到Go！", true},
-		{"different placeholder multiplicity", i18n.ZhHans, "sample.welcome.notice.reminder", i18n.Args{"name": "小李"}, "小李，小李，请查看通知。", true},
-		{"second namespace", i18n.En, "another_2.welcome.title", nil, "Greetings", true},
-		{"empty translation", i18n.En, "sample.welcome.empty", nil, "", true},
-		{"unqualified key", i18n.En, "welcome.title", nil, "welcome.title", false},
-		{"foreign key", i18n.En, "another_2.welcome.notice.message", nil, "another_2.welcome.notice.message", false},
+		{"nested English", i18n.En, "sample.welcome.title", nil, "Welcome"},
+		{"nested Chinese", i18n.ZhHans, "sample.welcome.title", nil, "欢迎"},
+		{"deep English", i18n.En, "sample.welcome.notice.message", i18n.Args{"name": "Lee", "chat": "Go"}, "Welcome to Go, <b>Lee</b>!"},
+		{"deep Chinese", i18n.ZhHans, "sample.welcome.notice.message", i18n.Args{"name": "小李", "chat": "Go"}, "<b>小李</b>，欢迎来到Go！"},
+		{"different placeholder multiplicity", i18n.ZhHans, "sample.welcome.notice.reminder", i18n.Args{"name": "小李"}, "小李，小李，请查看通知。"},
+		{"second namespace", i18n.En, "another_2.welcome.title", nil, "Greetings"},
+		{"empty translation", i18n.En, "sample.welcome.empty", nil, ""},
+		{"unqualified key", i18n.En, "welcome.title", nil, "welcome.title"},
+		{"foreign key", i18n.En, "another_2.welcome.notice.message", nil, "another_2.welcome.notice.message"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := catalog.T(tc.lang, tc.key, tc.args); got != tc.want {
 				t.Errorf("T(%q, %q) = %q, want %q", tc.lang, tc.key, got, tc.want)
-			}
-			if got := catalog.Has(tc.key); got != tc.has {
-				t.Errorf("Has(%q) = %t, want %t", tc.key, got, tc.has)
 			}
 		})
 	}
@@ -112,9 +108,6 @@ func TestRegisterRejectsWithoutPublishing(t *testing.T) {
 			}
 			for _, leaf := range []string{"ready", "zh_only", "en_only", "notice", "where", "value", "nested.value"} {
 				key := tc.namespace + "." + leaf
-				if catalog.Has(key) {
-					t.Errorf("Has(%q) after failed Register", key)
-				}
 				for _, lang := range []string{i18n.ZhHans, i18n.En} {
 					if got := catalog.T(lang, key, nil); got != key {
 						t.Errorf("T(%q, %q) = %q after failed Register, want key", lang, key, got)

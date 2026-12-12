@@ -117,15 +117,6 @@ func (c *Catalog) snapshot() catalogSnapshot {
 	return nil
 }
 
-func (c *Catalog) Has(key string) bool {
-	namespace, localKey, ok := strings.Cut(key, ".")
-	if !ok {
-		return false
-	}
-	_, ok = c.snapshot()[namespace].zh[localKey]
-	return ok
-}
-
 func (c *Catalog) T(lang, key string, args Args) string {
 	return c.render(lang, key, args, nil)
 }
