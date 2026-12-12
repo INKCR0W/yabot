@@ -227,7 +227,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	owners, err := console.New(console.Deps{
 		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Sender: outbound, Erasure: gate,
-		Prefs: preferences, Summarizers: summarizers, Applications: joins,
+		Prefs: preferences, Summarizers: summarizers, Applications: joins, Stats: joins,
 		// Guard runs first because its call time sets the cutoff for deleting applications.
 		UserErasers: []contract.UserEraser{joins, view, registry, preferences},
 		Maintainer:  maintainers.IsMaintainer,

@@ -93,12 +93,13 @@ func TestReadResponses(t *testing.T) {
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
 			{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
-		],"maintainer":false,"language":""}`, ownerID},
+		],"maintainer":false,"language":"","stats":` + weeklyJSON + `}`, ownerID},
 		{"no owned chats", listPath, `{"chats":[],"maintainer":false,"language":""}`, otherUserID},
 		{"chat information and summaries", detailPath, `{
 			"id":-1001234567890,"title":"Main room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
 				"pin_messages":false,"promote_members":false,"change_info":true},
+			"blocked_total":15,"blocked_today":3,
 			"summaries":[{"feature":"guard","title":"Summary guard","lines":["Enabled","Ready"]},
 				{"feature":"extra","title":"Summary extra","lines":[]}]
 		}`, ownerID},
@@ -162,7 +163,7 @@ func TestListChatsReportsMaintainer(t *testing.T) {
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
 			{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
-		],"maintainer":true,"language":""}`},
+		],"maintainer":true,"language":"","stats":` + weeklyJSON + `}`},
 		{"ordinary user", otherUserID + 1, `{"chats":[],"maintainer":false,"language":""}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,7 +184,7 @@ func TestAdministratorWithViewGrantCanReadChat(t *testing.T) {
 		{"details", detailPath, `{
 			"id":-1001234567890,"title":"Authorized room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
-				"pin_messages":false,"promote_members":false,"change_info":true},"summaries":[]
+				"pin_messages":false,"promote_members":false,"change_info":true},"summaries":[],"blocked_total":15,"blocked_today":3
 		}`},
 		{"settings", settingsURL, `{"schema_version":1,"specs":[{
 			"feature":"guard","title":"Verification","groups":[{"id":"general","title":"General"}],
@@ -365,7 +366,7 @@ func TestDetailUsesFinalAuthorizationSnapshot(t *testing.T) {
 				"id":-1001234567890,"title":"Renamed room","state":"active","guard_assigned":true,
 				"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":true,
 					"pin_messages":false,"promote_members":false,"change_info":false},
-				"summaries":[]
+				"summaries":[],"blocked_total":15,"blocked_today":3
 			}`)
 		})
 	}
@@ -502,7 +503,7 @@ func TestEmptyDetailSummaries(t *testing.T) {
 	assertResponse(t, f.get(t, "/api/v1/chats/-8", authorization, "en"), 200, `{
 		"id":-8,"title":"News channel","state":"degraded","guard_assigned":false,
 		"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":false,
-			"pin_messages":true,"promote_members":true,"change_info":false},"summaries":[]
+			"pin_messages":true,"promote_members":true,"change_info":false},"summaries":[],"blocked_total":0,"blocked_today":0
 	}`)
 }
 
@@ -614,6 +615,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 		Maintainer:   func(int64) bool { return false },
 		UserErasers:  []contract.UserEraser{registry},
 		Applications: fixtureApplications{},
+		Stats:        fixtureStats{},
 		Log:          log, Metrics: f.metrics, Now: clock,
 	}
 	if configure != nil {

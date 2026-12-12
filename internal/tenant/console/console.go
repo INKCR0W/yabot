@@ -65,6 +65,7 @@ type Deps struct {
 	Summarizers []contract.Summarizer
 	// Applications may be called concurrently.
 	Applications contract.ApplicationLog
+	Stats        contract.StatsReader
 	UserErasers  []contract.UserEraser
 	// Maintainer is the maintainer service's IsMaintainer; it may be called concurrently.
 	Maintainer func(userID int64) bool
@@ -86,8 +87,9 @@ type Console struct {
 // New requires at least one user eraser. The caller mounts the result on the shared Mini App API before the server starts.
 func New(deps Deps) (*Console, error) {
 	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil || deps.Lists == nil ||
-		deps.Sender == nil || deps.Prefs == nil || deps.Erasure == nil || deps.Maintainer == nil || deps.Applications == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("console: API, authz, chats, settings, lists, sender, preferences, erasure gate, maintainer, applications, logger and metrics are required")
+		deps.Sender == nil || deps.Prefs == nil || deps.Erasure == nil || deps.Maintainer == nil || deps.Applications == nil ||
+		deps.Stats == nil || deps.Log == nil || deps.Metrics == nil {
+		return nil, errors.New("console: API, authz, chats, settings, lists, sender, preferences, erasure gate, maintainer, applications, statistics, logger and metrics are required")
 	}
 	if len(deps.UserErasers) == 0 {
 		return nil, errors.New("console: at least one user eraser is required")

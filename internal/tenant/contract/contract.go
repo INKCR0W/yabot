@@ -33,6 +33,24 @@ type ChatPurger interface {
 	PurgeChat(ctx context.Context, chatID int64, valid func() bool) error
 }
 
+type StatsReader interface {
+	// WeeklyStats covers the given chats, oldest day first, ending today in the configured time zone.
+	WeeklyStats(ctx context.Context, chatIDs []int64) (Stats, error)
+	// Blocked returns the all-time and current-day decline counts for one chat.
+	Blocked(ctx context.Context, chatID int64) (total, today int64, err error)
+}
+
+type Stats struct {
+	Days [7]DailyStats `json:"days"`
+}
+
+type DailyStats struct {
+	Date     string `json:"date"`
+	Approved int64  `json:"approved"`
+	Declined int64  `json:"declined"`
+	Queued   int64  `json:"queued"`
+}
+
 type ApplicationLog interface {
 	// Applications returns active applications first (only when before is empty), then closed ones
 	// newest first by receive time; next is empty when there are no more.

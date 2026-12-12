@@ -1,14 +1,17 @@
 package console
 
 import (
+	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
 type chatListEntry struct {
@@ -26,6 +29,8 @@ type chatDetails struct {
 	BotRights     map[string]bool `json:"bot_rights"`
 	GuardAssigned bool            `json:"guard_assigned"`
 	Summaries     []summary       `json:"summaries"`
+	BlockedTotal  int64           `json:"blocked_total"`
+	BlockedToday  int64           `json:"blocked_today"`
 }
 
 type summary struct {
@@ -38,7 +43,9 @@ func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 	identity, _ := api.IdentityFrom(r.Context())
 	refs := c.deps.Authz.ChatsOf(identity.UserID)
 	entries := make([]chatListEntry, 0, len(refs))
+	ids := make([]int64, 0, len(refs))
 	for _, ref := range refs {
+		ids = append(ids, ref.ID)
 		entries = append(entries, chatListEntry{
 			ID: ref.ID, Title: ref.Title, Type: ref.Type, State: ref.State, GuardAssigned: ref.GuardAssigned,
 		})
@@ -48,7 +55,22 @@ func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 		Chats      []chatListEntry `json:"chats"`
 		Maintainer bool            `json:"maintainer"`
 		Language   string          `json:"language"`
-	}{Chats: entries, Maintainer: isMaintainer, Language: c.deps.Prefs.Language(identity.UserID)})
+		Stats      *contract.Stats `json:"stats,omitempty"`
+	}{Chats: entries, Maintainer: isMaintainer, Language: c.deps.Prefs.Language(identity.UserID), Stats: c.listStats(r, ids)})
+}
+
+func (c *Console) listStats(r *http.Request, ids []int64) *contract.Stats {
+	if len(ids) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	stats, err := c.deps.Stats.WeeklyStats(ctx, ids)
+	if err != nil {
+		c.logError(r, 0, err, classifyError(err), "operation", "weekly_stats")
+		return nil
+	}
+	return &stats
 }
 
 type viewResponse func(chats.ChatSnapshot) any
@@ -107,6 +129,10 @@ func (c *Console) loadView(r *http.Request, chatID int64, read viewReader, refre
 }
 
 func (c *Console) chatDetail(r *http.Request, chatID int64) (viewResponse, error) {
+	total, today, err := c.deps.Stats.Blocked(r.Context(), chatID)
+	if err != nil {
+		return nil, err
+	}
 	lang := api.RequestLanguage(r)
 	summaries := make([]summary, 0, len(c.deps.Summarizers))
 	for _, summarizer := range c.deps.Summarizers {
@@ -120,6 +146,7 @@ func (c *Console) chatDetail(r *http.Request, chatID int64) (viewResponse, error
 		return chatDetails{
 			ID: chat.ChatID, Title: chat.Title, State: chat.State, BotRights: botRights(chat.BotRights),
 			GuardAssigned: chat.GuardAssigned, Summaries: summaries,
+			BlockedTotal: total, BlockedToday: today,
 		}
 	}, nil
 }
