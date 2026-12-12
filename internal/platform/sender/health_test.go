@@ -142,7 +142,7 @@ func TestSenderHealthCheckExtendedGlobalPause(t *testing.T) {
 		release := make(chan struct{})
 		completed := make([]<-chan Result, len(replies))
 		for i, reply := range replies {
-			request, done := gateRuntimeRequest(Decision, int64(i+1), "getChat", time.Time{})
+			request, done := gateRuntimeRequest(Decision, 0, "getChat", time.Time{})
 			request.Do = func(ctx context.Context, _ *bot.Bot) error {
 				started <- struct{}{}
 				select {
@@ -188,7 +188,7 @@ func TestSenderHealthCheckConcurrentGlobalPause(t *testing.T) {
 		const retryAfterSeconds = 31
 		recovery := time.Now().Add(retryAfterSeconds * time.Second)
 		release := make(chan struct{})
-		request, done := gateRuntimeRequest(Decision, 1, "getChat", time.Time{})
+		request, done := gateRuntimeRequest(Decision, 0, "getChat", time.Time{})
 		request.Do = func(ctx context.Context, _ *bot.Bot) error {
 			select {
 			case <-release:

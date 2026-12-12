@@ -6,10 +6,11 @@ import (
 )
 
 const (
-	gateBucket          = 100 * time.Millisecond
-	gateBuckets         = int64(10 * time.Second / gateBucket)
-	gateChatThreshold   = 3
-	gateGlobalThreshold = 30 * time.Second
+	gateBucket            = 100 * time.Millisecond
+	gateBuckets           = int64(10 * time.Second / gateBucket)
+	gateChatThreshold     = 3
+	gateGlobalThreshold   = 30 * time.Second
+	gateMaxEscalatedPause = 30 * time.Second
 )
 
 // A rateGate is ready to use at its zero value and needs external synchronization.
@@ -42,6 +43,9 @@ func (g *rateGate) record429(now time.Time, chatID int64, class methodClass, ret
 		until := now.Add(retryAfter)
 		if chatID == 0 {
 			g.methods[class] = laterPause(g.methods[class], until)
+			if retryAfter > gateGlobalThreshold {
+				g.globalUntil = laterPause(g.globalUntil, until)
+			}
 		} else if previous := g.chats[chatID]; previous.IsZero() || previous.Before(until) {
 			if g.chats == nil {
 				g.chats = make(map[int64]time.Time)
@@ -50,10 +54,7 @@ func (g *rateGate) record429(now time.Time, chatID int64, class methodClass, ret
 			update.chatUntil = until
 		}
 		if delay > 0 {
-			g.methods[class] = laterPause(g.methods[class], now.Add(delay))
-		}
-		if retryAfter > gateGlobalThreshold {
-			g.globalUntil = laterPause(g.globalUntil, until)
+			g.methods[class] = laterPause(g.methods[class], now.Add(min(delay, gateMaxEscalatedPause)))
 		}
 	}
 	update.methodUntil = activePause(now, g.methods[class])

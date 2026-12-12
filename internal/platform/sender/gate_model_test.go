@@ -36,10 +36,10 @@ func modelGatePauses(history []model429) gateModelPauses {
 			continue
 		}
 		until := event.at + delay
-		if delay > 30*time.Second {
-			pauses.explicit = max(pauses.explicit, until)
-		}
 		if event.chatID == 0 {
+			if delay > 30*time.Second {
+				pauses.explicit = max(pauses.explicit, until)
+			}
 			pauses.methods[event.class] = max(pauses.methods[event.class], until)
 			continue
 		}
@@ -66,7 +66,7 @@ func modelGatePauses(history []model429) gateModelPauses {
 			}
 		}
 		if len(distinct) >= 3 && limited*2 > results {
-			pauses.methods[event.class] = max(pauses.methods[event.class], event.at+longest)
+			pauses.methods[event.class] = max(pauses.methods[event.class], event.at+min(longest, 30*time.Second))
 		}
 	}
 	return pauses

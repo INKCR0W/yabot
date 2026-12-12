@@ -84,9 +84,11 @@ func TestRateGateRetryAfter(t *testing.T) {
 		{"no chat pauses the method class", 0, 5 * time.Second, 5 * time.Second, false},
 		{"zero retry after pauses nothing", 1, 0, 0, false},
 		{"negative retry after pauses nothing", 0, -3 * time.Second, 0, false},
-		{"exactly thirty seconds", 1, 30 * time.Second, 30 * time.Second, false},
-		{"over thirty seconds", 1, 30*time.Second + time.Nanosecond, 30*time.Second + time.Nanosecond, true},
-		{"thirty-one seconds with chat", 1, 31 * time.Second, 31 * time.Second, true},
+		{"exactly thirty seconds with chat", 1, 30 * time.Second, 30 * time.Second, false},
+		{"exactly thirty seconds without chat", 0, 30 * time.Second, 30 * time.Second, false},
+		{"over thirty seconds without chat", 0, 30*time.Second + time.Nanosecond, 30*time.Second + time.Nanosecond, true},
+		{"over thirty seconds with chat", 1, 30*time.Second + time.Nanosecond, 30*time.Second + time.Nanosecond, false},
+		{"thirty-one seconds with chat", 1, 31 * time.Second, 31 * time.Second, false},
 		{"thirty-one seconds without chat", 0, 31 * time.Second, 31 * time.Second, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,7 +136,7 @@ func TestRateGateAllMethodsPaused(t *testing.T) {
 			first := now.Add(3 * time.Second)
 			var gate rateGate
 			if explicitDelay > 0 {
-				gate.record429(now, 1, methodOther, explicitDelay)
+				gate.record429(now, 0, methodOther, explicitDelay)
 			}
 			gate.record429(now, 0, methodJoinRequest, 8*time.Second)
 			gate.record429(now, 0, methodOther, 5*time.Second)
@@ -163,7 +165,7 @@ func TestRateGateAllMethodsPaused(t *testing.T) {
 		now := start.Add(5 * time.Second)
 		until := start.Add(35 * time.Second)
 		var gate rateGate
-		gate.record429(start, 1, methodOther, 31*time.Second)
+		gate.record429(start, 0, methodOther, 31*time.Second)
 		gate.record429(now, 0, methodJoinRequest, 30*time.Second)
 		gate.record429(now, 0, methodOther, 30*time.Second)
 		update := gate.record429(now, 0, methodMessage, 30*time.Second)
@@ -177,21 +179,19 @@ func TestRateGateAllMethodsPaused(t *testing.T) {
 
 func TestRateGatePauseExtension(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		chatID int64
-		global bool
+		name    string
+		chatID  int64
+		initial time.Duration
+		global  bool
 	}{
-		{"chat", 1, false},
-		{"method", 0, false},
-		{"chat and global", 1, true},
-		{"method and global", 0, true},
+		{"chat", 1, 10 * time.Second, false},
+		{"method", 0, 10 * time.Second, false},
+		{"long chat pause", 1, 40 * time.Second, false},
+		{"method and global", 0, 40 * time.Second, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Unix(100, 0)
-			initial := 10 * time.Second
-			if tc.global {
-				initial = 40 * time.Second
-			}
+			initial := tc.initial
 			var gate rateGate
 			for _, event := range []struct {
 				offset     time.Duration
@@ -237,6 +237,7 @@ func TestRateGateEscalationWithExistingPause(t *testing.T) {
 	}{
 		{time.Second, 20 * time.Second},
 		{25 * time.Second, 25 * time.Second},
+		{3590 * time.Second, 30 * time.Second},
 	} {
 		t.Run(tc.retryAfter.String(), func(t *testing.T) {
 			until := now.Add(tc.wantDelay)
@@ -252,7 +253,7 @@ func TestRateGateLatestApplicablePause(t *testing.T) {
 	start := time.Unix(100, 0)
 	now := start.Add(20 * time.Second)
 	var gate rateGate
-	gate.record429(start, 5, methodJoinRequest, 31*time.Second)
+	gate.record429(start, 0, methodJoinRequest, 31*time.Second)
 	gate.record429(now, 1, methodMessage, 18*time.Second)
 	gate.record429(now, 0, methodMessage, 15*time.Second)
 	for _, tc := range []struct {
@@ -341,6 +342,7 @@ func TestRateGateRecoveryAndCounts(t *testing.T) {
 		globalUntil := start.Add(31 * time.Second)
 		chatUntil := start.Add(35 * time.Second)
 		var gate rateGate
+		gate.record429(start, 0, methodMessage, 31*time.Second)
 		gate.record429(start, 1, methodMessage, 31*time.Second)
 		update := gate.record429(now, 1, methodMessage, 30*time.Second)
 		if !update.chatUntil.Equal(chatUntil) {

@@ -407,7 +407,7 @@ func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses
 				continue
 			}
 			until := response.at.Add(response.duration)
-			if response.duration > 30*time.Second && globalUntil.Before(until) {
+			if response.chat == 0 && response.duration > 30*time.Second && globalUntil.Before(until) {
 				globalUntil = until
 			}
 			if response.chat != 0 {
@@ -438,7 +438,7 @@ func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses
 				if len(distinct) < 3 || limited*2 <= results {
 					continue
 				}
-				until = response.at.Add(longest)
+				until = response.at.Add(min(longest, 30*time.Second))
 			}
 			if methodUntil[response.scope].Before(until) {
 				methodUntil[response.scope] = until

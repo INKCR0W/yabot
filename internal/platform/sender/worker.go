@@ -175,6 +175,9 @@ func (s *Sender) finishAttempt(run *call, outcome telegram.Outcome, err error) {
 			s.deps.Log.Info("sender request completed with retryable outcome", "method", r.Method, "chat_id", r.ChatID, "retry_after", outcome.RetryAfter, "error", err)
 		}
 	}
+	if outcome.RateLimited && r.ChatID != 0 && outcome.RetryAfter > gateGlobalThreshold {
+		s.deps.Log.Info("chat rate limited", "method", r.Method, "chat_id", r.ChatID, "retry_after", outcome.RetryAfter)
+	}
 }
 
 func (s *Sender) lockAttemptResult() {

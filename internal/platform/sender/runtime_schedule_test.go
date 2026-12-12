@@ -83,7 +83,7 @@ func TestSenderRuntimeLogsRecoveryBeforeRenewedGlobalPause(t *testing.T) {
 		defer gateRuntimeStop(t, s)
 		resumeLogs := sync.OnceFunc(func() { close(writer.resume) })
 		defer resumeLogs()
-		pending, pendingDone := gateRuntimeRequest(Decision, 1, "getChat", time.Time{})
+		pending, pendingDone := gateRuntimeRequest(Decision, 0, "getChat", time.Time{})
 		pending.Do = func(ctx context.Context, _ *bot.Bot) error {
 			select {
 			case <-time.After(time.Second):
@@ -144,7 +144,7 @@ func TestSenderRuntimeStopAppliesCutoffWithSchedulerInLogger(t *testing.T) {
 				}
 				gateRuntimeEnqueue(t, s, r)
 				attempt := workerRuntimeReceive(t, started)
-				trigger, _ := gateRuntimeRequest(Decision, 2, "getChat", time.Time{})
+				trigger, _ := gateRuntimeRequest(Decision, 0, "getChat", time.Time{})
 				trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 31} }
 				gateRuntimeEnqueue(t, s, trigger)
 				workerRuntimeReceive(t, writer.entered)
@@ -356,7 +356,7 @@ func TestSenderRuntimeDoesNotRescanUnchangedMethodPause(t *testing.T) {
 	})
 }
 
-func TestSenderRuntimeGlobalOnlyExtensionExpiresQueuedWork(t *testing.T) {
+func TestSenderRuntimeGlobalExtensionExpiresQueuedWorkAcrossMethods(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deps := gateRuntimeDeps(t)
 		deps.MessageWorkers = 8
@@ -364,14 +364,17 @@ func TestSenderRuntimeGlobalOnlyExtensionExpiresQueuedWork(t *testing.T) {
 		defer gateRuntimeStop(t, s)
 		began := time.Now()
 		var respond []chan struct{}
-		for i, delay := range []int{40, 1, 1, 38} {
+		for _, limit := range []struct {
+			chat  int64
+			delay int
+		}{{0, 40}, {1, 3590}, {2, 3590}, {3, 3590}, {0, 41}} {
 			ch := make(chan struct{})
 			respond = append(respond, ch)
-			r, _ := gateRuntimeRequest(Decision, int64((i+1)%4), "sendMessage", time.Time{})
+			r, _ := gateRuntimeRequest(Decision, limit.chat, "sendMessage", time.Time{})
 			r.Do = func(ctx context.Context, _ *bot.Bot) error {
 				select {
 				case <-ch:
-					return &bot.TooManyRequestsError{RetryAfter: delay}
+					return &bot.TooManyRequestsError{RetryAfter: limit.delay}
 				case <-ctx.Done():
 					return ctx.Err()
 				}
@@ -379,25 +382,19 @@ func TestSenderRuntimeGlobalOnlyExtensionExpiresQueuedWork(t *testing.T) {
 			gateRuntimeEnqueue(t, s, r)
 		}
 		synctest.Wait()
-		for _, ch := range respond[:3] {
+		for _, ch := range respond[:4] {
 			close(ch)
 			synctest.Wait()
-			time.Sleep(time.Second)
 		}
-		// The method pause lasts until 42s and the global pause until 40s.
+		requireSenderDegraded(t, s.HealthCheck(), began.Add(40*time.Second))
 		r, done := gateRuntimeRequest(Background, 9, "getChat", began.Add(40*time.Second+500*time.Millisecond))
 		gateRuntimeEnqueue(t, s, r)
 		synctest.Wait()
 		gateRuntimePending(t, done)
-		close(respond[3])
+		close(respond[4])
 		synctest.Wait()
+		requireSenderDegraded(t, s.HealthCheck(), began.Add(41*time.Second))
 		gateRuntimeExpired(t, done, 0)
-		s.mu.Lock()
-		full := s.fullPauseScans
-		s.mu.Unlock()
-		if full == 0 {
-			t.Error("global pause did not scan all affected queues")
-		}
 	})
 }
 
