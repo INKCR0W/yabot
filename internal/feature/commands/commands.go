@@ -165,7 +165,7 @@ func (c *Commands) enqueue(ctx context.Context, sh *dispatch.Shard, chatID int64
 				c.drop(ctx, chatID, name)
 				return
 			}
-			ticket, ok := sh.Admit()
+			ticket, ok := sh.AdmitDeferrable()
 			if !ok {
 				c.drop(ctx, chatID, name)
 				return

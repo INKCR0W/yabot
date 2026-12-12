@@ -1027,3 +1027,43 @@ func newFlowDatabase(t *testing.T, dir string) (*store.Store, *peerlist.Lists) {
 	checkFlow(t, lists.Start(t.Context()))
 	return db, lists
 }
+
+func TestPrivateStartLeavesAdmissionForJoinRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		requests := make(chan sender.Request, 4)
+		f := startCommandFlow(t, 4, nil, commands.Deps{
+			Chats: newFlowView(), Lists: &flowListStub{}, Authz: flowMemberFunc(nil),
+			Sender: flowSendFunc(func(r sender.Request) error {
+				requests <- r
+				return nil
+			}),
+		})
+		for id := 1; id <= 4; id++ {
+			f.acceptMessage(&models.Message{
+				ID: id, Chat: models.Chat{ID: int64(id), Type: models.ChatTypePrivate},
+				From: &models.User{ID: int64(id)}, Text: "/start",
+				Entities: []models.MessageEntity{{Type: models.MessageEntityTypeBotCommand, Length: len("/start")}},
+			})
+		}
+		f.barrier()
+		synctest.Wait()
+		f.assertOutcomes(map[string]uint64{flowMetric("start", "dropped"): 1})
+		checkFlow(t, f.dispatcher.RunOnAll(t.Context(), func(_ context.Context, sh *dispatch.Shard, done func(error)) {
+			if ticket, ok := sh.Admit(); ok {
+				ticket.Cancel()
+			} else {
+				t.Error("no ticket left for a join request")
+			}
+			done(nil)
+		}))
+		if len(requests) != 3 {
+			t.Errorf("started %d commands, want 3", len(requests))
+		}
+		close(requests)
+		for r := range requests {
+			r.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}, Attempts: 1})
+		}
+		synctest.Wait()
+		f.assertTicketsReturned()
+	})
+}
