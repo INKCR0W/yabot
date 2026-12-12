@@ -48,11 +48,8 @@ func (c *Console) previewPeer(r *http.Request, chatID int64) (viewResponse, erro
 		return nil, errBadRequest
 	}
 	found := peerlist.PreviewName(r.Context(), c.deps.Sender, peerlist.MemberLookup(chatID, userID))
-	switch {
-	case found.Missing():
-		return nil, errPeerNotFound
-	case !found.Found():
-		return nil, errPeerLookupFailed
+	if err := lookupError(found.Result); err != nil {
+		return nil, err
 	}
 	preview := peerlist.NamedPeer{ID: userID, Name: found.Name, Username: found.Username}
 	return func(chats.ChatSnapshot) any { return preview }, nil

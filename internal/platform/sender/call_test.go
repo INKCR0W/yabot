@@ -15,6 +15,24 @@ type enqueueFunc func(Request) error
 
 func (f enqueueFunc) Enqueue(r Request) error { return f(r) }
 
+func TestCallContextStopsWaitingBeforeLateCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var finish func(Result)
+		q := enqueueFunc(func(r Request) error {
+			finish = r.Done
+			cancel()
+			return nil
+		})
+		got := CallContext(ctx, q, Request{Method: "getChatMemberCount"})
+		if got.Err != context.Canceled || got.Outcome.Class != telegram.Retry {
+			t.Fatalf("canceled call = %+v", got)
+		}
+		finish(Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+	})
+}
+
 func TestCallReturnsCompletion(t *testing.T) {
 	want := Result{Outcome: telegram.Outcome{Class: telegram.OK}, Attempts: 2, Ambiguous: true}
 	q := enqueueFunc(func(r Request) error {

@@ -41,7 +41,7 @@ func methodLabel(method string) string {
 		"sendMessage", "editMessageText", "editMessageReplyMarkup", "editMessageCaption", "editMessageMedia",
 		"sendPhoto", "sendDocument", "sendVideo", "sendAnimation", "sendAudio", "sendVoice", "sendSticker",
 		"sendMediaGroup", "copyMessage", "forwardMessage",
-		"getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage",
+		"getChat", "getChatMember", "getChatMemberCount", "getChatAdministrators", "leaveChat", "deleteMessage",
 		"banChatMember", "unbanChatMember", "answerCallbackQuery":
 		return method
 	}

@@ -11,6 +11,7 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -33,6 +34,18 @@ const errPeerNotFound requestError = "console: peer not found"
 
 // The sender already logs unexpected Telegram failures of the lookup.
 const errPeerLookupFailed requestError = "console: peer lookup failed"
+
+func lookupError(result sender.Result) error {
+	lookup := peerlist.NameResult{Result: result}
+	switch {
+	case lookup.Found():
+		return nil
+	case lookup.Missing():
+		return errPeerNotFound
+	default:
+		return errPeerLookupFailed
+	}
+}
 
 type errorResponse struct {
 	status int

@@ -39,7 +39,7 @@ func TestClassifyMethod(t *testing.T) {
 			"sendLocation", "sendPoll", "sendDice", "editMessageLiveLocation", "copyMessages", "forwardMessages",
 		}},
 		{methodOther, "other", []string{
-			"getChat", "getChatMember", "getChatAdministrators", "leaveChat", "deleteMessage",
+			"getChat", "getChatMember", "getChatMemberCount", "getChatAdministrators", "leaveChat", "deleteMessage",
 			"banChatMember", "unbanChatMember", "answerCallbackQuery", "unknownMethod", "SendMessage", "",
 			"stopMessageLiveLocation", "stopPoll", "pinChatMessage",
 		}},
@@ -68,7 +68,7 @@ func TestRateLimited(t *testing.T) {
 	}
 	for _, method := range []string{
 		"sendChatJoinRequestWebApp", "answerChatJoinRequestQuery", "approveChatJoinRequest", "declineChatJoinRequest",
-		"answerCallbackQuery", "getChat", "getChatMember", "getChatAdministrators", "getMe",
+		"answerCallbackQuery", "getChat", "getChatMember", "getChatMemberCount", "getChatAdministrators", "getMe",
 	} {
 		if classifyMethod(method).rateLimited(method) {
 			t.Errorf("rateLimited(%q) = true, want false", method)
@@ -84,6 +84,7 @@ func TestMethodAttemptLabels(t *testing.T) {
 		{"banChatMember", "banChatMember"},
 		{"unbanChatMember", "unbanChatMember"},
 		{"answerCallbackQuery", "answerCallbackQuery"},
+		{"getChatMemberCount", "getChatMemberCount"},
 		{"unknownMethod", "other"},
 		{"sendPoll", "other"},
 	} {
