@@ -182,6 +182,9 @@ func TestStepStateEventMatrix(t *testing.T) {
 		for _, event := range events {
 			t.Run(string(state)+"/"+event.name, func(t *testing.T) {
 				s, now, p := stepTestSession(state)
+				if state == StatePresented && event.kind != eventExpire {
+					s.Deadline = now.Add(time.Minute)
+				}
 				ev := stepTestEvent(event.kind, s)
 				ev.CheckOutcome = verifier.Pass
 				ev.SendResult.Outcome.Class = telegram.OK
@@ -424,6 +427,46 @@ func TestStepResendAfterFallbackStartsAtAnswer(t *testing.T) {
 		t.Fatalf("resend produced %+v, %+v, want preserved decision with an incremented sequence", got, observed)
 	}
 	requireStepSend(t, observed.send, got, "answerChatJoinRequestQuery", sender.Decision, time.Time{})
+}
+
+func TestStepOverdueAPIExpiresBeforeReply(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		kind      eventKind
+		reply     replyKind
+		mode      Mode
+		ambiguous bool
+		closed    Result
+		result    string
+	}{
+		{"open", eventOpen, replyOpen, ModeQuery, false, "", "queued"},
+		{"submit", eventSubmit, replySubmit, ModeQuery, false, "", "queued"},
+		{"report", eventReport, replyReport, ModeQuery, false, "", "queued"},
+		{"unopened", eventOpen, replyOpen, ModeQuery, true, ResultMissed, "expired"},
+		{"private", eventSubmit, replySubmit, ModePrivate, false, ResultQueued, "queued"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, now, p := stepTestSession(StatePresented)
+			s.Mode, s.P0Ambiguous = tc.mode, tc.ambiguous
+			p.OnClientFail = DecisionDecline
+			next, effects := step(s, stepTestEvent(tc.kind, s), now, p)
+			got := inspectStepEffects(t, effects)
+			if got.reply == nil || got.reply.Kind != tc.reply || got.reply.Status != http.StatusOK || got.reply.Result != tc.result {
+				t.Fatalf("reply at deadline = %+v, want %s", got.reply, tc.result)
+			}
+			if tc.kind == eventOpen && got.reply.State != next.State || next.Opened || next.Inflight || next.Attempts != s.Attempts {
+				t.Fatalf("session after request = %+v, reply = %+v", next, got.reply)
+			}
+			if tc.closed != "" {
+				got.reply = nil
+				requireStepClosed(t, s, next, now, got, tc.closed)
+			} else {
+				requireStepDecision(t, s, next, now, DecisionQueue, ReasonTimeout, got)
+			}
+			after, effects := step(next, stepTestEvent(eventExpire, s), now.Add(time.Second), p)
+			requireStepIgnored(t, next, after, inspectStepEffects(t, effects))
+		})
+	}
 }
 
 func TestStepExpiryRequiresMatchingTimerAndProtectsUnopenedAmbiguousSessions(t *testing.T) {
@@ -774,6 +817,7 @@ func TestStepSubmitAcceptsOnlyCurrentAvailableAttempt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, now, p := stepTestSession(tc.state)
+			s.Deadline = now.Add(time.Minute)
 			s.Attempts = 1
 			ev := stepTestEvent(eventSubmit, s)
 			ev.Attempt = tc.attempt
@@ -803,6 +847,7 @@ func TestStepOpenWritesOnceWithoutInvalidatingReservation(t *testing.T) {
 	for _, state := range []State{StatePresented, StateVerifying} {
 		t.Run(string(state), func(t *testing.T) {
 			s, now, p := stepTestSession(state)
+			s.Deadline = now.Add(time.Minute)
 			s.P0Ambiguous = true
 			ev := stepTestEvent(eventOpen, s)
 			got, effects := step(s, ev, now, p)

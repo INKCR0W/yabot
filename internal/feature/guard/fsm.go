@@ -208,12 +208,16 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 	if ev.QueryID != s.QueryID {
 		return s, []effect{{Reply: &replyEffect{Kind: kind, Status: http.StatusNotFound}}, observe("not_found", "", slog.LevelInfo)}
 	}
+	var effects []effect
+	if s.State == StatePresented && !now.Before(s.Deadline) {
+		s, effects = expire(s, now, p)
+	}
 	if s.State == StateClosed {
 		reply := replyEffect{Kind: kind, Status: http.StatusOK, Result: s.Result.APIResult()}
 		if kind == replyOpen {
 			reply.State = StateClosed
 		}
-		return s, []effect{{Reply: &reply}}
+		return s, append(effects, effect{Reply: &reply})
 	}
 	if s.State == StateDeciding {
 		reply := replyEffect{Kind: kind, Status: http.StatusOK, Result: pendingResult(s.Decision)}
@@ -221,7 +225,7 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 			reply = openReply(s)
 			reply.Result = decisionResult(s.Decision).APIResult()
 		}
-		return s, []effect{{Reply: &reply}}
+		return s, append(effects, effect{Reply: &reply})
 	}
 	if s.State != StatePresenting && s.State != StatePresented && s.State != StateVerifying {
 		return s, ignoredEvent()

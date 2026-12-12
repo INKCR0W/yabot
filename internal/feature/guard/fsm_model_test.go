@@ -164,6 +164,10 @@ func (r *modelRecord) api(view Session) {
 	if view.State == StateClosed || view.State == StateDeciding {
 		return
 	}
+	if view.State == StatePresented && !r.input.at.Before(view.Deadline) {
+		r.timeout(view, false)
+		return
+	}
 	if r.reply == replyOpen {
 		r.opened = !view.Opened
 		r.save = r.opened
@@ -516,7 +520,7 @@ func modelEffects(before, after Session, rec modelRecord) []effect {
 	if rec.latency && rec.reply != replyReport {
 		effects = append(effects, latency)
 	}
-	if rec.reply != 0 {
+	if rec.reply != 0 && rec.result == "" {
 		effects = append(effects, effect{Reply: modelReply(before, after, rec)})
 	}
 	if rec.latency && rec.reply == replyReport {
@@ -538,6 +542,9 @@ func modelEffects(before, after Session, rec modelRecord) []effect {
 	}
 	if rec.metric.Name != "" {
 		effects = append(effects, effect{Metric: &rec.metric})
+	}
+	if rec.reply != 0 && rec.result != "" {
+		effects = append(effects, effect{Reply: modelReply(before, after, rec)})
 	}
 	return effects
 }

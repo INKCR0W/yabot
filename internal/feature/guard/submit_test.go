@@ -649,6 +649,64 @@ func TestSubmitOldApprovalTimerChecksQueryAndReservationSequence(t *testing.T) {
 	}
 }
 
+func TestSubmitDuringRecoveredExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"committed", nil},
+		{"aborted", store.ErrAborted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var checks atomic.Int32
+				trace := &recoverObservedScheduler{deadlines: make(chan time.Time, 1)}
+				r := newRuntime(t, func(d *Deps, sh *dispatch.Deps) {
+					d.Scheduler = trace
+					sh.TicketsPerShard = 8
+					d.Verifiers = guardVerifierRegistry(t, apiVerifier{check: func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+						checks.Add(1)
+						return verifier.Retry, nil
+					}})
+				})
+				trace.taskScheduler = runtimeScheduler{r.scheduler, r.timers}
+				s := guardAPISession(r, StatePresented)
+				s.Deadline = r.clock.Now().Add(-time.Second)
+				k := keyOf(s.Chat, s.User)
+				r.onShard(k, func(sh *dispatch.Shard) { r.g.restoreSession(sh, k, s) })
+				at := takeRuntime(t, trace.deadlines)
+				reply := requestSubmit(r, t.Context(), s.QueryID, apiSubmitBody)
+				write := r.write()
+				assertSubmitPending(t, reply)
+				assertFlowEmpty(t, r.sends)
+				write.done(tc.err)
+				if checks.Load() != 0 {
+					t.Fatal("overdue submission reached the verifier")
+				}
+				if tc.err != nil {
+					assertGuardError(t, takeRuntime(t, reply), http.StatusServiceUnavailable, "busy")
+					assertNoRuntimeEffects(t, r)
+					assertSubmitTicketsReturned(t, r, 8)
+					fireTimer(t, r, k, at)
+					r.write().done(nil)
+				} else {
+					assertGuardJSON(t, takeRuntime(t, reply), http.StatusOK, `{"result":"declined"}`)
+					fireTimer(t, r, k, at)
+				}
+				answer := r.send()
+				if answer.Method != answerMethod {
+					t.Fatalf("unexpected request %s", answer.Method)
+				}
+				answer.Done(flowResult(telegram.OK, telegram.ReasonNone))
+				r.write().done(nil)
+				synctest.Wait()
+				assertNoRuntimeEffects(t, r)
+				assertSubmitTicketsReturned(t, r, 8)
+			})
+		})
+	}
+}
+
 func TestSubmitCheckWriteReplayKeepsInflightUntilCommit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var checks atomic.Int32

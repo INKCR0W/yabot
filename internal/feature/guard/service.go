@@ -230,6 +230,7 @@ func (g *Guard) finishWrite(sh *dispatch.Shard, k dispatch.Key, p *pendingWrite,
 		g.sendRaidSummary(g.raid.recordResult(k.A, p.next.Result))
 	}
 	g.executeEffects(sh, k, p.work, p.effects, false)
+	p.work.cancelReservation()
 }
 
 // writeFailed returns true if it took over the current hold or already released it.

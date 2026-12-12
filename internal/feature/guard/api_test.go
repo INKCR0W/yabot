@@ -431,10 +431,10 @@ func TestGuardOpenUsesCurrentVerifierAndEmptyTitleWithoutSnapshot(t *testing.T) 
 		d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
 	})
 	s := guardAPISession(r, StatePresented)
-	s.Deadline = r.clock.Now().Add(-125 * time.Millisecond)
+	s.Deadline = r.clock.Now().Add(125 * time.Millisecond)
 	seedGuardAPISession(r, s)
 	assertGuardJSON(t, r.guardRoundTrip("open", apiQuery, r.clock.Now(), "{}"), 200,
-		openJSON(StatePresented, "null", "", 0, 1, 3, guardTestChallengeJSON))
+		openJSON(StatePresented, "null", "", 1, 1, 3, guardTestChallengeJSON))
 
 	begin := make(chan verifier.BeginInput, 1)
 	r = newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
