@@ -35,7 +35,7 @@ export const policy = {
         },
         {
           heading: "私信验证",
-          body: "申请进入私信验证时，YaBot 会尝试通过 Telegram 私信发送仅适用于本次申请的验证链接。链接绑定申请人的 Telegram 账号和验证会话。链接票据本身不写入 YaBot 数据库。发私信用的私聊 ID 随活跃会话删除，不进入已结束的申请记录。群主看到的记录会标注“私信验证”。已发送的私信保留在 Telegram，YaBot 不会编辑或删除它。",
+          body: "申请进入私信验证时，YaBot 会尝试通过 Telegram 私信发送仅适用于本次申请的验证链接。链接绑定申请人的 Telegram 账号和验证会话。链接票据本身不写入 YaBot 数据库。发私信用的私聊 ID 随活跃会话删除，不进入已结束的申请记录。群主看到的记录会标注“私信验证”。申请人在冷却期内再次申请时，YaBot 也会尝试私信告知多久后可以重新申请，每次冷却最多一次。已发送的私信保留在 Telegram，YaBot 不会编辑或删除它。",
         },
         {
           heading: "群信息",
@@ -134,7 +134,7 @@ export const policy = {
         },
         {
           heading: "Private chat verification",
-          body: "When a join request proceeds to verification by private message, YaBot attempts to send a verification link that applies only to that request. The link is tied to the applicant’s Telegram account and verification session. YaBot does not store the link ticket itself in its database. The private chat ID used to send the message is removed with the active session and is excluded from the completed application record. The record shown to the group owner is marked “Private chat.” Sent messages remain on Telegram, and YaBot does not edit or delete them.",
+          body: "When a join request proceeds to verification by private message, YaBot attempts to send a verification link that applies only to that request. The link is tied to the applicant’s Telegram account and verification session. YaBot does not store the link ticket itself in its database. The private chat ID used to send the message is removed with the active session and is excluded from the completed application record. The record shown to the group owner is marked “Private chat.” If an applicant requests again during a cooldown, YaBot also attempts to send them a message saying how long to wait, at most once per cooldown. Sent messages remain on Telegram, and YaBot does not edit or delete them.",
         },
         {
           heading: "Group information",

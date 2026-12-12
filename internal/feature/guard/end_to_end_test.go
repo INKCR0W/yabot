@@ -97,6 +97,8 @@ func TestGuardEndToEnd(t *testing.T) {
 					const nextQuery = "second-application"
 					r.clock.Advance(time.Second)
 					requireE2E(t, r.accept(apiChat, apiUser, 2, nextQuery).Wait(runtimeWait))
+					assertE2ECall(t, takeRuntime(t, r.botCalls), "/bot123456:fake/sendMessage", url.Values{"chat_id": {"70"}, "parse_mode": {"HTML"},
+						"text": {"You did not pass verification for an earlier request to join <b>Verification group</b>, so a cooldown is in effect. Please request again in 10 min."}})
 					r.answer(nextQuery, "decline")
 					want = append(want, e2eHistory(nextQuery, 2, r.clock.Now(), ResultDeclined, ReasonCooldown))
 				}
@@ -173,6 +175,9 @@ func startGuardE2E(t *testing.T, db *store.Store, cdata string, blockApproval bo
 		if blockApproval && req.FormValue("result") == "approve" {
 			<-req.Context().Done()
 			return 0, "", req.Context().Err()
+		}
+		if strings.HasSuffix(req.URL.Path, "/sendMessage") {
+			return http.StatusOK, `{"ok":true,"result":{"message_id":1,"date":1,"chat":{"id":70,"type":"private"}}}`, nil
 		}
 		return http.StatusOK, `{"ok":true,"result":true}`, nil
 	})}

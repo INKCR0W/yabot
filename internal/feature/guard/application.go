@@ -20,6 +20,7 @@ type application struct {
 	active                       *Session
 	recentOrder                  *dispatch.Order
 	declinedAt                   time.Time
+	cooldownNotified             bool
 	viaLink, primaryLink         bool
 }
 
@@ -41,6 +42,13 @@ type applicationQueries struct {
 const (
 	privateWindow = 270 * time.Second
 	privateBudget = 240 * time.Second
+)
+
+const (
+	cooldownNoticeBudget = 2 * time.Second
+	// Each shard skips notices above this pace, so that verification messages keep most of the global message limit.
+	cooldownNoticeInterval = time.Second
+	cooldownNoticeBurst    = 3
 )
 
 type applicationOutcome uint8
@@ -153,9 +161,12 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	}
 
 	s := Session{
-		Chat: in.chat, User: in.user, QueryID: in.queryID, Mode: in.mode, UserChatID: in.userChatID,
+		Chat: in.chat, User: in.user, QueryID: in.queryID, Mode: in.mode,
 		ReqDate: in.order.Date, UpdateID: in.order.ID, RecvAt: in.recvAt,
 		PresentBy: presentBy, State: StatePresenting, Seq: 1,
+	}
+	if in.mode == ModePrivate {
+		s.UserChatID = in.userChatID
 	}
 	var effects []effect
 	switch {
@@ -166,7 +177,12 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 		s.Decision, s.Reason, s.DecidingSince = decision, reason, in.now.Round(0)
 	default:
 		s.State, s.Decision, s.Reason, s.DecidingSince = StateDeciding, decision, reason, in.now.Round(0)
-		effects = []effect{send(s, answerMethod)}
+		// The decline waits for the notice, so a late request skips it.
+		if reason == ReasonCooldown && !in.cooldownNotified && presentBy.Sub(in.now) >= 2*cooldownNoticeBudget {
+			effects = []effect{sendCooldownNotice(s, in, settings.RetryCooldown.Duration())}
+		} else {
+			effects = []effect{send(s, answerMethod)}
+		}
 	}
 	write := persistEffect{Session: s, At: in.now}
 	created := appendUnknownChatReport([]effect{{Persist: &write}}, chat, in.chat)
@@ -180,6 +196,18 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 		created = append(created, effect{Metric: &metricEffect{Name: "yabot_guard_closed_total", Result: active.Result}})
 	}
 	return applicationResult{outcome: applicationCreate, effects: append(created, effects...)}
+}
+
+// sendCooldownNotice goes out before the decline, because Telegram lets the bot message an applicant only
+// while the request is pending. The decline follows its result.
+func sendCooldownNotice(s Session, in application, cooldown time.Duration) effect {
+	remaining := in.declinedAt.Add(cooldown).Sub(in.now)
+	return effect{Send: &sendEffect{
+		Method: sendMessageMethod, Class: sender.Background,
+		Deadline: in.now.Add(cooldownNoticeBudget),
+		Chat:     s.Chat, User: s.User, UserChatID: in.userChatID, QueryID: s.QueryID, Seq: s.Seq,
+		RetryMinutes: uint16(ceilMinutes(remaining)),
+	}}
 }
 
 // For a busy write, use the chat state observed during the original decision.

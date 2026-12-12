@@ -27,6 +27,7 @@ const (
 	eventReport
 	eventCheckResult
 	eventExpire
+	eventCooldownNoticeResult
 	eventResend // Sends the answer for the current decision round, first or again.
 	eventChatRemoved
 	eventRecover
@@ -79,8 +80,10 @@ type sendEffect struct {
 	UserChatID int64
 	QueryID    string
 	Seq        uint32
-	Decision   Decision
-	Order      dispatch.Order // Set for private decisions, which name only the chat and user.
+	// RetryMinutes is set only for the cooldown notice, which shares sendMessage with the private verification link.
+	RetryMinutes uint16
+	Decision     Decision
+	Order        dispatch.Order // Set for private decisions, which name only the chat and user.
 }
 
 type scheduleAtEffect struct {
@@ -137,7 +140,7 @@ type metricEffect struct {
 
 const (
 	p0Method            = "sendChatJoinRequestWebApp"
-	privateP0Method     = "sendMessage"
+	sendMessageMethod   = "sendMessage"
 	answerMethod        = "answerChatJoinRequestQuery"
 	approveMethod       = "approveChatJoinRequest"
 	declineMethod       = "declineChatJoinRequest"
@@ -165,7 +168,7 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 	}
 
 	switch ev.Kind {
-	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCheckResult, eventResend:
+	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCheckResult, eventCooldownNoticeResult, eventResend:
 		if s.QueryID != ev.QueryID || s.Seq != ev.Seq {
 			return s, []effect{observe("stale_event", "", slog.LevelInfo)}
 		}
@@ -183,6 +186,9 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 		return handleCheck(s, ev, now, p)
 	case ev.Kind == eventExpire && s.State == StatePresented:
 		return expire(s, now, p)
+	case ev.Kind == eventCooldownNoticeResult && s.State == StateDeciding:
+		s.Seq++
+		return s, []effect{send(s, answerMethod), observe("cooldown_notice", deliveryLabel(ev.SendResult), slog.LevelInfo)}
 	case ev.Kind == eventResend && s.State == StateDeciding && !s.presentWindow():
 		s.Seq++
 		return s, []effect{send(s, answerMethod)}
@@ -431,7 +437,7 @@ func send(s Session, method string) effect {
 	if s.Mode == ModePrivate {
 		switch {
 		case method == p0Method:
-			request.Method = privateP0Method
+			request.Method = sendMessageMethod
 		case s.Decision == DecisionApprove:
 			request.Method, request.Order = approveMethod, s.Order()
 		case s.Decision == DecisionDecline:

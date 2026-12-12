@@ -71,11 +71,12 @@ func restoreRecentHistory(table *recentTable, k dispatch.Key, row historyRow, no
 		return
 	}
 	if newer {
-		prev.Order, prev.RecvAt = row.Order, row.RecvAt
+		prev.Order, prev.RecvMilli = row.Order, row.RecvAt.UnixMilli()
 		prev.QueryHash, prev.Result = row.QueryHash, row.Result
+		prev.CooldownNotified = prev.CooldownNotified || row.Reason == ReasonCooldown
 	}
 	if declined {
-		prev.DeclinedAt = row.ClosedAt
+		prev.DeclinedAt, prev.CooldownNotified = row.ClosedAt, false
 	}
 	// The history query streams in closure-time order, preserving expiry order in the table.
 	table.put(k, prev, row.ClosedAt)

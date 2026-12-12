@@ -202,6 +202,7 @@ func TestRuntimeTimeoutPersistsBeforeDeliveryAndEnforcesCooldown(t *testing.T) {
 	if err := rc.Wait(runtimeWait); err != nil {
 		t.Fatal(err)
 	}
+	finishCooldownNotice(t, r, user)
 	cooldown := r.send()
 	assertFlowRequest(t, cooldown, "answerChatJoinRequestQuery", sender.Deadline, chat, r.clock.Now().Add(8*time.Second),
 		map[string][]string{"chat_join_request_query_id": {"cooldown-query"}, "result": {"decline"}})
@@ -572,8 +573,12 @@ func assertFlowRequest(t *testing.T, req sender.Request, method string, class se
 			return nil, err
 		}
 		body = request.MultipartForm.Value
+		result := `true`
+		if callPath == "sendMessage" {
+			result = `{"message_id":1,"date":1,"chat":{"id":70,"type":"private"}}`
+		}
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),
-			Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":true}`))}, nil
+			Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":` + result + `}`))}, nil
 	})
 	upstream, err := bot.New("123456:fake", bot.WithSkipGetMe(), bot.WithServerURL("https://telegram.test"),
 		bot.WithHTTPClient(runtimeWait, &http.Client{Transport: transport}))

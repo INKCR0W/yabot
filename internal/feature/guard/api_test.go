@@ -298,7 +298,7 @@ func TestGuardAPIRecentHistoryResults(t *testing.T) {
 		t.Run(string(tc.result), func(t *testing.T) {
 			r.onShard(k, func(sh *dispatch.Shard) {
 				r.g.shards.Get(sh).recent.put(k, recentApplication{
-					Order: row.Order, RecvAt: row.RecvAt, QueryHash: row.QueryHash, Result: tc.result,
+					Order: row.Order, RecvMilli: row.RecvAt.UnixMilli(), QueryHash: row.QueryHash, Result: tc.result,
 				}, now)
 			})
 			assertGuardJSON(t, r.guardRoundTrip("open", apiQuery, now, "{}"), 200,

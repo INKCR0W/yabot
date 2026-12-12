@@ -115,11 +115,11 @@ func (g *Guard) clearShard(sh *dispatch.Shard, matches privacyMatch) {
 	}
 	for k, elem := range local.recent.entries {
 		entry := &elem.Value.(*recentEntry).value
-		if matches(k, entry.RecvAt) {
+		if matches(k, time.UnixMilli(entry.RecvMilli)) {
 			local.recent.evict(elem)
 		} else if matches(k, time.Time{}) {
 			// A newer application keeps its entry, but the user's cooldown goes whenever it started.
-			entry.DeclinedAt = time.Time{}
+			entry.DeclinedAt, entry.CooldownNotified = time.Time{}, false
 		}
 	}
 }

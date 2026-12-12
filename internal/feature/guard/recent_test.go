@@ -24,13 +24,13 @@ func TestRecentApplicationRetainsNewerWatermarkAcrossClosure(t *testing.T) {
 	old.State, old.Result, old.Reason = StateClosed, ResultDeclined, ReasonTimeout
 	closedAt := recvAt.Add(time.Minute)
 	table.record(k, old, closedAt.Add(time.Second), closedAt)
-	want := recentApplication{Order: newer, RecvAt: recvAt, DeclinedAt: closedAt}
+	want := recentApplication{Order: newer, RecvMilli: recvAt.UnixMilli(), DeclinedAt: closedAt}
 	if got, ok := table.get(k, closedAt.Add(time.Second)); !ok || got != want {
 		t.Fatalf("recent application after older session closed = %+v, %t; want %+v", got, ok, want)
 	}
 	last := Session{State: StatePresenting, QueryID: "last", ReqDate: closedAt.Unix(), UpdateID: 3, RecvAt: closedAt}
 	table.record(k, last, closedAt.Add(2*time.Second), time.Time{})
-	want = recentApplication{Order: last.Order(), RecvAt: last.RecvAt, QueryHash: hashQuery(last.QueryID), DeclinedAt: closedAt}
+	want = recentApplication{Order: last.Order(), RecvMilli: last.RecvAt.UnixMilli(), QueryHash: hashQuery(last.QueryID), DeclinedAt: closedAt}
 	if got, ok := table.get(k, closedAt.Add(2*time.Second)); !ok || got != want {
 		t.Fatalf("recent application after newer creation = %+v, %t; want %+v", got, ok, want)
 	}
@@ -64,7 +64,8 @@ func TestRecentApplicationStoresResultAndQualifyingCooldown(t *testing.T) {
 			s := Session{State: StateClosed, Result: tc.result, Reason: tc.reason, QueryID: "current", ReqDate: now.Unix(), UpdateID: 2, RecvAt: now}
 			closedAt := now.Add(time.Minute)
 			table.record(k, s, closedAt, closedAt)
-			want := recentApplication{Order: s.Order(), RecvAt: s.RecvAt, QueryHash: hashQuery(s.QueryID), Result: tc.result, DeclinedAt: priorDecline}
+			want := recentApplication{Order: s.Order(), RecvMilli: s.RecvAt.UnixMilli(), QueryHash: hashQuery(s.QueryID), Result: tc.result, DeclinedAt: priorDecline,
+				CooldownNotified: tc.reason == ReasonCooldown}
 			if tc.cooldown {
 				want.DeclinedAt = closedAt
 			}
@@ -73,6 +74,35 @@ func TestRecentApplicationStoresResultAndQualifyingCooldown(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecentApplicationNotifiesOncePerCooldown(t *testing.T) {
+	now := time.Unix(1000, 0)
+	k := dispatch.Key{A: -1, B: 1}
+	table := newRecentTable()
+	update := int64(0)
+	closeApplication := func(reason Reason) {
+		update++
+		table.record(k, Session{State: StateClosed, Result: ResultDeclined, Reason: reason, ReqDate: now.Unix(), UpdateID: update, RecvAt: now}, now, now)
+	}
+	want := func(step string, notified bool) {
+		t.Helper()
+		if got, ok := table.get(k, now); !ok || got.CooldownNotified != notified {
+			t.Fatalf("%s: notified = %t, present = %t, want %t", step, got.CooldownNotified, ok, notified)
+		}
+	}
+	closeApplication(ReasonVerifyFailed)
+	want("cooldown started", false)
+	update++
+	table.record(k, Session{State: StateDeciding, Reason: ReasonCooldown, ReqDate: now.Unix(), UpdateID: update, RecvAt: now}, now, time.Time{})
+	want("declined during the cooldown", true)
+	update++
+	table.advance(k, dispatch.Order{Date: now.Unix(), ID: update}, now, now)
+	want("missed afterwards", true)
+	closeApplication(ReasonBlacklisted)
+	want("blacklisted afterwards", true)
+	closeApplication(ReasonTimeout)
+	want("next cooldown started", false)
 }
 
 func TestRecentApplicationExpirationUsesLastWrite(t *testing.T) {

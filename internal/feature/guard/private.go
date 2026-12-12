@@ -63,13 +63,26 @@ func (g *Guard) privateMessage(s sendEffect, lang string) *bot.SendMessageParams
 	lang = i18n.Resolve(g.deps.UserLanguage(s.User), lang)
 	chat, _ := g.deps.Chats.State(s.Chat)
 	timeout := g.chatSettings(s.Chat, g.chatState(s.Chat)).Timeout.Duration()
-	minutes := int((timeout + time.Minute - 1) / time.Minute)
 	link := g.webApp + "?t=" + g.ticket(s.Chat, s.User, s.QueryID)
 	return &bot.SendMessageParams{
 		ChatID: s.UserChatID, ParseMode: models.ParseModeHTML,
-		Text: g.deps.Catalog.HTML(lang, "guard.private.message", i18n.Args{"title": chat.Title, "minutes": strconv.Itoa(minutes)}),
+		Text: g.deps.Catalog.HTML(lang, "guard.private.message", i18n.Args{"title": chat.Title, "minutes": strconv.Itoa(ceilMinutes(timeout))}),
 		ReplyMarkup: models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 			{Text: g.deps.Catalog.T(lang, "guard.private.button", nil), WebApp: &models.WebAppInfo{URL: link}},
 		}}},
 	}
+}
+
+// cooldownMessage tells the applicant when the cooldown ends.
+func (g *Guard) cooldownMessage(s sendEffect, lang string) *bot.SendMessageParams {
+	chat, _ := g.deps.Chats.State(s.Chat)
+	return &bot.SendMessageParams{
+		ChatID: s.UserChatID, ParseMode: models.ParseModeHTML,
+		Text: g.deps.Catalog.HTML(i18n.Resolve(g.deps.UserLanguage(s.User), lang), "guard.private.cooldown",
+			i18n.Args{"title": chat.Title, "minutes": strconv.Itoa(int(s.RetryMinutes))}),
+	}
+}
+
+func ceilMinutes(d time.Duration) int {
+	return int((d + time.Minute - 1) / time.Minute)
 }

@@ -19,6 +19,8 @@ type shardState struct {
 	byChat      map[int64]map[int64]struct{}
 	recent      *recentTable
 	chatVersion uint64
+	// nextCooldownNotice is when the next notice is due at the steady pace; a burst runs ahead of it.
+	nextCooldownNotice time.Time
 }
 
 func newShardState() *shardState {
@@ -26,6 +28,18 @@ func newShardState() *shardState {
 		sessions: make(map[dispatch.Key]activeSession), pending: make(map[dispatch.Key]*pendingWrite),
 		byChat: make(map[int64]map[int64]struct{}), recent: newRecentTable(),
 	}
+}
+
+func (s *shardState) takeCooldownNotice(now time.Time) bool {
+	due := s.nextCooldownNotice
+	if due.Before(now) {
+		due = now
+	}
+	if due.Sub(now) > (cooldownNoticeBurst-1)*cooldownNoticeInterval {
+		return false
+	}
+	s.nextCooldownNotice = due.Add(cooldownNoticeInterval)
+	return true
 }
 
 func (s *shardState) index(k dispatch.Key) {

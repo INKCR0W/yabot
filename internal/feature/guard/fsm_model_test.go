@@ -100,7 +100,7 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 	case eventOpen, eventSubmit, eventReport:
 		rec.api(view)
 		return rec
-	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCheckResult, eventResend:
+	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCheckResult, eventCooldownNoticeResult, eventResend:
 		if e.QueryID != view.QueryID || e.Seq != view.Seq {
 			rec.metric = modelMetric("yabot_guard_stale_event_total", "", slog.LevelInfo)
 			return rec
@@ -128,6 +128,13 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 		rec.botResult(view)
 	case view.State == StateDeciding && (e.Kind == eventAnswerResult || e.Kind == eventFallbackResult):
 		rec.botResult(view)
+	case view.State == StateDeciding && e.Kind == eventCooldownNoticeResult:
+		rec.method = "answerChatJoinRequestQuery"
+		reason := e.SendResult.Outcome.Class.String()
+		if e.SendResult.Dropped != 0 {
+			reason = string(modelReadBotResult(e.SendResult))
+		}
+		rec.metric = modelMetric("yabot_guard_cooldown_notice_total", reason, slog.LevelInfo)
 	case view.State == StateDeciding && e.Kind == eventResend && !view.Deadline.IsZero():
 		rec.method = "answerChatJoinRequestQuery"
 	case view.State == StateVerifying && e.Kind == eventCheckResult:
@@ -632,7 +639,7 @@ func modelInitialSession(rng *rand.Rand, now time.Time, sequence int) Session {
 func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelInput {
 	events := []eventKind{
 		eventOpen, eventOpen, eventSubmit, eventSubmit, eventReport, eventP0Result,
-		eventAnswerResult, eventFallbackResult, eventCheckResult, eventExpire, eventResend, eventRecover,
+		eventAnswerResult, eventFallbackResult, eventCheckResult, eventExpire, eventCooldownNoticeResult, eventResend, eventRecover,
 	}
 	switch state.State {
 	case StatePresenting:
@@ -642,7 +649,7 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 	case StateVerifying:
 		events = append(events, eventCheckResult, eventCheckResult, eventCheckResult, eventExpire)
 	case StateDeciding:
-		events = append(events, eventAnswerResult, eventAnswerResult, eventFallbackResult, eventResend)
+		events = append(events, eventAnswerResult, eventAnswerResult, eventFallbackResult, eventCooldownNoticeResult, eventResend)
 	}
 	if rng.IntN(9) == 0 {
 		events = append(events, eventChatRemoved, eventAbandon)
@@ -666,7 +673,7 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 		check := []verifier.Outcome{verifier.Pass, verifier.Fail, verifier.Retry, verifier.Retry, verifier.Retry}
 		event.CheckOutcome = check[rng.IntN(len(check))]
 		event.VerifierError = event.CheckOutcome == verifier.Retry && rng.IntN(2) == 0
-	case eventP0Result, eventAnswerResult, eventFallbackResult:
+	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCooldownNoticeResult:
 		event.SendResult = modelRandomBotResult(rng)
 	case eventRecover:
 		event.ChatRemoved = rng.IntN(10) == 0

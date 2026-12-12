@@ -399,6 +399,7 @@ func TestPrivacyClearsCooldownFromNewerRecentEntry(t *testing.T) {
 	r.flush(k)
 	assertGuardJSON(t, takeRuntime(t, submit), http.StatusOK, `{"result":"declined"}`)
 	assertApplicationsAck(t, r.accept(apiChat, apiUser, 2, "cooldown"))
+	finishCooldownNotice(t, r, apiUser)
 	bounced := r.send()
 	if bounced.Method != answerMethod {
 		t.Fatalf("cooldown received %q, want answer", bounced.Method)

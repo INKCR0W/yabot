@@ -222,7 +222,7 @@ func TestUnqueriedApplicationNotifiesOnlyUnassignedChats(t *testing.T) {
 	assertApplicationsAck(t, receipt)
 	request := r.send()
 	request.Done(runtimeShutdownResult())
-	if request.Method != privateP0Method {
+	if request.Method != sendMessageMethod {
 		t.Fatalf("assigned chat sent %s, want a private message", request.Method)
 	}
 	if len(got) != len(want) {

@@ -73,7 +73,7 @@ func TestRecoverMergesHistoryByOrderAndCooldownByClosure(t *testing.T) {
 			if ok != tc.present {
 				t.Fatalf("recent application present = %t, want %t", ok, tc.present)
 			}
-			if ok && (got.Order != tc.session.Order() || !got.RecvAt.Equal(tc.session.RecvAt) ||
+			if ok && (got.Order != tc.session.Order() || got.RecvMilli != tc.session.RecvAt.UnixMilli() ||
 				got.QueryHash != hashQuery(tc.session.QueryID) || got.Result != tc.result || !got.DeclinedAt.Equal(tc.declinedAt)) {
 				t.Fatalf("restored application = %+v, want order %v, result %q and decline time %v", got, tc.session.Order(), tc.result, tc.declinedAt)
 			}
@@ -141,6 +141,7 @@ func TestRecoverAfterRestartReplaysApprovalAndRestoresClosedRequests(t *testing.
 		t.Fatalf("closed result for open = %+v, present = %t", got, ok)
 	}
 	assertApplicationsAck(t, r.accept(declined.Chat, declined.User, declined.UpdateID+1, "cooldown-retry"))
+	finishCooldownNotice(t, r, declined.User)
 	cooldown := r.send()
 	cooldown.Done(flowResult(telegram.OK, telegram.ReasonNone))
 	assertFlowRequest(t, cooldown, answerMethod, sender.Deadline, declined.Chat, r.clock.Now().Add(8*time.Second),

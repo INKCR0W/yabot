@@ -119,6 +119,7 @@ func TestApplicationDecisionPriority(t *testing.T) {
 		}, slices.Concat(through("blacklist"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonDisabled, false},
 		{"cooldown_precedes_raid_ignore", func(r *application, f *applicationTestFacts) {
 			r.declinedAt, f.raiding, f.raidPolicy = r.now.Add(-time.Minute), true, "ignore"
+			r.cooldownNotified = true
 		}, slices.Concat(through("blacklist"), capacityChecks), applicationCreate, "", DecisionDecline, ReasonCooldown, false},
 		{"raid_queue_precedes_chat_limit", func(_ *application, f *applicationTestFacts) {
 			f.raiding, f.raidPolicy, f.chatFull = true, "queue", true

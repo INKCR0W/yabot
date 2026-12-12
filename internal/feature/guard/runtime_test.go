@@ -255,7 +255,7 @@ func (r *runtimeHarness) cleanup(stop func(context.Context) error) {
 func (r *runtimeHarness) accept(chat, user, updateID int64, query string) dispatch.Receipt {
 	now := r.clock.Now()
 	return r.router.Accept(&models.Update{ID: updateID, ChatJoinRequest: &models.ChatJoinRequest{
-		Chat: models.Chat{ID: chat}, From: models.User{ID: user}, QueryID: query, Date: int(now.Unix()),
+		Chat: models.Chat{ID: chat}, From: models.User{ID: user}, UserChatID: user, QueryID: query, Date: int(now.Unix()),
 	}}, now)
 }
 

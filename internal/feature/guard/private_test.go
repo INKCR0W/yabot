@@ -128,8 +128,8 @@ type privateMessageCall struct {
 // callPrivateMessage runs a private verification request against a fake Telegram and returns what it sent.
 func callPrivateMessage(t *testing.T, req sender.Request) privateMessageCall {
 	t.Helper()
-	if req.Method != privateP0Method {
-		t.Fatalf("request method = %s, want %s", req.Method, privateP0Method)
+	if req.Method != sendMessageMethod {
+		t.Fatalf("request method = %s, want %s", req.Method, sendMessageMethod)
 	}
 	var call privateMessageCall
 	transport := flowTransport(func(request *http.Request) (*http.Response, error) {
@@ -483,7 +483,7 @@ func TestPrivateSessionsRecover(t *testing.T) {
 		req := p.send()
 		sent[req.Method] = req
 	}
-	resend := sent[privateP0Method]
+	resend := sent[sendMessageMethod]
 	if resend.ChatID != 23 || resend.Class != sender.Deadline || !resend.Deadline.Equal(presenting.PresentBy) {
 		t.Fatalf("recovered private message = %+v", resend)
 	}
@@ -659,7 +659,7 @@ func TestPrivateApplicationForARemovedChatOnlyReportsIt(t *testing.T) {
 type weightedGroupSender struct{ *runtimeSender }
 
 func (weightedGroupSender) WouldMiss(_ sender.Class, chat int64, method string, _ time.Time) bool {
-	return chat != apiUser || method != privateP0Method
+	return chat != apiUser || method != sendMessageMethod
 }
 
 func TestPrivateApplicationPredictsDeliveryToThePrivateChat(t *testing.T) {
@@ -669,7 +669,7 @@ func TestPrivateApplicationPredictsDeliveryToThePrivateChat(t *testing.T) {
 	assertApplicationsAck(t, receipt)
 	req := p.send()
 	req.Done(runtimeShutdownResult())
-	if req.Method != privateP0Method || req.ChatID != apiUser {
+	if req.Method != sendMessageMethod || req.ChatID != apiUser {
 		t.Fatalf("request = %s to %d, want the private message", req.Method, req.ChatID)
 	}
 }

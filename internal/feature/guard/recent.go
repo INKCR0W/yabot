@@ -14,10 +14,13 @@ const (
 
 type recentApplication struct {
 	Order      dispatch.Order
-	RecvAt     time.Time
+	RecvMilli  int64 // Receive time in Unix milliseconds.
 	QueryHash  [16]byte
 	Result     Result
 	DeclinedAt time.Time
+	// CooldownNotified is set by the first session declined because of the cooldown that DeclinedAt started,
+	// whether or not its notice arrives.
+	CooldownNotified bool
 }
 
 type recentEntry struct {
@@ -53,7 +56,7 @@ func (r *recentTable) advance(k dispatch.Key, order dispatch.Order, recvAt, now 
 	if ok && !order.After(prev.Order) {
 		return
 	}
-	r.put(k, recentApplication{Order: order, RecvAt: recvAt, DeclinedAt: prev.DeclinedAt}, now)
+	r.put(k, recentApplication{Order: order, RecvMilli: recvAt.UnixMilli(), DeclinedAt: prev.DeclinedAt, CooldownNotified: prev.CooldownNotified}, now)
 }
 
 func (r *recentTable) record(k dispatch.Key, s Session, now, closedAt time.Time) {
@@ -62,13 +65,14 @@ func (r *recentTable) record(k dispatch.Key, s Session, now, closedAt time.Time)
 	cooldown := s.State == StateClosed && createsCooldown(s.Result, s.Reason)
 	if !ok || !prev.Order.After(order) {
 		prev = recentApplication{
-			Order: order, RecvAt: s.RecvAt, QueryHash: hashQuery(s.QueryID), Result: s.Result, DeclinedAt: prev.DeclinedAt,
+			Order: order, RecvMilli: s.RecvAt.UnixMilli(), QueryHash: hashQuery(s.QueryID), Result: s.Result, DeclinedAt: prev.DeclinedAt,
+			CooldownNotified: prev.CooldownNotified || s.Reason == ReasonCooldown,
 		}
 	} else if !cooldown {
 		return
 	}
 	if cooldown {
-		prev.DeclinedAt = closedAt
+		prev.DeclinedAt, prev.CooldownNotified = closedAt, false
 	}
 	r.put(k, prev, now)
 }

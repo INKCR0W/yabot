@@ -38,7 +38,7 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 		}
 	}
 	s := w.source
-	in := application{chat: s.Chat, user: s.User, queryID: s.QueryID, mode: s.Mode, userChatID: s.UserChatID,
+	in := application{chat: s.Chat, user: s.User, queryID: s.QueryID, mode: s.Mode, userChatID: w.userChatID,
 		order: s.Order(), recvAt: s.RecvAt, now: now, presentBudget: g.deps.PresentBudget, backlogCutoff: g.deps.BacklogCutoff,
 		viaLink: w.viaLink, primaryLink: w.primaryLink}
 	if s.QueryID != "" {
@@ -46,7 +46,7 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 			in.active = &current.Session
 		}
 		if recent, ok := local.recent.get(k, now); ok {
-			in.recentOrder, in.declinedAt = &recent.Order, recent.DeclinedAt
+			in.recentOrder, in.declinedAt, in.cooldownNotified = &recent.Order, recent.DeclinedAt, recent.CooldownNotified
 		}
 	}
 	handedOff := false
@@ -84,7 +84,7 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 		wouldMiss: func(by time.Time) bool {
 			target, method := s.Chat, p0Method
 			if s.Mode == ModePrivate {
-				target, method = s.UserChatID, privateP0Method
+				target, method = s.UserChatID, sendMessageMethod
 			}
 			return g.deps.Sender.WouldMiss(sender.Deadline, target, method, by)
 		},

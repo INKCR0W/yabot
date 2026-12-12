@@ -72,6 +72,13 @@ func classifyDelivery(r sender.Result) delivery {
 	}
 }
 
+func deliveryLabel(r sender.Result) string {
+	if r.Dropped != 0 {
+		return r.Dropped.String()
+	}
+	return r.Outcome.Class.String()
+}
+
 func handleP0(s Session, r sender.Result, now time.Time, p policy) (Session, []effect) {
 	d := classifyDelivery(r)
 	if d.kind == deliveryShutdown {

@@ -59,22 +59,20 @@ func (g *Guard) schedule(k dispatch.Key, timer scheduleAtEffect, updateID int64)
 	})
 }
 
-// lang is the applicant's Telegram language for a private verification message, if known.
+// lang is the applicant's Telegram language for a private message, if known.
 func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendEffect, direct bool, lang string) {
 	complete := func(sh *dispatch.Shard, result sender.Result) {
 		if direct {
-			reason := result.Outcome.Class.String()
-			if result.Dropped != 0 {
-				reason = result.Dropped.String()
-			}
-			g.metrics.labeled("yabot_guard_direct_queue_total", "outcome", reason)
+			g.metrics.labeled("yabot_guard_direct_queue_total", "outcome", deliveryLabel(result))
 			return
 		}
 		kind := eventFallbackResult
-		switch s.Method {
-		case p0Method, privateP0Method:
+		switch {
+		case s.RetryMinutes != 0:
+			kind = eventCooldownNoticeResult
+		case s.Method == p0Method || s.Method == sendMessageMethod:
 			kind = eventP0Result
-		case answerMethod:
+		case s.Method == answerMethod:
 			kind = eventAnswerResult
 		}
 		ev := event{Kind: kind, QueryID: s.QueryID, Seq: s.Seq, SendResult: result}
@@ -90,9 +88,13 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 			return
 		}
 	}
+	if s.RetryMinutes != 0 && !g.shards.Get(sh).takeCooldownNotice(g.deps.Now()) {
+		complete(sh, syntheticDelivery(sender.ErrBusy))
+		return
+	}
 	admit := sh.Admit
-	if s.Class == sender.Decision {
-		// A decision without a deadline can wait; it must not crowd out new applications.
+	if s.Class != sender.Deadline {
+		// A decision without a deadline can wait, and a cooldown notice can be skipped; they must not crowd out new applications.
 		admit = sh.AdmitDeferrable
 	}
 	ticket, ok := admit()
@@ -107,10 +109,10 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 		}
 	}()
 	target := s.Chat
-	if s.Method == privateP0Method {
+	if s.Method == sendMessageMethod {
 		target = s.UserChatID
 	}
-	err := g.deps.Sender.Enqueue(sender.Request{Class: s.Class, ChatID: target, Method: s.Method, Deadline: s.Deadline, NoRetry: checked,
+	err := g.deps.Sender.Enqueue(sender.Request{Class: s.Class, ChatID: target, Method: s.Method, Deadline: s.Deadline, NoRetry: checked || s.RetryMinutes != 0,
 		Do: g.botCall(s, lang), Done: func(result sender.Result) {
 			ticket.Complete(func(_ context.Context, sh *dispatch.Shard) { complete(sh, result) })
 		},
@@ -140,8 +142,12 @@ func syntheticDelivery(err error) sender.Result {
 }
 
 func (g *Guard) botCall(s sendEffect, lang string) func(context.Context, *bot.Bot) error {
-	if s.Method == privateP0Method {
-		message := g.privateMessage(s, lang)
+	if s.Method == sendMessageMethod {
+		build := g.privateMessage
+		if s.RetryMinutes != 0 {
+			build = g.cooldownMessage
+		}
+		message := build(s, lang)
 		return func(ctx context.Context, b *bot.Bot) error {
 			_, err := b.SendMessage(ctx, message)
 			return err
