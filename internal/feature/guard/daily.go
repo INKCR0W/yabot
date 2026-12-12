@@ -19,11 +19,7 @@ SELECT chat_id, closed_at / 86400000 - (closed_at % 86400000 < 0) AS day,
        sum(result = 'approved'), sum(result = 'declined'), sum(result IN ('queued', 'missed'))
 FROM guard_history
 WHERE result IN ('approved', 'declined', 'queued', 'missed')
-GROUP BY chat_id, day;
-
-INSERT INTO guard_daily (chat_id, day, approved, declined, queued)
-SELECT 0, day, sum(approved), sum(declined), sum(queued)
-FROM guard_daily GROUP BY day;`
+GROUP BY chat_id, day;`
 
 const incrementDailySQL = `INSERT INTO guard_daily (chat_id, day, approved, declined, queued)
 VALUES (?, ?, ?, ?, ?)
@@ -50,11 +46,6 @@ func (w sessionWrites) countDaily(tx *sql.Tx, chat int64, result Result, closedA
 	default:
 		return nil
 	}
-	date := calendarDay(closedAt, w.location)
-	for _, id := range [...]int64{chat, 0} {
-		if _, err := w.daily.Exec(tx, id, date, approved, declined, queued); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := w.daily.Exec(tx, chat, calendarDay(closedAt, w.location), approved, declined, queued)
+	return err
 }

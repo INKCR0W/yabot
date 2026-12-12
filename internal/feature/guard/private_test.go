@@ -535,7 +535,7 @@ func TestPrivateApplicationSupersedesAnActiveSession(t *testing.T) {
 		t.Fatalf("history = %v", got)
 	}
 	today := p.clock.Now().Unix() / 86400
-	checkDaily(t, p.db.Store, dailyRow{apiChat, today, 0, 0, 1}, dailyRow{0, today, 0, 0, 1})
+	checkDaily(t, p.db.Store, dailyRow{apiChat, today, 0, 0, 1})
 	if active := p.metrics.GetOrCreateGauge("yabot_guard_sessions_active", nil).Get(); active != 0 {
 		t.Fatalf("active sessions = %v", active)
 	}

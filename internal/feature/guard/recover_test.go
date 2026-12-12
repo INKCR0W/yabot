@@ -162,7 +162,7 @@ func TestRecoverAfterRestartReplaysApprovalAndRestoresClosedRequests(t *testing.
 	}
 	today := r.clock.Now().Unix() / 86400
 	checkDaily(t, db, dailyRow{declined.Chat, today, 0, 2, 0}, dailyRow{closed.Chat, today, 1, 0, 0},
-		dailyRow{unsent.Chat, today, 1, 0, 0}, dailyRow{0, today, 2, 2, 0})
+		dailyRow{unsent.Chat, today, 1, 0, 0})
 }
 
 func TestRecoverCountsSessionsAboveQuotaUntilTheyClose(t *testing.T) {

@@ -59,7 +59,7 @@ func TestDailyResults(t *testing.T) {
 			if tc.approved+tc.declined+tc.queued == 0 {
 				checkDaily(t, db)
 			} else {
-				checkDaily(t, db, dailyRow{-7, 0, tc.approved, tc.declined, tc.queued}, dailyRow{0, 0, tc.approved, tc.declined, tc.queued})
+				checkDaily(t, db, dailyRow{-7, 0, tc.approved, tc.declined, tc.queued})
 			}
 		})
 	}
@@ -75,7 +75,7 @@ func TestDailyUsesLocalClosingDate(t *testing.T) {
 		t.Run(tc.zone.String(), func(t *testing.T) {
 			r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.StatsLocation = tc.zone })
 			writeGuardOp(t, db.Store, r.g.writes.closeOp(s, ResultDeclined, closed))
-			checkDaily(t, db.Store, dailyRow{-1, tc.want, 0, 1, 0}, dailyRow{0, tc.want, 0, 1, 0})
+			checkDaily(t, db.Store, dailyRow{-1, tc.want, 0, 1, 0})
 		})
 	}
 }
@@ -86,19 +86,19 @@ func TestDailyFailureRollsBackHistoryAndAllowsRetry(t *testing.T) {
 	s := historySession(-1, 1, at, ReasonVerified)
 	w := newSessionWrites(db)
 	writeGuardOp(t, db, w.upsertOp(s))
-	execGuardSQL(t, db, `CREATE TRIGGER reject_total BEFORE INSERT ON guard_daily WHEN NEW.chat_id = 0
-BEGIN SELECT RAISE(ABORT, 'reject total'); END`)
+	execGuardSQL(t, db, `CREATE TRIGGER reject_count BEFORE INSERT ON guard_daily
+BEGIN SELECT RAISE(ABORT, 'reject count'); END`)
 	closeOp := w.closeOp(s, ResultApproved, at)
 	if err := db.WriteWait(t.Context(), closeOp); err == nil {
-		t.Fatal("close succeeded despite failed total")
+		t.Fatal("close succeeded despite failed count")
 	}
 	if len(historyUsers(t, db, s.Chat)) != 0 || len(readGuardSessions(t, db)) != 1 {
 		t.Fatal("failed close changed application records")
 	}
 	checkDaily(t, db)
-	execGuardSQL(t, db, "DROP TRIGGER reject_total")
+	execGuardSQL(t, db, "DROP TRIGGER reject_count")
 	writeGuardOp(t, db, closeOp)
-	checkDaily(t, db, dailyRow{-1, 0, 1, 0, 0}, dailyRow{0, 0, 1, 0, 0})
+	checkDaily(t, db, dailyRow{-1, 0, 1, 0, 0})
 	if len(historyUsers(t, db, s.Chat)) != 1 || len(readGuardSessions(t, db)) != 0 {
 		t.Fatal("retry did not close exactly one application")
 	}
@@ -120,8 +120,7 @@ func TestDailyMigrationCountsExistingHistoryOnce(t *testing.T) {
 	for _, name := range []string{"upgrade", "restart"} {
 		t.Run(name, func(t *testing.T) {
 			db := openGuardTestStore(t, dir)
-			checkDaily(t, db, dailyRow{-2, 0, 1, 0, 0}, dailyRow{-2, 1, 0, 1, 0}, dailyRow{-1, 1, 0, 0, 2},
-				dailyRow{0, 0, 1, 0, 0}, dailyRow{0, 1, 0, 1, 2})
+			checkDaily(t, db, dailyRow{-2, 0, 1, 0, 0}, dailyRow{-2, 1, 0, 1, 0}, dailyRow{-1, 1, 0, 0, 2})
 		})
 	}
 }
@@ -134,11 +133,11 @@ func TestDailySurvivesUserDeletionAndPurgesOnlyOneChat(t *testing.T) {
 	if err := r.g.DeleteUser(t.Context(), 1); err != nil {
 		t.Fatal(err)
 	}
-	checkDaily(t, db, dailyRow{-2, 0, 1, 0, 0}, dailyRow{-1, 0, 0, 1, 0}, dailyRow{0, 0, 1, 1, 0})
+	checkDaily(t, db, dailyRow{-2, 0, 1, 0, 0}, dailyRow{-1, 0, 0, 1, 0})
 	execGuardSQL(t, db, `WITH RECURSIVE days(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM days WHERE n < 501)
 INSERT INTO guard_daily SELECT -2,n,1,0,0 FROM days`)
 	if err := r.g.PurgeChat(t.Context(), -2, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	checkDaily(t, db, dailyRow{-1, 0, 0, 1, 0}, dailyRow{0, 0, 1, 1, 0})
+	checkDaily(t, db, dailyRow{-1, 0, 0, 1, 0})
 }
