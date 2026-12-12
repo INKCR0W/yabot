@@ -209,10 +209,17 @@ it("treats no page as current once the session expired", () => {
   expect(isTop(top)).toBe(false);
 });
 
-it("passes the abort signal through to fetch", async () => {
-  const fetchMock = vi.fn(async (_input: string, _init: RequestInit) => Response.json({ names: [] }));
-  vi.stubGlobal("fetch", fetchMock);
+it("cancels a pending name lookup when the caller aborts", async () => {
+  const aborted = vi.fn();
+  vi.stubGlobal("fetch", (_: string, { signal }: RequestInit) => new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => {
+      aborted();
+      reject(new Error("aborted"));
+    });
+  }));
   const controller = new AbortController();
-  await call("GET", "/api/v1/chats/-1/names?ids=1", undefined, undefined, controller.signal);
-  expect(fetchMock.mock.calls[0]![1].signal).toBe(controller.signal);
+  const result = call("GET", "/api/v1/chats/-1/names?ids=1", undefined, undefined, controller.signal);
+  controller.abort();
+  expect(aborted).toHaveBeenCalledOnce();
+  expect(await result).toMatchObject({ ok: false, status: 0, code: "network" });
 });

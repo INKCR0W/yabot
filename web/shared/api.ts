@@ -1,6 +1,8 @@
 import { language } from "./lang";
 import { tg } from "./tg";
 
+const requestTimeoutMs = 20_000;
+
 export type FieldError = { code: string; message: string };
 
 export type APIResult<T> =
@@ -43,13 +45,23 @@ export async function request<T = unknown>(
     requestHeaders.set("Content-Type", "application/json");
   }
 
+  if (signal?.aborted) {
+    return localError(0, "network");
+  }
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort);
+  const timer = setTimeout(abort, requestTimeoutMs);
   let response: Response;
   let text: string;
   try {
-    response = await fetch(path, { method, headers: requestHeaders, body: json, mode: "same-origin", signal });
+    response = await fetch(path, { method, headers: requestHeaders, body: json, mode: "same-origin", signal: controller.signal });
     text = await response.text();
   } catch {
     return localError(0, "network");
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
 
   const status = response.status;

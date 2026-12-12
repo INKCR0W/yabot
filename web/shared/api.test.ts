@@ -1,9 +1,62 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { request } from "./api";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const route = "/api/v1/chats/-100/settings/guard";
+
+it.each(["headers", "body"])("aborts after 20 seconds while waiting for response %s", async (phase) => {
+  vi.useFakeTimers();
+  const aborted = vi.fn();
+  vi.stubGlobal("fetch", async (_: string, { signal }: RequestInit) => {
+    const pending = new Promise<never>((_, reject) => {
+      signal?.addEventListener("abort", () => {
+        aborted();
+        reject(new Error("aborted"));
+      });
+    });
+    return phase === "headers" ? pending : { text: () => pending };
+  });
+
+  const caller = phase === "body" ? new AbortController() : undefined;
+  const result = request("GET", route, undefined, undefined, caller?.signal);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(aborted).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(aborted).toHaveBeenCalledOnce();
+  expect(await result).toMatchObject({ ok: false, status: 0, code: "network" });
+  expect(caller?.signal.aborted).not.toBe(true);
+});
+
+it("honors cancellation before the request starts", async () => {
+  vi.useFakeTimers();
+  const caller = new AbortController();
+  vi.stubGlobal("fetch", async (_: string, { signal }: RequestInit) => {
+    if (signal?.aborted) throw new Error("aborted");
+    return Response.json({});
+  });
+  caller.abort();
+  const result = request("GET", route, undefined, undefined, caller.signal);
+  expect(await result).toMatchObject({ ok: false, status: 0, code: "network" });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("stops forwarding cancellation once the response is complete", async () => {
+  vi.useFakeTimers();
+  const caller = new AbortController();
+  const aborted = vi.fn();
+  vi.stubGlobal("fetch", async (_: string, { signal }: RequestInit) => {
+    signal?.addEventListener("abort", aborted);
+    return Response.json({});
+  });
+  expect((await request("GET", route, undefined, undefined, caller.signal)).ok).toBe(true);
+  caller.abort();
+  expect(aborted).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it.each([
   { session: "absent", initData: "" },

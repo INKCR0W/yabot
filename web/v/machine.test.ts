@@ -137,9 +137,9 @@ describe("submit", () => {
     expect(next).toEqual([{ type: "reset-widget" }]);
   });
 
-  it("reopens on manual retry after 429 and resets the used widget", () => {
-    const [state, effects] = run([...submitted, respond(submit, fail(429))]);
-    expect(state).toMatchObject({ screen: "error", error: { status: 429, message: "message 429" } });
+  it.each([0, 429])("reopens on manual retry after status %i and resets the used widget", (status) => {
+    const [state, effects] = run([...submitted, respond(submit, fail(status))]);
+    expect(state).toMatchObject({ screen: "error", error: { status, message: `message ${status}` } });
     expect(effects).toEqual([]);
     expect(mainAction(state)).toBe("retry");
 
@@ -149,7 +149,7 @@ describe("submit", () => {
     expect(step(again, respond(open, ok(presented())))[1]).toEqual([{ type: "reset-widget" }]);
   });
 
-  it.each([404, 400, 500, 0])("shows a closing error page for %i", (status) => {
+  it.each([404, 400, 500])("shows a closing error page for %i", (status) => {
     const [state] = run([...submitted, respond(submit, fail(status))]);
     expect(state).toMatchObject({ screen: "error", error: { status }, failed: undefined });
     expect(mainAction(state)).toBe("close");
@@ -164,8 +164,8 @@ describe("submit", () => {
 });
 
 describe("open errors", () => {
-  it("offers to repeat open after 429", () => {
-    const [state, effects] = run([respond(open, fail(429))]);
+  it.each([0, 429])("offers to repeat open after status %i", (status) => {
+    const [state, effects] = run([respond(open, fail(status))]);
     expect(effects).toEqual([]);
     expect(state).toMatchObject({ screen: "error", failed: open });
     expect(step(state, { type: "retry" })).toEqual([expect.objectContaining({ screen: "loading" }), [{ type: "call", call: open }]]);
@@ -288,8 +288,8 @@ describe("report", () => {
     expect(state).toMatchObject({ screen: "result", result: "queued" });
   });
 
-  it("offers to repeat the same report after 429", () => {
-    const [state, effects] = run([...reported, respond(sent, fail(429))]);
+  it.each([0, 429])("offers to repeat the same report after status %i", (status) => {
+    const [state, effects] = run([...reported, respond(sent, fail(status))]);
     expect(effects).toEqual([]);
     expect(step(state, { type: "retry" })[1]).toEqual([{ type: "call", call: sent }]);
   });

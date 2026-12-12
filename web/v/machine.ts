@@ -149,7 +149,7 @@ function onFailure(state: State, failed: Call, response: Extract<APIResult<unkno
   if (response.status === 409 && failed.route !== "open") {
     return call(state, { route: "open" });
   }
-  const isRetryable = response.status === 429 || response.status === 503;
+  const isRetryable = response.status === 0 || response.status === 429 || response.status === 503;
   return [{
     ...state,
     screen: "error",
