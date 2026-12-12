@@ -166,11 +166,7 @@ func (s *Store) writeBatch(batch []writeRequest, results []error) error {
 	if err != nil {
 		return abortBatch("acquire writer connection", err)
 	}
-	defer func() {
-		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
-			s.log.Error("store failed to return writer connection", "error", err)
-		}
-	}()
+	defer conn.Close()
 
 	start := time.Now()
 	tx, err := conn.BeginTx(ctx, nil)

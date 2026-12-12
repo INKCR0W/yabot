@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
@@ -109,11 +108,7 @@ func (s *Store) executeCheckpoint(ctx context.Context, state *checkpointState) (
 	if err != nil {
 		return "", checkpointResult{}, err
 	}
-	defer func() {
-		if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, sql.ErrConnDone) {
-			s.log.Error("store failed to return checkpoint connection", "error", closeErr)
-		}
-	}()
+	defer conn.Close()
 
 	// Backup can occupy this connection while the writer keeps committing.
 	mode := checkpointTruncate

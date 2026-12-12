@@ -349,12 +349,9 @@ func (s *Store) migrateComponent(ctx context.Context, component migrationCompone
 	return nil
 }
 
-func finishMigrationConnection(ctx context.Context, conn *sql.Conn, inTransaction bool) (err error) {
-	defer func() {
-		if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, sql.ErrConnDone) {
-			err = errors.Join(err, fmt.Errorf("return writer connection: %w", closeErr))
-		}
-	}()
+func finishMigrationConnection(ctx context.Context, conn *sql.Conn, inTransaction bool) error {
+	defer conn.Close()
+	var err error
 	if inTransaction {
 		if _, rollbackErr := conn.ExecContext(ctx, "ROLLBACK"); rollbackErr != nil && !isNoActiveTransactionError(rollbackErr) {
 			err = fmt.Errorf("roll back store migration: %w", rollbackErr)
@@ -364,10 +361,7 @@ func finishMigrationConnection(ctx context.Context, conn *sql.Conn, inTransactio
 		err = errors.Join(err, fmt.Errorf("restore writer foreign keys: %w", restoreErr))
 	}
 	// TEMP objects and attached databases can outlive the migration transaction.
-	discardErr := conn.Raw(func(any) error { return driver.ErrBadConn })
-	if discardErr != nil && !errors.Is(discardErr, driver.ErrBadConn) && !errors.Is(discardErr, sql.ErrConnDone) {
-		err = errors.Join(err, fmt.Errorf("discard writer connection: %w", discardErr))
-	}
+	conn.Raw(func(any) error { return driver.ErrBadConn })
 	return err
 }
 
