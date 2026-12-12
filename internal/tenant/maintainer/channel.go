@@ -26,13 +26,8 @@ func (m *Maintainer) verifyChannel(w http.ResponseWriter, r *http.Request, targe
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			var err error
 			chat, err = b.GetChat(ctx, &bot.GetChatParams{ChatID: target})
-			if err != nil {
-				return telegram.SafeError(err, b.Token())
-			}
-			if chat == nil || chat.ID == 0 {
-				return errors.New("getChat returned no chat ID")
-			}
-			return nil
+			chat, err = checkedChat(chat, telegram.SafeError(err, b.Token()))
+			return err
 		},
 	})
 	if !m.channelLookupOK(w, r, "getChat", result) {

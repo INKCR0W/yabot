@@ -54,7 +54,7 @@ func (c *Console) previewPeer(r *http.Request, chatID int64) (viewResponse, erro
 	case !found.Found():
 		return nil, errPeerLookupFailed
 	}
-	preview := peerName{ID: userID, Name: found.Name, Username: found.Username}
+	preview := peerlist.NamedPeer{ID: userID, Name: found.Name, Username: found.Username}
 	return func(chats.ChatSnapshot) any { return preview }, nil
 }
 

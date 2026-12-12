@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/go-telegram/bot"
@@ -33,8 +32,18 @@ func chatLookup(userID int64) peerlist.NameLookup {
 	}}
 }
 
+func parseTarget(value string) (any, bool) {
+	if strings.HasPrefix(value, "@") && len(value) > 1 {
+		return value, true
+	}
+	return parseID(value)
+}
+
 func fetchChat(ctx context.Context, b *bot.Bot, target any) (*models.ChatFullInfo, error) {
-	chat, err := b.GetChat(ctx, &bot.GetChatParams{ChatID: target})
+	return checkedChat(b.GetChat(ctx, &bot.GetChatParams{ChatID: target}))
+}
+
+func checkedChat(chat *models.ChatFullInfo, err error) (*models.ChatFullInfo, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -45,13 +54,8 @@ func fetchChat(ctx context.Context, b *bot.Bot, target any) (*models.ChatFullInf
 }
 
 func (m *Maintainer) previewPeer(w http.ResponseWriter, r *http.Request) {
-	ref := r.PathValue("ref")
-	var target any
-	if strings.HasPrefix(ref, "@") && len(ref) > 1 {
-		target = ref
-	} else if id, ok := parseID(ref); ok {
-		target = id
-	} else {
+	target, ok := parseTarget(r.PathValue("ref"))
+	if !ok {
 		m.badRequest(w, r)
 		return
 	}
@@ -92,12 +96,6 @@ func peerType(chatType models.ChatType) string {
 	}
 }
 
-type peerName struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Username string `json:"username"`
-}
-
 // readNames looks up only users on the global blacklist, so the endpoint cannot be used to read the name of an
 // arbitrary user. Other IDs get empty names.
 func (m *Maintainer) readNames(w http.ResponseWriter, r *http.Request) {
@@ -115,14 +113,8 @@ func (m *Maintainer) readNames(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	found := peerlist.LookupNames(r.Context(), m.deps.Sender, lookups)
-	names := make([]peerName, len(ids))
-	for i, id := range ids {
-		names[i] = peerName{ID: id}
-		if at := slices.Index(known, id); at >= 0 {
-			names[i].Name, names[i].Username = found[at].Name, found[at].Username
-		}
-	}
+	names := peerlist.OrderedNames(ids, known, found)
 	m.deps.API.WriteJSON(w, http.StatusOK, struct {
-		Names []peerName `json:"names"`
+		Names []peerlist.NamedPeer `json:"names"`
 	}{names})
 }

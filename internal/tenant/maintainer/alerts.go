@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/store"
@@ -78,12 +77,8 @@ func (m *Maintainer) writeAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	config := alertSettings{maintainers: *input.Maintainers}
 	if value := *input.StatusChannel; value != "" {
-		var target any
-		if strings.HasPrefix(value, "@") && len(value) > 1 {
-			target = value
-		} else if id, ok := parseID(value); ok {
-			target = id
-		} else {
+		target, ok := parseTarget(value)
+		if !ok {
 			m.badRequest(w, r)
 			return
 		}

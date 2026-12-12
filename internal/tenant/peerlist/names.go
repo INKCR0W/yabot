@@ -83,6 +83,24 @@ func MemberLookup(chatID, userID int64) NameLookup {
 	}}
 }
 
+type NamedPeer struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
+}
+
+// OrderedNames fills ids in request order. Results must correspond to known in lookup order.
+func OrderedNames(ids, known []int64, results []NameResult) []NamedPeer {
+	names := make([]NamedPeer, len(ids))
+	for i, id := range ids {
+		names[i].ID = id
+		if at := slices.Index(known, id); at >= 0 {
+			names[i].Name, names[i].Username = results[at].Name, results[at].Username
+		}
+	}
+	return names
+}
+
 type NameResult struct {
 	PeerName
 	// Result is zero when the lookup did not finish before the deadline.

@@ -125,9 +125,7 @@ func (l *Lists) Blacklisted(chatID, userID int64) bool {
 }
 
 func (l *Lists) Banned(chatID int64) bool {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.members.contains(listKey{Global, Blacklist}, chatID)
+	return l.Listed(Blacklist, Global, chatID)
 }
 
 // Listed reports whether peerID is on the list; chatID Global with Blacklist is the global blacklist.
@@ -138,9 +136,7 @@ func (l *Lists) Listed(kind Kind, chatID, peerID int64) bool {
 }
 
 func (l *Lists) Operator(chatID, userID int64) bool {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.members.contains(listKey{chatID, Operators}, userID)
+	return l.Listed(Operators, chatID, userID)
 }
 
 // Add checks valid inside the transaction. A nil valid skips the check.
