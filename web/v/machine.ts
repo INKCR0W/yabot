@@ -97,6 +97,10 @@ function report(state: State, session: Session, giveUp: NonNullable<State["giveU
   return [next, [{ type: "drop-widget" }, ...effects]];
 }
 
+function resetWidget(state: State): Step {
+  return [{ ...state, widget: "loading", isTokenUsed: false }, [{ type: "load-timer" }, { type: "reset-widget" }]];
+}
+
 function showChallenge(state: State, session: Session): Step {
   if (state.giveUp) {
     return report(state, session, state.giveUp);
@@ -106,7 +110,7 @@ function showChallenge(state: State, session: Session): Step {
     return [{ ...next, widget: "loading" }, [{ type: "render-widget", site: session.site }, { type: "load-timer" }]];
   }
   if (next.isTokenUsed && next.widget === "ready") {
-    return [{ ...next, isTokenUsed: false }, [{ type: "reset-widget" }]];
+    return resetWidget(next);
   }
   return [next, []];
 }
@@ -202,6 +206,9 @@ function onCountedFailure(state: State, code: string, phase: "load" | "challenge
   }
   const failures = state.failures + 1;
   if (failures < 2) {
+    if (state.widget === "ready") {
+      return resetWidget({ ...state, failures });
+    }
     return [{ ...state, failures }, [{ type: "retry-widget" }]];
   }
   return onWidgetFailure({ ...state, failures }, code, phase);

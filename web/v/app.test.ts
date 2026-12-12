@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { APIResult } from "../shared/api";
+import { request, type APIResult } from "../shared/api";
 import { language, setLanguagePreference } from "../shared/lang";
 import { requestBody, run, type Deps, type WidgetEvent } from "./app";
 import { mainAction, type Call, type State } from "./machine";
@@ -262,6 +262,86 @@ it("resets once for the next attempt when Turnstile issues a token without an in
   expect(app.calls).toEqual([{ route: "open" }, { route: "submit", attempt: 1, token: "t1" }]);
   expect(turnstile.reset).toHaveBeenCalledExactlyOnceWith("w1");
   expect(app.last()).toMatchObject({ screen: "challenge", session: { attempt: 2 } });
+});
+
+it.each([
+  { cause: "another attempt", elapsedMs: 16_000, attempt: 2 },
+  { cause: "an interactive error", elapsedMs: 5_000, attempt: 1 },
+])("allows a full 15 seconds of silence after a reset for $cause", async ({ elapsedMs, attempt }) => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const app = runWithTurnstile({
+    open: [ok({ ...presented, remaining_sec: 60 })],
+    submit: [ok({ result: "retry", attempt: 2 })],
+    report: [ok({ result: "queued" })],
+  }, async () => turnstile);
+  await vi.advanceTimersByTimeAsync(0);
+  const options = renders[0]![1];
+  options["before-interactive-callback"]();
+  await vi.advanceTimersByTimeAsync(elapsedMs);
+  if (attempt === 2) {
+    options.callback("first");
+  } else {
+    options["error-callback"]("200500");
+  }
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(turnstile.reset).toHaveBeenCalledOnce();
+  expect(app.calls.some(call => call.route === "report")).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.calls.at(-1)).toEqual({ route: "report", attempt, code: "load_timeout", phase: "load" });
+});
+
+it("keeps a reset widget interactive past the load deadline", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const app = runWithTurnstile({
+    open: [ok({ ...presented, remaining_sec: 60 })],
+    submit: [ok({ result: "retry", attempt: 2 }), ok({ result: "approved" })],
+    report: [ok({ result: "queued" })],
+  }, async () => turnstile);
+  await vi.advanceTimersByTimeAsync(0);
+  const options = renders[0]![1];
+  options.callback("first");
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(app.last().widget).toBe("loading");
+  options["before-interactive-callback"]();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(app.calls.map(call => call.route)).toEqual(["open", "submit"]);
+  options.callback("second");
+  expect(app.calls.at(-1)).toEqual({ route: "submit", attempt: 2, token: "second" });
+});
+
+it("reports a silent reset after a timed-out submit and manual reopen", async () => {
+  const { turnstile, calls: renders } = stubTurnstile();
+  const calls: Call[] = [];
+  const states: State[] = [];
+  vi.stubGlobal("fetch", (_: string, { signal }: RequestInit) => new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => reject(new Error("aborted")));
+  }));
+  try {
+    const dispatch = run({
+      send: async call => {
+        calls.push(call);
+        if (call.route === "submit") {
+          return request("POST", "/api/v1/guard/submit", requestBody(call, null));
+        }
+        return call.route === "open" ? ok({ ...presented, remaining_sec: 60 }) : ok({ result: "queued" });
+      },
+      widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
+      show: state => states.push(state),
+      close: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    renders[0]![1].callback("first");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(mainAction(states.at(-1)!)).toBe("retry");
+    dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(calls.map(call => call.route)).toEqual(["open", "submit", "open"]);
+    expect(turnstile.reset).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls[3]).toEqual({ route: "report", attempt: 1, code: "load_timeout", phase: "load" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("drops a render still waiting for the script once the result is shown", async () => {

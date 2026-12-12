@@ -40,6 +40,7 @@ function run(events: Event[], from = start(0)[0]): [State, Effect[]] {
 }
 
 const drop: Effect = { type: "drop-widget" };
+const reset: Effect[] = [{ type: "load-timer" }, { type: "reset-widget" }];
 
 const ready: Event[] = [respond(open, ok(presented())), { type: "widget-ready" }];
 const submit: Call = { route: "submit", attempt: 1, token: "t1" };
@@ -90,7 +91,7 @@ describe("submit", () => {
     const [state, effects] = run([...submitted, respond(submit, ok({ result: "retry", attempt: 2 }))]);
     expect(state.screen).toBe("challenge");
     expect(state.session?.attempt).toBe(2);
-    expect(effects).toEqual([{ type: "reset-widget" }]);
+    expect(effects).toEqual(reset);
 
     const [, next] = step(state, { type: "token", token: "t2" });
     expect(next).toEqual([{ type: "call", call: { route: "submit", attempt: 2, token: "t2" } }]);
@@ -134,7 +135,7 @@ describe("submit", () => {
     const [again, next] = step(state, respond(open, ok(presented({ attempt: 2 }))));
     expect(again.screen).toBe("challenge");
     expect(again.session?.attempt).toBe(2);
-    expect(next).toEqual([{ type: "reset-widget" }]);
+    expect(next).toEqual(reset);
   });
 
   it.each([0, 429])("reopens on manual retry after status %i and resets the used widget", (status) => {
@@ -146,7 +147,7 @@ describe("submit", () => {
     const [again, next] = step(state, { type: "retry" });
     expect(again.screen).toBe("loading");
     expect(next).toEqual([{ type: "call", call: open }]);
-    expect(step(again, respond(open, ok(presented())))[1]).toEqual([{ type: "reset-widget" }]);
+    expect(step(again, respond(open, ok(presented())))[1]).toEqual(reset);
   });
 
   it.each([404, 400, 500])("shows a closing error page for %i", (status) => {
@@ -189,7 +190,7 @@ describe("widget failures", () => {
   it("retries after the first error and reports the second", () => {
     const [first, retry] = run([...ready, { type: "widget-failed", code: "300010", phase: "challenge" }]);
     expect(first).toMatchObject({ screen: "challenge", failures: 1 });
-    expect(retry).toEqual([{ type: "retry-widget" }]);
+    expect(retry).toEqual(reset);
 
     const [second, effects] = step(first, { type: "widget-failed", code: "600010", phase: "challenge" });
     expect(second.screen).toBe("checking");
@@ -200,6 +201,7 @@ describe("widget failures", () => {
     const [state, effects] = run([
       ...ready,
       { type: "widget-failed", code: "300010", phase: "challenge" },
+      { type: "widget-ready" },
       { type: "token", token: "t1" },
       respond(submit, ok({ result: "retry", attempt: 2 })),
       { type: "widget-failed", code: "300010", phase: "challenge" },

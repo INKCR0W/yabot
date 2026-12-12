@@ -59,15 +59,16 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
   let api: Turnstile | undefined;
   let id: string | undefined;
   let isLoading = false;
+  let isReady = false;
   // What should be on screen; cleared once the page is done with the widget, which stops loads, renders and resets.
   let target: { site: Site; onEvent: (event: WidgetEvent) => void } | undefined;
 
   function draw(turnstile: Turnstile, site: Site, onEvent: (event: WidgetEvent) => void) {
     // Only a token or an interactive challenge proves the widget loaded; errors just use up the failure budget.
-    let isLoaded = false;
+    isReady = false;
     const loaded = () => {
-      if (!isLoaded) {
-        isLoaded = true;
+      if (!isReady) {
+        isReady = true;
         onEvent({ type: "widget-ready" });
       }
     };
@@ -134,6 +135,7 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
     },
     reset() {
       if (target && api && id !== undefined) {
+        isReady = false;
         api.reset(id);
       }
     },

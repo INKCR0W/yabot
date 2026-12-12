@@ -22,6 +22,7 @@ const tickMs = 1_000;
 
 export function run(deps: Deps): (event: Event) => void {
   let state: State;
+  let loadTimer: ReturnType<typeof setTimeout> | undefined;
 
   const perform = (effect: Effect) => {
     switch (effect.type) {
@@ -54,7 +55,8 @@ export function run(deps: Deps): (event: Event) => void {
         deps.widget.drop();
         return;
       case "load-timer":
-        setTimeout(() => dispatch({ type: "load-timeout" }), loadTimeoutMs);
+        clearTimeout(loadTimer);
+        loadTimer = setTimeout(() => dispatch({ type: "load-timeout" }), loadTimeoutMs);
         return;
       case "close-later":
         setTimeout(deps.close, closeDelayMs);
