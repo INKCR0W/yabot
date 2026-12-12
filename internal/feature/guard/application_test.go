@@ -53,6 +53,7 @@ func (f applicationTestFacts) decide(in application) (applicationResult, []strin
 			return f.age
 		},
 		recordRaid: func(int) bool { return record("raid", f.raiding) },
+		raidActive: func(int) bool { return record("raid_active", f.raiding) },
 		settings: func() Settings {
 			calls = append(calls, "settings")
 			return Settings{Enabled: f.enabled, RaidPolicy: f.raidPolicy, RetryCooldown: f.retryCooldown}

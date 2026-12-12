@@ -2,6 +2,7 @@ package guard
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +12,59 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/notify"
 )
+
+func TestPrivateBacklogDoesNotCountTowardRaid(t *testing.T) {
+	const cutoff = 6 * time.Second
+	for _, tc := range []struct {
+		name   string
+		age    time.Duration
+		active bool
+	}{
+		{"at_cutoff", cutoff, false},
+		{"older", time.Minute, false},
+		{"during_raid", cutoff, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPrivateRuntime(t, func(d *Deps) { d.BacklogCutoff = cutoff })
+			patchRuntimeSettings(t, p.runtimeHarness, apiChat, "raid_rate", "1")
+			patchRuntimeSettings(t, p.runtimeHarness, apiChat, "raid_policy", `"decline"`)
+			for user := int64(1); user <= 10; user++ {
+				assertApplicationsAck(t, p.accept(apiChat, user, user, fmt.Sprintf("query-%d", user)))
+				p.send().Done(runtimeShutdownResult())
+			}
+			assertFlowEmpty(t, p.notices)
+			startRaid := func() {
+				t.Helper()
+				assertApplicationsAck(t, p.apply(11, 11, cutoff-time.Second, ""))
+				out := p.send()
+				out.Done(runtimeShutdownResult())
+				if out.Method != declineMethod || takeRuntime(t, p.notices).Kind != noticeRaidStarted {
+					t.Fatal("fresh private application did not trigger the raid policy")
+				}
+			}
+			want := sendMessageMethod
+			if tc.active {
+				startRaid()
+				want = declineMethod
+			}
+			assertApplicationsAck(t, p.apply(apiUser, 12, tc.age, ""))
+			out := p.send()
+			out.Done(runtimeShutdownResult())
+			if out.Method != want {
+				t.Fatalf("private application aged %v sent %s, want %s", tc.age, out.Method, want)
+			}
+			assertFlowEmpty(t, p.notices)
+			if !tc.active {
+				startRaid()
+			}
+			p.advance(10 * time.Minute)
+			summary := takeRuntime(t, p.notices)
+			if summary.Kind != noticeRaidSummary || !strings.Contains(summary.Text, "11 applications,") {
+				t.Fatalf("summary included backlog: %s", summary.Text)
+			}
+		})
+	}
+}
 
 func TestRuntimeRaidNoticesCountOnlyCommittedClosures(t *testing.T) {
 	for _, tc := range []struct {

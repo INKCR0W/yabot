@@ -62,8 +62,9 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 			w.chatState = g.chatState(s.Chat)
 			return w.chatState
 		},
-		age:      func() time.Duration { return g.deps.Skew.Age(s.RecvAt, s.ReqDate) },
-		settings: func() Settings { return g.chatSettings(s.Chat, w.chatState) },
+		age:        func() time.Duration { return g.deps.Skew.Age(s.RecvAt, s.ReqDate) },
+		settings:   func() Settings { return g.chatSettings(s.Chat, w.chatState) },
+		raidActive: func(rate int) bool { return g.raid.isActive(s.Chat, rate) },
 		recordRaid: func(rate int) bool {
 			var raiding bool
 			raiding, raidStarted, raidEnded = g.raid.record(s.Chat, rate)

@@ -29,6 +29,7 @@ type applicationQueries struct {
 	age       func() time.Duration
 	// recordRaid applies the chat weight for 10 seconds when it detects a raid.
 	recordRaid    func(int) bool
+	raidActive    func(int) bool
 	settings      func() Settings
 	isBlacklisted func() bool
 	// reserveChat atomically takes one verification slot for the chat, which the caller releases if no session is created.
@@ -122,7 +123,12 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	}
 
 	settings := q.settings()
-	raiding := q.recordRaid(settings.RaidRate)
+	var raiding bool
+	if in.mode == ModePrivate && age >= in.backlogCutoff {
+		raiding = q.raidActive(settings.RaidRate)
+	} else {
+		raiding = q.recordRaid(settings.RaidRate)
+	}
 	var decision Decision
 	var reason Reason
 	switch {
