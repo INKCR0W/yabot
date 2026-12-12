@@ -7,20 +7,14 @@ type Order struct{ Date, ID int64 }
 
 // OrderOf returns false unless u has exactly one payload of type my_chat_member or chat_join_request.
 func OrderOf(u *models.Update) (Order, bool) {
-	kind, ok := KindOf(u)
-	if !ok {
+	if u == nil {
 		return Order{}, false
 	}
-
-	switch kind {
-	case KindMyChatMember:
-		if *u == (models.Update{ID: u.ID, MyChatMember: u.MyChatMember}) {
-			return Order{Date: int64(u.MyChatMember.Date), ID: u.ID}, true
-		}
-	case KindChatJoinRequest:
-		if *u == (models.Update{ID: u.ID, ChatJoinRequest: u.ChatJoinRequest}) {
-			return Order{Date: int64(u.ChatJoinRequest.Date), ID: u.ID}, true
-		}
+	if u.MyChatMember != nil && *u == (models.Update{ID: u.ID, MyChatMember: u.MyChatMember}) {
+		return Order{Date: int64(u.MyChatMember.Date), ID: u.ID}, true
+	}
+	if u.ChatJoinRequest != nil && *u == (models.Update{ID: u.ID, ChatJoinRequest: u.ChatJoinRequest}) {
+		return Order{Date: int64(u.ChatJoinRequest.Date), ID: u.ID}, true
 	}
 	return Order{}, false
 }

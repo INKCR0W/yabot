@@ -48,7 +48,6 @@ func (sh *Shard) run(ctx context.Context) {
 	}
 	defer sh.abortMailboxes()
 	closing := sh.dispatcher.closing
-	var tick time.Time
 	var inboxItem work
 	var tickReady, inboxReady bool
 	for {
@@ -73,7 +72,7 @@ func (sh *Shard) run(ctx context.Context) {
 		}
 		if !tickReady {
 			select {
-			case tick, tickReady = <-ticks:
+			case _, tickReady = <-ticks:
 				if !tickReady {
 					ticks = nil
 				}
@@ -82,7 +81,7 @@ func (sh *Shard) run(ctx context.Context) {
 		}
 		if tickReady {
 			tickReady = false
-			sh.runTick(ctx, tick)
+			sh.runTick(ctx)
 			continue
 		}
 		if inboxReady {
@@ -96,7 +95,7 @@ func (sh *Shard) run(ctx context.Context) {
 		select {
 		case fn := <-sh.completions:
 			sh.runCompletion(ctx, fn)
-		case tick, tickReady = <-ticks:
+		case _, tickReady = <-ticks:
 			if !tickReady {
 				ticks = nil
 			}
@@ -129,7 +128,7 @@ func (sh *Shard) runCompletion(ctx context.Context, fn Task) {
 	sh.runWork(ctx, work{task: fn})
 }
 
-func (sh *Shard) runTick(ctx context.Context, _ time.Time) {
+func (sh *Shard) runTick(ctx context.Context) {
 	for _, fn := range sh.dispatcher.tickFns {
 		sh.execute(ctx, work{task: fn})
 	}

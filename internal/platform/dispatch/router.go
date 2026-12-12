@@ -49,7 +49,6 @@ type Router struct {
 	mu     sync.Mutex
 	frozen bool
 	names  map[string]struct{}
-	kinds  KindMask
 	routes [kindCount][]*registeredRoute
 }
 
@@ -101,7 +100,6 @@ func (r *Router) Register(rt Route) {
 		}
 	}
 	r.names[rt.Name] = struct{}{}
-	r.kinds |= rt.Kinds
 	for kind := range kindCount {
 		if rt.Kinds&kind.Mask() != 0 {
 			r.routes[kind] = append(r.routes[kind], entry)
@@ -120,7 +118,7 @@ func (r *Router) AllowedUpdates() []string {
 	r.freeze()
 	allowed := make([]string, 0)
 	for kind := range kindCount {
-		if r.kinds&kind.Mask() != 0 {
+		if len(r.routes[kind]) != 0 {
 			allowed = append(allowed, kind.String())
 		}
 	}
