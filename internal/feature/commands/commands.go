@@ -122,20 +122,14 @@ func (c *Commands) enabled(chatID int64) bool { return c.settings.Get(chatID).En
 func commandKey(chatID int64) dispatch.Key { return dispatch.Key{Space: SpaceCommand, A: chatID} }
 
 func (c *Commands) handleMessage(ctx context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
-	m, ok := parse(u.Message, c.deps.BotUsername)
-	if !ok {
-		return
-	}
+	m, _ := parse(u.Message, c.deps.BotUsername)
 	c.enqueue(ctx, sh, m.chatID, m.name, func(ctx context.Context, epoch uint64) string {
 		return c.process(ctx, m, epoch)
 	})
 }
 
 func (c *Commands) handleButton(ctx context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
-	b, ok := parseButton(u.CallbackQuery)
-	if !ok {
-		return
-	}
+	b, _ := parseButton(u.CallbackQuery)
 	c.enqueue(ctx, sh, b.chatID, b.name(), func(ctx context.Context, epoch uint64) string {
 		return c.processButton(ctx, b, epoch)
 	})

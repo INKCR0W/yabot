@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"math"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -130,12 +129,8 @@ func parseButton(q *models.CallbackQuery) (buttonCommand, bool) {
 			return buttonCommand{}, false
 		}
 	}
-	id, err := strconv.ParseInt(value, 10, 64)
-	if err != nil {
-		// An overflowing decimal still needs to reach target validation after authorization.
-		id = math.MaxInt64
-	}
-	parsed.targetID = id
+	// Only positive overflow is possible. ParseInt returns MaxInt64 for target validation after authorization.
+	parsed.targetID, _ = strconv.ParseInt(value, 10, 64)
 	return parsed, true
 }
 
