@@ -47,7 +47,7 @@ func (w *eventWork) answer(err error) {
 type pendingWrite struct {
 	work    *eventWork
 	next    Session
-	write   persistEffect
+	write   *persistEffect // Read-only once apply stores it; next can differ from write.Session.
 	effects []effect
 }
 
@@ -141,9 +141,9 @@ func (g *Guard) apply(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *
 		w.cancelReservation()
 		return false
 	}
-	p := &pendingWrite{work: w, next: next, write: *effects[0].Persist, effects: effects[1:]}
+	p := &pendingWrite{work: w, next: next, write: effects[0].Persist, effects: effects[1:]}
 	if p.write.BestEffort {
-		g.install(local, k, next, p.write, now)
+		g.install(local, k, next, *p.write, now)
 	}
 	ticket, ok := sh.Admit()
 	if !ok {
@@ -178,10 +178,11 @@ func (g *Guard) apply(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *
 	return false
 }
 
-func (w persistEffect) op(writes sessionWrites) store.Op {
+func (w *persistEffect) op(writes sessionWrites) store.Op {
 	switch {
 	case w.Session.State == StateClosed && w.Superseded.State == StateClosed:
 		// A private application queued on arrival closes at once and still replaces the older session.
+		w := *w
 		return func(tx *sql.Tx) error {
 			if err := writes.insertHistory(tx, w.Superseded, ResultSuperseded, w.At); err != nil {
 				return err
@@ -217,7 +218,7 @@ func (g *Guard) finishWrite(sh *dispatch.Shard, k dispatch.Key, p *pendingWrite,
 		return
 	}
 	if !p.write.BestEffort {
-		g.install(local, k, p.next, p.write, now)
+		g.install(local, k, p.next, *p.write, now)
 		// An active session keeps the claim; one closed on arrival returns it.
 		if p.next.State != StateClosed {
 			p.work.claim = quotaClaim{}

@@ -511,14 +511,26 @@ func TestPrivateApplicationSupersedesAnActiveSession(t *testing.T) {
 	p.db.awaitCommit(t)
 	assertApplicationsAck(t, first)
 	answer := p.send()
+	p.clock.Advance(5 * time.Second)
+	k := keyOf(apiChat, apiUser)
+	// The newer application waits in the mailbox, so it is handled later than it was received.
+	p.onShard(k, func(sh *dispatch.Shard) { sh.Hold(k) })
 	second := p.apply(apiUser, 2, 0, "")
+	p.clock.Advance(250 * time.Millisecond)
+	supersededAt := p.clock.Now().UnixMilli()
+	p.onShard(k, func(sh *dispatch.Shard) { sh.Release(k) })
 	p.db.awaitCommit(t)
 	assertApplicationsAck(t, second)
+	for _, s := range readGuardSessions(t, p.db.Store) {
+		if s.Chat == apiChat && s.User == apiUser {
+			t.Errorf("active session row left after the superseding close: %+v", s)
+		}
+	}
 	answer.Done(flowResult(telegram.OK, telegram.ReasonNone))
-	p.flush(keyOf(apiChat, apiUser))
+	p.flush(k)
 	assertFlowEmpty(t, p.sends)
 
-	rows, err := p.db.Read().QueryContext(t.Context(), `SELECT result, mode FROM guard_history ORDER BY id`)
+	rows, err := p.db.Read().QueryContext(t.Context(), `SELECT result, mode, closed_at FROM guard_history ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,10 +538,17 @@ func TestPrivateApplicationSupersedesAnActiveSession(t *testing.T) {
 	var got []string
 	for rows.Next() {
 		var result, mode string
-		if err := rows.Scan(&result, &mode); err != nil {
+		var closedAt int64
+		if err := rows.Scan(&result, &mode, &closedAt); err != nil {
 			t.Fatal(err)
 		}
 		got = append(got, result+"/"+mode)
+		if closedAt != supersededAt {
+			t.Errorf("%s/%s closed_at = %d, want %d", result, mode, closedAt, supersededAt)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if strings.Join(got, ",") != "superseded/query,queued/private" {
 		t.Fatalf("history = %v", got)
