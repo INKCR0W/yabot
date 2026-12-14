@@ -22,9 +22,9 @@ type recentApplication struct {
 	CooldownNotified bool
 }
 
-// recentEntry links itself into the expiry order and keeps its times as Unix nanoseconds, so that a full
-// table costs one small allocation per application. Times read back carry no monotonic reading and compare
-// on the wall clock, as entries restored after a restart always have.
+// recentEntry links itself into the expiry order, so an entry is one allocation. Its decline and expiry
+// times are Unix nanoseconds: read back, they carry no monotonic reading and compare on the wall clock, as
+// entries restored after a restart always have.
 type recentEntry struct {
 	prev, next *recentEntry
 	key        dispatch.Key
