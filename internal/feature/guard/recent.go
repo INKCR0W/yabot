@@ -1,7 +1,6 @@
 package guard
 
 import (
-	"container/list"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
@@ -23,30 +22,55 @@ type recentApplication struct {
 	CooldownNotified bool
 }
 
+// recentEntry links itself into the expiry order and keeps its times as Unix nanoseconds, so that a full
+// table costs one small allocation per application. Times read back carry no monotonic reading and compare
+// on the wall clock, as entries restored after a restart always have.
 type recentEntry struct {
-	key       dispatch.Key
-	value     recentApplication
-	expiresAt time.Time
+	prev, next *recentEntry
+	key        dispatch.Key
+	order      dispatch.Order
+	recvMilli  int64
+	queryHash  [16]byte
+	result     Result
+	declinedAt int64 // Zero when no cooldown has started.
+	expiresAt  int64
+	notified   bool
+}
+
+func (e *recentEntry) application() recentApplication {
+	value := recentApplication{
+		Order: e.order, RecvMilli: e.recvMilli, QueryHash: e.queryHash, Result: e.result, CooldownNotified: e.notified,
+	}
+	if e.declinedAt != 0 {
+		value.DeclinedAt = time.Unix(0, e.declinedAt)
+	}
+	return value
+}
+
+func (e *recentEntry) set(value recentApplication, expiresAt int64) {
+	e.order, e.recvMilli, e.queryHash, e.result = value.Order, value.RecvMilli, value.QueryHash, value.Result
+	e.notified, e.expiresAt, e.declinedAt = value.CooldownNotified, expiresAt, 0
+	if !value.DeclinedAt.IsZero() {
+		e.declinedAt = value.DeclinedAt.UnixNano()
+	}
 }
 
 type recentTable struct {
-	entries map[dispatch.Key]*list.Element
-	expiry  list.List
+	entries        map[dispatch.Key]*recentEntry
+	oldest, newest *recentEntry
 }
 
 func newRecentTable() *recentTable {
-	return &recentTable{entries: make(map[dispatch.Key]*list.Element)}
+	return &recentTable{entries: make(map[dispatch.Key]*recentEntry)}
 }
 
 func (r *recentTable) get(k dispatch.Key, now time.Time) (recentApplication, bool) {
-	for oldest := r.expiry.Front(); oldest != nil; oldest = r.expiry.Front() {
-		if now.Before(oldest.Value.(*recentEntry).expiresAt) {
-			break
-		}
-		r.evict(oldest)
+	at := now.UnixNano()
+	for r.oldest != nil && at >= r.oldest.expiresAt {
+		r.evict(r.oldest)
 	}
-	if elem := r.entries[k]; elem != nil {
-		return elem.Value.(*recentEntry).value, true
+	if entry := r.entries[k]; entry != nil {
+		return entry.application(), true
 	}
 	return recentApplication{}, false
 }
@@ -78,20 +102,54 @@ func (r *recentTable) record(k dispatch.Key, s Session, now, closedAt time.Time)
 }
 
 func (r *recentTable) put(k dispatch.Key, value recentApplication, now time.Time) {
-	expiresAt := now.Add(recentTTL)
-	if elem := r.entries[k]; elem != nil {
-		entry := elem.Value.(*recentEntry)
-		entry.value, entry.expiresAt = value, expiresAt
-		r.expiry.MoveToBack(elem)
-		return
+	expiresAt := now.Add(recentTTL).UnixNano()
+	entry := r.entries[k]
+	if entry != nil {
+		r.unlink(entry)
+	} else {
+		entry = &recentEntry{key: k}
+		r.entries[k] = entry
 	}
-	r.entries[k] = r.expiry.PushBack(&recentEntry{key: k, value: value, expiresAt: expiresAt})
+	entry.set(value, expiresAt)
+	entry.prev = r.newest
+	if r.newest != nil {
+		r.newest.next = entry
+	} else {
+		r.oldest = entry
+	}
+	r.newest = entry
 	if len(r.entries) > recentCapacity {
-		r.evict(r.expiry.Front())
+		r.evict(r.oldest)
 	}
 }
 
-func (r *recentTable) evict(elem *list.Element) {
-	delete(r.entries, elem.Value.(*recentEntry).key)
-	r.expiry.Remove(elem)
+// erase removes the matching entries. An entry that matches only with a zero receive time is newer than the
+// erasure: it stays in place, but the user's cooldown goes whenever it started.
+func (r *recentTable) erase(matches privacyMatch) {
+	for k, entry := range r.entries {
+		if matches(k, time.UnixMilli(entry.recvMilli)) {
+			r.evict(entry)
+		} else if matches(k, time.Time{}) {
+			entry.declinedAt, entry.notified = 0, false
+		}
+	}
+}
+
+func (r *recentTable) evict(entry *recentEntry) {
+	delete(r.entries, entry.key)
+	r.unlink(entry)
+}
+
+func (r *recentTable) unlink(entry *recentEntry) {
+	if entry.prev != nil {
+		entry.prev.next = entry.next
+	} else {
+		r.oldest = entry.next
+	}
+	if entry.next != nil {
+		entry.next.prev = entry.prev
+	} else {
+		r.newest = entry.prev
+	}
+	entry.prev, entry.next = nil, nil
 }
