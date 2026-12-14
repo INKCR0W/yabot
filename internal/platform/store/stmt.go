@@ -4,11 +4,13 @@ import "database/sql"
 
 // Statement is a fixed query that writer batches run as a statement prepared on the writer connection.
 // It stays prepared until the store stops.
+// It must not be copied: the store clears per-batch state only on the handle it returned.
 type Statement struct {
 	store *Store
 	query string
 	// Owned by the writer goroutine.
 	stmt    *sql.Stmt
+	bound   *sql.Stmt // stmt bound to the current batch transaction; nil between batches.
 	pending bool
 }
 
@@ -44,9 +46,11 @@ func (st *Statement) Exec(tx *sql.Tx, args ...any) (sql.Result, error) {
 		return tx.Exec(st.query, args...)
 	}
 	// database/sql reuses the statement already prepared on this connection and prepares it again only after a reconnect.
-	txStmt := tx.Stmt(st.stmt)
-	defer txStmt.Close()
-	return txStmt.Exec(args...)
+	// The binding lasts for the rest of the batch; the transaction closes it when it ends.
+	if st.bound == nil {
+		st.bound = tx.Stmt(st.stmt)
+	}
+	return st.bound.Exec(args...)
 }
 
 func (s *Store) prepareStatements() {

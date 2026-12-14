@@ -332,3 +332,131 @@ func TestStatementConcurrentStores(t *testing.T) {
 		}
 	}
 }
+
+func TestStatementReusedWithinAndAcrossBatches(t *testing.T) {
+	s := openBatchTestStore(t, newTestDeps(t))
+	insert := insertItem(s)
+	startBatchTestStore(t, s)
+	if err := s.WriteWait(t.Context(), execItem(insert, 1)); err != nil {
+		t.Fatal(err)
+	}
+	insertAll := func(ids ...int) Op {
+		return func(tx *sql.Tx) error {
+			for _, id := range ids {
+				if err := execItem(insert, id)(tx); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	rejected := errors.New("rejected")
+	gate, gateResults := blockBatchWriter(t, s)
+	results := queueBatchTestOps(t, s,
+		insertAll(10, 11),
+		insertAll(12),
+		func(tx *sql.Tx) error {
+			if err := insertAll(13)(tx); err != nil {
+				return err
+			}
+			return rejected
+		},
+		insertAll(10),
+		insertAll(14, 15),
+	)
+	gate.release()
+	requireBatchSuccess(t, gateResults, 0)
+	requireBatchSuccess(t, results, 0)
+	requireBatchSuccess(t, results, 1)
+	if err := nextBatchResult(t, results, 2); !errors.Is(err, rejected) {
+		t.Errorf("rejected operation completion = %v", err)
+	}
+	var opErr *OpError
+	if err := nextBatchResult(t, results, 3); !errors.As(err, &opErr) {
+		t.Errorf("duplicate insert completion = %v, want OpError", err)
+	}
+	requireBatchSuccess(t, results, 4)
+	for id := 20; id <= 22; id++ {
+		if err := s.WriteWait(t.Context(), insertAll(id, id+10)); err != nil {
+			t.Fatalf("batch after reuse: %v", err)
+		}
+	}
+	assertBatchIDs(t, s, 1, 10, 11, 12, 14, 15, 20, 21, 22, 30, 31, 32)
+}
+
+func TestStatementWorksAfterAbortedBatch(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		abort Op
+		hook  bool
+	}{
+		{"operation", rollBackBatchTransaction, false},
+		{"before commit", func(*sql.Tx) error { return nil }, true},
+		{"commit", insertBatchOrphan, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := openBatchTestStore(t, newTestDeps(t))
+			createBatchChildTable(t, s)
+			if test.hook {
+				attempts := 0
+				s.hooks = &storeHooks{beforeCommit: func(*sql.Tx) error {
+					attempts++
+					if attempts == 2 {
+						return errors.New("injected commit failure")
+					}
+					return nil
+				}}
+			}
+			insert := insertItem(s)
+			startBatchTestStore(t, s)
+			if err := s.WriteWait(t.Context(), execItem(insert, 1)); err != nil {
+				t.Fatal(err)
+			}
+			err := s.WriteWait(t.Context(), func(tx *sql.Tx) error {
+				if err := execItem(insert, 2)(tx); err != nil {
+					return err
+				}
+				return test.abort(tx)
+			})
+			if !errors.Is(err, ErrAborted) {
+				t.Fatalf("aborting batch = %v, want ErrAborted", err)
+			}
+			for id := 3; id <= 4; id++ {
+				if err := s.WriteWait(t.Context(), execItem(insert, id)); err != nil {
+					t.Fatalf("batch after abort: %v", err)
+				}
+			}
+			assertBatchIDs(t, s, 1, 3, 4)
+		})
+	}
+}
+
+func TestStatementOnAnotherTransactionDuringBatchRunsThere(t *testing.T) {
+	s := openBatchTestStore(t, newTestDeps(t))
+	other := openBatchTestStore(t, newTestDeps(t))
+	insert := insertItem(s)
+	startBatchTestStore(t, s)
+	if err := s.WriteWait(t.Context(), execItem(insert, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteWait(t.Context(), func(tx *sql.Tx) error {
+		if err := execItem(insert, 2)(tx); err != nil {
+			return err
+		}
+		otherTx, err := other.write.BeginTx(t.Context(), nil)
+		if err != nil {
+			return err
+		}
+		if err := execItem(insert, 3)(otherTx); err != nil {
+			return errors.Join(err, otherTx.Rollback())
+		}
+		if err := otherTx.Commit(); err != nil {
+			return err
+		}
+		return execItem(insert, 4)(tx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertBatchIDs(t, s, 1, 2, 4)
+	assertBatchIDs(t, other, 3)
+}

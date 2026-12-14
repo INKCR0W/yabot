@@ -177,7 +177,13 @@ func (s *Store) writeBatch(batch []writeRequest, results []error) error {
 	// A rolled-back batch can leave pages in the WAL, so report activity after the transaction ends.
 	defer s.startedBatches.Add(1)
 	s.batchTx.Store(tx)
-	defer s.batchTx.Store(nil)
+	defer func() {
+		// Bindings die with the transaction, so drop them on every exit, including an aborted batch.
+		s.batchTx.Store(nil)
+		for _, st := range s.prepared {
+			st.bound = nil
+		}
+	}()
 	for i, request := range batch {
 		opErr, err := s.executeOp(tx, request.op)
 		if err != nil {
