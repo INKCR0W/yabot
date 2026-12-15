@@ -67,7 +67,7 @@ describe("statuses and reasons", () => {
   it("names every reason in both languages", () => {
     const reasons = [
       "verified", "blacklisted", "degraded", "disabled", "raid", "chat_limit", "verify_failed", "attempts_exhausted",
-      "verifier_error", "client_failed", "timeout", "cooldown", "chat_closed", "bot_lost_rights", "error",
+      "verifier_error", "client_failed", "timeout", "cooldown", "admin_handled", "chat_closed", "bot_lost_rights", "error",
     ];
     for (const lang of ["zh", "en"] as const) {
       for (const reason of reasons) {

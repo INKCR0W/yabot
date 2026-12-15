@@ -32,6 +32,7 @@ const (
 	eventChatRemoved
 	eventRecover
 	eventAbandon
+	eventMemberResult
 )
 
 type event struct {
@@ -46,6 +47,7 @@ type event struct {
 	VerifierError bool
 	ChatRemoved   bool   // Chat state at recovery.
 	SkippedResult Result // Closure when a private decision was withheld before sending.
+	Joined        bool   // The applicant is in the chat, for eventMemberResult.
 }
 
 // effect has exactly one payload. Execute Persist first and run the remaining effects only
@@ -143,6 +145,7 @@ const (
 	answerMethod        = "answerChatJoinRequestQuery"
 	approveMethod       = "approveChatJoinRequest"
 	declineMethod       = "declineChatJoinRequest"
+	memberMethod        = "getChatMember"
 	decisionRetryDelay  = 30 * time.Second
 	decisionRetryWindow = time.Hour
 	// Telegram closes the verification page as soon as it gets the answer, so a user-caused
@@ -167,7 +170,7 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 	}
 
 	switch ev.Kind {
-	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCheckResult, eventCooldownNoticeResult, eventResend:
+	case eventP0Result, eventAnswerResult, eventFallbackResult, eventMemberResult, eventCheckResult, eventCooldownNoticeResult, eventResend:
 		if s.QueryID != ev.QueryID || s.Seq != ev.Seq {
 			return s, []effect{observe("stale_event", "", slog.LevelInfo)}
 		}
@@ -181,6 +184,8 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 		return handleP0(s, ev.SendResult, now, p)
 	case (ev.Kind == eventAnswerResult || ev.Kind == eventFallbackResult) && s.State == StateDeciding:
 		return handleAnswer(s, ev, now)
+	case ev.Kind == eventMemberResult && s.State == StateDeciding:
+		return handleMember(s, ev, now)
 	case ev.Kind == eventCheckResult && s.State == StateVerifying:
 		return handleCheck(s, ev, now, p)
 	case ev.Kind == eventExpire && s.State == StatePresented:

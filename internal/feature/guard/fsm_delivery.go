@@ -128,6 +128,12 @@ func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
 	case deliveryOK:
 		return closeSession(s, decisionResult(s.Decision), now)
 	case deliveryClosed:
+		if d.result == ResultWithdrawn {
+			// A missing request may already have been approved, so check current membership.
+			s.Seq++
+			return s, []effect{{Send: &sendEffect{Method: memberMethod, Class: sender.Background,
+				Chat: s.Chat, User: s.User, QueryID: s.QueryID, Seq: s.Seq}}}
+		}
 		return closeDelivery(s, d, r, now)
 	}
 
@@ -159,6 +165,26 @@ func handleAnswer(s Session, ev event, now time.Time) (Session, []effect) {
 		s, effects := closeSession(s, ResultError, now)
 		return s, append(effects, observe("answer_result", d.reason, slog.LevelError))
 	}
+}
+
+func handleMember(s Session, ev event, now time.Time) (Session, []effect) {
+	d := classifyDelivery(ev.SendResult)
+	switch {
+	case d.kind == deliveryShutdown:
+		return s, []effect{observe("member_check", d.reason, slog.LevelInfo)}
+	case d.kind == deliveryOK && ev.Joined:
+		s.Reason = ReasonAdminHandled
+		return closeSession(s, ResultApproved, now)
+	case d.kind == deliveryOK:
+		return closeSession(s, ResultWithdrawn, now)
+	}
+	level := slog.LevelInfo
+	if d.kind == deliveryUnexpected {
+		level = slog.LevelError
+	}
+	d.result = ResultWithdrawn
+	s, effects := closeDelivery(s, d, ev.SendResult, now)
+	return s, append(effects, observe("member_check", deliveryLabel(ev.SendResult), level))
 }
 
 func fallback(s Session, method string) (Session, []effect) {

@@ -250,14 +250,21 @@ func TestRuntimeQuotaIsSharedByShardsAndReturnedOnClose(t *testing.T) {
 			}
 			assertApplicationsAck(t, old, other)
 			presents := 0
-			for range tc.writes {
+			for open := tc.writes; open > 0; {
 				out := r.send()
-				if out.Method == p0Method {
+				switch out.Method {
+				case p0Method:
 					presents++
-				} else if out.Method != answerMethod {
+					open--
+					out.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.RequestMissing}})
+				case answerMethod:
+					out.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.RequestMissing}})
+				case memberMethod:
+					open--
+					out.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+				default:
 					t.Fatalf("unexpected overflow request: %s", out.Method)
 				}
-				out.Done(sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.RequestMissing}})
 			}
 			if presents != 1 {
 				t.Fatalf("presented %d applications, want one", presents)

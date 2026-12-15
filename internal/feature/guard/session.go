@@ -57,6 +57,7 @@ const (
 	ReasonClientFailed      Reason = "client_failed"
 	ReasonTimeout           Reason = "timeout"
 	ReasonCooldown          Reason = "cooldown"
+	ReasonAdminHandled      Reason = "admin_handled"
 )
 
 // Mode is how the applicant is reached: Telegram's join request query, or a private message

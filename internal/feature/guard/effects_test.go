@@ -44,7 +44,7 @@ func TestDeliveryErrorsRedactBotToken(t *testing.T) {
 			requireE2E(t, err)
 			requireE2E(t, q.Start(t.Context()))
 			effect := sendEffect{Method: tc.method, Chat: apiChat, User: apiUser, UserChatID: apiUser, QueryID: "query"}
-			result := sender.Call(q, sender.Request{Method: tc.method, Class: sender.Decision, ChatID: apiChat, Do: g.botCall(effect, "en")})
+			result := sender.Call(q, sender.Request{Method: tc.method, Class: sender.Decision, ChatID: apiChat, Do: g.botCall(effect, "en", new(bool))})
 			requireE2E(t, q.Stop(t.Context()))
 			if result.Outcome != (telegram.Outcome{Class: telegram.Fatal}) || result.Err == nil {
 				t.Fatalf("delivery result = %+v, want fatal", result)

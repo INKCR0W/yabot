@@ -7,7 +7,10 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -319,6 +322,124 @@ func TestTimedDecisionUsesReservedTicket(t *testing.T) {
 	}
 	if declined != 1 {
 		t.Errorf("declined blacklisted applications = %d, want 1", declined)
+	}
+}
+
+func TestMissingRequestClosesByMembershipThroughSender(t *testing.T) {
+	const chat, user = -549, 77
+	member := func(status, extra string) string {
+		return `{"status":"` + status + `","user":{"id":77,"is_bot":false,"first_name":"a"}` + extra + `}`
+	}
+	type missingCase struct {
+		name      string
+		mode      Mode
+		decision  Decision
+		member    string
+		unhealthy bool // The first membership read gets a 503.
+		result    Result
+		reason    string
+	}
+	query := func(name, member string, unhealthy bool, result Result, reason string) missingCase {
+		return missingCase{name, ModeQuery, DecisionApprove, member, unhealthy, result, reason}
+	}
+	for _, tc := range []missingCase{
+		query("member", member("member", ""), false, ResultApproved, "admin_handled"),
+		query("administrator", member("administrator", `,"can_be_edited":false`), false, ResultApproved, "admin_handled"),
+		query("creator", member("creator", `,"is_anonymous":false`), false, ResultApproved, "admin_handled"),
+		query("restricted_member", member("restricted", `,"is_member":true`), false, ResultApproved, "admin_handled"),
+		query("restricted_outside", member("restricted", `,"is_member":false`), false, ResultWithdrawn, "verified"),
+		query("left", member("left", ""), false, ResultWithdrawn, "verified"),
+		query("kicked", member("kicked", `,"until_date":0`), false, ResultWithdrawn, "verified"),
+		query("member_after_unavailable", member("member", ""), true, ResultApproved, "admin_handled"),
+		{"private_approval", ModePrivate, DecisionApprove, member("member", ""), false, ResultApproved, "admin_handled"},
+		{"private_decline", ModePrivate, DecisionDecline, member("left", ""), false, ResultWithdrawn, "verified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newGuardTestStore(t)
+			observed := recoveryCommitStore{Store: db, committed: make(chan error, 8)}
+			var mu sync.Mutex
+			var calls []string
+			transport := flowTransport(func(req *http.Request) (*http.Response, error) {
+				if err := errors.Join(req.ParseMultipartForm(1<<10), req.Body.Close()); err != nil {
+					return nil, err
+				}
+				method := path.Base(req.URL.Path)
+				mu.Lock()
+				calls = append(calls, method)
+				reads := 0
+				for _, call := range calls {
+					if call == memberMethod {
+						reads++
+					}
+				}
+				mu.Unlock()
+				status, body := http.StatusOK, `{"ok":true,"result":`+tc.member+`}`
+				switch {
+				case method == answerMethod || method == approveMethod || method == declineMethod:
+					status, body = http.StatusBadRequest, `{"ok":false,"error_code":400,"description":"Bad Request: HIDE_REQUESTER_MISSING"}`
+				case method != memberMethod:
+					return nil, fmt.Errorf("unexpected Telegram request: %s", method)
+				case req.FormValue("chat_id") != strconv.Itoa(chat) || req.FormValue("user_id") != strconv.Itoa(user):
+					return nil, fmt.Errorf("membership read for chat %s user %s", req.FormValue("chat_id"), req.FormValue("user_id"))
+				case tc.unhealthy && reads == 1:
+					status, body = http.StatusServiceUnavailable, `{"ok":false,"error_code":503,"description":"Service Unavailable"}`
+				}
+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			upstream, err := bot.New("123456:fake", bot.WithSkipGetMe(), bot.WithServerURL("https://telegram.test"),
+				bot.WithHTTPClient(guardTestWait, &http.Client{Transport: transport}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var outbound *sender.Sender
+			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+				var err error
+				outbound, err = sender.New(sender.Deps{Bot: upstream, Metrics: d.Metrics,
+					Workers: 1, CapInteractive: 1, CapBackground: 1, MessageRPS: 25, MessageBurst: 8, MessageWorkers: 1,
+					ClassWeights: [4]int{1, 1, 1, 1}, ChatQueue: 8, MaxRetries: 2})
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.Store, d.Sender = observed, outbound
+			})
+			if err := outbound.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			r.cleanup(outbound.Stop)
+
+			now := r.clock.Now()
+			s := recoverySession(now.Add(-time.Minute), chat, user, 1)
+			s.State, s.Decision, s.Reason = StateDeciding, tc.decision, ReasonVerified
+			s.DecidingSince = s.Deadline.Add(-time.Second)
+			decide := answerMethod
+			if tc.mode == ModePrivate {
+				s.Mode, s.UserChatID, s.QueryID = ModePrivate, user, privateQueryPrefix+"missing"
+				decide = map[Decision]string{DecisionApprove: approveMethod, DecisionDecline: declineMethod}[tc.decision]
+			}
+			writeRecoverySessions(t, db, s)
+			startGuardForTest(t, r)
+			var history []historyRow
+			for range cap(observed.committed) {
+				if err := takeRuntime(t, observed.committed); err != nil {
+					t.Fatal(err)
+				}
+				if history = readGuardRecentHistory(t, db, now.Add(-time.Hour)); len(history) != 0 {
+					break
+				}
+			}
+			if len(history) != 1 || history[0].Result != tc.result || string(history[0].Reason) != tc.reason {
+				t.Fatalf("history = %+v, want %s with reason %s", history, tc.result, tc.reason)
+			}
+			want := []string{decide, memberMethod}
+			if tc.unhealthy {
+				want = append(want, memberMethod)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(calls, want) {
+				t.Fatalf("Telegram calls = %q, want %q", calls, want)
+			}
+		})
 	}
 }
 

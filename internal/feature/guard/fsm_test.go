@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -151,6 +152,19 @@ func requireStepSend(t *testing.T, effect *sendEffect, s Session, method string,
 	}
 }
 
+func requireStepMemberCheck(t *testing.T, before, after Session, effects stepEffects) {
+	t.Helper()
+	want := before
+	want.Seq++
+	if after != want || effects.persist != nil || effects.schedule != nil || effects.reply != nil || effects.notice != nil {
+		t.Fatalf("member check produced %+v, %+v; want the session kept deciding with only a new sequence", after, effects)
+	}
+	wantSend := sendEffect{Method: "getChatMember", Class: sender.Background, Chat: before.Chat, User: before.User, QueryID: before.QueryID, Seq: want.Seq}
+	if effects.send == nil || *effects.send != wantSend {
+		t.Fatalf("member check send = %+v, want %+v", effects.send, wantSend)
+	}
+}
+
 func requireStepExpiry(t *testing.T, effect *scheduleAtEffect, s Session) {
 	t.Helper()
 	if effect == nil || effect.Kind != eventExpire || effect.QueryID != s.QueryID || !effect.At.Equal(s.Deadline) {
@@ -168,6 +182,7 @@ func TestStepStateEventMatrix(t *testing.T) {
 		{"p0_success", eventP0Result, [5]State{StatePresented}},
 		{"answer_success", eventAnswerResult, [5]State{3: StateClosed}},
 		{"fallback_success", eventFallbackResult, [5]State{3: StateClosed}},
+		{"member_success", eventMemberResult, [5]State{3: StateClosed}},
 		{"open", eventOpen, [5]State{StatePresented, StatePresented, StateVerifying, StateDeciding, StateClosed}},
 		{"submit", eventSubmit, [5]State{StateVerifying, StateVerifying, StateVerifying, StateDeciding, StateClosed}},
 		{"report", eventReport, [5]State{StateDeciding, StateDeciding, StateVerifying, StateDeciding, StateClosed}},
@@ -213,6 +228,7 @@ type stepSendCase struct {
 	decision      Result
 	ambiguousWait bool
 	report        reportKind
+	memberCheck   bool // A decision result checks membership before closing.
 }
 
 func stepSendCases() []stepSendCase {
@@ -222,7 +238,7 @@ func stepSendCases() []stepSendCase {
 		{name: "expired", class: telegram.Retry, drop: sender.Expired, p0: ResultMissed, pre: ResultMissed, decision: ResultError, ambiguousWait: true},
 		{name: "busy", class: telegram.Retry, drop: sender.Busy, p0: ResultMissed, pre: ResultMissed, ambiguousWait: true},
 		{name: "retry_exhausted", class: telegram.Retry, p0: ResultMissed, pre: ResultMissed, ambiguousWait: true},
-		{name: "request_missing", class: telegram.Done, reason: telegram.RequestMissing, p0: ResultWithdrawn, pre: ResultWithdrawn, decision: ResultWithdrawn},
+		{name: "request_missing", class: telegram.Done, reason: telegram.RequestMissing, p0: ResultWithdrawn, memberCheck: true},
 		{name: "already_participant", class: telegram.Done, reason: telegram.AlreadyParticipant, p0: ResultApproved, pre: ResultApproved, decision: ResultApproved},
 		{name: "query_expired", class: telegram.Done, reason: telegram.QueryExpired, p0: ResultMissed, pre: ResultMissed, decision: ResultExpired, ambiguousWait: true},
 		{name: "chat_gone", class: telegram.Done, reason: telegram.ChatGone, p0: ResultChatClosed, pre: ResultChatClosed, decision: ResultChatClosed, report: reportPermissionLost},
@@ -346,6 +362,8 @@ func TestStepAnswerAndFallbackResults(t *testing.T) {
 							requireStepIgnored(t, s, got, observed)
 						case tc.class == telegram.OK:
 							requireStepClosed(t, s, got, now, observed, decision.result)
+						case tc.memberCheck:
+							requireStepMemberCheck(t, s, got, observed)
 						case window.pre:
 							requireStepClosed(t, s, got, now, observed, tc.pre)
 						case tc.reason == telegram.QueryExpired && origin.kind == eventAnswerResult && decision.fallback != "":
@@ -369,6 +387,75 @@ func TestStepAnswerAndFallbackResults(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestStepMemberResultClosesTheDecision(t *testing.T) {
+	ok := sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}}
+	for _, tc := range []struct {
+		name    string
+		result  sender.Result
+		joined  bool
+		want    Result
+		reason  Reason
+		observe string
+		report  reportKind
+		isError bool
+	}{
+		{name: "joined", result: ok, joined: true, want: ResultApproved, reason: ReasonAdminHandled},
+		{name: "not_joined", result: ok, want: ResultWithdrawn, reason: ReasonVerified},
+		{name: "busy", result: sender.Result{Dropped: sender.Busy, Outcome: telegram.Outcome{Class: telegram.Retry}}, joined: true,
+			want: ResultWithdrawn, reason: ReasonVerified, observe: "busy"},
+		{name: "permission", result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Permission}},
+			want: ResultWithdrawn, reason: ReasonVerified, observe: "permission", report: reportPermissionLost},
+		{name: "chat_gone", result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.ChatGone}},
+			want: ResultWithdrawn, reason: ReasonVerified, observe: "done", report: reportPermissionLost},
+		{name: "migrated", result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Migrated, MigrateTo: -700}},
+			want: ResultWithdrawn, reason: ReasonVerified, observe: "migrated", report: reportMigrated},
+		{name: "fatal", result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Fatal}},
+			want: ResultWithdrawn, reason: ReasonVerified, observe: "fatal", isError: true},
+		{name: "unauthorized", result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Unauthorized}},
+			want: ResultWithdrawn, reason: ReasonVerified, observe: "unauthorized", isError: true},
+	} {
+		for _, decision := range []Decision{DecisionApprove, DecisionDecline} {
+			t.Run(tc.name+"/"+string(decision), func(t *testing.T) {
+				s, now, p := stepTestSession(StateDeciding)
+				s.Decision = decision
+				ev := stepTestEvent(eventMemberResult, s)
+				ev.SendResult, ev.Joined = tc.result, tc.joined
+				got, effects := step(s, ev, now, p)
+				observed := inspectStepEffects(t, effects)
+				requireStepClosed(t, s, got, now, observed, tc.want)
+				requireStepReport(t, observed.report, s, ev.SendResult, tc.report)
+				if got.Reason != tc.reason || got.Decision != decision {
+					t.Fatalf("closed %+v, want reason %q and decision %q kept", got, tc.reason, decision)
+				}
+				var reasons []string
+				for _, metric := range observed.metrics {
+					if metric.Name == "yabot_guard_member_check_total" {
+						reasons = append(reasons, metric.Reason)
+						if (metric.Level == slog.LevelError) != tc.isError {
+							t.Fatalf("member check level = %v, want error %t", metric.Level, tc.isError)
+						}
+					}
+				}
+				var want []string
+				if tc.observe != "" {
+					want = []string{tc.observe}
+				}
+				if !slices.Equal(reasons, want) {
+					t.Fatalf("member check observations = %q, want %q", reasons, want)
+				}
+			})
+		}
+	}
+}
+
+func TestStepMemberResultWaitsOutShutdown(t *testing.T) {
+	s, now, p := stepTestSession(StateDeciding)
+	ev := stepTestEvent(eventMemberResult, s)
+	ev.SendResult, ev.Joined = runtimeShutdownResult(), true
+	got, effects := step(s, ev, now, p)
+	requireStepIgnored(t, s, got, inspectStepEffects(t, effects))
 }
 
 func TestStepDecidingResendWindow(t *testing.T) {
@@ -974,6 +1061,7 @@ func TestStepDiscardsStaleCompletionsAndTimers(t *testing.T) {
 		{"present_result", eventP0Result, StatePresenting},
 		{"answer_result", eventAnswerResult, StateDeciding},
 		{"fallback_result", eventFallbackResult, StateDeciding},
+		{"member_result", eventMemberResult, StateDeciding},
 		{"check_result", eventCheckResult, StateVerifying},
 		{"resend", eventResend, StateDeciding},
 		{"expiry", eventExpire, StatePresented},

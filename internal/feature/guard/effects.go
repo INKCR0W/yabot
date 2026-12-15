@@ -61,6 +61,7 @@ func (g *Guard) schedule(k dispatch.Key, timer scheduleAtEffect, updateID int64)
 
 // lang is the applicant's Telegram language for a private message, if known.
 func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendEffect, direct bool, lang string) {
+	var joined bool
 	complete := func(sh *dispatch.Shard, result sender.Result) {
 		if direct {
 			g.metrics.labeled("yabot_guard_direct_queue_total", "outcome", deliveryLabel(result))
@@ -74,8 +75,10 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 			kind = eventP0Result
 		case s.Method == answerMethod:
 			kind = eventAnswerResult
+		case s.Method == memberMethod:
+			kind = eventMemberResult
 		}
-		ev := event{Kind: kind, QueryID: s.QueryID, Seq: s.Seq, SendResult: result}
+		ev := event{Kind: kind, QueryID: s.QueryID, Seq: s.Seq, SendResult: result, Joined: joined}
 		sh.DeferInternal(k, g.item(&eventWork{source: source, event: ev}))
 	}
 	// A private decision names only the chat and user. Each attempt must recheck the application and assignment.
@@ -118,7 +121,7 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 		target = s.UserChatID
 	}
 	err := g.deps.Sender.Enqueue(sender.Request{Class: s.Class, ChatID: target, Method: s.Method, Deadline: s.Deadline, NoRetry: checked || s.RetryMinutes != 0,
-		Do: g.botCall(s, lang), Done: func(result sender.Result) {
+		Do: g.botCall(s, lang, &joined), Done: func(result sender.Result) {
 			ticket.Complete(func(_ context.Context, sh *dispatch.Shard) { complete(sh, result) })
 		},
 	})
@@ -131,8 +134,22 @@ func (g *Guard) send(sh *dispatch.Shard, k dispatch.Key, source Session, s sendE
 	handedOff = true
 }
 
-func (g *Guard) botCall(s sendEffect, lang string) func(context.Context, *bot.Bot) error {
-	if s.Method == sendMessageMethod {
+// joined receives the membership read by getChatMember; the caller reads it only after the request is done.
+func (g *Guard) botCall(s sendEffect, lang string, joined *bool) func(context.Context, *bot.Bot) error {
+	switch s.Method {
+	case memberMethod:
+		return func(ctx context.Context, b *bot.Bot) error {
+			member, err := b.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: s.Chat, UserID: s.User})
+			if err != nil {
+				return telegram.SafeError(err, b.Token())
+			}
+			if member == nil {
+				return errors.New("getChatMember returned no member")
+			}
+			*joined = inChat(*member)
+			return nil
+		}
+	case sendMessageMethod:
 		build := g.privateMessage
 		if s.RetryMinutes != 0 {
 			build = g.cooldownMessage
@@ -160,4 +177,14 @@ func (g *Guard) botCall(s sendEffect, lang string) func(context.Context, *bot.Bo
 		}
 		return telegram.SafeError(err, b.Token())
 	}
+}
+
+func inChat(m models.ChatMember) bool {
+	switch m.Type {
+	case models.ChatMemberTypeOwner, models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember:
+		return true
+	case models.ChatMemberTypeRestricted:
+		return m.Restricted != nil && m.Restricted.IsMember
+	}
+	return false
 }

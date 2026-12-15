@@ -74,8 +74,10 @@ func modelProject(initial Session, records []modelRecord) Session {
 		}
 		if record.decision != "" {
 			view.Decision = record.decision
-			view.Reason = record.reason
 			view.DecidingSince = record.input.at.Round(0)
+		}
+		if record.reason != "" {
+			view.Reason = record.reason
 		}
 		if record.result != "" {
 			view.Result = record.result
@@ -100,7 +102,7 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 	case eventOpen, eventSubmit, eventReport:
 		rec.api(view)
 		return rec
-	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCheckResult, eventCooldownNoticeResult, eventResend:
+	case eventP0Result, eventAnswerResult, eventFallbackResult, eventMemberResult, eventCheckResult, eventCooldownNoticeResult, eventResend:
 		if e.QueryID != view.QueryID || e.Seq != view.Seq {
 			rec.metric = modelMetric("yabot_guard_stale_event_total", "", slog.LevelInfo)
 			return rec
@@ -128,6 +130,8 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 		rec.botResult(view)
 	case view.State == StateDeciding && (e.Kind == eventAnswerResult || e.Kind == eventFallbackResult):
 		rec.botResult(view)
+	case view.State == StateDeciding && e.Kind == eventMemberResult:
+		rec.memberResult()
 	case view.State == StateDeciding && e.Kind == eventCooldownNoticeResult:
 		rec.method = "answerChatJoinRequestQuery"
 		reason := e.SendResult.Outcome.Class.String()
@@ -356,7 +360,11 @@ func (r *modelRecord) botResult(view Session) {
 	outcome := modelReadBotResult(result)
 	switch outcome {
 	case modelRequestMissing:
-		r.close(ResultWithdrawn)
+		if view.State == StatePresenting {
+			r.close(ResultWithdrawn)
+		} else {
+			r.method = "getChatMember"
+		}
 	case modelAlreadyMember:
 		r.close(ResultApproved)
 	case modelChatGone:
@@ -373,6 +381,36 @@ func (r *modelRecord) botResult(view Session) {
 			r.presentResult(view, outcome)
 		} else {
 			r.answerResult(view, outcome)
+		}
+	}
+}
+
+func (r *modelRecord) memberResult() {
+	e := r.input.event
+	outcome := modelReadBotResult(e.SendResult)
+	switch {
+	case outcome == modelSenderStopped:
+		r.metric = modelMetric("yabot_guard_member_check_total", "shutdown", slog.LevelInfo)
+	case outcome == modelDeliveryOK && e.Joined:
+		r.close(ResultApproved)
+		r.reason = ReasonAdminHandled
+	case outcome == modelDeliveryOK:
+		r.close(ResultWithdrawn)
+	default:
+		r.close(ResultWithdrawn)
+		switch outcome {
+		case modelMissingRights, modelChatGone:
+			r.report = reportPermissionLost
+		case modelMigrated:
+			r.report = reportMigrated
+		}
+		reason := e.SendResult.Outcome.Class.String()
+		if e.SendResult.Dropped != 0 {
+			reason = string(outcome)
+		}
+		r.metric = modelMetric("yabot_guard_member_check_total", reason, slog.LevelInfo)
+		if outcome == modelUnexpected {
+			r.metric.Level = slog.LevelError
 		}
 	}
 }
@@ -496,7 +534,10 @@ func modelEffects(before, after Session, rec modelRecord) []effect {
 		}
 		effects = append(effects, effect{Persist: &persist})
 	}
-	if rec.method != "" {
+	if rec.method == "getChatMember" {
+		effects = append(effects, effect{Send: &sendEffect{Method: rec.method, Class: sender.Background,
+			Chat: after.Chat, User: after.User, QueryID: after.QueryID, Seq: after.Seq}})
+	} else if rec.method != "" {
 		send := sendEffect{Method: rec.method, Class: sender.Decision, Chat: after.Chat, User: after.User,
 			QueryID: after.QueryID, Seq: after.Seq, Decision: after.Decision}
 		if after.Deadline.IsZero() {
@@ -650,7 +691,7 @@ func modelInitialSession(rng *rand.Rand, now time.Time, sequence int) Session {
 func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelInput {
 	events := []eventKind{
 		eventOpen, eventOpen, eventSubmit, eventSubmit, eventReport, eventP0Result,
-		eventAnswerResult, eventFallbackResult, eventCheckResult, eventExpire, eventCooldownNoticeResult, eventResend, eventRecover,
+		eventAnswerResult, eventFallbackResult, eventMemberResult, eventCheckResult, eventExpire, eventCooldownNoticeResult, eventResend, eventRecover,
 	}
 	switch state.State {
 	case StatePresenting:
@@ -660,7 +701,7 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 	case StateVerifying:
 		events = append(events, eventCheckResult, eventCheckResult, eventCheckResult, eventExpire)
 	case StateDeciding:
-		events = append(events, eventAnswerResult, eventAnswerResult, eventFallbackResult, eventCooldownNoticeResult, eventResend)
+		events = append(events, eventAnswerResult, eventAnswerResult, eventFallbackResult, eventMemberResult, eventCooldownNoticeResult, eventResend)
 	}
 	if rng.IntN(9) == 0 {
 		events = append(events, eventChatRemoved, eventAbandon)
@@ -686,6 +727,12 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 		event.VerifierError = event.CheckOutcome == verifier.Retry && rng.IntN(2) == 0
 	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCooldownNoticeResult:
 		event.SendResult = modelRandomBotResult(rng)
+	case eventMemberResult:
+		event.SendResult = modelRandomBotResult(rng)
+		if rng.IntN(2) == 0 {
+			event.SendResult = sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}}
+		}
+		event.Joined = rng.IntN(2) == 0
 	case eventRecover:
 		event.ChatRemoved = rng.IntN(10) == 0
 	}
@@ -782,8 +829,9 @@ func modelCheckInvariants(t *testing.T, before, after Session, input modelInput,
 			if after.State == StateClosed || send.Seq != after.Seq || before.Seq == after.Seq {
 				t.Fatalf("unsequenced or closed-session send: %+v, %+v", after, send)
 			}
+			// A membership check sends no decision, so it is not bound to the presentation deadline.
 			if committed.QueryID != send.QueryID || committed.State != after.State || committed.Decision != after.Decision ||
-				(committed.Deadline.IsZero() != (send.Class == sender.Deadline)) {
+				(send.Method != "getChatMember" && committed.Deadline.IsZero() != (send.Class == sender.Deadline)) {
 				t.Fatalf("send lacks a committed basis: %+v, %+v", committed, send)
 			}
 		case effect.Reply != nil && effect.Reply.Kind == replyGrant:
