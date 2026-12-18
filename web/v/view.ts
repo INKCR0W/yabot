@@ -57,11 +57,12 @@ const resultIcons = {
 
 function challenge(state: State, copy: Copy): HTMLElement[] {
   const session = state.session!;
+  const title = element("h1", "big title", copy.join(session.title));
+  if (state.isSlow) {
+    return [title, element("div", "hint", copy.slowHint)];
+  }
   const isRetry = session.attempt > 1;
-  return [
-    element("h1", "big title", copy.join(session.title)),
-    element("div", isRetry ? "hint danger" : "hint", isRetry ? copy.retryHint : copy.hint),
-  ];
+  return [title, element("div", isRetry ? "hint danger" : "hint", isRetry ? copy.retryHint : copy.hint)];
 }
 
 function status(state: State, copy: Copy): (string | HTMLElement)[] {
@@ -158,7 +159,7 @@ export function createView(root: HTMLElement, actions: Actions) {
     footnote.textContent = copy.footnote;
 
     const nodes = body(state, copy);
-    if (action === "retry") {
+    if (state.screen === "error" && action === "retry") {
       const close = element("button", "link", copy.close);
       close.addEventListener("click", actions.close);
       nodes.push(close);

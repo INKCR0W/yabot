@@ -11,12 +11,13 @@ export type Deps = {
     reset(): void;
     retry(): void;
     drop(): void;
+    isScriptLoaded(): boolean;
   };
   show(state: State): void;
   close(): void;
 };
 
-const loadTimeoutMs = 15_000;
+const loadTimeoutMs = 30_000;
 const closeDelayMs = 1_500;
 const tickMs = 1_000;
 
@@ -56,7 +57,10 @@ export function run(deps: Deps): (event: Event) => void {
         return;
       case "load-timer":
         clearTimeout(loadTimer);
-        loadTimer = setTimeout(() => dispatch({ type: "load-timeout" }), loadTimeoutMs);
+        loadTimer = setTimeout(() => dispatch({
+          type: "load-timeout",
+          code: deps.widget.isScriptLoaded() ? "widget_timeout" : "script_timeout",
+        }), loadTimeoutMs);
         return;
       case "close-later":
         setTimeout(deps.close, closeDelayMs);
@@ -91,6 +95,6 @@ export function requestBody(call: Call, ticket: string | null): unknown {
     case "submit":
       return { attempt: call.attempt, payload: { token: call.token }, ...extra };
     case "report":
-      return { attempt: call.attempt, code: call.code, phase: call.phase, ...extra };
+      return { attempt: call.attempt, code: call.code, phase: call.phase, prior_code: call.priorCode, ...extra };
   }
 }

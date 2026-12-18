@@ -5,6 +5,7 @@ export type Copy = {
   join: (title: string) => string;
   hint: string;
   retryHint: string;
+  slowHint: string;
   attempt: (attempt: number, max: number) => string;
   remaining: string;
   checking: string;
@@ -27,6 +28,7 @@ export const copies: Record<"zh" | "en", Copy> = {
     join: (title) => title ? `加入「${title}」` : "入群验证",
     hint: "完成验证后，申请会自动通过。",
     retryHint: "未通过，请重试。",
+    slowHint: "加载较慢，请检查网络后重试。",
     attempt: (attempt, max) => `第 ${attempt}/${max} 次 · `,
     remaining: "剩余时间 ",
     checking: "正在核验…",
@@ -56,6 +58,7 @@ export const copies: Record<"zh" | "en", Copy> = {
     join: (title) => title ? `Join “${title}”` : "Verify to join",
     hint: "Complete the check and your request will be approved.",
     retryHint: "Not passed. Try again.",
+    slowHint: "This is taking a while. Check your connection and try again.",
     attempt: (attempt, max) => `Attempt ${attempt}/${max} · `,
     remaining: "Time left ",
     checking: "Checking…",

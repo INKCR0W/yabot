@@ -7,7 +7,7 @@ export type Site = { site_key: string; action: string; cdata: string };
 export type Call =
   | { route: "open" }
   | { route: "submit"; attempt: number; token: string }
-  | { route: "report"; attempt: number; code: string; phase: "load" | "challenge" };
+  | { route: "report"; attempt: number; code: string; phase: "load" | "challenge"; priorCode?: string };
 
 type BusyRetry = { call: Call; count: number };
 
@@ -34,8 +34,13 @@ export type State = {
   // A token was handed out, so the widget must be reset before it can produce another one.
   isTokenUsed: boolean;
   failures: number;
+  // The wait for a ready widget ran out, and the page offers a manual retry. No load timer runs meanwhile.
+  isSlow: boolean;
+  // The manual retry of the current wait was used; a ready widget gives it back.
+  isLoadRetried: boolean;
+  firstCode?: string;
   // Set once the widget is given up; from then on the page only reports and never submits.
-  giveUp?: { code: string; phase: "load" | "challenge" };
+  giveUp?: { code: string; phase: "load" | "challenge"; priorCode?: string };
   isExpiryReopened: boolean;
 };
 
@@ -45,7 +50,7 @@ export type Event =
   | { type: "token"; token: string }
   | { type: "widget-ready" }
   | { type: "widget-failed"; code: string; phase: "load" | "challenge" }
-  | { type: "load-timeout" }
+  | { type: "load-timeout"; code: "script_timeout" | "widget_timeout" }
   | { type: "retry" };
 
 export type Effect =
@@ -82,7 +87,8 @@ export function toOutcome(value: unknown): Outcome {
 
 export function start(nowMs: number): Step {
   const state: State = {
-    screen: "loading", nowMs, widget: "none", isTokenUsed: false, failures: 0, isExpiryReopened: false,
+    screen: "loading", nowMs, widget: "none", isTokenUsed: false, failures: 0, isSlow: false, isLoadRetried: false,
+    isExpiryReopened: false,
   };
   return [state, [{ type: "call", call: { route: "open" } }]];
 }
@@ -111,6 +117,10 @@ function showChallenge(state: State, session: Session): Step {
   }
   if (next.isTokenUsed && next.widget === "ready") {
     return resetWidget(next);
+  }
+  if (next.widget === "loading" && !next.isSlow) {
+    // The timer may have run out while another screen was shown.
+    return [next, [{ type: "load-timer" }]];
   }
   return [next, []];
 }
@@ -196,7 +206,7 @@ function onWidgetFailure(state: State, code: string, phase: "load" | "challenge"
   if (state.screen !== "challenge" || !state.session || state.giveUp) {
     return [state, []];
   }
-  return report(state, state.session, { code, phase });
+  return report(state, state.session, { code, phase, priorCode: state.firstCode });
 }
 
 // Script load errors, widget errors and unsupported share one budget: the first retries, the second gives up.
@@ -206,12 +216,20 @@ function onCountedFailure(state: State, code: string, phase: "load" | "challenge
   }
   const failures = state.failures + 1;
   if (failures < 2) {
-    if (state.widget === "ready") {
-      return resetWidget({ ...state, failures });
-    }
-    return [{ ...state, failures }, [{ type: "retry-widget" }]];
+    const next = { ...state, failures, firstCode: state.firstCode ?? code };
+    return next.widget === "ready" ? resetWidget(next) : [next, [{ type: "retry-widget" }]];
   }
   return onWidgetFailure({ ...state, failures }, code, phase);
+}
+
+function onLoadTimeout(state: State, code: string): Step {
+  if (state.screen !== "challenge" || state.widget === "ready") {
+    return [state, []];
+  }
+  if (!state.isLoadRetried) {
+    return [{ ...state, isSlow: true, firstCode: state.firstCode ?? code }, []];
+  }
+  return onWidgetFailure(state, code, "load");
 }
 
 export function step(state: State, event: Event): Step {
@@ -232,15 +250,15 @@ export function step(state: State, event: Event): Step {
       }
       return call({ ...state, isTokenUsed: true }, { route: "submit", attempt: state.session.attempt, token: event.token });
     case "widget-ready":
-      return [{ ...state, widget: "ready" }, []];
+      return [{ ...state, widget: "ready", isSlow: false, isLoadRetried: false }, []];
     case "widget-failed":
       return onCountedFailure(state, event.code, event.phase);
     case "load-timeout":
-      if (state.widget === "ready") {
-        return [state, []];
-      }
-      return onWidgetFailure(state, "load_timeout", "load");
+      return onLoadTimeout(state, event.code);
     case "retry":
+      if (state.screen === "challenge" && state.isSlow) {
+        return [{ ...state, isSlow: false, isLoadRetried: true }, [{ type: "load-timer" }, { type: "retry-widget" }]];
+      }
       if (state.screen !== "error" || !state.failed) {
         return [state, []];
       }
@@ -256,6 +274,8 @@ export function mainAction(state: State): "close" | "retry" | undefined {
       return "close";
     case "error":
       return state.failed ? "retry" : "close";
+    case "challenge":
+      return state.isSlow ? "retry" : undefined;
     default:
       return undefined;
   }

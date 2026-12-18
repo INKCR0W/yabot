@@ -43,6 +43,8 @@ const drop: Effect = { type: "drop-widget" };
 const reset: Effect[] = [{ type: "load-timer" }, { type: "reset-widget" }];
 
 const ready: Event[] = [respond(open, ok(presented())), { type: "widget-ready" }];
+const slow: Event = { type: "load-timeout", code: "script_timeout" };
+const timedOut: Event[] = [slow, { type: "retry" }, slow];
 const submit: Call = { route: "submit", attempt: 1, token: "t1" };
 const submitted: Event[] = [...ready, { type: "token", token: "t1" }];
 
@@ -184,8 +186,8 @@ describe("open errors", () => {
 });
 
 describe("widget failures", () => {
-  const report = (code: string, phase: "load" | "challenge", attempt = 1): Effect[] =>
-    [{ type: "drop-widget" }, { type: "call", call: { route: "report", attempt, code, phase } }];
+  const report = (code: string, phase: "load" | "challenge", priorCode: string, attempt = 1): Effect[] =>
+    [{ type: "drop-widget" }, { type: "call", call: { route: "report", attempt, code, phase, priorCode } }];
 
   it("retries after the first error and reports the second", () => {
     const [first, retry] = run([...ready, { type: "widget-failed", code: "300010", phase: "challenge" }]);
@@ -194,7 +196,7 @@ describe("widget failures", () => {
 
     const [second, effects] = step(first, { type: "widget-failed", code: "600010", phase: "challenge" });
     expect(second.screen).toBe("checking");
-    expect(effects).toEqual(report("600010", "challenge"));
+    expect(effects).toEqual(report("600010", "challenge", "300010"));
   });
 
   it("counts failures across attempts", () => {
@@ -207,7 +209,7 @@ describe("widget failures", () => {
       { type: "widget-failed", code: "300010", phase: "challenge" },
     ]);
     expect(state.screen).toBe("checking");
-    expect(effects).toEqual(report("300010", "challenge", 2));
+    expect(effects).toEqual(report("300010", "challenge", "300010", 2));
   });
 
   it.each(["load_error", "unsupported"])("retries after the first %s and reports the second", (code) => {
@@ -215,7 +217,7 @@ describe("widget failures", () => {
     expect(first).toMatchObject({ screen: "challenge", failures: 1 });
     expect(retry).toEqual([{ type: "retry-widget" }]);
 
-    expect(step(first, { type: "widget-failed", code, phase: "load" })[1]).toEqual(report(code, "load"));
+    expect(step(first, { type: "widget-failed", code, phase: "load" })[1]).toEqual(report(code, "load", code));
   });
 
   it("counts a load error and a challenge error against the same budget", () => {
@@ -225,32 +227,83 @@ describe("widget failures", () => {
       { type: "widget-ready" },
       { type: "widget-failed", code: "300010", phase: "challenge" },
     ]);
-    expect(effects).toEqual(report("300010", "challenge"));
+    expect(effects).toEqual(report("300010", "challenge", "load_error"));
   });
 
   it.each(["load", "challenge"] as const)("ignores a %s failure while the report is in flight", (phase) => {
-    const [state] = run([respond(open, ok(presented())), { type: "load-timeout" }]);
+    const [state] = run([respond(open, ok(presented())), ...timedOut]);
     expect(step(state, { type: "widget-failed", code: "300010", phase })).toEqual([state, []]);
   });
 
-  it("reports a widget that did not render in time", () => {
-    const [, effects] = run([respond(open, ok(presented())), { type: "load-timeout" }]);
-    expect(effects).toEqual(report("load_timeout", "load"));
+  it("offers a retry after the first timeout and reports the second", () => {
+    const [waiting, none] = run([respond(open, ok(presented())), slow]);
+    expect(waiting.screen).toBe("challenge");
+    expect(mainAction(waiting)).toBe("retry");
+    expect(none).toEqual([]);
+
+    const [retried, effects] = step(waiting, { type: "retry" });
+    expect(mainAction(retried)).toBeUndefined();
+    expect(effects).toEqual([{ type: "load-timer" }, { type: "retry-widget" }]);
+    expect(step(retried, { type: "retry" })).toEqual([retried, []]);
+
+    expect(step(retried, { type: "load-timeout", code: "widget_timeout" })[1])
+      .toEqual(report("widget_timeout", "load", "script_timeout"));
+  });
+
+  it("withdraws the retry once the widget is ready and grants another for a later wait", () => {
+    const [state] = run([respond(open, ok(presented())), slow, { type: "retry" }]);
+    const [isReady] = step(state, { type: "widget-ready" });
+    const [restarted] = step(isReady, { type: "widget-failed", code: "300010", phase: "challenge" });
+    const [waiting, effects] = step(restarted, { type: "load-timeout", code: "widget_timeout" });
+    expect(mainAction(waiting)).toBe("retry");
+    expect(effects).toEqual([]);
+    const [again] = step(waiting, { type: "widget-ready" });
+    expect(mainAction(again)).toBeUndefined();
+    expect(step(again, { type: "retry" })).toEqual([again, []]);
+  });
+
+  it("keeps the retry through an automatic retry and reports the second error", () => {
+    const [first, effects] = run([
+      respond(open, ok(presented())), slow, { type: "widget-failed", code: "load_error", phase: "load" },
+    ]);
+    expect(mainAction(first)).toBe("retry");
+    expect(effects).toEqual([{ type: "retry-widget" }]);
+    expect(step(first, { type: "widget-failed", code: "load_error", phase: "load" })[1])
+      .toEqual(report("load_error", "load", "script_timeout"));
+  });
+
+  it("waits again after a timeout that passed during the expiry re-open", () => {
+    const [, effects] = run([
+      respond(open, ok(presented())),
+      { type: "tick", nowMs: 240_000 },
+      slow,
+      respond(open, ok(presented({ remaining_sec: 5 })), 240_000),
+    ]);
+    expect(effects).toEqual([{ type: "load-timer" }]);
+  });
+
+  it("still offers the retry after the expiry re-open, but not while it is in flight", () => {
+    const [opening] = run([respond(open, ok(presented())), slow, { type: "tick", nowMs: 240_000 }]);
+    expect(mainAction(opening)).toBeUndefined();
+    expect(step(opening, { type: "retry" })).toEqual([opening, []]);
+    const [state, effects] = step(opening, respond(open, ok(presented({ remaining_sec: 5 })), 240_000));
+    expect(mainAction(state)).toBe("retry");
+    expect(effects).toEqual([]);
   });
 
   it("ignores the load timeout once the widget rendered", () => {
-    expect(run([...ready, { type: "load-timeout" }])[1]).toEqual([]);
+    expect(run([...ready, slow])[1]).toEqual([]);
   });
 });
 
 describe("report", () => {
-  const sent: Call = { route: "report", attempt: 1, code: "load_timeout", phase: "load" };
-  const reported: Event[] = [respond(open, ok(presented())), { type: "load-timeout" }];
+  const sent: Call = { route: "report", attempt: 1, code: "script_timeout", phase: "load", priorCode: "script_timeout" };
+  const reported: Event[] = [respond(open, ok(presented())), ...timedOut];
 
   it("ignores widget failures after giving up", () => {
     const [state] = run([...reported, respond(sent, fail(503))]);
     expect(step(state, { type: "widget-failed", code: "1", phase: "challenge" })[1]).toEqual([]);
-    expect(step(state, { type: "load-timeout" })[1]).toEqual([]);
+    expect(step(state, slow)[1]).toEqual([]);
   });
 
   it.each(["declined", "queued"])("shows the client failure page for %s", (result) => {

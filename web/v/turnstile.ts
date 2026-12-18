@@ -58,7 +58,7 @@ type WidgetOptions = {
 export function createWidget({ box, language, theme, load = loadTurnstile }: WidgetOptions) {
   let api: Turnstile | undefined;
   let id: string | undefined;
-  let isLoading = false;
+  let pending: Promise<Turnstile> | undefined;
   let isReady = false;
   // What should be on screen; cleared once the page is done with the widget, which stops loads, renders and resets.
   let target: { site: Site; onEvent: (event: WidgetEvent) => void } | undefined;
@@ -103,20 +103,27 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
 
   // Loads the script if it never loaded, then draws the widget. Callers only get here while nothing is drawn.
   function show() {
-    if (!target || isLoading) {
+    if (!target || pending) {
       return;
     }
     if (api) {
       draw(api, target.site, target.onEvent);
       return;
     }
-    isLoading = true;
-    load().then((turnstile) => {
-      isLoading = false;
+    const current = load();
+    pending = current;
+    current.then((turnstile) => {
+      if (pending !== current) {
+        return;
+      }
+      pending = undefined;
       api = turnstile;
       show();
     }, () => {
-      isLoading = false;
+      if (pending !== current) {
+        return;
+      }
+      pending = undefined;
       target?.onEvent({ type: "widget-failed", code: "load_error", phase: "load" });
     });
   }
@@ -129,9 +136,14 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
     retry() {
       if (target && api && id !== undefined) {
         api.reset(id);
-      } else {
-        show();
+        return;
       }
+      if (target && pending) {
+        // A new script element would join the pending request, so cancel that first.
+        window.stop();
+        pending = undefined;
+      }
+      show();
     },
     reset() {
       if (target && api && id !== undefined) {
@@ -139,6 +151,7 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
         api.reset(id);
       }
     },
+    isScriptLoaded: () => api !== undefined,
     drop() {
       target = undefined;
     },
