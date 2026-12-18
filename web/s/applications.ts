@@ -5,6 +5,8 @@ export type Application = {
   id: number;
   status: string;
   reason: string;
+  // What stopped the verification page. Shown only when reason is client_failed.
+  client_error?: string;
   // "query" when missing.
   mode?: "query" | "private";
   // Unix milliseconds.
@@ -50,6 +52,13 @@ const copy = {
       bot_lost_rights: "bot 失去权限",
       error: "处理出错",
     },
+    clientErrors: {
+      script_timeout: "无法验证：验证组件加载超时",
+      widget_timeout: "无法验证：验证组件没有响应",
+      load_error: "无法验证：验证组件加载失败",
+      unsupported: "无法验证：设备不支持",
+    },
+    turnstileError: (code: string) => `无法验证：Turnstile 错误 ${code}`,
     // Shown when these statuses carry no reason.
     statusNotes: {
       missed: "来不及处理",
@@ -89,6 +98,13 @@ const copy = {
       bot_lost_rights: "Bot lost permissions",
       error: "Processing error",
     },
+    clientErrors: {
+      script_timeout: "Couldn't verify: verification timed out while loading",
+      widget_timeout: "Couldn't verify: verification didn't respond",
+      load_error: "Couldn't verify: verification failed to load",
+      unsupported: "Couldn't verify: device not supported",
+    },
+    turnstileError: (code: string) => `Couldn't verify: Turnstile error ${code}`,
     statusNotes: {
       missed: "Not handled in time",
       superseded: "Applied again",
@@ -112,9 +128,17 @@ export function statusLabel(status: string, lang: Language): { text: string; ton
   return text === undefined ? undefined : { text, tone: tones[status] ?? "muted" };
 }
 
-// An unknown reason is not shown.
-export function reasonText({ status, reason }: Pick<Application, "status" | "reason">, lang: Language): string | undefined {
+// An unknown reason is not shown; an unknown client error leaves the plain reason.
+export function reasonText(
+  { status, reason, client_error: clientError = "" }: Pick<Application, "status" | "reason" | "client_error">,
+  lang: Language,
+): string | undefined {
   const strings = copy[lang];
+  if (reason === "client_failed") {
+    return /^\d{6}$/.test(clientError)
+      ? strings.turnstileError(clientError)
+      : lookup(strings.clientErrors, clientError) ?? strings.reasons.client_failed;
+  }
   return reason ? lookup(strings.reasons, reason) : lookup(strings.statusNotes, status);
 }
 

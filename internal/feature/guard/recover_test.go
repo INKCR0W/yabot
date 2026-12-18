@@ -220,12 +220,15 @@ func TestRecoverSendsAUserCausedDecisionWithoutTheDisplayDelay(t *testing.T) {
 	now := r.clock.Now()
 	s := recoverySession(now, chat, 1, 1)
 	s.State, s.Decision, s.Reason, s.DecidingSince = StateDeciding, DecisionDecline, ReasonClientFailed, now
+	s.ClientError = "600010"
 	writeRecoverySessions(t, db, s)
 	startGuardForTest(t, r)
 	answer := r.send()
 	assertFlowRequest(t, answer, answerMethod, sender.Decision, chat, time.Time{},
 		map[string][]string{"chat_join_request_query_id": {s.QueryID}, "result": {"decline"}})
-	answer.Done(sender.Result{Dropped: sender.Shutdown})
+	answer.Done(flowResult(telegram.OK, telegram.ReasonNone))
+	settleRecoveryWrite(t, r, db, keyOf(chat, s.User))
+	assertClientError(t, r, chat, "declined", "600010")
 }
 
 func TestRecoverPreDecisionUsesOnlyGlobalQuota(t *testing.T) {

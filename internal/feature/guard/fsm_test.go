@@ -39,8 +39,14 @@ func stepTestSession(state State) (Session, time.Time, policy) {
 }
 
 func stepTestEvent(kind eventKind, s Session) event {
-	return event{Kind: kind, QueryID: s.QueryID, Seq: s.Seq, For: s.Deadline, Attempt: int(s.Attempts) + 1}
+	ev := event{Kind: kind, QueryID: s.QueryID, Seq: s.Seq, For: s.Deadline, Attempt: int(s.Attempts) + 1}
+	if kind == eventReport {
+		ev.ClientError = stepClientError
+	}
+	return ev
 }
+
+const stepClientError = "600010"
 
 type stepEffects struct {
 	persist  *persistEffect
@@ -655,6 +661,13 @@ func requireStepDeciding(t *testing.T, before, after Session, now time.Time, dec
 	if after.State != StateDeciding || after.Decision != decision || after.Reason != reason || after.Seq != before.Seq+1 ||
 		after.Inflight || !after.DecidingSince.Equal(now) {
 		t.Fatalf("deciding session = %+v, want %q for %q at %v", after, decision, reason, now)
+	}
+	wantError := ""
+	if reason == ReasonClientFailed {
+		wantError = stepClientError
+	}
+	if after.ClientError != wantError {
+		t.Fatalf("client error after a decision for %q = %q, want %q", reason, after.ClientError, wantError)
 	}
 	if effects.persist == nil || effects.persist.Session != after {
 		t.Fatalf("decision effects = %+v, want the decision recorded", effects)

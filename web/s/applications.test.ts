@@ -78,6 +78,23 @@ describe("statuses and reasons", () => {
     expect(reasonText({ status: "failed", reason: "bot_lost_rights" }, "en")).toBe("Bot lost permissions");
   });
 
+  it.each([
+    ["script_timeout", "无法验证：验证组件加载超时", "Couldn't verify: verification timed out while loading"],
+    ["widget_timeout", "无法验证：验证组件没有响应", "Couldn't verify: verification didn't respond"],
+    ["load_error", "无法验证：验证组件加载失败", "Couldn't verify: verification failed to load"],
+    ["unsupported", "无法验证：设备不支持", "Couldn't verify: device not supported"],
+    ["300010", "无法验证：Turnstile 错误 300010", "Couldn't verify: Turnstile error 300010"],
+    ["other", "无法验证", "Couldn't verify"],
+    ["3000101", "无法验证", "Couldn't verify"],
+    ["toString", "无法验证", "Couldn't verify"],
+    [undefined, "无法验证", "Couldn't verify"],
+  ])("explains a client failure with code %s", (code, zh, en) => {
+    const failed = { status: "declined", reason: "client_failed", client_error: code };
+    expect(reasonText(failed, "zh")).toBe(zh);
+    expect(reasonText(failed, "en")).toBe(en);
+    expect(reasonText({ ...failed, reason: "timeout" }, "zh")).toBe("超时未完成");
+  });
+
   it("hides unknown reasons and explains missed and superseded requests without one", () => {
     expect(reasonText({ status: "declined", reason: "something_new" }, "zh")).toBeUndefined();
     expect(reasonText({ status: "declined", reason: "toString" }, "zh")).toBeUndefined();

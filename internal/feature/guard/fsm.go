@@ -41,6 +41,7 @@ type event struct {
 	Seq           uint32
 	For           time.Time // Original Deadline for eventExpire, even when delivery is delayed.
 	Attempt       int
+	ClientError   string // Normalized code, for eventReport.
 	SendResult    sender.Result
 	CheckOutcome  verifier.Outcome
 	CheckedAt     time.Time
@@ -245,6 +246,7 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 		s = present(s, now, p)
 	}
 	if kind == replyReport {
+		s.ClientError = ev.ClientError
 		next, effects := decideShown(s, p.OnClientFail, ReasonClientFailed, now)
 		effects = append(effects, effect{Reply: &replyEffect{Kind: replyReport, Status: http.StatusOK, Result: pendingResult(next.Decision)}})
 		if wasPresenting {

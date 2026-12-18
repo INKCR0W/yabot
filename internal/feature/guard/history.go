@@ -19,7 +19,7 @@ const statusVerifying = "verifying"
 const (
 	activeApplicationsSQL = `SELECT user_id, recv_at, mode FROM guard_sessions
 WHERE chat_id = ? ORDER BY recv_at DESC, user_id DESC`
-	closedApplicationsSQL = `SELECT id, user_id, result, reason, recv_at, mode FROM guard_history
+	closedApplicationsSQL = `SELECT id, user_id, result, reason, recv_at, mode, client_error FROM guard_history
 WHERE chat_id = ? AND (recv_at, id) < (?, ?) ORDER BY recv_at DESC, id DESC LIMIT ?`
 	nextHistoryChatSQL = `SELECT chat_id, recv_at FROM guard_history
 WHERE chat_id > ? ORDER BY chat_id, recv_at LIMIT 1`
@@ -153,7 +153,7 @@ func scanClosedApplication(rows *sql.Rows) (closedApplication, error) {
 	var result Result
 	var reason Reason
 	var mode Mode
-	if err := rows.Scan(&row.cursor.id, &row.UserID, &result, &reason, &row.cursor.at, &mode); err != nil {
+	if err := rows.Scan(&row.cursor.id, &row.UserID, &result, &reason, &row.cursor.at, &mode, &row.ClientError); err != nil {
 		return closedApplication{}, fmt.Errorf("decode guard history %d for application list", row.cursor.id)
 	}
 	row.Status, row.Reason = applicationStatus(result, reason)

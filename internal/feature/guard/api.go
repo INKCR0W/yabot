@@ -46,10 +46,11 @@ type submitBody struct {
 }
 
 type reportBody struct {
-	Attempt *int   `json:"attempt"`
-	Code    string `json:"code"`
-	Phase   string `json:"phase"`
-	Ticket  string `json:"ticket"`
+	Attempt   *int   `json:"attempt"`
+	Code      string `json:"code"`
+	PriorCode string `json:"prior_code"`
+	Phase     string `json:"phase"`
+	Ticket    string `json:"ticket"`
 }
 
 type apiCall struct {
@@ -106,7 +107,8 @@ func (g *Guard) apiHandler(kind eventKind) http.Handler {
 			}
 		case eventReport:
 			b := &call.report
-			valid = api.DecodeJSON(r, b) == nil && b.Attempt != nil && validReportCode(b.Code) && (b.Phase == "load" || b.Phase == "challenge")
+			valid = api.DecodeJSON(r, b) == nil && b.Attempt != nil && validReportCode(b.Code) &&
+				(b.PriorCode == "" || validReportCode(b.PriorCode)) && (b.Phase == "load" || b.Phase == "challenge")
 			ticket, attempt = b.Ticket, b.Attempt
 		case eventSubmit:
 			var b submitBody
@@ -136,6 +138,9 @@ func (g *Guard) apiHandler(kind eventKind) http.Handler {
 		work := &eventWork{source: s, event: event{Kind: kind, QueryID: s.QueryID}, api: call}
 		if attempt != nil {
 			work.event.Attempt = *attempt
+		}
+		if kind == eventReport {
+			work.event.ClientError = normalizeClientError(call.report.Code)
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), apiWait)
 		defer cancel()
@@ -222,12 +227,12 @@ func (g *Guard) prepareAPI(sh *dispatch.Shard, k dispatch.Key, local *shardState
 		w.source = s
 	}
 	if w.event.Kind == eventReport {
-		code := reportCodeGroup(w.api.report.Code)
-		g.metrics.labeled("yabot_turnstile_client_errors_total", "code", code)
-		if code != "other" {
-			code = w.api.report.Code
+		g.metrics.labeled("yabot_turnstile_client_errors_total", "code", reportCodeGroup(w.event.ClientError))
+		attrs := []any{"code", w.event.ClientError, "phase", w.api.report.Phase}
+		if prior := w.api.report.PriorCode; prior != "" {
+			attrs = append(attrs, "prior_code", normalizeClientError(prior))
 		}
-		g.log(w.source, "guard challenge reported by client", slog.LevelInfo, "code", code, "phase", w.api.report.Phase)
+		g.log(w.source, "guard challenge reported by client", slog.LevelInfo, attrs...)
 	}
 	if w.event.Kind == eventSubmit && active {
 		ticket, ok := sh.Admit()
@@ -253,18 +258,29 @@ func validReportCode(code string) bool {
 	return true
 }
 
-func reportCodeGroup(code string) string {
-	// Fixed load-failure codes sent by the Mini App itself.
+// normalizeClientError maps a client-supplied code to the closed set that may be stored and logged.
+func normalizeClientError(code string) string {
 	switch code {
-	case "unsupported", "load_error", "load_timeout":
+	case "unsupported", "load_error", "script_timeout", "widget_timeout":
 		return code
 	}
-	if len(code) == 6 {
-		if _, err := strconv.ParseUint(code, 10, 32); err == nil {
-			return code[:3]
-		}
+	if isTurnstileCode(code) {
+		return code
 	}
 	return "other"
+}
+
+func isTurnstileCode(code string) bool {
+	_, err := strconv.ParseUint(code, 10, 32)
+	return len(code) == 6 && err == nil
+}
+
+// reportCodeGroup expects a normalized code.
+func reportCodeGroup(code string) string {
+	if isTurnstileCode(code) {
+		return code[:3]
+	}
+	return code
 }
 
 func (g *Guard) openResponse(w *eventWork, reply replyEffect) apiResponse {

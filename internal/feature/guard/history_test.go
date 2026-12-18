@@ -15,8 +15,10 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/INKCR0W/yabot/internal/verifier"
 )
 
 const day = 24 * time.Hour
@@ -426,4 +428,91 @@ func TestApplicantsQueryUsesUserAndSessionKeys(t *testing.T) {
 		!strings.Contains(joined, "guard_sessions USING COVERING INDEX sqlite_autoindex_guard_sessions_1") || strings.Contains(joined, "SCAN") {
 		t.Errorf("plan = %s, want the session key and the history user index without scans", joined)
 	}
+}
+
+func assertClientError(t *testing.T, r *runtimeHarness, chat int64, status, want string) {
+	t.Helper()
+	entries, _, err := r.g.Applications(t.Context(), chat, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closed []contract.Application
+	for _, entry := range entries {
+		if entry.Status != statusVerifying {
+			closed = append(closed, entry)
+		}
+	}
+	if len(closed) != 1 || closed[0].Status != status || closed[0].ClientError != want {
+		t.Fatalf("closed applications = %+v, want one %s with client error %q", closed, status, want)
+	}
+}
+
+func TestApplicationsReportTheClientErrorThatDecided(t *testing.T) {
+	const wrongAttempt = `{"attempt":2,"code":"600010","phase":"challenge"}`
+	for _, tc := range []struct {
+		name, endpoint, body, onClientFail, late string
+		supersede                                bool
+		status, want                             string
+	}{
+		{"turnstile code", "report", apiReportBody, "decline", `{"attempt":1,"code":"load_error","phase":"load"}`, false, "declined", "600010"},
+		{"unknown code", "report", `{"attempt":1,"code":"raw-client-text","phase":"load"}`, "queue", "", false, "queued", "other"},
+		{"superseded after a report", "report", apiReportBody, "decline", "", true, "superseded", "600010"},
+		{"superseded before any report", "", "", "decline", "", true, "superseded", ""},
+		{"late report after a failed check", "submit", apiSubmitBody, "decline", apiReportBody, false, "declined", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPrivateRuntime(t, func(d *Deps) {
+				d.Verifiers = guardVerifierRegistry(t, apiVerifier{check: func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+					return verifier.Fail, nil
+				}})
+			})
+			patchRuntimeSettings(t, p.runtimeHarness, apiChat, "on_client_fail", `"`+tc.onClientFail+`"`)
+			receipt := p.accept(apiChat, apiUser, 1, apiQuery)
+			p.db.awaitCommit(t)
+			assertApplicationsAck(t, receipt)
+			p.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
+			p.db.awaitCommit(t)
+			assertGuardError(t, p.guardRoundTrip("report", apiQuery, p.clock.Now(), wrongAttempt), 409, "conflict")
+
+			if tc.endpoint != "" {
+				response := p.startGuardRequest(tc.endpoint, apiQuery, tc.body)
+				p.db.awaitCommit(t)
+				if got := takeRuntime(t, response); got.Code != 200 {
+					t.Fatalf("%s = %d %s", tc.endpoint, got.Code, got.Body)
+				}
+				if got := readGuardSessions(t, p.db.Store); len(got) != 1 || got[0].State != StateDeciding || got[0].ClientError != tc.want {
+					t.Fatalf("stored decision = %+v, want client error %q", got, tc.want)
+				}
+			}
+			if tc.late != "" {
+				if got := p.guardRoundTrip("report", apiQuery, p.clock.Now(), tc.late); got.Code != 200 {
+					t.Fatalf("late report = %d %s", got.Code, got.Body)
+				}
+			}
+			if tc.supersede {
+				next := p.accept(apiChat, apiUser, 2, "next-query")
+				p.db.awaitCommit(t)
+				assertApplicationsAck(t, next)
+				p.send().Done(runtimeShutdownResult())
+				if got := readGuardSessions(t, p.db.Store); len(got) != 1 || got[0].ClientError != "" {
+					t.Fatalf("new session = %+v, want no client error", got)
+				}
+			} else {
+				passDisplayDelay(t, p.runtimeHarness)
+				p.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
+				p.db.awaitCommit(t)
+			}
+			assertClientError(t, p.runtimeHarness, apiChat, tc.status, tc.want)
+		})
+	}
+}
+
+func TestPrivateQueueKeepsTheClientError(t *testing.T) {
+	p := newPrivateRuntime(t, nil)
+	patchRuntimeSettings(t, p.runtimeHarness, apiChat, "on_client_fail", `"queue"`)
+	ticket := p.presentPrivate(t)
+	report := p.startRequest("report", apiUser, `{"attempt":1,"code":"widget_timeout","phase":"load","ticket":"`+ticket+`"}`)
+	p.db.awaitCommit(t)
+	assertGuardJSON(t, takeRuntime(t, report), 200, `{"result":"queued"}`)
+	assertClientError(t, p.runtimeHarness, apiChat, "queued", "widget_timeout")
 }

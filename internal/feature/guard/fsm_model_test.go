@@ -30,6 +30,7 @@ type modelRecord struct {
 	state      State
 	decision   Decision
 	reason     Reason
+	clientErr  string
 	result     Result
 	opened     bool
 	ambiguous  bool
@@ -78,6 +79,9 @@ func modelProject(initial Session, records []modelRecord) Session {
 		}
 		if record.reason != "" {
 			view.Reason = record.reason
+		}
+		if record.clientErr != "" {
+			view.ClientError = record.clientErr
 		}
 		if record.result != "" {
 			view.Result = record.result
@@ -198,6 +202,7 @@ func (r *modelRecord) api(view Session) {
 	}
 	r.timer = 0
 	r.decideShown(r.input.policy.OnClientFail, ReasonClientFailed)
+	r.clientErr = r.input.event.ClientError
 }
 
 func (r *modelRecord) show() {
@@ -721,6 +726,8 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 		event.For = state.Deadline.Add(-time.Second)
 	}
 	switch kind {
+	case eventReport:
+		event.ClientError = []string{"600010", "widget_timeout", "other"}[rng.IntN(3)]
 	case eventCheckResult:
 		check := []verifier.Outcome{verifier.Pass, verifier.Fail, verifier.Retry, verifier.Retry, verifier.Retry}
 		event.CheckOutcome = check[rng.IntN(len(check))]

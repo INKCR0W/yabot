@@ -114,6 +114,7 @@ type Session struct {
 	Deadline      time.Time // Zero until the session enters Presented.
 	Decision      Decision
 	Reason        Reason
+	ClientError   string // Normalized code of the report that decided the session.
 	DecidingSince time.Time
 	P0Ambiguous   bool
 	Seq           uint32

@@ -41,8 +41,55 @@
         "id": 6301178843,
         "status": "queued",
         "reason": "client_failed",
+        "client_error": "script_timeout",
         "mode": "query",
         "requested_at": 1796514000000
+      },
+      {
+        "id": 6200457712,
+        "status": "declined",
+        "reason": "client_failed",
+        "client_error": "widget_timeout",
+        "mode": "private",
+        "requested_at": 1796513700000
+      },
+      {
+        "id": 5338190246,
+        "status": "queued",
+        "reason": "client_failed",
+        "client_error": "load_error",
+        "mode": "query",
+        "requested_at": 1796513400000
+      },
+      {
+        "id": 6480021933,
+        "status": "declined",
+        "reason": "client_failed",
+        "client_error": "unsupported",
+        "mode": "query",
+        "requested_at": 1796513100000
+      },
+      {
+        "id": 6802211457,
+        "status": "queued",
+        "reason": "client_failed",
+        "client_error": "300010",
+        "mode": "query",
+        "requested_at": 1796512800000
+      },
+      {
+        "id": 7010336521,
+        "status": "declined",
+        "reason": "client_failed",
+        "mode": "query",
+        "requested_at": 1796512500000
+      },
+      {
+        "id": 7120459083,
+        "status": "approved",
+        "reason": "admin_handled",
+        "mode": "query",
+        "requested_at": 1796512200000
       },
       {
         "id": 6301178844,

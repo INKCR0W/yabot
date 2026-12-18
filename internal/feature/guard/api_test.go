@@ -513,6 +513,8 @@ func TestGuardAPIStrictRequestBodies(t *testing.T) {
 		{"empty_code", "report", `{"attempt":1,"code":"","phase":"load"}`},
 		{"invalid_code", "report", `{"attempt":1,"code":"bad code","phase":"load"}`},
 		{"long_code", "report", `{"attempt":1,"code":"` + strings.Repeat("x", 65) + `","phase":"load"}`},
+		{"invalid_prior_code", "report", `{"attempt":1,"code":"600010","prior_code":"bad code","phase":"load"}`},
+		{"long_prior_code", "report", `{"attempt":1,"code":"600010","prior_code":"` + strings.Repeat("x", 65) + `","phase":"load"}`},
 		{"invalid_phase", "report", `{"attempt":1,"code":"600010","phase":"retry"}`},
 		{"unknown_report_field", "report", `{"attempt":1,"code":"600010","phase":"load","extra":1}`},
 	} {
@@ -634,14 +636,17 @@ func TestGuardOpenWriteAdmissionFailureKeepsPresentationResultValid(t *testing.T
 
 func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T) {
 	for _, tc := range []struct {
-		name, code, phase, category, logCode, decision, result string
-		p0Completed                                            bool
+		name, code, phase, category, stored, decision, result string
+		p0Completed                                           bool
+		prior, loggedPrior                                    string
 	}{
-		{"presenting", "600010", "challenge", "600", "600010", "decline", "declined", false},
-		{"presented", "script_load_failed", "load", "other", "other", "queue", "queued", true},
-		{"unsupported", "unsupported", "load", "unsupported", "unsupported", "queue", "queued", true},
-		{"load_error", "load_error", "load", "load_error", "load_error", "queue", "queued", true},
-		{"load_timeout", "load_timeout", "load", "load_timeout", "load_timeout", "queue", "queued", true},
+		{"presenting", "600010", "challenge", "600", "600010", "decline", "declined", false, `,"prior_code":"300030"`, "300030"},
+		{"presented", "script_load_failed", "load", "other", "other", "queue", "queued", true, `,"prior_code":"script_load_failed"`, "other"},
+		{"unsupported", "unsupported", "load", "unsupported", "unsupported", "queue", "queued", true, `,"prior_code":""`, ""},
+		{"load_error", "load_error", "load", "load_error", "load_error", "queue", "queued", true, `,"prior_code":"widget_timeout"`, "widget_timeout"},
+		{"script_timeout", "script_timeout", "load", "script_timeout", "script_timeout", "queue", "queued", true, "", ""},
+		{"widget_timeout", "widget_timeout", "load", "widget_timeout", "widget_timeout", "queue", "queued", true, "", ""},
+		{"seven digits", "6000100", "challenge", "other", "other", "queue", "queued", true, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -663,7 +668,7 @@ func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T)
 				assertGuardError(t, r.guardRoundTrip("report", apiQuery, r.clock.Now(), wrongAttempt), 409, "conflict")
 				assertFlowEmpty(t, r.writes)
 
-				body := fmt.Sprintf(`{"attempt":1,"code":%q,"phase":%q}`, tc.code, tc.phase)
+				body := fmt.Sprintf(`{"attempt":1,"code":%q,"phase":%q%s}`, tc.code, tc.phase, tc.prior)
 				report := r.startGuardRequest("report", apiQuery, body)
 				failed := r.write()
 				synctest.Wait()
@@ -699,8 +704,11 @@ func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T)
 					t.Fatal("client report was not logged")
 				}
 				for _, got := range reports {
-					if got.Code != tc.logCode || got.Phase != tc.phase {
-						t.Fatalf("report log code=%q phase=%q, want code=%q phase=%q", got.Code, got.Phase, tc.logCode, tc.phase)
+					if got.Code != tc.stored || got.Phase != tc.phase {
+						t.Fatalf("report log code=%q phase=%q, want code=%q phase=%q", got.Code, got.Phase, tc.stored, tc.phase)
+					}
+					if (got.Prior != nil) != (tc.loggedPrior != "") || got.Prior != nil && *got.Prior != tc.loggedPrior {
+						t.Fatalf("report log = %+v, want prior code %q", got, tc.loggedPrior)
 					}
 				}
 			})

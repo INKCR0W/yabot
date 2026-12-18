@@ -66,9 +66,10 @@ func (l *timerLogs) events(t *testing.T) []timerLog {
 }
 
 type reportLog struct {
-	Message string `json:"msg"`
-	Code    string `json:"code"`
-	Phase   string `json:"phase"`
+	Message string  `json:"msg"`
+	Code    string  `json:"code"`
+	Phase   string  `json:"phase"`
+	Prior   *string `json:"prior_code"`
 }
 
 func (l *timerLogs) reports(t *testing.T) []reportLog {

@@ -31,7 +31,7 @@ export const policy = {
         },
         {
           heading: "已结束的申请记录",
-          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因及验证方式，供群主查看并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。此外按天累计每个群的申请处理数量，不含用户身份，不随申请记录过期，随群数据清除。",
+          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因（验证组件无法运行时，还包括其错误代码）及验证方式，供群主查看并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。此外按天累计每个群的申请处理数量，不含用户身份，不随申请记录过期，随群数据清除。",
         },
         {
           heading: "私信验证",
@@ -131,7 +131,7 @@ export const policy = {
         },
         {
           heading: "Completed application records",
-          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason, and verification method. This supports request processing and lets the group owner review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed. YaBot also keeps daily counts of how join requests ended in each group. These counts contain no user identity and do not expire with the records. They are cleared with the group’s data.",
+          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason (including the error code if the verification component could not run), and verification method. This supports request processing and lets the group owner review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed. YaBot also keeps daily counts of how join requests ended in each group. These counts contain no user identity and do not expire with the records. They are cleared with the group’s data.",
         },
         {
           heading: "Private chat verification",

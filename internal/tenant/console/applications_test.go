@@ -82,6 +82,7 @@ func TestApplicationsReturnLocalRowsWithoutNames(t *testing.T) {
 				{UserID: 1, Status: "verifying", RequestedAt: requested, Mode: "private"},
 				{UserID: 2, Status: "failed", Reason: "chat_closed", RequestedAt: requested.Add(-time.Second), Mode: "query"},
 				{UserID: 3, Status: "declined", Reason: "verify_failed", RequestedAt: requested.Add(-time.Minute), Mode: "query"},
+				{UserID: 4, Status: "queued", Reason: "client_failed", RequestedAt: requested.Add(-time.Hour), Mode: "query", ClientError: "600010"},
 			}, "1699999940123.9", nil
 		}}
 	})
@@ -89,7 +90,8 @@ func TestApplicationsReturnLocalRowsWithoutNames(t *testing.T) {
 	assertResponse(t, response, http.StatusOK, `{"entries":[
 		{"id":1,"status":"verifying","reason":"","requested_at":1700000000123,"mode":"private"},
 		{"id":2,"status":"failed","reason":"chat_closed","requested_at":1699999999123,"mode":"query"},
-		{"id":3,"status":"declined","reason":"verify_failed","requested_at":1699999940123,"mode":"query"}
+		{"id":3,"status":"declined","reason":"verify_failed","requested_at":1699999940123,"mode":"query"},
+		{"id":4,"status":"queued","reason":"client_failed","requested_at":1699996400123,"mode":"query","client_error":"600010"}
 	],"next":"1699999940123.9","retention_days":7}`)
 	if gotChat != fixtureChatID || gotBefore != "1700000000999.12" || gotLimit != 50 {
 		t.Errorf("Applications(%d, %q, %d), want the fixture chat, the cursor and 50", gotChat, gotBefore, gotLimit)

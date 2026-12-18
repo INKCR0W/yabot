@@ -114,7 +114,7 @@ func TestSessionsRoundTripAndUpsert(t *testing.T) {
 			ReqDate: 1712345680, UpdateID: 3, RecvAt: at, PresentBy: at, Deadline: at.Add(time.Minute), Seq: math.MaxUint32},
 		{Chat: -10020, User: 17, QueryID: "deciding", State: StateDeciding, Attempts: 1, ReqDate: 1712345681,
 			UpdateID: 4, RecvAt: at, PresentBy: at, Deadline: at.Add(time.Minute), Decision: DecisionDecline,
-			Reason: ReasonVerifyFailed, DecidingSince: at.Add(2 * time.Second), P0Ambiguous: true, Seq: 4},
+			Reason: ReasonClientFailed, ClientError: "600010", DecidingSince: at.Add(2 * time.Second), P0Ambiguous: true, Seq: 4},
 		{Chat: -10020, User: 17, QueryID: "pre-decision", State: StateDeciding, ReqDate: 1712345682, UpdateID: 5,
 			RecvAt: at, PresentBy: at, Decision: DecisionQueue, Reason: ReasonDisabled, DecidingSince: at, Seq: 5},
 	} {
@@ -181,6 +181,34 @@ recv_at, closed_at) VALUES (?, ?, X'00', ?, ?, ?, ?, ?, ?)`, s.Chat, 18, s.ReqDa
 		if err == nil || !strings.Contains(err.Error(), "CHECK") {
 			t.Fatalf("%s with an unknown mode: %v, want a CHECK failure", name, err)
 		}
+	}
+}
+
+func TestClientErrorMigrationLeavesExistingRowsEmpty(t *testing.T) {
+	dir := storetest.TempDir(t)
+	at := time.UnixMilli(1712345678123).UTC()
+	s := Session{Chat: apiChat, User: 17, QueryID: "before upgrade", State: StateDeciding, ReqDate: 1712345678, UpdateID: 3,
+		RecvAt: at, PresentBy: at, Deadline: at.Add(time.Minute), Decision: DecisionDecline, Reason: ReasonClientFailed, DecidingSince: at, Seq: 2}
+	old := openGuardSchema(t, dir, Migrations()[:4])
+	execGuardSQL(t, old, `INSERT INTO guard_sessions (chat_id, user_id, query_id, state, attempts, opened, req_date, update_id,
+recv_at, present_by, deadline, decision, reason, deciding_since, p0_ambiguous, seq, mode, user_chat_id)
+VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'query', 0)`, s.Chat, s.User, s.QueryID, s.State, s.ReqDate, s.UpdateID,
+		storedTime(s.RecvAt), storedTime(s.PresentBy), storedTime(s.Deadline), s.Decision, s.Reason, storedTime(s.DecidingSince), s.Seq)
+	execGuardSQL(t, old, `INSERT INTO guard_history (chat_id, user_id, query_hash, req_date, update_id, result, reason,
+recv_at, closed_at, mode) VALUES (?, 18, X'00', ?, ?, ?, ?, ?, ?, 'query')`, s.Chat, s.ReqDate, s.UpdateID, ResultDeclined,
+		ReasonClientFailed, at.UnixMilli(), at.UnixMilli())
+	if err := old.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	db := openGuardTestStore(t, dir)
+	if got := readGuardSessions(t, db); !slices.Equal(got, []Session{s}) {
+		t.Fatalf("sessions after upgrade = %+v, want %+v", got, s)
+	}
+	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Store = db })
+	entries, _, err := r.g.Applications(t.Context(), apiChat, "", 50)
+	if err != nil || len(entries) != 2 || entries[1].Reason != string(ReasonClientFailed) || entries[1].ClientError != "" {
+		t.Fatalf("applications after upgrade = %+v, %v, want the old row without a client error", entries, err)
 	}
 }
 
