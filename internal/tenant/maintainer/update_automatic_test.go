@@ -9,17 +9,20 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 func TestAutomaticUpdate(t *testing.T) {
 	const (
-		edge       = "v1.0.4-edge.2"
-		install    = "install v1.0.5"
-		switchTo   = "switch v1.0.5"
-		offer      = "v1.0.5 is available. Current version: v1.0.3. [Update|update:v1.0.5]"
-		offerEdge  = "v1.0.4-edge.3 is available. Current version: v1.0.3. [Update|update:v1.0.4-edge.3]"
-		confirm    = " will upgrade the database. [Update anyway|update_confirm:"
-		rolledBack = "v1.0.5 failed to start. YaBot is back on v1.0.3."
+		edge        = "v1.0.4-edge.2"
+		install     = "install v1.0.5"
+		switchTo    = "switch v1.0.5"
+		offer       = "v1.0.5 is available. Current version: v1.0.3. [Update|update:v1.0.5]"
+		offerEdge   = "v1.0.4-edge.3 is available. Current version: v1.0.3. [Update|update:v1.0.4-edge.3]"
+		confirm     = " will upgrade the database. [Update anyway|update_confirm:"
+		started     = "Updating to v1.0.5. You will be notified when it is done."
+		startedEdge = "Updating to v1.0.4-edge.3. You will be notified when it is done."
+		rolledBack  = "v1.0.5 failed to start. YaBot is back on v1.0.3."
 	)
 	migrates := func(context.Context) (bool, error) { return true, nil }
 	for _, tc := range []struct {
@@ -30,9 +33,9 @@ func TestAutomaticUpdate(t *testing.T) {
 		sent   []string // To each maintainer.
 		logs   string
 	}{
-		{name: "installs silently", events: []string{install, switchTo}},
+		{name: "installs", events: []string{install, switchTo}, sent: []string{started}},
 		{name: "replaced edge version", offer: edge, setUp: func(_ *testing.T, f *updateFixture) { f.published = "v1.0.4-edge.3" },
-			events: []string{"install " + edge, "switch v1.0.4-edge.3"}},
+			events: []string{"install " + edge, "switch v1.0.4-edge.3"}, sent: []string{startedEdge}},
 		{name: "database upgrade", setUp: func(_ *testing.T, f *updateFixture) { f.install = migrates },
 			events: []string{install}, sent: []string{"v1.0.5" + confirm + "v1.0.5]"}},
 		{name: "database upgrade by a replaced edge version", offer: edge, setUp: func(_ *testing.T, f *updateFixture) {
@@ -43,12 +46,12 @@ func TestAutomaticUpdate(t *testing.T) {
 		}, events: []string{install}, sent: []string{offer}, logs: "ERROR update failed [release v1.0.5 error bad hash]"},
 		{name: "switch of a replaced edge version fails", offer: edge, setUp: func(_ *testing.T, f *updateFixture) {
 			f.published, f.switchErr = "v1.0.4-edge.3", errors.New("no listener")
-		}, events: []string{"install " + edge, "switch v1.0.4-edge.3"}, sent: []string{offerEdge},
+		}, events: []string{"install " + edge, "switch v1.0.4-edge.3"}, sent: []string{startedEdge, offerEdge},
 			logs: "ERROR update failed [release v1.0.4-edge.3 error no listener]"},
 		{name: "failed before", setUp: func(_ *testing.T, f *updateFixture) { f.component.NotifyRolledBack("v1.0.5") },
 			sent: []string{rolledBack, offer}},
 		{name: "newer than the failed release", setUp: func(_ *testing.T, f *updateFixture) { f.component.NotifyRolledBack("v1.0.4") },
-			events: []string{install, switchTo}, sent: []string{strings.Replace(rolledBack, "v1.0.5", "v1.0.4", 1)}},
+			events: []string{install, switchTo}, sent: []string{strings.Replace(rolledBack, "v1.0.5", "v1.0.4", 1), started}},
 		{name: "turned off", setUp: func(t *testing.T, f *updateFixture) {
 			requireStatus(t, f.request(t, "PUT", updatesPath, `{"automatic":false}`, maintainerID), 200)
 		}, sent: []string{offer}},
@@ -64,6 +67,7 @@ func TestAutomaticUpdate(t *testing.T) {
 				f := newAutomaticFixture(t)
 				if tc.setUp != nil {
 					tc.setUp(t, f)
+					synctest.Wait()
 				}
 				if tc.offer == "" {
 					tc.offer = "v1.0.5"
@@ -83,6 +87,52 @@ func TestAutomaticUpdate(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAutomaticUpdateWaitsForItsMessages(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newAutomaticFixture(t)
+		f.languages = map[int64]string{otherMaintainer: "zh"}
+		delivered := make(chan struct{})
+		f.tg.hook = func(r *http.Request) error {
+			if r.Form.Get("chat_id") == fmt.Sprint(maintainerID) {
+				<-r.Context().Done() // Must not keep the update or the other maintainer waiting forever.
+				return r.Context().Err()
+			}
+			<-delivered
+			return nil
+		}
+		f.component.OfferUpdate("v1.0.5")
+		time.Sleep(45 * time.Second)
+		f.handle(otherMaintainer, "update:v1.0.5")
+		f.expectEvents(t, "install v1.0.5")
+		close(delivered)
+		f.expectAnswers(t, "正在更新，请稍候。")
+		f.expectEvents(t, "install v1.0.5", "switch v1.0.5")
+		want := []string{"71 Updating to v1.0.5. You will be notified when it is done.", "72 开始更新到 v1.0.5，完成后会再通知你。"}
+		if got := f.notices(); !slices.Equal(got, want) {
+			t.Errorf("notices = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestShutdownWhileAnnouncingAutomaticUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newAutomaticFixture(t)
+		f.tg.hang("Updating")
+		f.component.OfferUpdate("v1.0.5")
+		synctest.Wait()
+		start := time.Now()
+		f.shutDown()
+		if err := f.component.Stop(t.Context()); err != nil || time.Since(start) != 0 {
+			t.Errorf("Stop = %v after %v, want an immediate return", err, time.Since(start))
+		}
+		time.Sleep(time.Minute)
+		f.expectEvents(t, "install v1.0.5")
+		if got := f.notices(); len(got) != 1 {
+			t.Errorf("notices = %q, want none after the shutdown began", got)
+		}
+	})
 }
 
 func TestAutomaticUpdateYieldsToAnnouncements(t *testing.T) {

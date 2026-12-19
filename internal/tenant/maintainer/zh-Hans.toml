@@ -7,6 +7,7 @@ available = 'YaBot {version} 已发布，当前版本 {current}。<a href="{url}
 downloading = "正在下载并检查 {version}，期间服务照常运行。"
 migrates = "{version} 会升级数据库。更新后如果无法启动，不能自动退回，需要在服务器上恢复快照，快照之后的数据会丢失。"
 switching = "正在切换到 {version}，完成后会再通知你。"
+started = "开始更新到 {version}，完成后会再通知你。"
 failed = "没有更新到 {version}，服务不受影响。原因见服务器日志。"
 postponed = "公告正在发送，暂未切换到 {version}。"
 updated = "已更新到 {version}。"

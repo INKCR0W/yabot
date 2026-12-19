@@ -132,17 +132,30 @@ func (m *Maintainer) startUpdate(c updateClick) (refusal string) {
 func (m *Maintainer) startAutomaticUpdate(version string) bool {
 	isStarted, _ := m.reserveUpdate(func(ctx context.Context) {
 		m.runUpdate(ctx, version, false, func(text, action, version string) {
-			switch action {
-			case updateConfirmAction:
+			switch text {
+			case "switching":
+				m.announceAutomaticUpdate(ctx, version)
+			case "migrates":
 				m.notify(notice{
 					text: text, version: version, label: "confirm", action: action, args: i18n.Args{"version": version},
 				})
-			case updateAction:
+			case "failed", "postponed":
 				m.notifyAvailable(version)
 			}
 		})
 	})
 	return isStarted
+}
+
+// announceAutomaticUpdate waits for each message, within a limit, because the switch would drop it.
+func (m *Maintainer) announceAutomaticUpdate(ctx context.Context, version string) {
+	for _, id := range m.deps.Maintainers {
+		if ctx.Err() != nil {
+			return
+		}
+		c := updateClick{userID: id, language: i18n.Resolve(m.deps.UserLanguage(id)), version: version}
+		m.showProgress(ctx, &c, "started", "")
+	}
 }
 
 // reserveUpdate takes the update slot and runs update in the background. Without a refusal it may still not start,
