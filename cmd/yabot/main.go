@@ -31,6 +31,7 @@ func run() int {
 	flags := flag.NewFlagSet("yabot", flag.ContinueOnError)
 	configPath := flags.String("config", "config.toml", "path to the TOML configuration file")
 	showVersion := flags.Bool("version", false, "print the version and exit")
+	checkOnly := flags.Bool("check", false, "check that this program can start with the configuration and database, then exit")
 	// Argument values are never echoed in case a secret was passed by mistake.
 	flags.SetOutput(io.Discard)
 	err := flags.Parse(os.Args[1:])
@@ -53,6 +54,10 @@ func run() int {
 			return 1
 		}
 		return 0
+	}
+
+	if *checkOnly {
+		return printCheck(context.Background(), *configPath, os.LookupEnv, os.Stdout, os.Stderr)
 	}
 
 	cfg, err := config.Load(*configPath, os.LookupEnv)

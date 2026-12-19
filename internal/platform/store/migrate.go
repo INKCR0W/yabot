@@ -61,13 +61,11 @@ func (s *Store) Migrate(ctx context.Context, sets ...[]Migration) error {
 	if err != nil {
 		return err
 	}
-	current, hasTable, err := s.migrationVersions(ctx, components)
+	current, hasTable, err := migrationVersions(ctx, s.write, components)
 	if err != nil {
 		return err
 	}
-	needsMigration := slices.ContainsFunc(components, func(component migrationComponent) bool {
-		return current[component.name] < len(component.migrations)
-	})
+	needsMigration := hasPendingMigrations(components, current)
 	var marker *upgradeMarker
 	if hasTable || needsMigration {
 		if _, err := s.write.ExecContext(ctx, createUpgradeTable); err != nil {
@@ -98,6 +96,12 @@ func (s *Store) Migrate(ctx context.Context, sets ...[]Migration) error {
 		return s.clearUpgradeMarker(ctx)
 	}
 	return nil
+}
+
+func hasPendingMigrations(components []migrationComponent, current map[string]int) bool {
+	return slices.ContainsFunc(components, func(component migrationComponent) bool {
+		return current[component.name] < len(component.migrations)
+	})
 }
 
 func readUpgradeMarker(ctx context.Context, db *sql.DB) (*upgradeMarker, error) {
@@ -243,9 +247,9 @@ func migrationTarget(components []migrationComponent) string {
 	return hex.EncodeToString(sum[:backupTargetHexLen/2])
 }
 
-func (s *Store) migrationVersions(ctx context.Context, components []migrationComponent) (map[string]int, bool, error) {
+func migrationVersions(ctx context.Context, db *sql.DB, components []migrationComponent) (map[string]int, bool, error) {
 	var hasTable bool
-	err := s.write.QueryRowContext(ctx, `SELECT EXISTS (
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = 'schema_migrations'
 	)`).Scan(&hasTable)
 	if err != nil {
@@ -258,7 +262,7 @@ func (s *Store) migrationVersions(ctx context.Context, components []migrationCom
 	for _, component := range components {
 		known[component.name] = len(component.migrations)
 	}
-	rows, err := s.write.QueryContext(ctx, `SELECT component, MAX(version)
+	rows, err := db.QueryContext(ctx, `SELECT component, MAX(version)
 		FROM main.schema_migrations GROUP BY component ORDER BY component`)
 	if err != nil {
 		return nil, true, fmt.Errorf("query store migration versions: %w", err)

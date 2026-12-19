@@ -74,10 +74,16 @@ func assemble(ctx context.Context, a assembly) ([]app.Component, error) {
 	return components, nil
 }
 
+func migrations() [][]store.Migration {
+	return [][]store.Migration{
+		peerlist.Migrations(), settings.Migrations(), chats.Migrations(),
+		guard.Migrations(), maintainer.Migrations(), ingress.Migrations(), prefs.Migrations(),
+	}
+}
+
 func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, error) {
 	cfg, log, set := a.cfg, a.log, a.metrics
-	if err := db.Migrate(ctx, peerlist.Migrations(), settings.Migrations(), chats.Migrations(),
-		guard.Migrations(), maintainer.Migrations(), ingress.Migrations(), prefs.Migrations()); err != nil {
+	if err := db.Migrate(ctx, migrations()...); err != nil {
 		return nil, fmt.Errorf("migrate store: %w", err)
 	}
 	hmacKey, err := cfg.Security.HMACKeyBytes()

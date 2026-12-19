@@ -234,8 +234,7 @@ func isNilHealthRegistry(registry HealthRegistry) bool {
 }
 
 func openPool(ctx context.Context, path string, params url.Values, limit int) (*sql.DB, error) {
-	dsn := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(path), RawQuery: params.Encode()}
-	db, err := sql.Open("sqlite", dsn.String())
+	db, err := openDatabase(path, params)
 	if err != nil {
 		return nil, err
 	}
@@ -249,6 +248,11 @@ func openPool(ctx context.Context, path string, params url.Values, limit int) (*
 		return db, fmt.Errorf("journal mode is %q, want wal", mode)
 	}
 	return db, nil
+}
+
+func openDatabase(path string, params url.Values) (*sql.DB, error) {
+	dsn := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(path), RawQuery: params.Encode()}
+	return sql.Open("sqlite", dsn.String())
 }
 
 // Read returns a store-owned pool. Callers must release its rows, transactions and borrowed connections before Stop.
