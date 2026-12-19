@@ -19,7 +19,7 @@ const noticeQueueSize = 8
 type notice struct {
 	text    string
 	args    i18n.Args
-	version string // Version that the update button installs. Empty means no button.
+	version string // Version that the update button asks for. Empty means no button.
 }
 
 // NotifyUpdated queues the news that the running release has been confirmed. It returns immediately.

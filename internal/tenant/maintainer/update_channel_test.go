@@ -21,6 +21,12 @@ func TestUpdateChannelDefaultsToRunningVersion(t *testing.T) {
 				f.component = nil
 				assertJSON(t, f.request(t, "GET", updatesPath, "", maintainerID), 200, updatesBody(tc.version, tc.want, true))
 			}
+			// A chosen channel survives a restart even when it is not the default of the running version.
+			for _, channel := range []string{"stable", "edge"} {
+				requireStatus(t, f.request(t, "PUT", updatesPath, fmt.Sprintf(`{"channel":%q}`, channel), maintainerID), 200)
+				f.component = nil
+				assertJSON(t, f.request(t, "GET", updatesPath, "", maintainerID), 200, updatesBody(tc.version, channel, true))
+			}
 		})
 	}
 }
