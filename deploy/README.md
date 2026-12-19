@@ -235,7 +235,7 @@ You must [upgrade by image](#upgrade-by-image) instead if:
 - The current version does not have the update button yet (the first upgrade from such a version).
 - You built the program yourself, or use a prerelease image such as `-rc`.
 - `update.check = false`.
-- The new version changed the signing key (its release notes say so). The old version then sends no notice, and `update check failed` in its log mentions `manifest signature does not match`.
+- The new version changed the signing key (the notes of a published release say so). The old version then sends no notice, and every `update check failed` in its log mentions `manifest signature does not match`. With rolling updates, a check also fails while a new build is being published; this clears up once the build is complete.
 
 #### Update with the button
 
@@ -305,7 +305,7 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### Rollback
 
-1. Set `image` in `docker-compose.yml` to the version recorded before the upgrade, such as `inkcrow/yabot:1.2.3` (image tags do not have the leading `v` of the version; a recorded digest is used as it is, like `inkcrow/yabot@sha256:…`), then run `docker compose pull`. Do not continue if the pull fails: development builds installed with the button (`v1.2.1-edge.57`) have no image of their own, so this procedure cannot return to them.
+1. Set `image` in `docker-compose.yml` to the version recorded before the upgrade, such as `inkcrow/yabot:1.2.3` (image tags do not have the leading `v` of the version; a recorded digest is used as it is, like `inkcrow/yabot@sha256:…`), then run `docker compose pull`. Do not continue if the pull fails: development builds installed with the button (`v1.2.1-edge.57`) have no image of their own, so this procedure cannot return to them. If a development build does not start, wait until a fix is published, set `image` to `inkcrow/yabot:edge`, then run `docker compose pull` and `docker compose up -d`.
 2. Stop the container: `docker compose stop`.
 3. Delete versions installed with the button: `rm -rf data/release`.
 4. Restore the config: `cp config.toml.bak config.toml` (the old version does not recognize new config keys and fails with `unknown TOML keys`).
@@ -318,7 +318,7 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### Restore
 
-Restore into the version that matches the snapshot. A daily snapshot matches the version that was [running](#find-the-running-version) when it was taken; a pre-migration snapshot `yabot-premigrate-*.db` matches the version **before** the upgrade. On another machine, set `image` to that version (for a version that is not a release, the digest recorded at that time), and do not copy `data/release/`.
+Restore into the version that matches the snapshot. A daily snapshot matches the version that was [running](#find-the-running-version) when it was taken; a pre-migration snapshot `yabot-premigrate-*.db` matches the version **before** the upgrade. On another machine, set `image` to that version (for a version that is not a release, the digest recorded at that time; a development build installed with the button has no digest, so use an `inkcrow/yabot:edge` image that is not older than it, and run `docker compose pull` first), and do not copy `data/release/`.
 
 Run as root during a maintenance window, with `snapshot` set to the snapshot to use (a file in `data/backup/` or one fetched from off-site):
 

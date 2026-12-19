@@ -228,7 +228,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 - 当前版本还没有更新按钮（从这类版本第一次升级时）。
 - 使用自行构建的程序，或 `-rc` 等预发布镜像。
 - `update.check = false`。
-- 新版本更换了签名密钥（发布说明会写明）。旧版本此时收不到通知，日志中的 `update check failed` 带有 `manifest signature does not match`。
+- 新版本更换了签名密钥（正式版的发布说明会写明）。旧版本此时收不到通知，日志中的 `update check failed` 每次都带有 `manifest signature does not match`。使用滚动更新时，如果正好在发布新版本，检查也会失败，发布完成后会自行恢复。
 
 #### 用按钮更新
 
@@ -297,7 +297,7 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### 回滚
 
-1. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的版本，例如 `inkcrow/yabot:1.2.3`（镜像标签不带版本号开头的 `v`；记录的是 digest 时，直接填写 `inkcrow/yabot@sha256:…`），然后执行 `docker compose pull`。拉取失败时不要继续：用按钮安装的开发版本（`v1.2.1-edge.57`）没有对应的镜像，不能用此方法退回。
+1. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的版本，例如 `inkcrow/yabot:1.2.3`（镜像标签不带版本号开头的 `v`；记录的是 digest 时，直接填写 `inkcrow/yabot@sha256:…`），然后执行 `docker compose pull`。拉取失败时不要继续：用按钮安装的开发版本（`v1.2.1-edge.57`）没有对应的镜像，不能用此方法退回。开发版本无法启动时，等修复发布后，将 `image` 改为 `inkcrow/yabot:edge`，再执行 `docker compose pull` 和 `docker compose up -d`。
 2. 停止容器：`docker compose stop`。
 3. 删除用按钮安装的版本：`rm -rf data/release`。
 4. 还原配置：`cp config.toml.bak config.toml`（旧版本无法识别新配置项，会报 `unknown TOML keys`）。
@@ -311,7 +311,7 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### 恢复
 
-恢复到与快照对应的版本：每日快照对应生成时[运行的版本](#查看运行中的版本)，迁移前快照 `yabot-premigrate-*.db` 对应升级**之前**的版本。在其他机器恢复时，将 `image` 设为该版本（非正式版使用当时记录的 digest），不要复制 `data/release/`。
+恢复到与快照对应的版本：每日快照对应生成时[运行的版本](#查看运行中的版本)，迁移前快照 `yabot-premigrate-*.db` 对应升级**之前**的版本。在其他机器恢复时，将 `image` 设为该版本（非正式版使用当时记录的 digest；用按钮安装的开发版本没有 digest，使用不早于它的 `inkcrow/yabot:edge`，并先执行 `docker compose pull`），不要复制 `data/release/`。
 
 在维护窗口内以 root 身份执行，将 `snapshot` 改为要使用的快照（`data/backup/` 中的文件或从异机取回的文件）：
 
