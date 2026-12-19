@@ -20,7 +20,7 @@ type ReadinessDeps struct {
 	// OnReady runs once when the program becomes ready, before any OnUpdate call. isConfirmed reports whether
 	// that ended the trial of this release. It must return immediately. Nil is allowed.
 	OnReady func(isConfirmed bool)
-	// OnUpdate receives each newer version once. It must return immediately. Nil means that the version is only logged.
+	// OnUpdate receives each newer version once, and again after CheckNow. It must return immediately. Nil means that the version is only logged.
 	OnUpdate func(version string)
 }
 
@@ -109,6 +109,7 @@ func (r *Readiness) watchUpdates(ctx context.Context) {
 	for {
 		select {
 		case <-r.checkDue:
+			clear(announced)
 		case <-ticker.C:
 		case <-ctx.Done():
 			return

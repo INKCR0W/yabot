@@ -3,6 +3,7 @@
   "body": {
     "version": "v1.2.0",
     "channel": "stable",
+    "automatic": false,
     "enabled": true
   }
 }

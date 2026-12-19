@@ -118,37 +118,69 @@ func (m *Maintainer) startUpdate(c updateClick) (refusal string) {
 	if !m.deps.Updates.Ready() {
 		return "not_ready"
 	}
+	_, refusal = m.reserveUpdate(func(ctx context.Context) {
+		m.runUpdate(ctx, c.version, c.isConfirmed, func(text, action, version string) {
+			c.version = version
+			m.showProgress(ctx, &c, text, action)
+		})
+	})
+	return refusal
+}
+
+// startAutomaticUpdate reports whether it started. Once started, it asks the maintainers itself if it cannot finish,
+// unless the service is stopping.
+func (m *Maintainer) startAutomaticUpdate(version string) bool {
+	isStarted, _ := m.reserveUpdate(func(ctx context.Context) {
+		m.runUpdate(ctx, version, false, func(text, action, version string) {
+			switch action {
+			case updateConfirmAction:
+				m.notify(notice{
+					text: text, version: version, label: "confirm", action: action, args: i18n.Args{"version": version},
+				})
+			case updateAction:
+				m.notifyAvailable(version)
+			}
+		})
+	})
+	return isStarted
+}
+
+// reserveUpdate takes the update slot and runs update in the background. Without a refusal it may still not start,
+// if the service is stopping.
+func (m *Maintainer) reserveUpdate(update func(context.Context)) (isStarted bool, refusal string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
 	case m.isAnnouncing():
-		return "announcing"
+		return false, "announcing"
 	case m.isUpdating:
-		return "in_progress"
-	case m.running && m.service.Err() == nil:
-		m.isUpdating = true
-		ctx := m.service
-		m.updates.Go(func() { m.runUpdate(ctx, &c) })
+		return false, "in_progress"
+	case !m.running || m.service.Err() != nil:
+		return false, ""
 	}
-	return ""
+	m.isUpdating = true
+	ctx := m.service
+	m.updates.Go(func() { update(ctx) })
+	return true, ""
 }
 
-// runUpdate keeps the update slot after a successful switch, because the process is about to be replaced.
-func (m *Maintainer) runUpdate(ctx context.Context, c *updateClick) {
-	m.showProgress(ctx, c, "downloading", "")
-	installed, migrates, err := m.deps.Updates.Updater.Install(ctx, c.version)
+// runUpdate calls show at each step with the version concerned. The action is the way to go on from there, if any.
+// It keeps the update slot after a successful switch, because the process is about to be replaced.
+func (m *Maintainer) runUpdate(ctx context.Context, version string, isConfirmed bool, show func(text, action, version string)) {
+	show("downloading", "", version)
+	installed, migrates, err := m.deps.Updates.Updater.Install(ctx, version)
 	if err == nil {
-		c.version = installed
+		version = installed
 		// Shutdown may have begun after the check passed.
 		err = ctx.Err()
 	}
 	if err != nil {
-		m.failUpdate(ctx, c, err)
+		m.failUpdate(ctx, version, err, show)
 		return
 	}
-	if migrates && !c.isConfirmed {
+	if migrates && !isConfirmed {
 		m.releaseUpdate()
-		m.showProgress(ctx, c, "migrates", updateConfirmAction)
+		show("migrates", updateConfirmAction, version)
 		return
 	}
 	m.mu.Lock()
@@ -156,27 +188,27 @@ func (m *Maintainer) runUpdate(ctx context.Context, c *updateClick) {
 	m.mu.Unlock()
 	if isAnnouncing {
 		m.releaseUpdate()
-		m.showProgress(ctx, c, "postponed", updateAction)
+		show("postponed", updateAction, version)
 		return
 	}
-	m.showProgress(ctx, c, "switching", "")
+	show("switching", "", version)
 	err = ctx.Err()
 	if err == nil {
-		err = m.deps.Updates.Switch(c.version)
+		err = m.deps.Updates.Switch(version)
 	}
 	if err != nil {
-		m.failUpdate(ctx, c, err)
+		m.failUpdate(ctx, version, err, show)
 	}
 }
 
-func (m *Maintainer) failUpdate(ctx context.Context, c *updateClick, err error) {
+func (m *Maintainer) failUpdate(ctx context.Context, version string, err error, show func(text, action, version string)) {
 	if ctx.Err() != nil {
-		m.deps.Log.Log(ctx, slog.LevelInfo, "update canceled by shutdown", "release", c.version, "error", err)
+		m.deps.Log.Log(ctx, slog.LevelInfo, "update canceled by shutdown", "release", version, "error", err)
 		return
 	}
-	m.deps.Log.Log(ctx, slog.LevelError, "update failed", "release", c.version, "error", err)
+	m.deps.Log.Log(ctx, slog.LevelError, "update failed", "release", version, "error", err)
 	m.releaseUpdate()
-	m.showProgress(ctx, c, "failed", updateAction)
+	show("failed", updateAction, version)
 }
 
 // releaseUpdate must precede the edit that offers a button, or a quick click would be refused.

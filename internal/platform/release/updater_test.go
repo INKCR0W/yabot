@@ -877,7 +877,7 @@ func TestReadinessChecksNow(t *testing.T) {
 			r.CheckNow()
 		}
 		expect("requests during a check", stable, stable, edge)
-		if want := []string{newVersion, edgeVersion}; !slices.Equal(announced, want) {
+		if want := []string{newVersion, newVersion, edgeVersion}; !slices.Equal(announced, want) {
 			t.Errorf("announced %q, want %q", announced, want)
 		}
 		cancel()

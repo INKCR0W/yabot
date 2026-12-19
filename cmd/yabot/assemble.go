@@ -266,7 +266,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	miniApp.Mount(owners)
 
 	readiness = release.NewReadiness(release.ReadinessDeps{
-		Manager: a.releases, Updater: a.updater, Channel: maintainers.UpdateChannel, OnUpdate: maintainers.NotifyAvailable,
+		Manager: a.releases, Updater: a.updater, Channel: maintainers.UpdateChannel, OnUpdate: maintainers.OfferUpdate,
 		OnReady: func(isConfirmed bool) {
 			if isConfirmed {
 				maintainers.NotifyUpdated()

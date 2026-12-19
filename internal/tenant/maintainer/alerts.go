@@ -20,10 +20,13 @@ const settingsSchema = `CREATE TABLE maintainer_settings (
 
 const updateChannelSQL = `ALTER TABLE maintainer_settings ADD COLUMN update_channel TEXT NOT NULL DEFAULT '';`
 
+const autoUpdateSQL = `ALTER TABLE maintainer_settings ADD COLUMN auto_update INTEGER NOT NULL DEFAULT 0;`
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: "maintainer", Version: 1, SQL: settingsSchema},
 		{Component: "maintainer", Version: 2, SQL: updateChannelSQL},
+		{Component: "maintainer", Version: 3, SQL: autoUpdateSQL},
 	}
 }
 
@@ -47,10 +50,10 @@ type statusChannel struct {
 func (m *Maintainer) Start(ctx context.Context) error {
 	var config alertSettings
 	var channelID sql.NullInt64
-	var updates release.Channel
+	var updates updateSettings
 	err := m.deps.Store.Read().QueryRowContext(ctx, `
-		SELECT alert_maintainers, status_channel_id, update_channel FROM maintainer_settings WHERE id = 1
-	`).Scan(&config.maintainers, &channelID, &updates)
+		SELECT alert_maintainers, status_channel_id, update_channel, auto_update FROM maintainer_settings WHERE id = 1
+	`).Scan(&config.maintainers, &channelID, &updates.channel, &updates.isAutomatic)
 	switch {
 	case err == nil:
 		config.channelID = channelID.Int64
@@ -59,11 +62,11 @@ func (m *Maintainer) Start(ctx context.Context) error {
 	default:
 		return fmt.Errorf("load maintainer settings: %w", err)
 	}
-	if updates == "" {
-		updates = release.ChannelOf(m.deps.Version)
+	if updates.channel == "" {
+		updates.channel = release.ChannelOf(m.deps.Version)
 	}
 	m.alerts.Store(&config)
-	m.updateChannel.Store(&updates)
+	m.updateSettings.Store(&updates)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.stopping() {

@@ -18,7 +18,6 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
-	"github.com/INKCR0W/yabot/internal/platform/release"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -74,13 +73,14 @@ type Deps struct {
 var translations embed.FS
 
 type Maintainer struct {
-	deps          Deps
-	alerts        atomic.Pointer[alertSettings]
-	updateChannel atomic.Pointer[release.Channel]
-	queue         chan alertJob
-	notices       chan notice
-	stop          chan struct{}
-	updates       sync.WaitGroup
+	deps           Deps
+	alerts         atomic.Pointer[alertSettings]
+	updateSettings atomic.Pointer[updateSettings]
+	queue          chan alertJob
+	notices        chan notice
+	stop           chan struct{}
+	updates        sync.WaitGroup
+	failedRelease  string // Never installed automatically. Set before the first OfferUpdate.
 
 	mu           sync.Mutex
 	running      bool

@@ -68,7 +68,37 @@ func TestUpdateChannelSwitchChecksOnce(t *testing.T) {
 	}
 }
 
-func TestUpdateChannelRejectedRequests(t *testing.T) {
+func TestAutomaticUpdatesAreIndependentOfOtherSettings(t *testing.T) {
+	f := newUpdateFixture(t)
+	for _, step := range []struct {
+		version, body string // Version that runs from here on.
+		channel       string
+		isAutomatic   bool
+		checked       []string
+	}{
+		{"v1.0.3", `{"automatic":true}`, "stable", true, []string{"stable"}},
+		{"v1.0.3", `{"automatic":true}`, "stable", true, []string{"stable"}},
+		// The channel was never chosen, so it still follows the running version.
+		{"v1.0.4-edge.2", `{"automatic":true}`, "edge", true, []string{"stable"}},
+		{"v1.0.4-edge.2", `{"channel":"stable"}`, "stable", true, []string{"stable", "stable"}},
+		{"v1.0.4-edge.2", `{"automatic":false}`, "stable", false, []string{"stable", "stable"}},
+		{"v1.0.4-edge.2", `{"channel":"edge","automatic":true}`, "edge", true, []string{"stable", "stable", "edge"}},
+	} {
+		if f.deps.Version != step.version {
+			f.deps.Version, f.component = step.version, nil
+		}
+		want := automaticBody(step.version, step.channel, step.isAutomatic, true)
+		assertJSON(t, f.request(t, "PUT", updatesPath, step.body, maintainerID), 200, want)
+		if !slices.Equal(f.checked, step.checked) {
+			t.Errorf("checked %q after %s, want %q", f.checked, step.body, step.checked)
+		}
+		requireStatus(t, f.request(t, "PUT", alertsPath, clearChannel, maintainerID), 200)
+		f.component = nil
+		assertJSON(t, f.request(t, "GET", updatesPath, "", maintainerID), 200, want)
+	}
+}
+
+func TestUpdateSettingsRejectedRequests(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		prepare    func(*updateFixture)
@@ -76,9 +106,12 @@ func TestUpdateChannelRejectedRequests(t *testing.T) {
 		status     int
 		code       string
 	}{
-		{"missing channel", `{}`, func(*updateFixture) {}, true, 400, "bad_request"},
+		{"no setting", `{}`, func(*updateFixture) {}, true, 400, "bad_request"},
 		{"empty channel", `{"channel":""}`, func(*updateFixture) {}, true, 400, "bad_request"},
 		{"unknown channel", `{"channel":"beta"}`, func(*updateFixture) {}, true, 400, "bad_request"},
+		{"unknown channel with a valid setting", `{"channel":"beta","automatic":true}`, func(*updateFixture) {}, true, 400, "bad_request"},
+		{"not a switch", `{"automatic":"yes"}`, func(*updateFixture) {}, true, 400, "bad_request"},
+		{"automatic with updates off", `{"automatic":true}`, func(f *updateFixture) { f.deps.Updates = nil }, false, 400, "bad_request"},
 		{"updates off", `{"channel":"edge"}`, func(f *updateFixture) { f.deps.Updates = nil }, false, 400, "bad_request"},
 		{"store busy", `{"channel":"edge"}`, func(f *updateFixture) {
 			f.deps.Store = failingAlertStore{f.store, store.ErrBusy}
@@ -100,5 +133,9 @@ func TestUpdateChannelRejectedRequests(t *testing.T) {
 }
 
 func updatesBody(version, channel string, isEnabled bool) string {
-	return fmt.Sprintf(`{"version":%q,"channel":%q,"enabled":%t}`, version, channel, isEnabled)
+	return automaticBody(version, channel, false, isEnabled)
+}
+
+func automaticBody(version, channel string, isAutomatic, isEnabled bool) string {
+	return fmt.Sprintf(`{"version":%q,"channel":%q,"automatic":%t,"enabled":%t}`, version, channel, isAutomatic, isEnabled)
 }

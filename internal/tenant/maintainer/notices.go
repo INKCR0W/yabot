@@ -19,7 +19,9 @@ const noticeQueueSize = 8
 type notice struct {
 	text    string
 	args    i18n.Args
-	version string // Version that the update button asks for. Empty means no button.
+	version string // Version that the button asks for. Empty means no button.
+	label   string // Text and action of the button.
+	action  string
 }
 
 // NotifyUpdated queues the news that the running release has been confirmed. It returns immediately.
@@ -27,18 +29,33 @@ func (m *Maintainer) NotifyUpdated() {
 	m.notify(notice{text: "updated", args: i18n.Args{"version": m.deps.Version}})
 }
 
-// NotifyRolledBack queues the news that this program replaced the failed release. It returns immediately.
+// NotifyRolledBack queues the news that this program replaced the failed release, which it will then not install
+// automatically. It returns immediately. Call it before OfferUpdate.
 func (m *Maintainer) NotifyRolledBack(failed string) {
+	m.failedRelease = failed
 	m.notify(notice{text: "rolled_back", args: i18n.Args{"failed": failed, "current": m.deps.Version}})
 }
 
-// NotifyAvailable queues an offer to install version. It returns immediately and needs Deps.Updates.
-func (m *Maintainer) NotifyAvailable(version string) {
+// OfferUpdate starts an automatic update if it can, and otherwise asks the maintainers. It ignores a version outside
+// the current channel. It returns immediately and needs Deps.Updates.
+func (m *Maintainer) OfferUpdate(version string) {
+	settings := m.updateSettings.Load()
+	if release.ChannelOf(version) != settings.channel {
+		// The channel changed during the check, which also requests a new check.
+		return
+	}
+	if settings.isAutomatic && version != m.failedRelease && m.startAutomaticUpdate(version) {
+		return
+	}
+	m.notifyAvailable(version)
+}
+
+func (m *Maintainer) notifyAvailable(version string) {
 	tag := version
 	if release.ChannelOf(version) == release.Edge {
 		tag = "edge"
 	}
-	m.notify(notice{text: "available", version: version, args: i18n.Args{
+	m.notify(notice{text: "available", version: version, label: "update", action: updateAction, args: i18n.Args{
 		"version": version, "current": m.deps.Version, "url": m.deps.Updates.ReleasesURL + "/tag/" + tag,
 	}})
 }
@@ -78,7 +95,7 @@ func (m *Maintainer) sendNotice(userID int64, n notice) sender.Result {
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: &isPreviewDisabled},
 	}
 	if n.version != "" {
-		params.ReplyMarkup = m.updateButton(lang, "update", updateAction, n.version)
+		params.ReplyMarkup = m.updateButton(lang, n.label, n.action, n.version)
 	}
 	return sender.Call(m.deps.Sender, sender.Request{
 		Class: sender.Background, ChatID: userID, Method: "sendMessage",

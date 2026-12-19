@@ -542,8 +542,9 @@ func TestNoticesGoToEveryMaintainer(t *testing.T) {
 		}
 		f.mount(t)
 		f.component.NotifyUpdated()
-		f.component.NotifyAvailable("v1.0.5")
-		f.component.NotifyAvailable("v1.0.6-edge.2")
+		f.component.OfferUpdate("v1.0.5")
+		requireStatus(t, f.request(t, "PUT", updatesPath, `{"channel":"edge"}`, maintainerID), 200)
+		f.component.OfferUpdate("v1.0.6-edge.2")
 		f.component.NotifyRolledBack("v1.0.4")
 		synctest.Wait()
 		f.tg.mu.Lock()
