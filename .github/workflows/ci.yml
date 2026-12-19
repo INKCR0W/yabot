@@ -88,6 +88,7 @@ jobs:
         run: |
           version=$GITHUB_REF_NAME
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            # Renaming this file restarts the run number, so edge versions would go backwards until the next release.
             release=$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*')
             version="${release%.*}.$(( ${release##*.} + 1 ))-edge.$GITHUB_RUN_NUMBER"
           fi
@@ -150,4 +151,5 @@ jobs:
           # Main builds replace each other in one prerelease, which never becomes the latest release.
           gh release view edge > /dev/null || gh release create edge --prerelease --target "$GITHUB_SHA" --title edge --notes ""
           gh release upload edge --clobber "${files[@]}"
-          gh release edit edge --notes "$VERSION: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
+          # GitHub refuses the edit if the target commit has other workflow files than main, so move it along.
+          gh release edit edge --target "$GITHUB_SHA" --notes "$VERSION: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
