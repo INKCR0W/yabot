@@ -21,6 +21,8 @@ const connectionLimitMultiplier = 4
 type Deps struct {
 	// Listen must use the IPv4 literal 127.0.0.1 and a numeric port.
 	Listen string
+	// A successful Start takes ownership of Listener if supplied. Listen is still validated.
+	Listener net.Listener
 	// TrustedProxyHeader is read only from loopback peers, using its rightmost value. The reverse
 	// proxy must set or append it from the connection peer; a header it forwards unchanged is spoofable.
 	TrustedProxyHeader string
@@ -51,6 +53,7 @@ type Server struct {
 
 	mu             sync.Mutex
 	addr           net.Addr
+	listener       net.Listener
 	serveDone      chan struct{}
 	cancelBase     context.CancelFunc
 	stopDone       chan struct{}
@@ -165,14 +168,14 @@ func (s *Server) errorMessage(r *http.Request, code, fallback string) string {
 	return translate(r, code)
 }
 
-// Addr returns nil until Start binds successfully. Callers must treat the address as read-only.
+// Addr returns nil until Start succeeds. Callers must treat the address as read-only.
 func (s *Server) Addr() net.Addr {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.addr
 }
 
-// Start binds synchronously and can succeed once. The supplied context only governs startup.
+// Start binds synchronously unless given a Listener, and can succeed once. The supplied context only governs startup.
 func (s *Server) Start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,13 +200,17 @@ func (s *Server) Start(ctx context.Context) error {
 	if err != nil || address.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
 		return errors.New("HTTP server listen address must be in 127.0.0.1:port form")
 	}
-	listener, err := s.listen(ctx, "tcp4", address.String())
-	if err != nil {
-		return fmt.Errorf("listen for HTTP server: %w", err)
+	listener := s.deps.Listener
+	if listener == nil {
+		listener, err = s.listen(ctx, "tcp4", address.String())
+		if err != nil {
+			return fmt.Errorf("listen for HTTP server: %w", err)
+		}
 	}
 	base, cancel := context.WithCancel(context.Background())
 	s.server.BaseContext = func(net.Listener) context.Context { return base }
 	done := make(chan struct{})
+	s.listener = listener
 	s.addr, s.cancelBase, s.serveDone = listener.Addr(), cancel, done
 	go s.serve(&limitedListener{
 		Listener: listener,
