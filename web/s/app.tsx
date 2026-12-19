@@ -16,6 +16,7 @@ import { HomePage } from "./pages/home";
 import { LanguagePage } from "./pages/language";
 import { GlobalBlacklistPage, ListsPage } from "./pages/lists";
 import { AlertsPage, MaintainerChatsPage, MaintainerChatSettingsPage, MaintainerPage } from "./pages/maintainer";
+import { UpdatesPage } from "./pages/updates";
 import { AnnouncementsPage } from "./pages/announcements";
 import { MyDataPage } from "./pages/my-data";
 import { PrivacyPage } from "./pages/privacy";
@@ -57,6 +58,8 @@ function PageView({ page }: { page: Page }) {
       return <GlobalBlacklistPage />;
     case "alerts":
       return <AlertsPage />;
+    case "updates":
+      return <UpdatesPage />;
     case "announcements":
       return <AnnouncementsPage />;
     default: {

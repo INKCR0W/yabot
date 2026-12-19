@@ -8,6 +8,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/release"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
@@ -33,8 +34,12 @@ func (m *Maintainer) NotifyRolledBack(failed string) {
 
 // NotifyAvailable queues an offer to install version. It returns immediately and needs Deps.Updates.
 func (m *Maintainer) NotifyAvailable(version string) {
+	tag := version
+	if release.ChannelOf(version) == release.Edge {
+		tag = "edge"
+	}
 	m.notify(notice{text: "available", version: version, args: i18n.Args{
-		"version": version, "current": m.deps.Version, "url": m.deps.Updates.ReleasesURL + "/tag/" + version,
+		"version": version, "current": m.deps.Version, "url": m.deps.Updates.ReleasesURL + "/tag/" + tag,
 	}})
 }
 

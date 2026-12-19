@@ -43,6 +43,7 @@ func TestSignRelease(t *testing.T) {
 		missing, success   bool
 	}{
 		{"stable", "v12.3.45", key, public, false, true},
+		{"edge", "v12.3.45-edge.678", key, public, false, true},
 		{"wrong public key", newVersion, key, other, false, false},
 		{"prerelease", "v1.2.3-rc.1", key, public, false, false},
 		{"build metadata", "v1.2.3+build", key, public, false, false},

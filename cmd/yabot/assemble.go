@@ -207,7 +207,8 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if a.updater != nil {
 		updates = &maintainer.Updates{
 			Router: router, Dispatcher: d, Updater: a.updater, ReleasesURL: releasesURL,
-			Ready: func() bool { return readiness.Ready() }, Switch: a.switcher.switchTo,
+			Ready: func() bool { return readiness.Ready() }, CheckNow: func() { readiness.CheckNow() },
+			Switch: a.switcher.switchTo,
 		}
 	}
 	maintainers, err := maintainer.New(maintainer.Deps{
@@ -265,7 +266,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	miniApp.Mount(owners)
 
 	readiness = release.NewReadiness(release.ReadinessDeps{
-		Manager: a.releases, Updater: a.updater, OnUpdate: maintainers.NotifyAvailable,
+		Manager: a.releases, Updater: a.updater, Channel: maintainers.UpdateChannel, OnUpdate: maintainers.NotifyAvailable,
 		OnReady: func(isConfirmed bool) {
 			if isConfirmed {
 				maintainers.NotifyUpdated()

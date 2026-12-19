@@ -21,7 +21,7 @@ import (
 
 const (
 	imageVersion = "v1.0.3"
-	oldVersion   = "v1.0.4"
+	oldVersion   = "v1.0.4-edge.7"
 	newVersion   = "v1.0.5"
 )
 

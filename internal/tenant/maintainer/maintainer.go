@@ -18,6 +18,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/INKCR0W/yabot/internal/platform/release"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -73,12 +74,13 @@ type Deps struct {
 var translations embed.FS
 
 type Maintainer struct {
-	deps    Deps
-	alerts  atomic.Pointer[alertSettings]
-	queue   chan alertJob
-	notices chan notice
-	stop    chan struct{}
-	updates sync.WaitGroup
+	deps          Deps
+	alerts        atomic.Pointer[alertSettings]
+	updateChannel atomic.Pointer[release.Channel]
+	queue         chan alertJob
+	notices       chan notice
+	stop          chan struct{}
+	updates       sync.WaitGroup
 
 	mu           sync.Mutex
 	running      bool
@@ -96,7 +98,7 @@ func New(deps Deps) (*Maintainer, error) {
 		return nil, errors.New("maintainer: store, chats, lists, settings, sender, catalog, user language, API, logger and metrics are required")
 	}
 	if deps.Updates != nil && !deps.Updates.isComplete() {
-		return nil, errors.New("maintainer: updates need a router, dispatcher, updater, readiness, switch and releases page")
+		return nil, errors.New("maintainer: updates need a router, dispatcher, updater, readiness, update check, switch and releases page")
 	}
 	if err := deps.Catalog.Register("maintainer", translations); err != nil {
 		return nil, fmt.Errorf("register maintainer translations: %w", err)
@@ -127,6 +129,8 @@ func (m *Maintainer) Routes() []api.Route {
 		{Method: http.MethodDelete, Path: "/maintainer/blacklist/{id}", Handler: m.authorize(m.editBlacklist)},
 		{Method: http.MethodGet, Path: "/maintainer/alerts", Handler: m.authorize(m.readAlerts)},
 		{Method: http.MethodPut, Path: "/maintainer/alerts", Handler: m.authorize(m.writeAlerts)},
+		{Method: http.MethodGet, Path: "/maintainer/updates", Handler: m.authorize(m.readUpdates)},
+		{Method: http.MethodPut, Path: "/maintainer/updates", Handler: m.authorize(m.writeUpdates)},
 		{Method: http.MethodGet, Path: "/maintainer/announcements", Handler: m.authorize(m.readAnnouncement)},
 		{Method: http.MethodPost, Path: "/maintainer/announcements", Handler: m.authorize(m.announce)},
 	}

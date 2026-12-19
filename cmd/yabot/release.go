@@ -56,14 +56,14 @@ func inheritListener(listenFD, listen string, log *slog.Logger) net.Listener {
 	return listener
 }
 
-// newUpdater returns nil if updates are turned off or the running program is not a stable release.
+// newUpdater returns nil if updates are turned off or the running program has no release version.
 func newUpdater(enabled bool, releases *release.Manager, log *slog.Logger) *release.Updater {
 	if !enabled {
 		return nil
 	}
 	updater, err := release.NewUpdater(releases, releasesURL)
 	if err != nil {
-		log.Info("update checks are off because this program is not a stable release", "error", err)
+		log.Info("update checks are off because this program has no release version", "error", err)
 		return nil
 	}
 	return updater

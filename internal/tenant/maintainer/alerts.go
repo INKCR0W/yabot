@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/INKCR0W/yabot/internal/platform/release"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 )
 
@@ -17,8 +18,13 @@ const settingsSchema = `CREATE TABLE maintainer_settings (
     status_channel_id INTEGER
 );`
 
+const updateChannelSQL = `ALTER TABLE maintainer_settings ADD COLUMN update_channel TEXT NOT NULL DEFAULT '';`
+
 func Migrations() []store.Migration {
-	return []store.Migration{{Component: "maintainer", Version: 1, SQL: settingsSchema}}
+	return []store.Migration{
+		{Component: "maintainer", Version: 1, SQL: settingsSchema},
+		{Component: "maintainer", Version: 2, SQL: updateChannelSQL},
+	}
 }
 
 type alertSettings struct {
@@ -41,9 +47,10 @@ type statusChannel struct {
 func (m *Maintainer) Start(ctx context.Context) error {
 	var config alertSettings
 	var channelID sql.NullInt64
+	var updates release.Channel
 	err := m.deps.Store.Read().QueryRowContext(ctx, `
-		SELECT alert_maintainers, status_channel_id FROM maintainer_settings WHERE id = 1
-	`).Scan(&config.maintainers, &channelID)
+		SELECT alert_maintainers, status_channel_id, update_channel FROM maintainer_settings WHERE id = 1
+	`).Scan(&config.maintainers, &channelID, &updates)
 	switch {
 	case err == nil:
 		config.channelID = channelID.Int64
@@ -52,7 +59,11 @@ func (m *Maintainer) Start(ctx context.Context) error {
 	default:
 		return fmt.Errorf("load maintainer settings: %w", err)
 	}
+	if updates == "" {
+		updates = release.ChannelOf(m.deps.Version)
+	}
 	m.alerts.Store(&config)
+	m.updateChannel.Store(&updates)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.stopping() {
@@ -97,12 +108,8 @@ func (m *Maintainer) writeAlerts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Maintainer) saveAlerts(ctx context.Context, config alertSettings) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	channelID := sql.NullInt64{Int64: config.channelID, Valid: config.channelID != 0}
-	done := make(chan error, 1)
-	if err := m.deps.Store.Write(func(tx *sql.Tx) error {
+	return m.saveSettings(ctx, func(tx *sql.Tx) error {
 		_, err := tx.Exec(`
 			INSERT INTO maintainer_settings (id, alert_maintainers, status_channel_id)
 			VALUES (1, ?, ?)
@@ -111,9 +118,18 @@ func (m *Maintainer) saveAlerts(ctx context.Context, config alertSettings) error
 				status_channel_id = excluded.status_channel_id
 		`, config.maintainers, channelID)
 		return err
-	}, func(err error) {
+	}, func() { m.alerts.Store(&config) })
+}
+
+// saveSettings calls apply after op has been committed, in commit order.
+func (m *Maintainer) saveSettings(ctx context.Context, op store.Op, apply func()) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	if err := m.deps.Store.Write(op, func(err error) {
 		if err == nil {
-			m.alerts.Store(&config)
+			apply()
 		}
 		done <- err
 	}); err != nil {

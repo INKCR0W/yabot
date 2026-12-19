@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 )
 
@@ -43,13 +42,6 @@ type CheckResult struct {
 	Version  string `json:"version"`
 	StoreDir string `json:"store_dir"` // Absolute path.
 	Migrates bool   `json:"migrates"`
-}
-
-func validateVersion(version string) error {
-	if !regexp.MustCompile(`^v\d+\.\d+\.\d+$`).MatchString(version) {
-		return fmt.Errorf("invalid release version %q", version)
-	}
-	return nil
 }
 
 // runVerified is the only way to execute an installed program.

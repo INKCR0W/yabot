@@ -15,11 +15,11 @@ import { LoadError, MaintainerDenied, PageTitle } from "./common";
 type Alerts = { maintainers: boolean; status_channel: { id: number; title: string } | null };
 type LoadFailure = Extract<Load<unknown>, { status: "error" }>;
 
-function useMaintainerLoad<T>(path: string) {
+export function useMaintainerLoad<T>(path: string) {
   return useLoad(() => call<T>("GET", path), path);
 }
 
-function MaintainerLoadError({ failure, onRetry }: { failure: LoadFailure; onRetry?: () => void }) {
+export function MaintainerLoadError({ failure, onRetry }: { failure: LoadFailure; onRetry?: () => void }) {
   return failure.httpStatus === 403
     ? <MaintainerDenied message={failure.message} />
     : <LoadError message={failure.message} onRetry={onRetry} />;
@@ -36,6 +36,7 @@ export function MaintainerPage() {
         <Cell title={text.globalBlacklist} chevron onClick={() => navigate({ type: "push", page: { kind: "globalBlacklist" } })} />
         <Cell title={text.alerts} chevron onClick={() => navigate({ type: "push", page: { kind: "alerts" } })} />
         <Cell title={text.announcements} chevron onClick={() => navigate({ type: "push", page: { kind: "announcements" } })} />
+        <Cell title={text.updates} chevron onClick={() => navigate({ type: "push", page: { kind: "updates" } })} />
       </Section>
     </>
   );

@@ -12,7 +12,7 @@ dest=$3
 source_file=${YABOT_RELEASE_PUBLIC_KEY_FILE:-${BASH_SOURCE[0]%/*}/../cmd/yabot/release.go}
 
 rm -f -- "$dest/manifest.json.sig"
-if [[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-edge\.[0-9]+)?$ ]]; then
     echo "Invalid release version" >&2
     exit 1
 fi

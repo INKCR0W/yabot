@@ -1,9 +1,7 @@
 package release
 
 import (
-	"cmp"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +18,7 @@ const (
 	manifestTimeout = 15 * time.Second // Covers the manifest and its signature together.
 	programTimeout  = 5 * time.Minute
 	maxProgramBytes = 64 << 20
+	edgeSource      = "download/edge" // Holds only the newest edge version.
 )
 
 // Updater finds and installs published releases. It never affects the running process.
@@ -29,7 +28,7 @@ type Updater struct {
 	client  *http.Client
 }
 
-// NewUpdater fails if the running program is not a stable release, because it then has no place in the version order.
+// NewUpdater fails if the running program has no release version, because it then has no place in the version order.
 // baseURL is the releases page of the repository, without a trailing slash.
 func NewUpdater(manager *Manager, baseURL string) (*Updater, error) {
 	if err := validateVersion(manager.deps.Version); err != nil {
@@ -38,9 +37,13 @@ func NewUpdater(manager *Manager, baseURL string) (*Updater, error) {
 	return &Updater{manager: manager, baseURL: baseURL, client: &http.Client{}}, nil
 }
 
-// Latest returns the newest published version, and whether it is newer than the running one.
-func (u *Updater) Latest(ctx context.Context) (version string, newer bool, err error) {
-	data, signature, err := u.fetchManifest(ctx, "latest/download")
+// Latest returns the newest version published on channel, and whether it is newer than the running one.
+func (u *Updater) Latest(ctx context.Context, channel Channel) (version string, newer bool, err error) {
+	source := "latest/download"
+	if channel == Edge {
+		source = edgeSource
+	}
+	data, signature, err := u.fetchManifest(ctx, source)
 	if err != nil {
 		return "", false, err
 	}
@@ -51,6 +54,10 @@ func (u *Updater) Latest(ctx context.Context) (version string, newer bool, err e
 	newer, err = u.Newer(m.Version)
 	if err != nil {
 		return "", false, err
+	}
+	// One key signs both channels.
+	if ChannelOf(m.Version) != channel {
+		return "", false, fmt.Errorf("the %s channel offers version %q of another channel", channel, m.Version)
 	}
 	return m.Version, newer, nil
 }
@@ -63,39 +70,58 @@ func (u *Updater) Newer(version string) (bool, error) {
 	return compareVersions(version, u.manager.deps.Version) > 0, nil
 }
 
-// Install downloads and verifies version, then runs its check. migrates reports whether it would upgrade the database.
+// Install downloads and verifies version, then runs its check. If version is an edge version that is neither
+// installed nor published any more, a newer one takes its place. installed is the version that is ready to run,
+// and migrates reports whether it would upgrade the database.
 // Calls must not overlap: each one deletes the unfinished downloads of all others.
-func (u *Updater) Install(ctx context.Context, version string) (migrates bool, err error) {
+func (u *Updater) Install(ctx context.Context, version string) (installed string, migrates bool, err error) {
 	m := u.manager
 	if err := validateVersion(version); err != nil {
-		return false, err
+		return "", false, err
 	}
 	if err := m.clean(version); err != nil {
-		return false, fmt.Errorf("clean release directory: %w", err)
+		return "", false, fmt.Errorf("clean release directory: %w", err)
 	}
 	dir := filepath.Join(m.dir, version)
 	err = verify(dir, version, m.deps.PublicKey)
 	if err == nil {
-		return m.checkTarget(ctx, dir, version)
+		migrates, err = m.checkTarget(ctx, dir, version)
+		if err != nil {
+			return "", false, err
+		}
+		return version, migrates, nil
 	}
 	m.deps.Log.Info("downloading release", "release", version, "reason", err)
 
 	source := "download/" + version
+	if ChannelOf(version) == Edge {
+		source = edgeSource
+	}
 	data, signature, err := u.fetchManifest(ctx, source)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	program, err := downloadable(data, signature, version, m.deps.PublicKey)
+	found, err := openManifest(data, signature, m.deps.PublicKey)
 	if err != nil {
-		return false, err
+		return "", false, err
+	}
+	if ChannelOf(version) == Edge {
+		if ChannelOf(found.Version) != Edge || compareVersions(found.Version, version) < 0 {
+			return "", false, fmt.Errorf("edge manifest is for version %q, want an edge version not older than %q", found.Version, version)
+		}
+		version, dir = found.Version, filepath.Join(m.dir, found.Version)
+	}
+	program, err := downloadable(found, version)
+	if err != nil {
+		return "", false, err
 	}
 
 	if err := os.MkdirAll(m.dir, 0700); err != nil {
-		return false, fmt.Errorf("create release directory: %w", err)
+		return "", false, fmt.Errorf("create release directory: %w", err)
 	}
 	staging := dir + stagingSuffix
 	if err := os.Mkdir(staging, 0700); err != nil {
-		return false, fmt.Errorf("create staging directory: %w", err)
+		return "", false, fmt.Errorf("create staging directory: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -103,22 +129,22 @@ func (u *Updater) Install(ctx context.Context, version string) (migrates bool, e
 		}
 	}()
 	if err := writeSynced(filepath.Join(staging, manifestName), data); err != nil {
-		return false, fmt.Errorf("write manifest: %w", err)
+		return "", false, fmt.Errorf("write manifest: %w", err)
 	}
 	if err := writeSynced(filepath.Join(staging, signatureName), signature); err != nil {
-		return false, fmt.Errorf("write manifest signature: %w", err)
+		return "", false, fmt.Errorf("write manifest signature: %w", err)
 	}
 	if err := u.downloadProgram(ctx, source, program, filepath.Join(staging, programName)); err != nil {
-		return false, err
+		return "", false, err
 	}
 	migrates, err = m.checkTarget(ctx, staging, version)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if err := m.publish(staging, dir); err != nil {
-		return false, err
+		return "", false, err
 	}
-	return migrates, nil
+	return version, migrates, nil
 }
 
 // publish makes a checked release available under its final name, in place of a damaged one.
@@ -254,11 +280,7 @@ func (u *Updater) fetch(ctx context.Context, path string, read func(body io.Read
 }
 
 // downloadable returns the program for this platform after checking everything that its download relies on.
-func downloadable(data, signature []byte, version string, key ed25519.PublicKey) (manifestFile, error) {
-	m, err := openManifest(data, signature, key)
-	if err != nil {
-		return manifestFile{}, err
-	}
+func downloadable(m manifest, version string) (manifestFile, error) {
 	program, err := m.program(version)
 	if err != nil {
 		return manifestFile{}, err
@@ -270,16 +292,4 @@ func downloadable(data, signature []byte, version string, key ed25519.PublicKey)
 		return manifestFile{}, fmt.Errorf("program size %d is not between 1 and %d bytes", program.Size, maxProgramBytes)
 	}
 	return program, nil
-}
-
-// compareVersions orders two valid versions. The numbers may have any length.
-func compareVersions(a, b string) int {
-	x, y := strings.Split(a[1:], "."), strings.Split(b[1:], ".")
-	for i := range x {
-		m, n := strings.TrimLeft(x[i], "0"), strings.TrimLeft(y[i], "0")
-		if order := cmp.Or(cmp.Compare(len(m), len(n)), strings.Compare(m, n)); order != 0 {
-			return order
-		}
-	}
-	return 0
 }

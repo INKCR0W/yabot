@@ -20,6 +20,7 @@ export type Page =
   | { kind: "maintainerChatSettings"; group: { id: number; title: string } }
   | { kind: "globalBlacklist" }
   | { kind: "alerts" }
+  | { kind: "updates" }
   | { kind: "announcements" };
 
 export type Entry = { id: number; page: Page };

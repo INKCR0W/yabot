@@ -78,7 +78,8 @@ func TestUpdateButtonMatch(t *testing.T) {
 		{"no data", func(q *models.CallbackQuery) { q.Data = "" }, false},
 		{"no version", func(q *models.CallbackQuery) { q.Data = "update" }, false},
 		{"empty version", func(q *models.CallbackQuery) { q.Data = "update:" }, false},
-		{"prerelease", func(q *models.CallbackQuery) { q.Data = "update:v1.0.5-rc.1" }, false},
+		{"edge version", func(q *models.CallbackQuery) { q.Data = "update:v1.0.5-edge.7" }, true},
+		{"other prerelease", func(q *models.CallbackQuery) { q.Data = "update:v1.0.5-rc.1" }, false},
 		{"path", func(q *models.CallbackQuery) { q.Data = "update:../v1.0.5" }, false},
 		{"trailing newline", func(q *models.CallbackQuery) { q.Data = "update:v1.0.5\n" }, false},
 		{"extra field", func(q *models.CallbackQuery) { q.Data = "update:v1.0.5:x" }, false},
@@ -241,6 +242,37 @@ func TestUpdateFlow(t *testing.T) {
 				f.install = func(context.Context) (bool, error) { return false, failure }
 				f.click(maintainerID, tc.data)
 				f.expectAnswers(t, "", tc.answerAfter)
+			})
+		})
+	}
+}
+
+func TestUpdateUsesInstalledEdgeVersion(t *testing.T) {
+	const requested, installed = "v1.0.5-edge.7", "v1.0.5-edge.9"
+	started := []string{strings.ReplaceAll(downloading, "v1.0.5", requested), "install " + requested}
+	for _, tc := range []struct {
+		name, action string
+		migrates     bool
+		switchErr    error
+		want         []string
+	}{
+		{"switch", "update", false, nil, []string{announcing, switching}},
+		{"database upgrade", "update", true, nil, []string{warned}},
+		{"confirmed database upgrade", "update_confirm", true, nil, []string{announcing, switching}},
+		{"failed switch", "update", false, errors.New("broken"), []string{announcing, switching, failed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newUpdateFixture(t)
+				f.published, f.switchErr = installed, tc.switchErr
+				f.install = func(context.Context) (bool, error) { return tc.migrates, nil }
+				f.mount(t)
+				f.click(maintainerID, tc.action+":"+requested)
+				want := slices.Clone(started)
+				for _, event := range tc.want {
+					want = append(want, strings.ReplaceAll(event, "v1.0.5", installed))
+				}
+				f.expectEvents(t, want...)
 			})
 		})
 	}
@@ -511,16 +543,20 @@ func TestNoticesGoToEveryMaintainer(t *testing.T) {
 		f.mount(t)
 		f.component.NotifyUpdated()
 		f.component.NotifyAvailable("v1.0.5")
+		f.component.NotifyAvailable("v1.0.6-edge.2")
 		f.component.NotifyRolledBack("v1.0.4")
 		synctest.Wait()
 		f.tg.mu.Lock()
 		defer f.tg.mu.Unlock()
 		const link = `<a href="https://example.com/releases/tag/v1.0.5">`
+		const edgeLink = `<a href="https://example.com/releases/tag/edge">`
 		want := []string{
 			"71 已更新到 v1.0.3。",
 			"72 Updated to v1.0.3.",
 			"71 YaBot v1.0.5 已发布，当前版本 v1.0.3。" + link + "查看更新内容</a> [更新|update:v1.0.5]",
 			"72 YaBot v1.0.5 is available. Current version: v1.0.3. " + link + "Release notes</a> [Update|update:v1.0.5]",
+			"71 YaBot v1.0.6-edge.2 已发布，当前版本 v1.0.3。" + edgeLink + "查看更新内容</a> [更新|update:v1.0.6-edge.2]",
+			"72 YaBot v1.0.6-edge.2 is available. Current version: v1.0.3. " + edgeLink + "Release notes</a> [Update|update:v1.0.6-edge.2]",
 			"71 v1.0.4 启动失败，已退回 v1.0.3。原因见服务器日志。",
 			"72 v1.0.4 failed to start. YaBot is back on v1.0.3. See the server log for the reason.",
 		}
@@ -568,6 +604,8 @@ type updateFixture struct {
 	shutDown context.CancelFunc
 
 	isReady   bool
+	published string   // Newest edge version. It is installed whichever one is requested.
+	checked   []string // Channel at each requested update check.
 	install   func(context.Context) (bool, error)
 	switchErr error
 }
@@ -592,7 +630,7 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 	f.deps.Version = "v1.0.3"
 	f.deps.Updates = &maintainer.Updates{
 		Router: f, Dispatcher: f, Updater: updaterStub{updater, f}, ReleasesURL: "https://example.com/releases",
-		Ready: func() bool { return f.isReady },
+		Ready: func() bool { return f.isReady }, CheckNow: func() { f.checked = append(f.checked, string(f.component.UpdateChannel())) },
 		Switch: func(version string) error {
 			f.tg.record("switch " + version)
 			return f.switchErr
@@ -610,9 +648,19 @@ type updaterStub struct {
 	f *updateFixture
 }
 
-func (u updaterStub) Install(ctx context.Context, version string) (bool, error) {
+func (u updaterStub) Install(ctx context.Context, version string) (string, bool, error) {
 	u.f.tg.record("install " + version)
-	return u.f.install(ctx)
+	if release.ChannelOf(version) == release.Edge {
+		if release.ChannelOf(u.f.published) != release.Edge {
+			return "", false, errors.New("no edge version is published")
+		}
+		version = u.f.published
+	}
+	migrates, err := u.f.install(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	return version, migrates, nil
 }
 
 func updateClick(userID int64, data string) *models.CallbackQuery {

@@ -86,6 +86,7 @@ func TestUpdateButtonRouting(t *testing.T) {
 		{"neither", serviceSetup{version: "v1.0.5"}, false, nil},
 		{"development build", serviceSetup{version: "dev", isChecking: true}, false, nil},
 		{"updates", serviceSetup{version: "v1.0.5", isChecking: true}, true, []string{notReady}},
+		{"updates of an edge version", serviceSetup{version: "v1.0.6-edge.1", isChecking: true}, true, []string{notReady}},
 		{"commands", serviceSetup{version: "v1.0.5", hasCommands: true}, true, []string{denied}},
 		{"both", serviceSetup{version: "v1.0.5", isChecking: true, hasCommands: true}, true, []string{notReady, denied}},
 	} {

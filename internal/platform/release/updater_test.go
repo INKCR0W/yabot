@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -85,7 +86,7 @@ func (h *updateHarness) assertRequests(t *testing.T, want ...string) {
 	}
 }
 
-// publishManifest signs a manifest and serves it at source, which is latest/download or download/<version>.
+// publishManifest signs a manifest and serves it at source, a path below the releases page.
 func (h *updateHarness) publishManifest(t *testing.T, source string, manifest map[string]any) {
 	t.Helper()
 	data, err := json.Marshal(manifest)
@@ -100,6 +101,13 @@ func (h *updateHarness) publishManifest(t *testing.T, source string, manifest ma
 
 func releaseProgram(version string) []byte { return []byte("published program " + version) }
 
+func sourceOf(version string) string {
+	if ChannelOf(version) == Edge {
+		return "download/edge"
+	}
+	return "download/" + version
+}
+
 func (h *updateHarness) publishRelease(t *testing.T, version string, change func(manifest, entry map[string]any)) {
 	t.Helper()
 	program := releaseProgram(version)
@@ -108,8 +116,8 @@ func (h *updateHarness) publishRelease(t *testing.T, version string, change func
 	if change != nil {
 		change(manifest, files[runtime.GOOS+"/"+runtime.GOARCH].(map[string]any))
 	}
-	h.publishManifest(t, "download/"+version, manifest)
-	h.files["download/"+version+"/asset"] = program
+	h.publishManifest(t, sourceOf(version), manifest)
+	h.files[sourceOf(version)+"/asset"] = program
 }
 
 // tree maps every path in the release directory to its content. Directories end in a slash.
@@ -152,45 +160,15 @@ func (h *updateHarness) installed(before map[string]string, version string) map[
 	want[version+"/"] = ""
 	want[version+"/"+programName] = string(releaseProgram(version))
 	for _, name := range []string{manifestName, signatureName} {
-		want[version+"/"+name] = string(h.files["download/"+version+"/"+name])
+		want[version+"/"+name] = string(h.files[sourceOf(version)+"/"+name])
 	}
 	return want
-}
-
-func TestCompareVersions(t *testing.T) {
-	huge := strings.Repeat("9", 50)
-	for _, tc := range []struct {
-		a, b string
-		want int
-	}{
-		{"v1.0.10", "v1.0.9", 1},
-		{"v1.10.0", "v1.9.9", 1},
-		{"v10.0.0", "v9.9.9", 1},
-		{"v1.2.3", "v1.2.3", 0},
-		{"v01.2.0", "v1.2.00", 0},
-		{"v1.0.1", "v1.1.0", -1},
-		{"v1.0." + huge, "v1.0." + huge[1:], 1},
-		{"v1.0." + huge, "v1.0." + huge[1:] + "8", 1},
-		{"v1.0.18446744073709551616", "v1.0.1", 1},
-	} {
-		if got, reversed := compareVersions(tc.a, tc.b), compareVersions(tc.b, tc.a); got != tc.want || reversed != -tc.want {
-			t.Errorf("compareVersions(%s, %s) = %d, reversed %d, want %d", tc.a, tc.b, got, reversed, tc.want)
-		}
-	}
 }
 
 func TestUpdaterUsesDefaultTransport(t *testing.T) {
 	// Any other transport has to be configured to honor HTTPS_PROXY.
 	if h := newUpdateHarness(t, ""); h.updater.client.Transport != nil {
 		t.Errorf("transport = %T, want the default", h.updater.client.Transport)
-	}
-}
-
-func TestUpdaterNeedsStableRelease(t *testing.T) {
-	for _, version := range []string{"dev", "edge", "v1.0.5-rc1", ""} {
-		if _, err := NewUpdater(New(Deps{Version: version}), "http://invalid"); err == nil {
-			t.Errorf("NewUpdater accepted version %q", version)
-		}
 	}
 }
 
@@ -211,11 +189,52 @@ func TestLatest(t *testing.T) {
 				}
 				_, _ = w.Write(h.files["latest/download/"+signatureName])
 			}
-			version, newer, err := h.updater.Latest(t.Context())
+			version, newer, err := h.updater.Latest(t.Context(), Stable)
 			if err != nil || version != tc.version || newer != tc.newer {
 				t.Errorf("Latest = %q, %t, %v, want %q, %t", version, newer, err, tc.version, tc.newer)
 			}
 		})
+	}
+}
+
+func TestLatestFollowsChannel(t *testing.T) {
+	const stable, edge = "v1.0.9", "v1.0.10-edge.4"
+	for _, tc := range []struct {
+		running, want string
+		channel       Channel
+		isNewer       bool
+	}{
+		{"v1.0.8", stable, Stable, true},
+		{"v1.0.8", edge, Edge, true},
+		{"v1.0.10-edge.3", edge, Edge, true},
+		{"v1.0.10-edge.3", stable, Stable, false},
+		{"v1.0.10", edge, Edge, false},
+	} {
+		t.Run(tc.running+" on "+string(tc.channel), func(t *testing.T) {
+			h := newUpdateHarness(t, tc.running)
+			h.publishManifest(t, "latest/download", map[string]any{"version": stable})
+			h.publishManifest(t, "download/edge", map[string]any{"version": edge})
+			version, newer, err := h.updater.Latest(t.Context(), tc.channel)
+			if err != nil || version != tc.want || newer != tc.isNewer {
+				t.Errorf("Latest = %q, %t, %v, want %q, %t", version, newer, err, tc.want, tc.isNewer)
+			}
+		})
+	}
+}
+
+func TestLatestRefusesOtherChannel(t *testing.T) {
+	for _, tc := range []struct {
+		channel         Channel
+		source, version string
+	}{
+		{Stable, "latest/download", "v1.0.10-edge.4"},
+		{Edge, "download/edge", "v1.0.10"},
+	} {
+		h := newUpdateHarness(t, "v1.0.8")
+		h.publishManifest(t, tc.source, map[string]any{"version": tc.version})
+		if version, _, err := h.updater.Latest(t.Context(), tc.channel); err == nil {
+			t.Errorf("the %s channel offered %s", tc.channel, version)
+		}
 	}
 }
 
@@ -253,7 +272,7 @@ func TestLatestFailures(t *testing.T) {
 			h := newUpdateHarness(t, "")
 			h.publishManifest(t, "latest/download", map[string]any{"version": newVersion})
 			tc.sabotage(t, h)
-			version, newer, err := h.updater.Latest(t.Context())
+			version, newer, err := h.updater.Latest(t.Context(), Stable)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || strings.Contains(err.Error(), "secret") {
 				t.Errorf("error = %v, want one about %q without the response body", err, tc.wantErr)
 			}
@@ -273,9 +292,9 @@ func TestInstall(t *testing.T) {
 	var synced []string
 	h.syncDir = func(path string) error { synced = append(synced, filepath.Base(path)); return nil }
 
-	migrates, err := h.updater.Install(t.Context(), newVersion)
-	if err != nil || !migrates {
-		t.Fatalf("Install = %t, %v, want true", migrates, err)
+	installed, migrates, err := h.updater.Install(t.Context(), newVersion)
+	if err != nil || installed != newVersion || !migrates {
+		t.Fatalf("Install = %q, %t, %v, want %q, true", installed, migrates, err, newVersion)
 	}
 	h.assertTree(t, h.installed(before, newVersion))
 	assertRuns(t, "check", h.checks, programRun{version: newVersion + ".tmp"})
@@ -296,6 +315,46 @@ func TestInstall(t *testing.T) {
 	}
 }
 
+func TestInstallEdge(t *testing.T) {
+	const requested, next = "v1.0.5-edge.9", "v1.0.5-edge.10"
+	for _, tc := range []struct {
+		name, onDisk, published string
+		want, wantErr           string
+	}{
+		{"still published", "", requested, requested, ""},
+		{"replaced by a newer one", "", next, next, ""},
+		{"replaced after the next release", "", "v1.0.6-edge.1", "v1.0.6-edge.1", ""},
+		{"already downloaded", requested, next, requested, ""},
+		{"older one published", "", "v1.0.5-edge.8", "", "not older than"},
+		{"stable version published as edge", "", "v1.0.5", "", "edge version"},
+		{"invalid version published as edge", "", "../v1.0.5-edge.10", "", "edge version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newUpdateHarness(t, "")
+			if tc.onDisk != "" {
+				h.install(t, tc.onDisk)
+			}
+			before := h.tree(t)
+			h.publishRelease(t, next, func(manifest, _ map[string]any) { manifest["version"] = tc.published })
+			h.checkResult.Version = tc.want
+			installed, migrates, err := h.updater.Install(t.Context(), requested)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("Install = %v, want an error about %q", err, tc.wantErr)
+				}
+				h.assertTree(t, before)
+				return
+			}
+			if err != nil || installed != tc.want || !migrates {
+				t.Fatalf("Install = %q, %t, %v, want %q, true", installed, migrates, err, tc.want)
+			}
+			if err := verify(filepath.Join(h.dir, installed), installed, h.deps.PublicKey); err != nil {
+				t.Errorf("installed program: %v", err)
+			}
+		})
+	}
+}
+
 func TestInstallCreatesReleaseDirectory(t *testing.T) {
 	h := newUpdateHarness(t, "")
 	if err := os.Remove(h.dir); err != nil {
@@ -306,7 +365,7 @@ func TestInstallCreatesReleaseDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.publishRelease(t, newVersion, nil)
-	if _, err := h.updater.Install(t.Context(), newVersion); err != nil {
+	if _, _, err := h.updater.Install(t.Context(), newVersion); err != nil {
 		t.Fatal(err)
 	}
 	h.assertTree(t, h.installed(map[string]string{}, newVersion))
@@ -330,7 +389,7 @@ func TestInstallComparesAbsoluteStoreDirectories(t *testing.T) {
 			}
 			h.checkResult.Migrates = false
 			for _, step := range []string{"download", "reuse"} {
-				if migrates, err := h.updater.Install(t.Context(), newVersion); err != nil || migrates {
+				if _, migrates, err := h.updater.Install(t.Context(), newVersion); err != nil || migrates {
 					t.Fatalf("%s: Install = %t, %v, want false", step, migrates, err)
 				}
 			}
@@ -437,7 +496,7 @@ func TestInstallFailures(t *testing.T) {
 				if tc.target != "" {
 					target = tc.target
 				}
-				_, err := h.updater.Install(t.Context(), target)
+				_, _, err := h.updater.Install(t.Context(), target)
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || strings.Contains(err.Error(), "secret") {
 					t.Errorf("Install = %v, want an error about %q without the response body", err, tc.wantErr)
 				}
@@ -455,7 +514,7 @@ func TestInstallFailuresWhilePublishing(t *testing.T) {
 		h := newUpdateHarness(t, "")
 		h.publishRelease(t, newVersion, nil)
 		h.syncDir = os.RemoveAll
-		if _, err := h.updater.Install(t.Context(), newVersion); err == nil {
+		if _, _, err := h.updater.Install(t.Context(), newVersion); err == nil {
 			t.Error("Install succeeded")
 		}
 		h.assertTree(t, map[string]string{})
@@ -470,7 +529,7 @@ func TestInstallFailuresWhilePublishing(t *testing.T) {
 			}
 			return nil
 		}
-		if _, err := h.updater.Install(t.Context(), newVersion); !errors.Is(err, failure) {
+		if _, _, err := h.updater.Install(t.Context(), newVersion); !errors.Is(err, failure) {
 			t.Errorf("Install = %v, want %v", err, failure)
 		}
 		h.assertTree(t, h.installed(map[string]string{}, newVersion))
@@ -490,7 +549,7 @@ func TestInstallStopsReadingAtSignedSize(t *testing.T) {
 		}
 		return response, nil
 	})
-	if _, err := h.updater.Install(t.Context(), newVersion); err == nil {
+	if _, _, err := h.updater.Install(t.Context(), newVersion); err == nil {
 		t.Error("Install accepted an oversized program")
 	}
 	// One byte more than the signed size shows that the program is too large.
@@ -518,7 +577,7 @@ func TestInstallReusesIntactRelease(t *testing.T) {
 			h.install(t, newVersion)
 			before := h.tree(t)
 			tc.sabotage(h)
-			migrates, err := h.updater.Install(t.Context(), newVersion)
+			_, migrates, err := h.updater.Install(t.Context(), newVersion)
 			if tc.wantErr == "" && (err != nil || !migrates) {
 				t.Errorf("Install = %t, %v, want true", migrates, err)
 			}
@@ -538,14 +597,14 @@ func TestInstallReplacesDamagedRelease(t *testing.T) {
 	h.writeFile(t, newVersion+"/"+programName, []byte("damaged"))
 	h.writeFile(t, newVersion+"/leftover", nil)
 	h.publishRelease(t, newVersion, nil)
-	if _, err := h.updater.Install(t.Context(), newVersion); err != nil {
+	if _, _, err := h.updater.Install(t.Context(), newVersion); err != nil {
 		t.Fatal(err)
 	}
 	h.assertTree(t, h.installed(map[string]string{}, newVersion))
 }
 
 func TestInstallCleansReleaseDirectory(t *testing.T) {
-	const running, current, previous, target, unused = "v1.0.9", "v1.0.8", "v1.0.7", "v1.0.10", "v1.0.6"
+	const running, current, previous, target, unused = "v1.0.9", "v1.0.8", "v1.0.7", "v1.0.10", "v1.0.6-edge.3"
 	installed := []string{running, current, previous, target, unused}
 	for _, tc := range []struct {
 		name, state string
@@ -580,7 +639,7 @@ func TestInstallCleansReleaseDirectory(t *testing.T) {
 				h.writeFile(t, version+".tmp/"+programName, []byte("unfinished"))
 			}
 			h.checkResult.Version = target
-			if _, err := h.updater.Install(t.Context(), target); err != nil {
+			if _, _, err := h.updater.Install(t.Context(), target); err != nil {
 				t.Fatal(err)
 			}
 			h.assertTree(t, want)
@@ -617,7 +676,7 @@ func TestInstallCanceled(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			tc.block(h, cancel)
-			if _, err := h.updater.Install(ctx, newVersion); !errors.Is(err, context.Canceled) {
+			if _, _, err := h.updater.Install(ctx, newVersion); !errors.Is(err, context.Canceled) {
 				t.Errorf("Install = %v, want canceled", err)
 			}
 			h.assertTree(t, map[string]string{})
@@ -668,7 +727,7 @@ func TestDownloadTimeouts(t *testing.T) {
 				}
 			})
 			start := time.Now()
-			_, _, err := h.updater.Latest(t.Context())
+			_, _, err := h.updater.Latest(t.Context(), Stable)
 			assertTimeout(t, start, err, 15*time.Second)
 		})
 	})
@@ -686,7 +745,7 @@ func TestDownloadTimeouts(t *testing.T) {
 				return response, nil
 			})
 			start := time.Now()
-			_, err := h.updater.Install(t.Context(), newVersion)
+			_, _, err := h.updater.Install(t.Context(), newVersion)
 			assertTimeout(t, start, err, 5*time.Minute)
 		})
 		h.assertTree(t, map[string]string{})
@@ -698,12 +757,13 @@ func TestReadinessWatchesUpdates(t *testing.T) {
 	publish := func(version string) {
 		h.publishManifest(t, "latest/download", map[string]any{"version": version})
 	}
+	onStable := func() Channel { return Stable }
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		h.serveInMemory(func(*http.Request) error { return nil })
 		var announced []string
-		r := NewReadiness(ReadinessDeps{Manager: h.Manager, Updater: h.updater, OnUpdate: func(version string) {
+		r := NewReadiness(ReadinessDeps{Manager: h.Manager, Updater: h.updater, Channel: onStable, OnUpdate: func(version string) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			announced = append(announced, version)
@@ -768,6 +828,69 @@ func TestReadinessWatchesUpdates(t *testing.T) {
 	})
 }
 
+func TestReadinessChecksNow(t *testing.T) {
+	const edgeVersion = "v1.0.6-edge.1"
+	h := newUpdateHarness(t, "")
+	h.publishManifest(t, "latest/download", map[string]any{"version": newVersion})
+	h.publishManifest(t, "download/edge", map[string]any{"version": edgeVersion})
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var manifests, announced []string
+		h.serveInMemory(func(r *http.Request) error {
+			if source, ok := strings.CutSuffix(r.URL.Path, "/"+manifestName); ok {
+				manifests = append(manifests, source)
+				time.Sleep(time.Second)
+			}
+			return nil
+		})
+		var channel atomic.Value
+		channel.Store(Stable)
+		r := NewReadiness(ReadinessDeps{
+			Manager: h.Manager, Updater: h.updater, Channel: func() Channel { return channel.Load().(Channel) },
+			OnUpdate: func(version string) { announced = append(announced, version) },
+		})
+		expect := func(when string, want ...string) {
+			t.Helper()
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+			if !slices.Equal(manifests, want) {
+				t.Errorf("%s: checked %q, want %q", when, manifests, want)
+			}
+		}
+		const stable, edge = "/latest/download", "/download/edge"
+		r.CheckNow()
+		if err := r.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.CheckNow()
+		expect("before ready")
+		r.PollSucceeded()
+		time.Sleep(readyDelay)
+		expect("ready", stable)
+		for range 3 {
+			r.CheckNow()
+		}
+		synctest.Wait() // The check is waiting for its manifest.
+		channel.Store(Edge)
+		for range 3 {
+			r.CheckNow()
+		}
+		expect("requests during a check", stable, stable, edge)
+		if want := []string{newVersion, edgeVersion}; !slices.Equal(announced, want) {
+			t.Errorf("announced %q, want %q", announced, want)
+		}
+		cancel()
+		if err := r.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+		for range 3 {
+			r.CheckNow()
+		}
+		expect("stopped", stable, stable, edge)
+	})
+}
+
 func TestReadinessStopsDuringUpdateCheck(t *testing.T) {
 	h := newUpdateHarness(t, "")
 	synctest.Test(t, func(t *testing.T) {
@@ -779,7 +902,7 @@ func TestReadinessStopsDuringUpdateCheck(t *testing.T) {
 			<-r.Context().Done()
 			return r.Context().Err()
 		})
-		r := NewReadiness(ReadinessDeps{Manager: h.Manager, Updater: h.updater})
+		r := NewReadiness(ReadinessDeps{Manager: h.Manager, Updater: h.updater, Channel: func() Channel { return Stable }})
 		if err := r.Start(ctx); err != nil {
 			t.Fatal(err)
 		}

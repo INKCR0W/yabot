@@ -15,6 +15,8 @@ const (
 type ReadinessDeps struct {
 	Manager *Manager
 	Updater *Updater // Nil turns update checks off.
+	// Channel returns the channel to look for updates on. Updater needs it.
+	Channel func() Channel
 	// OnReady runs once when the program becomes ready, before any OnUpdate call. isConfirmed reports whether
 	// that ended the trial of this release. It must return immediately. Nil is allowed.
 	OnReady func(isConfirmed bool)
@@ -27,12 +29,13 @@ type Readiness struct {
 	deps      ReadinessDeps
 	pollOnce  sync.Once
 	firstPoll chan struct{}
+	checkDue  chan struct{} // Holds at most one request.
 	isReady   atomic.Bool
 	done      chan struct{}
 }
 
 func NewReadiness(deps ReadinessDeps) *Readiness {
-	return &Readiness{deps: deps, firstPoll: make(chan struct{}), done: make(chan struct{})}
+	return &Readiness{deps: deps, firstPoll: make(chan struct{}), checkDue: make(chan struct{}, 1), done: make(chan struct{})}
 }
 
 func (*Readiness) Name() string { return "release" }
@@ -60,6 +63,15 @@ func (r *Readiness) PollSucceeded() {
 
 // Ready reports whether the program has run long enough after its first successful poll. It may be called concurrently.
 func (r *Readiness) Ready() bool { return r.isReady.Load() }
+
+// CheckNow asks for an update check without waiting for the next period. A check that has not started yet
+// serves every request made so far. It never blocks and may be called at any time and concurrently.
+func (r *Readiness) CheckNow() {
+	select {
+	case r.checkDue <- struct{}{}:
+	default:
+	}
+}
 
 func (r *Readiness) run(ctx context.Context) {
 	defer close(r.done)
@@ -93,8 +105,15 @@ func (r *Readiness) watchUpdates(ctx context.Context) {
 	ticker := time.NewTicker(updateInterval)
 	defer ticker.Stop()
 	announced := map[string]bool{}
+	r.CheckNow()
 	for {
-		version, newer, err := r.deps.Updater.Latest(ctx)
+		select {
+		case <-r.checkDue:
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+		version, newer, err := r.deps.Updater.Latest(ctx, r.deps.Channel())
 		if ctx.Err() != nil {
 			return
 		}
@@ -106,11 +125,6 @@ func (r *Readiness) watchUpdates(ctx context.Context) {
 			if r.deps.OnUpdate != nil {
 				r.deps.OnUpdate(version)
 			}
-		}
-		select {
-		case <-ticker.C:
-		case <-ctx.Done():
-			return
 		}
 	}
 }

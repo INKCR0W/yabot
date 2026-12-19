@@ -1,0 +1,8 @@
+{
+  "status": 200,
+  "body": {
+    "version": "dev",
+    "channel": "stable",
+    "enabled": false
+  }
+}

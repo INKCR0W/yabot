@@ -38,12 +38,14 @@ const (
 	maintainerID  = 71
 	basePath      = "/api/v1/maintainer"
 	alertsPath    = basePath + "/alerts"
+	updatesPath   = basePath + "/updates"
 	blacklistPath = basePath + "/blacklist"
 	clearChannel  = `{"maintainers":false,"status_channel":""}`
 )
 
 func TestMaintainerAuthorization(t *testing.T) {
-	f := newFixture(t)
+	f := newUpdateFixture(t)
+	f.deps.Maintainers = []int64{maintainerID}
 	for _, route := range []struct {
 		method, path, body string
 	}{
@@ -55,6 +57,8 @@ func TestMaintainerAuthorization(t *testing.T) {
 		{"DELETE", blacklistPath + "/19", ""},
 		{"GET", alertsPath, ""},
 		{"PUT", alertsPath, clearChannel},
+		{"GET", updatesPath, ""},
+		{"PUT", updatesPath, `{"channel":"edge"}`},
 	} {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			assertError(t, f.request(t, route.method, route.path, route.body, 0), 401, "unauthorized")
@@ -63,7 +67,7 @@ func TestMaintainerAuthorization(t *testing.T) {
 		})
 	}
 	value := f.metrics.GetOrCreateCounter(`yabot_maintainer_errors_total{outcome="forbidden"}`).Get()
-	if value != 8 || len(f.log.records) != 0 {
+	if value != 10 || len(f.log.records) != 0 {
 		t.Fatalf("denials produced counter %d and logs %v", value, f.log.records)
 	}
 }

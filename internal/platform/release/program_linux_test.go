@@ -95,7 +95,7 @@ func TestInstallChecksRealProgram(t *testing.T) {
 	h := newUpdateHarness(t, "")
 	h.runProgram = runProgram
 	h.publishScript(t, `echo '{"version":"v1.0.5","store_dir":"`+h.checkResult.StoreDir+`","migrates":true}'`)
-	if migrates, err := h.updater.Install(t.Context(), newVersion); err != nil || !migrates {
+	if _, migrates, err := h.updater.Install(t.Context(), newVersion); err != nil || !migrates {
 		t.Errorf("Install = %t, %v, want true", migrates, err)
 	}
 }
@@ -117,7 +117,7 @@ func TestInstallCancelKillsCheck(t *testing.T) {
 		started <- err
 	}()
 	start := time.Now()
-	_, err := h.updater.Install(ctx, newVersion)
+	_, _, err := h.updater.Install(ctx, newVersion)
 	if !errors.Is(err, context.Canceled) || time.Since(start) > 20*time.Second {
 		t.Fatalf("Install = %v after %v, want a prompt cancellation", err, time.Since(start))
 	}

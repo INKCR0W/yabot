@@ -34,17 +34,21 @@ type Updates struct {
 	Updater interface {
 		// Newer fails if version is not a valid release version.
 		Newer(version string) (bool, error)
-		Install(ctx context.Context, version string) (migrates bool, err error)
+		// Install may install a newer version instead, and returns the one that it installed.
+		Install(ctx context.Context, version string) (installed string, migrates bool, err error)
 	}
 	// Ready reports whether the running program has proven to work.
 	Ready func() bool
+	// CheckNow starts an update check soon and returns immediately.
+	CheckNow func()
 	// Switch begins shutdown and returns immediately. On error it has changed nothing.
 	Switch      func(version string) error
 	ReleasesURL string // Releases page without a trailing slash.
 }
 
 func (u *Updates) isComplete() bool {
-	return u.Router != nil && u.Dispatcher != nil && u.Updater != nil && u.Ready != nil && u.Switch != nil && u.ReleasesURL != ""
+	return u.Router != nil && u.Dispatcher != nil && u.Updater != nil && u.Ready != nil &&
+		u.CheckNow != nil && u.Switch != nil && u.ReleasesURL != ""
 }
 
 type updateClick struct {
@@ -132,8 +136,9 @@ func (m *Maintainer) startUpdate(c updateClick) (refusal string) {
 // runUpdate keeps the update slot after a successful switch, because the process is about to be replaced.
 func (m *Maintainer) runUpdate(ctx context.Context, c *updateClick) {
 	m.showProgress(ctx, c, "downloading", "")
-	migrates, err := m.deps.Updates.Updater.Install(ctx, c.version)
+	installed, migrates, err := m.deps.Updates.Updater.Install(ctx, c.version)
 	if err == nil {
+		c.version = installed
 		// Shutdown may have begun after the check passed.
 		err = ctx.Err()
 	}
