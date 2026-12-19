@@ -46,7 +46,7 @@ idle_leave_after = "168h"
 user_ids = []                 # Telegram user IDs allowed to access maintainer features.
 
 [update]
-check = true                  # Check GitHub for new releases and offer them to maintainers in private chat.
+check = true                  # Check GitHub for new versions and offer them to maintainers in private chat.
 
 [stats]
 timezone = "UTC"              # IANA time zone that decides when a day starts in the statistics.

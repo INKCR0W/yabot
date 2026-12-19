@@ -221,12 +221,12 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 
 ### 升级
 
-有新正式版时，YaBot 私聊通知所有维护者（需要先向 bot 发送过 `/start`）。点击消息中的「更新」即可，容器不会重启。切换时服务停顿片刻，新的网页请求通常会等待片刻后完成，个别请求可能需要重试。启动后约一两分钟检查一次，之后每 6 小时检查一次。
+有新版本时，YaBot 私聊通知所有维护者（需要先向 bot 发送过 `/start`）。点击消息中的「更新」即可，容器不会重启。切换时服务停顿片刻，新的网页请求通常会等待片刻后完成，个别请求可能需要重试。启动后约一两分钟检查一次，之后每 6 小时检查一次。
 
 以下情况只能[用镜像升级](#用镜像升级)：
 
 - 当前版本还没有更新按钮（从这类版本第一次升级时）。
-- 使用的镜像不是正式版。
+- 使用自行构建的程序，或 `-rc` 等预发布镜像。
 - `update.check = false`。
 - 新版本更换了签名密钥（发布说明会写明）。旧版本此时收不到通知，日志中的 `update check failed` 带有 `manifest signature does not match`。
 
@@ -247,6 +247,17 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 > - 收到「已更新到 …」之前，不要重启容器，否则可能退回旧版本（再点一次「更新」即可）；也不要添加新版本才有的配置项，否则旧版本无法启动，自动退回会失效。
 > - 通知偶尔可能发不出来。日志中出现新版本的 `release confirmed` 同样表示更新已完成。
 > - 按钮更新不改变 `docker-compose.yml` 和镜像。`docker ps` 显示的仍是镜像版本，请按[查看运行中的版本](#查看运行中的版本)确认实际版本。镜像中的系统文件（例如 CA 证书）只能用镜像升级更新。
+
+#### 选择更新通道
+
+在 Mini App 的「维护者」→「程序更新」中选择，对整个 bot 生效：
+
+- **稳定版**（默认）：只提示正式发布的版本。
+- **滚动更新**：提示 `main` 分支最新的开发版本，版本号形如 `v1.2.1-edge.57`。使用 `edge` 镜像时默认为此项。
+
+切换后，以前收到的「更新」按钮仍然有效。
+
+> **警告**：开发版本没有经过发版确认，也没有对应的固定版本镜像，出问题时可能只能等待修复。需要稳定运行时请使用稳定版。从滚动更新切回稳定版不会降级，要等更高的稳定版发布后才会更新。
 
 #### 用镜像升级
 
@@ -272,13 +283,13 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 readlink "/proc/$(docker inspect --format '{{.State.Pid}}' "$(docker compose ps -q yabot)")/exe"
 ```
 
-输出以 `release/v1.2.3/yabot` 结尾，表示正在运行用按钮安装的 v1.2.3；输出 `/usr/local/bin/yabot`，表示正在运行镜像自带的版本，此时再查看镜像的版本号：
+输出以 `release/v1.2.3/yabot` 结尾，表示正在运行用按钮安装的 v1.2.3（开发版本形如 `v1.2.1-edge.57`）；输出 `/usr/local/bin/yabot`，表示正在运行镜像自带的版本，此时再查看镜像的版本号：
 
 ```sh
 docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$(docker compose ps -q yabot)"
 ```
 
-输出不是 `1.2.3` 形式的正式版本号时（例如以前安装的 `edge`），改为记录镜像的 digest：
+输出不是 `1.2.3` 形式的正式版本号时（例如 `edge`），改为记录镜像的 digest：
 
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
@@ -286,10 +297,10 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### 回滚
 
-1. 停止容器：`docker compose stop`。
-2. 删除用按钮安装的版本：`rm -rf data/release`。
-3. 还原配置：`cp config.toml.bak config.toml`（旧版本无法识别新配置项，会报 `unknown TOML keys`）。
-4. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的版本，例如 `inkcrow/yabot:1.2.3`（镜像标签不带版本号开头的 `v`；记录的是 digest 时，直接填写 `inkcrow/yabot@sha256:…`），然后执行 `docker compose pull`。
+1. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的版本，例如 `inkcrow/yabot:1.2.3`（镜像标签不带版本号开头的 `v`；记录的是 digest 时，直接填写 `inkcrow/yabot@sha256:…`），然后执行 `docker compose pull`。拉取失败时不要继续：用按钮安装的开发版本（`v1.2.1-edge.57`）没有对应的镜像，不能用此方法退回。
+2. 停止容器：`docker compose stop`。
+3. 删除用按钮安装的版本：`rm -rf data/release`。
+4. 还原配置：`cp config.toml.bak config.toml`（旧版本无法识别新配置项，会报 `unknown TOML keys`）。
 5. 如果新版本修改过数据库结构，使用[恢复](#恢复)脚本换回本次升级生成的迁移前快照 `yabot-premigrate-*.db`，脚本会同时启动容器。否则执行 `docker compose up -d`。不确定时先直接启动：旧版本拒绝启动，且日志中出现 `store migration component … binary knows version …`，说明需要恢复快照。
 
 > **警告**：

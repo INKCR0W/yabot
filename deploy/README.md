@@ -228,12 +228,12 @@ curl -i http://127.0.0.1:9090/healthz  # health check
 
 ### Upgrade
 
-When a new release is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message. The container does not restart. The service pauses briefly during the switch: new web requests usually wait a moment and then complete, but a few may have to be repeated. YaBot checks for releases a minute or two after it starts, then every 6 hours.
+When a new version is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message. The container does not restart. The service pauses briefly during the switch: new web requests usually wait a moment and then complete, but a few may have to be repeated. YaBot checks for new versions a minute or two after it starts, then every 6 hours.
 
 You must [upgrade by image](#upgrade-by-image) instead if:
 
 - The current version does not have the update button yet (the first upgrade from such a version).
-- The image you use is not a release.
+- You built the program yourself, or use a prerelease image such as `-rc`.
 - `update.check = false`.
 - The new version changed the signing key (its release notes say so). The old version then sends no notice, and `update check failed` in its log mentions `manifest signature does not match`.
 
@@ -253,6 +253,18 @@ The update is complete once the new version has worked for a minute or two; it t
 > - Until you receive "Updated to …", do not restart the container, or it may return to the previous version (select "Update" again). Do not add config keys that only the new version knows either: the previous version could not start, so the automatic return would not work.
 > - The notice can occasionally fail to arrive. `release confirmed` for the new version in the log also means that the update is complete.
 > - The button does not change `docker-compose.yml` or the image. `docker ps` still shows the image version; see [Find the running version](#find-the-running-version). System files in the image, such as CA certificates, are updated only by an image upgrade.
+
+#### Choose an update channel
+
+Choose it in the Mini App under "Maintainer" → "Updates". It applies to the whole bot:
+
+- **Stable** (default): offers only published releases.
+- **Rolling**: offers the latest development build of the `main` branch, with a version such as `v1.2.1-edge.57`. This is the default with the `edge` image.
+
+After you switch, "Update" buttons you received earlier still work.
+
+> [!WARNING]
+> Development builds are not checked as releases and have no image with a fixed version, so if one fails you may have to wait for a fix. Use stable if the bot has to keep running. Switching from rolling back to stable does not downgrade: the next update is a higher stable release.
 
 #### Upgrade by image
 
@@ -279,13 +291,13 @@ Run this as root:
 readlink "/proc/$(docker inspect --format '{{.State.Pid}}' "$(docker compose ps -q yabot)")/exe"
 ```
 
-Output ending in `release/v1.2.3/yabot` means that v1.2.3, installed with the button, is running. `/usr/local/bin/yabot` means that the version in the image is running. In that case, read the version of the image:
+Output ending in `release/v1.2.3/yabot` means that v1.2.3, installed with the button, is running (a development build looks like `v1.2.1-edge.57`). `/usr/local/bin/yabot` means that the version in the image is running. In that case, read the version of the image:
 
 ```sh
 docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$(docker compose ps -q yabot)"
 ```
 
-If the output is not a release version such as `1.2.3` (an earlier `edge` installation, for example), record the digest of the image instead:
+If the output is not a release version such as `1.2.3` (with `edge`, for example), record the digest of the image instead:
 
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
@@ -293,10 +305,10 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### Rollback
 
-1. Stop the container: `docker compose stop`.
-2. Delete versions installed with the button: `rm -rf data/release`.
-3. Restore the config: `cp config.toml.bak config.toml` (the old version does not recognize new config keys and fails with `unknown TOML keys`).
-4. Set `image` in `docker-compose.yml` to the version recorded before the upgrade, such as `inkcrow/yabot:1.2.3` (image tags do not have the leading `v` of the version; a recorded digest is used as it is, like `inkcrow/yabot@sha256:…`), then run `docker compose pull`.
+1. Set `image` in `docker-compose.yml` to the version recorded before the upgrade, such as `inkcrow/yabot:1.2.3` (image tags do not have the leading `v` of the version; a recorded digest is used as it is, like `inkcrow/yabot@sha256:…`), then run `docker compose pull`. Do not continue if the pull fails: development builds installed with the button (`v1.2.1-edge.57`) have no image of their own, so this procedure cannot return to them.
+2. Stop the container: `docker compose stop`.
+3. Delete versions installed with the button: `rm -rf data/release`.
+4. Restore the config: `cp config.toml.bak config.toml` (the old version does not recognize new config keys and fails with `unknown TOML keys`).
 5. If the new version changed the database schema, use the [restore](#restore) script to put back the pre-migration snapshot `yabot-premigrate-*.db` created by this upgrade; the script also starts the container. Otherwise run `docker compose up -d`. If you are not sure, start it first: when the old version refuses to start with `store migration component … binary knows version …` in the log, the snapshot is needed.
 
 > [!WARNING]
