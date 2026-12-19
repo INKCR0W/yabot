@@ -101,6 +101,8 @@ func TestParseButton(t *testing.T) {
 		change     func(*models.CallbackQuery)
 		action     commandName
 		targetID   int64
+
+		isInaccessible bool
 	}{
 		{name: "ban", data: "ban:1", action: banCommand, targetID: 1},
 		{name: "unban", data: "unban:4503599627370495", action: unbanCommand, targetID: 4503599627370495},
@@ -125,11 +127,15 @@ func TestParseButton(t *testing.T) {
 		{name: "decimal point", data: "ban:1.2"},
 		{name: "non-ASCII digit", data: "ban:１"},
 		{name: "overflow with invalid digit", data: "ban:9223372036854775808x"},
-		{name: "inaccessible", data: "close", change: func(q *models.CallbackQuery) {
-			q.Message = models.MaybeInaccessibleMessage{
-				Type:                models.MaybeInaccessibleMessageTypeInaccessibleMessage,
-				InaccessibleMessage: &models.InaccessibleMessage{Chat: q.Message.Message.Chat, MessageID: 9},
-			}
+		{name: "old message", data: "unban:12", action: unbanCommand, targetID: 12, change: makeInaccessible, isInaccessible: true},
+		{name: "old message in an ordinary group", data: "ban:12", action: banCommand, targetID: 12, isInaccessible: true,
+			change: func(q *models.CallbackQuery) {
+				q.Message.Message.Chat.Type = models.ChatTypeGroup
+				makeInaccessible(q)
+			}},
+		{name: "old private message", data: "close", change: func(q *models.CallbackQuery) {
+			q.Message.Message.Chat.Type = models.ChatTypePrivate
+			makeInaccessible(q)
 		}},
 		{name: "absent message", data: "close",
 			change: func(q *models.CallbackQuery) { q.Message.Message = nil }},
@@ -149,6 +155,12 @@ func TestParseButton(t *testing.T) {
 			if tc.change != nil {
 				tc.change(q)
 			}
+			chatType := models.ChatTypeSupergroup
+			if q.Message.Message != nil {
+				chatType = q.Message.Message.Chat.Type
+			} else if q.Message.InaccessibleMessage != nil {
+				chatType = q.Message.InaccessibleMessage.Chat.Type
+			}
 			got, ok := parseButton(q)
 			if accepted := tc.action != ""; ok != accepted {
 				t.Fatalf("parseButton matched = %t, want %t", ok, accepted)
@@ -156,12 +168,21 @@ func TestParseButton(t *testing.T) {
 			if !ok {
 				return
 			}
-			want := buttonCommand{chatID: -100, chatType: q.Message.Message.Chat.Type, messageID: 9,
+			want := buttonCommand{chatID: -100, chatType: chatType, messageID: 9, isInaccessible: tc.isInaccessible,
 				callbackID: "click", userID: 23, userLanguage: "zh-CN", action: tc.action, targetID: tc.targetID}
 			if got != want {
 				t.Errorf("parseButton = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// makeInaccessible leaves out the content of the message, as Telegram does for old ones.
+func makeInaccessible(q *models.CallbackQuery) {
+	m := q.Message.Message
+	q.Message = models.MaybeInaccessibleMessage{
+		Type:                models.MaybeInaccessibleMessageTypeInaccessibleMessage,
+		InaccessibleMessage: &models.InaccessibleMessage{Chat: m.Chat, MessageID: m.ID},
 	}
 }
 

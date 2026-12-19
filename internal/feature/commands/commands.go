@@ -111,7 +111,10 @@ func New(d Deps) (*Commands, error) {
 			_, ok := parseButton(u.CallbackQuery)
 			return ok
 		},
-		Key:    func(u *models.Update) dispatch.Key { return commandKey(u.CallbackQuery.Message.Message.Chat.ID) },
+		Key: func(u *models.Update) dispatch.Key {
+			b, _ := parseButton(u.CallbackQuery)
+			return commandKey(b.chatID)
+		},
 		Handle: c.handleButton,
 	})
 	return c, nil

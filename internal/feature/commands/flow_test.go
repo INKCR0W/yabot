@@ -618,6 +618,7 @@ func assertFlowRequest(t *testing.T, r sender.Request, method string, deadline t
 }
 
 type commandFlow struct {
+	shards     int
 	t          *testing.T
 	dispatcher *dispatch.Dispatcher
 	router     *dispatch.Router
@@ -628,8 +629,13 @@ type commandFlow struct {
 
 func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, deps commands.Deps) *commandFlow {
 	t.Helper()
+	return startShardedCommandFlow(t, 1, tickets, settingsStore, deps)
+}
+
+func startShardedCommandFlow(t *testing.T, shards, tickets int, settingsStore settings.Store, deps commands.Deps) *commandFlow {
+	t.Helper()
 	set := metrics.NewSet()
-	d, err := dispatch.New(dispatch.Deps{Shards: 1, Inbox: 16, TicketsPerShard: tickets, MailboxPerEntity: flowMailboxSize, Metrics: set,
+	d, err := dispatch.New(dispatch.Deps{Shards: shards, Inbox: 16, TicketsPerShard: tickets, MailboxPerEntity: flowMailboxSize, Metrics: set,
 		NewTicker: func(int, time.Duration) (<-chan time.Time, func()) { return nil, nil }})
 	checkFlow(t, err)
 	router := dispatch.NewRouter(d, dispatch.RouterDeps{Metrics: set})
@@ -651,7 +657,7 @@ func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, d
 	registry.Freeze()
 	checkFlow(t, d.Start(t.Context()))
 	t.Cleanup(func() { stopFlow(t, d.Stop) })
-	return &commandFlow{t: t, dispatcher: d, router: router, registry: registry, metrics: set, commands: c}
+	return &commandFlow{shards: shards, t: t, dispatcher: d, router: router, registry: registry, metrics: set, commands: c}
 }
 
 func (f *commandFlow) accept(chatID int64, messageID int, value string) {
@@ -703,8 +709,11 @@ func (f *commandFlow) barrier() {
 
 func (f *commandFlow) assertTicketsReturned() {
 	f.t.Helper()
-	if remaining := f.metrics.GetOrCreateGauge(`yabot_dispatch_tickets_inuse{shard="0"}`, nil).Get(); remaining != 0 {
-		f.t.Errorf("tickets still in use = %g", remaining)
+	for shard := range f.shards {
+		gauge := fmt.Sprintf(`yabot_dispatch_tickets_inuse{shard="%d"}`, shard)
+		if remaining := f.metrics.GetOrCreateGauge(gauge, nil).Get(); remaining != 0 {
+			f.t.Errorf("tickets still in use in shard %d = %g", shard, remaining)
+		}
 	}
 	for _, op := range []string{"complete", "cancel"} {
 		if late := f.metrics.GetOrCreateCounter(fmt.Sprintf(`yabot_dispatch_ticket_late_total{op=%q}`, op)).Get(); late != 0 {
@@ -905,10 +914,15 @@ func assertFlowCall(t *testing.T, call flowBotCall, method, userID string) {
 
 func assertFlowReply(t *testing.T, call flowBotCall, messageID int, buttons ...string) string {
 	t.Helper()
+	return assertFlowReplyInThread(t, call, messageID, strconv.Itoa(flowThread), buttons...)
+}
+
+func assertFlowReplyInThread(t *testing.T, call flowBotCall, messageID int, thread string, buttons ...string) string {
+	t.Helper()
 	assertFlowCall(t, call, "sendMessage", "")
 	var reply models.ReplyParameters
 	checkFlow(t, json.Unmarshal([]byte(call.form.Get("reply_parameters")), &reply))
-	if reply.MessageID != messageID || !reply.AllowSendingWithoutReply || call.form.Get("message_thread_id") != strconv.Itoa(flowThread) ||
+	if reply.MessageID != messageID || !reply.AllowSendingWithoutReply || call.form.Get("message_thread_id") != thread ||
 		call.form.Get("disable_notification") != "true" || call.form.Get("parse_mode") != string(models.ParseModeHTML) {
 		t.Errorf("reply did not use the original message and topic with silent HTML: %v", call.form)
 	}

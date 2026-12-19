@@ -93,28 +93,34 @@ func parse(m *models.Message, botUsername string) (messageCommand, bool) {
 }
 
 type buttonCommand struct {
-	chatID       int64
-	chatType     models.ChatType
-	messageID    int
-	callbackID   string
-	userID       int64
-	userLanguage string
-	action       commandName
-	targetID     int64
+	chatID         int64
+	chatType       models.ChatType
+	messageID      int
+	isInaccessible bool
+	callbackID     string
+	userID         int64
+	userLanguage   string
+	action         commandName
+	targetID       int64
 }
 
 func parseButton(q *models.CallbackQuery) (buttonCommand, bool) {
-	if q == nil || q.Message.Type != models.MaybeInaccessibleMessageTypeMessage || q.Message.Message == nil {
+	if q == nil {
 		return buttonCommand{}, false
 	}
-	m := q.Message.Message
-	if m.Chat.Type != models.ChatTypeGroup && m.Chat.Type != models.ChatTypeSupergroup {
+	parsed := buttonCommand{callbackID: q.ID, userID: q.From.ID, userLanguage: q.From.LanguageCode}
+	var chat models.Chat
+	switch {
+	case q.Message.Message != nil:
+		chat, parsed.messageID = q.Message.Message.Chat, q.Message.Message.ID
+	case q.Message.InaccessibleMessage != nil:
+		chat, parsed.messageID = q.Message.InaccessibleMessage.Chat, q.Message.InaccessibleMessage.MessageID
+		parsed.isInaccessible = true
+	}
+	if chat.Type != models.ChatTypeGroup && chat.Type != models.ChatTypeSupergroup {
 		return buttonCommand{}, false
 	}
-	parsed := buttonCommand{
-		chatID: m.Chat.ID, chatType: m.Chat.Type, messageID: m.ID,
-		callbackID: q.ID, userID: q.From.ID, userLanguage: q.From.LanguageCode,
-	}
+	parsed.chatID, parsed.chatType = chat.ID, chat.Type
 	if q.Data == string(closeCommand) {
 		parsed.action = closeCommand
 		return parsed, true

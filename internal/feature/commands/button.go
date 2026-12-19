@@ -35,7 +35,12 @@ func (c *Commands) processButton(ctx context.Context, b buttonCommand, epoch uin
 	outcome := c.resultOutcome(ctx, b.chatID, b.name(), result)
 	if result != resultDenied {
 		lang := i18n.Resolve(c.deps.UserLanguage(b.userID), b.userLanguage)
-		c.editButtonMessage(ctx, b, c.renderResult(lang, b.action, result, b.targetID), c.resultMarkup(lang, result, b.targetID, true))
+		text, markup := c.renderResult(lang, b.action, result, b.targetID), c.resultMarkup(lang, result, b.targetID, true)
+		if b.isInaccessible {
+			c.reply(ctx, messageCommand{chatID: b.chatID, messageID: b.messageID}, text, markup)
+		} else {
+			c.editButtonMessage(ctx, b, text, markup)
+		}
 	}
 	return outcome
 }

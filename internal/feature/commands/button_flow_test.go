@@ -294,6 +294,66 @@ func TestButtonRepliesUseClickerLanguage(t *testing.T) {
 	})
 }
 
+func TestOldButtonsAnswerInNewMessage(t *testing.T) {
+	dir := storetest.TempDir(t)
+	synctest.Test(t, func(t *testing.T) {
+		db, lists := newFlowDatabase(t, dir)
+		const outsider = 45
+		s, calls := newFlowTelegram(t, func(_ *http.Request, call flowBotCall) (string, error) {
+			switch {
+			case call.method == "editMessageText":
+				return `{"ok":false,"error_code":400,"description":"Bad Request: message to edit not found"}`, nil
+			case call.method == "deleteMessage":
+				return `{"ok":false,"error_code":400,"description":"Bad Request: message can't be deleted"}`, nil
+			case call.method == "getChatMember" && call.form.Get("user_id") == "72":
+				return `{"ok":true,"result":{"status":"left","user":{"id":72}}}`, nil
+			}
+			return "", nil
+		})
+		view := newFlowView()
+		// Many shards make a wrong key very likely to pick a wrong one.
+		f := startShardedCommandFlow(t, 32, 1, db, commands.Deps{
+			Chats: view, Sender: s, Authz: newFlowAuthz(t, view, s), Lists: lists,
+		})
+		startFlowSender(t, s)
+
+		f.acceptOldButton(200, outsider, "outsider", "unban:72")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "45")
+		assertButtonFlowAnswer(t, takeFlow(t, calls), "outsider", true)
+
+		f.acceptOldButton(200, flowOperator, "ban", "ban:72")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+		assertButtonFlowAnswer(t, takeFlow(t, calls), "ban", false)
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "72")
+		text := assertFlowReplyInThread(t, takeFlow(t, calls), 200, "", "unban:72", "close")
+		if !strings.Contains(text, "加入黑名单，该用户已不在群里") {
+			t.Errorf("ban result = %q", text)
+		}
+		assertFlowBlacklist(t, lists, true)
+
+		f.acceptOldButton(200, flowOperator, "unban", "unban:72")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+		assertButtonFlowAnswer(t, takeFlow(t, calls), "unban", false)
+		text = assertFlowReplyInThread(t, takeFlow(t, calls), 200, "", "close")
+		if !strings.Contains(text, "移出本群黑名单") {
+			t.Errorf("unban result = %q", text)
+		}
+		assertFlowBlacklist(t, lists, false)
+
+		f.acceptOldButton(200, flowOperator, "close", "close")
+		assertFlowCall(t, takeFlow(t, calls), "getChatMember", "41")
+		assertButtonFlowAnswer(t, takeFlow(t, calls), "close", false)
+		assertButtonFlowDelete(t, takeFlow(t, calls), 200)
+		synctest.Wait()
+		assertNoFlowValue(t, calls)
+		f.assertOutcomes(map[string]uint64{
+			flowMetric("unban_button", "denied"): 1, flowMetric("unban_button", "ok"): 1,
+			flowMetric("ban_button", "ok"): 1, flowMetric("close_button", "ok"): 1,
+		})
+		f.assertTicketsReturned()
+	})
+}
+
 func TestCancelThenConfirmSurvivesExpiredAnswerAndDeletedMessage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		writes := make(chan struct{}, 1)
@@ -459,7 +519,25 @@ func TestButtonWaitsForEarlierCommandInSameChat(t *testing.T) {
 
 func (f *commandFlow) acceptButton(messageID int, actorID int64, callbackID, data string) {
 	f.t.Helper()
-	update := &models.Update{ID: int64(messageID), CallbackQuery: &models.CallbackQuery{
+	update := buttonUpdate(messageID, actorID, callbackID, data)
+	checkFlow(f.t, f.router.Accept(update, time.Now()).Wait(flowWait))
+}
+
+// acceptOldButton clicks in a message whose content Telegram leaves out.
+func (f *commandFlow) acceptOldButton(messageID int, actorID int64, callbackID, data string) {
+	f.t.Helper()
+	update := buttonUpdate(messageID, actorID, callbackID, data)
+	update.CallbackQuery.Message = models.MaybeInaccessibleMessage{
+		Type: models.MaybeInaccessibleMessageTypeInaccessibleMessage,
+		InaccessibleMessage: &models.InaccessibleMessage{
+			Chat: update.CallbackQuery.Message.Message.Chat, MessageID: messageID,
+		},
+	}
+	checkFlow(f.t, f.router.Accept(update, time.Now()).Wait(flowWait))
+}
+
+func buttonUpdate(messageID int, actorID int64, callbackID, data string) *models.Update {
+	return &models.Update{ID: int64(messageID), CallbackQuery: &models.CallbackQuery{
 		ID: callbackID, From: models.User{ID: actorID, LanguageCode: "zh-CN"}, Data: data,
 		Message: models.MaybeInaccessibleMessage{
 			Type: models.MaybeInaccessibleMessageTypeMessage,
@@ -468,7 +546,6 @@ func (f *commandFlow) acceptButton(messageID int, actorID int64, callbackID, dat
 			},
 		},
 	}}
-	checkFlow(f.t, f.router.Accept(update, time.Now()).Wait(flowWait))
 }
 
 func assertButtonFlowAnswer(t *testing.T, call flowBotCall, callbackID string, denied bool) {
