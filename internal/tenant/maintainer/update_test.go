@@ -41,6 +41,13 @@ const (
 	inProgress = "An update is already in progress."
 )
 
+func makeInaccessible(q *models.CallbackQuery) {
+	q.Message = models.MaybeInaccessibleMessage{
+		Type:                models.MaybeInaccessibleMessageTypeInaccessibleMessage,
+		InaccessibleMessage: &models.InaccessibleMessage{Chat: q.Message.Message.Chat, MessageID: q.Message.Message.ID},
+	}
+}
+
 func TestUpdateButtonMatch(t *testing.T) {
 	f := newUpdateFixture(t)
 	f.mount(t)
@@ -58,11 +65,14 @@ func TestUpdateButtonMatch(t *testing.T) {
 		{"not a maintainer in a maintainer's chat", func(q *models.CallbackQuery) { q.From.ID = 73 }, false},
 		{"group", func(q *models.CallbackQuery) { q.Message.Message.Chat.Type = models.ChatTypeGroup }, false},
 		{"supergroup", func(q *models.CallbackQuery) { q.Message.Message.Chat.Type = models.ChatTypeSupergroup }, false},
-		{"inaccessible message", func(q *models.CallbackQuery) {
-			q.Message = models.MaybeInaccessibleMessage{
-				Type:                models.MaybeInaccessibleMessageTypeInaccessibleMessage,
-				InaccessibleMessage: &models.InaccessibleMessage{Chat: q.Message.Message.Chat, MessageID: clickedMessage},
-			}
+		{"old message", makeInaccessible, true},
+		{"old message in a group", func(q *models.CallbackQuery) {
+			q.Message.Message.Chat.Type = models.ChatTypeGroup
+			makeInaccessible(q)
+		}, false},
+		{"old message in another user's chat", func(q *models.CallbackQuery) {
+			q.Message.Message.Chat.ID = otherMaintainer
+			makeInaccessible(q)
 		}, false},
 		{"inline message", func(q *models.CallbackQuery) { q.Message = models.MaybeInaccessibleMessage{} }, false},
 		{"no data", func(q *models.CallbackQuery) { q.Data = "" }, false},
@@ -143,6 +153,44 @@ func TestUpdateUsesClientLanguageWithoutPreference(t *testing.T) {
 		f.route.Handle(context.Background(), nil, &models.Update{CallbackQuery: q}, time.Now(), nil)
 		f.expectAnswers(t, "当前已是 v1.0.3，无需更新。")
 	})
+}
+
+// Bots cannot edit a message that has become inaccessible, so the progress needs a new one.
+func TestUpdateFromOldMessage(t *testing.T) {
+	const newMessage = 1 // ID in the response to sendMessage.
+	send := func(event string) string { return "send" + strings.TrimPrefix(event, "edit") }
+	for _, tc := range []struct {
+		name    string
+		prepare func(*updateTelegram)
+		want    []string
+	}{
+		{"progress in a new message", func(*updateTelegram) {}, []string{send(downloading), installing, warned}},
+		{"first message not sent", func(tg *updateTelegram) { tg.hang("Downloading") },
+			[]string{send(downloading), installing, send(warned)}},
+		{"first message sent too late", func(tg *updateTelegram) {
+			tg.hook = func(*http.Request) error {
+				time.Sleep(31 * time.Second)
+				return nil
+			}
+		}, []string{send(downloading), installing, send(warned)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newUpdateFixture(t)
+				f.tg.editable = newMessage
+				tc.prepare(f.tg)
+				f.install = func(context.Context) (bool, error) { return true, nil }
+				f.mount(t)
+				q := updateClick(maintainerID, "update:v1.0.5")
+				makeInaccessible(q)
+				f.route.Handle(context.Background(), nil, &models.Update{CallbackQuery: q}, time.Now(), nil)
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				f.expectAnswers(t, "")
+				f.expectEvents(t, tc.want...)
+			})
+		})
+	}
 }
 
 func TestUpdateFlow(t *testing.T) {
@@ -630,6 +678,7 @@ type updateTelegram struct {
 	base   context.Context // Ends the requests that still hang after the test.
 	// Set before use.
 	status     int
+	editable   int // ID of the only message that may be edited.
 	hook       func(r *http.Request) error
 	isStuck    bool // Accepts requests without ever running them.
 	enqueueErr error
@@ -645,7 +694,7 @@ func newUpdateTelegram(t *testing.T) *updateTelegram {
 	t.Helper()
 	base, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	tg := &updateTelegram{base: base, status: http.StatusOK}
+	tg := &updateTelegram{base: base, status: http.StatusOK, editable: clickedMessage}
 	transport := telegramTransport(func(r *http.Request) (*http.Response, error) {
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			return nil, err
@@ -657,7 +706,7 @@ func newUpdateTelegram(t *testing.T) *updateTelegram {
 				return nil, err
 			}
 		}
-		result := `{"message_id":1,"date":0,"chat":{"id":1,"type":"private"}}`
+		result := `{"message_id":1,"date":0,"chat":{"id":71,"type":"private"}}`
 		if method == "answerCallbackQuery" {
 			result = "true"
 		}
@@ -720,8 +769,8 @@ func (tg *updateTelegram) recordRequest(t *testing.T, method string, form url.Va
 	case "answerCallbackQuery":
 		tg.answered = append(tg.answered, form)
 	case "editMessageText":
-		if form.Get("message_id") != fmt.Sprint(clickedMessage) || form.Get("parse_mode") != "HTML" {
-			t.Errorf("edit = %v, want HTML in the clicked message", form)
+		if form.Get("message_id") != fmt.Sprint(tg.editable) || form.Get("parse_mode") != "HTML" {
+			t.Errorf("edit = %v, want HTML in message %d", form, tg.editable)
 		}
 		if chat := form.Get("chat_id"); chat != fmt.Sprint(maintainerID) && chat != fmt.Sprint(otherMaintainer) {
 			t.Errorf("edit in chat %q, want a maintainer's private chat", chat)
@@ -729,6 +778,12 @@ func (tg *updateTelegram) recordRequest(t *testing.T, method string, form url.Va
 		tg.events = append(tg.events, "edit "+messageText(form))
 	case "sendMessage":
 		tg.sent = append(tg.sent, form)
+		if tg.editable != clickedMessage {
+			if form.Get("parse_mode") != "HTML" || form.Get("chat_id") != fmt.Sprint(maintainerID) {
+				t.Errorf("message = %v, want HTML in the private chat", form)
+			}
+			tg.events = append(tg.events, "send "+messageText(form))
+		}
 	default:
 		t.Errorf("unexpected method %s", method)
 	}

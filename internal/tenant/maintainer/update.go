@@ -51,7 +51,7 @@ type updateClick struct {
 	callbackID  string
 	userID      int64 // Also the private chat.
 	language    string
-	messageID   int
+	messageID   int // Shows the progress. Zero until a new message is sent, if the clicked one is too old to edit.
 	version     string
 	isConfirmed bool
 }
@@ -77,11 +77,18 @@ func (m *Maintainer) registerUpdates() {
 
 // parseUpdateClick accepts only a maintainer's click in their own private chat.
 func (m *Maintainer) parseUpdateClick(q *models.CallbackQuery) (updateClick, bool) {
-	if q == nil || q.Message.Type != models.MaybeInaccessibleMessageTypeMessage || q.Message.Message == nil {
+	if q == nil {
 		return updateClick{}, false
 	}
-	message := q.Message.Message
-	if message.Chat.Type != models.ChatTypePrivate || message.Chat.ID != q.From.ID || !m.IsMaintainer(q.From.ID) {
+	var chat models.Chat
+	var messageID int
+	switch {
+	case q.Message.Message != nil:
+		chat, messageID = q.Message.Message.Chat, q.Message.Message.ID
+	case q.Message.InaccessibleMessage != nil:
+		chat = q.Message.InaccessibleMessage.Chat
+	}
+	if chat.Type != models.ChatTypePrivate || chat.ID != q.From.ID || !m.IsMaintainer(q.From.ID) {
 		return updateClick{}, false
 	}
 	action, version, _ := strings.Cut(q.Data, ":")
@@ -92,7 +99,7 @@ func (m *Maintainer) parseUpdateClick(q *models.CallbackQuery) (updateClick, boo
 		return updateClick{}, false
 	}
 	return updateClick{
-		callbackID: q.ID, userID: q.From.ID, messageID: message.ID, version: version,
+		callbackID: q.ID, userID: q.From.ID, messageID: messageID, version: version,
 		language:    i18n.Resolve(m.deps.UserLanguage(q.From.ID), q.From.LanguageCode),
 		isConfirmed: action == updateConfirmAction,
 	}, true
@@ -117,14 +124,14 @@ func (m *Maintainer) startUpdate(c updateClick) (refusal string) {
 	case m.running && m.service.Err() == nil:
 		m.isUpdating = true
 		ctx := m.service
-		m.updates.Go(func() { m.runUpdate(ctx, c) })
+		m.updates.Go(func() { m.runUpdate(ctx, &c) })
 	}
 	return ""
 }
 
 // runUpdate keeps the update slot after a successful switch, because the process is about to be replaced.
-func (m *Maintainer) runUpdate(ctx context.Context, c updateClick) {
-	m.editClicked(ctx, c, "downloading", "")
+func (m *Maintainer) runUpdate(ctx context.Context, c *updateClick) {
+	m.showProgress(ctx, c, "downloading", "")
 	migrates, err := m.deps.Updates.Updater.Install(ctx, c.version)
 	if err == nil {
 		// Shutdown may have begun after the check passed.
@@ -136,7 +143,7 @@ func (m *Maintainer) runUpdate(ctx context.Context, c updateClick) {
 	}
 	if migrates && !c.isConfirmed {
 		m.releaseUpdate()
-		m.editClicked(ctx, c, "migrates", updateConfirmAction)
+		m.showProgress(ctx, c, "migrates", updateConfirmAction)
 		return
 	}
 	m.mu.Lock()
@@ -144,10 +151,10 @@ func (m *Maintainer) runUpdate(ctx context.Context, c updateClick) {
 	m.mu.Unlock()
 	if isAnnouncing {
 		m.releaseUpdate()
-		m.editClicked(ctx, c, "postponed", updateAction)
+		m.showProgress(ctx, c, "postponed", updateAction)
 		return
 	}
-	m.editClicked(ctx, c, "switching", "")
+	m.showProgress(ctx, c, "switching", "")
 	err = ctx.Err()
 	if err == nil {
 		err = m.deps.Updates.Switch(c.version)
@@ -157,14 +164,14 @@ func (m *Maintainer) runUpdate(ctx context.Context, c updateClick) {
 	}
 }
 
-func (m *Maintainer) failUpdate(ctx context.Context, c updateClick, err error) {
+func (m *Maintainer) failUpdate(ctx context.Context, c *updateClick, err error) {
 	if ctx.Err() != nil {
 		m.deps.Log.Log(ctx, slog.LevelInfo, "update canceled by shutdown", "release", c.version, "error", err)
 		return
 	}
 	m.deps.Log.Log(ctx, slog.LevelError, "update failed", "release", c.version, "error", err)
 	m.releaseUpdate()
-	m.editClicked(ctx, c, "failed", updateAction)
+	m.showProgress(ctx, c, "failed", updateAction)
 }
 
 // releaseUpdate must precede the edit that offers a button, or a quick click would be refused.
@@ -199,30 +206,45 @@ func (m *Maintainer) answerClick(c updateClick, refusal string) {
 	}
 }
 
-// editClicked waits for the result so that edits stay in order. An empty action removes the button.
-func (m *Maintainer) editClicked(ctx context.Context, c updateClick, text, action string) {
-	params := bot.EditMessageTextParams{
-		ChatID: c.userID, MessageID: c.messageID, ParseMode: models.ParseModeHTML,
-		Text: m.deps.Catalog.HTML(c.language, "maintainer.update."+text, i18n.Args{"version": c.version}),
-	}
+// showProgress waits for the result, within a limit, to keep the messages of one attempt in order. An empty action removes the button.
+func (m *Maintainer) showProgress(ctx context.Context, c *updateClick, text, action string) {
+	content := m.deps.Catalog.HTML(c.language, "maintainer.update."+text, i18n.Args{"version": c.version})
+	var markup models.ReplyMarkup
 	switch action {
 	case updateAction:
-		params.ReplyMarkup = m.updateButton(c.language, "retry", action, c.version)
+		markup = m.updateButton(c.language, "retry", action, c.version)
 	case updateConfirmAction:
-		params.ReplyMarkup = m.updateButton(c.language, "confirm", action, c.version)
+		markup = m.updateButton(c.language, "confirm", action, c.version)
 	}
+	method, messageID := "editMessageText", c.messageID
+	if messageID == 0 {
+		method = "sendMessage"
+	}
+	var shown *models.Message
 	ctx, cancel := context.WithTimeout(ctx, updateEditTimeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	result := sender.CallContext(ctx, m.deps.Sender, sender.Request{
-		Class: sender.Interactive, ChatID: c.userID, Method: "editMessageText", Deadline: deadline,
-		Do: func(ctx context.Context, b *bot.Bot) error {
-			_, err := b.EditMessageText(ctx, &params)
+		Class: sender.Interactive, ChatID: c.userID, Method: method, Deadline: deadline,
+		Do: func(ctx context.Context, b *bot.Bot) (err error) {
+			if messageID == 0 {
+				shown, err = b.SendMessage(ctx, &bot.SendMessageParams{
+					ChatID: c.userID, Text: content, ParseMode: models.ParseModeHTML, ReplyMarkup: markup,
+				})
+			} else {
+				_, err = b.EditMessageText(ctx, &bot.EditMessageTextParams{
+					ChatID: c.userID, MessageID: messageID, Text: content, ParseMode: models.ParseModeHTML, ReplyMarkup: markup,
+				})
+			}
 			return telegram.SafeError(err, b.Token())
 		},
 	})
 	if !delivered(result) {
-		m.deps.Log.Log(ctx, slog.LevelInfo, "update message edit not confirmed", "text", text, "outcome", failureOutcome(result))
+		m.deps.Log.Log(ctx, slog.LevelInfo, "update progress not confirmed", "text", text, "outcome", failureOutcome(result))
+		return
+	}
+	if messageID == 0 {
+		c.messageID = shown.ID
 	}
 }
 
