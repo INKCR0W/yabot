@@ -50,6 +50,7 @@ type Server struct {
 	hasLogger     bool
 	listen        func(context.Context, string, string) (net.Listener, error)
 	shutdownGrace time.Duration
+	acceptDrain   time.Duration
 
 	mu             sync.Mutex
 	addr           net.Addr
@@ -103,6 +104,7 @@ func New(d Deps) *Server {
 		hasLogger:     hasLogger,
 		listen:        listenConfig.Listen,
 		shutdownGrace: 5 * time.Second,
+		acceptDrain:   50 * time.Millisecond,
 	}
 	s.handler = s.recoverPanics(withRequestID(s.logAccess(s.limitBody(s.limitInflight(s.limitIP(s.mux))))))
 	s.server = &http.Server{
@@ -222,9 +224,12 @@ func (s *Server) Start(ctx context.Context) error {
 
 func (s *Server) serve(listener net.Listener, done chan struct{}) {
 	err := s.server.Serve(listener)
+	s.mu.Lock()
+	isStopping := s.stopDone != nil
+	s.mu.Unlock()
 	// A Fatal callback can call Stop.
 	close(done)
-	if !errors.Is(err, http.ErrServerClosed) {
+	if !isStopping {
 		s.stats.serverErrors.Inc()
 		s.deps.Fatal(s.Name(), fmt.Errorf("serve HTTP server: %w", err))
 	}
@@ -249,6 +254,14 @@ func (s *Server) Stop(ctx context.Context) error {
 
 	shutdownCtx, cancelShutdown := context.WithTimeout(ctx, s.shutdownGrace)
 	defer cancelShutdown()
+	// Shutdown drops connections whose first request has not been read yet, so let the last accepted ones send theirs.
+	// The listener may already be closed after a serving error.
+	_ = s.listener.Close()
+	<-s.serveDone
+	select {
+	case <-time.After(s.acceptDrain):
+	case <-shutdownCtx.Done():
+	}
 	shutdownErr := s.server.Shutdown(shutdownCtx)
 	s.cancelBase()
 	if shutdownErr != nil {
@@ -262,7 +275,6 @@ func (s *Server) Stop(ctx context.Context) error {
 			s.recordServerError("HTTP server shutdown failed")
 		}
 	}
-	<-s.serveDone
 	if err := s.waitHandlers(ctx); err != nil {
 		return err
 	}

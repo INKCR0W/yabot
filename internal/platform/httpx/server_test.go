@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -142,6 +143,7 @@ func TestServerImmediateStopReleasesAddress(t *testing.T) {
 	defer cancel()
 	for attempt := 1; attempt <= attempts; attempt++ {
 		s, _ := newLifecycleServer(t, "127.0.0.1:0")
+		s.acceptDrain = 0
 		startLifecycleServer(t, s)
 		stopped := make(chan error, 1)
 		go func() { stopped <- s.Stop(ctx) }()
@@ -162,6 +164,48 @@ func TestServerImmediateStopReleasesAddress(t *testing.T) {
 		if err := listener.Close(); err != nil {
 			t.Fatalf("attempt %d: close rebound listener: %v", attempt, err)
 		}
+	}
+}
+
+func TestServerStopAnswersConnectionAcceptedJustBefore(t *testing.T) {
+	s, _ := newLifecycleServer(t, "127.0.0.1:0")
+	if s.acceptDrain < 50*time.Millisecond {
+		t.Errorf("default drain = %v, want at least 50ms", s.acceptDrain)
+	}
+	s.acceptDrain = 500 * time.Millisecond // Keeps a slow machine from missing the window.
+	accepted := make(chan struct{}, 1)
+	s.server.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			accepted <- struct{}{}
+		}
+	}
+	listenerClosed := make(chan struct{})
+	listen := s.listen
+	s.listen = func(ctx context.Context, network, address string) (net.Listener, error) {
+		listener, err := listen(ctx, network, address)
+		return &lifecycleCloseSignal{Listener: listener, closed: listenerClosed}, err
+	}
+	s.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	startLifecycleServer(t, s)
+	ctx, cancel := context.WithTimeout(t.Context(), lifecycleWatchdog)
+	defer cancel()
+	conn, err := net.Dial("tcp4", s.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitLifecycle(t, ctx, accepted)
+	stopDone := make(chan error, 1)
+	go func() { stopDone <- s.Stop(ctx) }()
+	waitLifecycle(t, ctx, listenerClosed)
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: example\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || line != "HTTP/1.1 204 No Content\r\n" {
+		t.Errorf("response = %q, %v, want 204", line, err)
+	}
+	if err := waitLifecycle(t, ctx, stopDone); err != nil {
+		t.Errorf("Stop: %v", err)
 	}
 }
 
@@ -554,6 +598,7 @@ func (l lifecycleAcceptErrorListener) Addr() net.Addr {
 type lifecyclePipeListener struct {
 	conn   net.Conn
 	closed chan struct{}
+	once   sync.Once
 }
 
 func (l *lifecyclePipeListener) Accept() (net.Conn, error) {
@@ -566,7 +611,7 @@ func (l *lifecyclePipeListener) Accept() (net.Conn, error) {
 }
 
 func (l *lifecyclePipeListener) Close() error {
-	close(l.closed)
+	l.once.Do(func() { close(l.closed) })
 	return nil
 }
 
