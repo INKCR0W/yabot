@@ -56,9 +56,9 @@ YaBot 通过 Docker Compose 部署，镜像为 `inkcrow/yabot`。一个目录对
 ```sh
 (
   set -e
+  test ! -e /opt/yabot/.env
   install -d -m 0750 /opt/yabot
   cd /opt/yabot
-  test ! -e .env
   version=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/INKCR0W/yabot/releases/latest)
   version=${version##*/v}   # 要安装指定版本，把这两行换成 version=1.2.3
   printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo 'No release found' >&2; exit 1; }
@@ -221,7 +221,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 
 ### 升级
 
-有新正式版时，YaBot 私聊通知所有维护者（需要先向 bot 发送过 `/start`）。点击消息中的「更新」即可，容器不会重启。切换时服务停顿片刻，新的网页请求会等待，不会失败；个别耗时较长的请求可能需要重试。启动后约一两分钟检查一次，之后每 6 小时检查一次。
+有新正式版时，YaBot 私聊通知所有维护者（需要先向 bot 发送过 `/start`）。点击消息中的「更新」即可，容器不会重启。切换时服务停顿片刻，新的网页请求通常会等待片刻后完成，个别请求可能需要重试。启动后约一两分钟检查一次，之后每 6 小时检查一次。
 
 以下情况只能[用镜像升级](#用镜像升级)：
 
@@ -240,12 +240,12 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 新版本正常运行约一两分钟后才算更新完成，随后发出「已更新到 …」。在此之前退出时，容器重启后会自动退回之前的版本并通知维护者。以下情况不会自动退回：
 
 - 新版本已经升级过数据库。日志会出现 `cannot roll back the unconfirmed release`，YaBot 继续尝试启动新版本。一直无法启动时，请按[回滚](#回滚)处理。
-- 新版本卡住但没有退出。执行 `docker compose restart` 后会退回。
+- 新版本卡住但没有退出。执行 `docker compose restart` 后会退回；已经升级过数据库时不会退回，同样按[回滚](#回滚)处理。
 
 > **注意**：
 >
 > - 收到「已更新到 …」之前，不要重启容器，否则可能退回旧版本（再点一次「更新」即可）；也不要添加新版本才有的配置项，否则旧版本无法启动，自动退回会失效。
-> - 通知偶尔可能发不出来。日志中出现 `release confirmed` 同样表示更新已完成。
+> - 通知偶尔可能发不出来。日志中出现新版本的 `release confirmed` 同样表示更新已完成。
 > - 按钮更新不改变 `docker-compose.yml` 和镜像。`docker ps` 显示的仍是镜像版本，请按[查看运行中的版本](#查看运行中的版本)确认实际版本。镜像中的系统文件（例如 CA 证书）只能用镜像升级更新。
 
 #### 用镜像升级
@@ -266,21 +266,19 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 
 #### 查看运行中的版本
 
-查看最近一次启动日志中的 `version`：
-
-```sh
-docker compose logs | grep 'starting YaBot' | tail -n 1
-```
-
-没有输出时（日志级别高于 `info`，或启动日志已过保留期），以 root 身份执行：
+以 root 身份执行：
 
 ```sh
 readlink "/proc/$(docker inspect --format '{{.State.Pid}}' "$(docker compose ps -q yabot)")/exe"
 ```
 
-输出以 `release/v1.2.3/yabot` 结尾，表示正在运行用按钮安装的 v1.2.3；输出 `/usr/local/bin/yabot`，表示正在运行镜像自带的版本。
+输出以 `release/v1.2.3/yabot` 结尾，表示正在运行用按钮安装的 v1.2.3；输出 `/usr/local/bin/yabot`，表示正在运行镜像自带的版本，此时再查看镜像的版本号：
 
-运行的不是正式版（例如以前安装的 `edge`），或者用以上方法查不出版本号时，改为记录镜像的 digest：
+```sh
+docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$(docker compose ps -q yabot)"
+```
+
+输出不是 `1.2.3` 形式的正式版本号时（例如以前安装的 `edge`），改为记录镜像的 digest：
 
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
@@ -302,7 +300,7 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### 恢复
 
-恢复到与快照对应的版本：在其他机器恢复时，`image` 设为生成快照时[运行的版本](#查看运行中的版本)（非正式版使用当时记录的 digest），不要复制 `data/release/`。
+恢复到与快照对应的版本：每日快照对应生成时[运行的版本](#查看运行中的版本)，迁移前快照 `yabot-premigrate-*.db` 对应升级**之前**的版本。在其他机器恢复时，将 `image` 设为该版本（非正式版使用当时记录的 digest），不要复制 `data/release/`。
 
 在维护窗口内以 root 身份执行，将 `snapshot` 改为要使用的快照（`data/backup/` 中的文件或从异机取回的文件）：
 

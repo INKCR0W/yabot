@@ -58,9 +58,9 @@ Run the following as root (`sudo -i`). The script installs the latest release an
 ```sh
 (
   set -e
+  test ! -e /opt/yabot/.env
   install -d -m 0750 /opt/yabot
   cd /opt/yabot
-  test ! -e .env
   version=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/INKCR0W/yabot/releases/latest)
   version=${version##*/v}   # for a specific version, replace these two lines with version=1.2.3
   printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo 'No release found' >&2; exit 1; }
@@ -228,7 +228,7 @@ curl -i http://127.0.0.1:9090/healthz  # health check
 
 ### Upgrade
 
-When a new release is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message. The container does not restart. The service pauses briefly during the switch: new web requests wait instead of failing, but a few slow ones may have to be repeated. YaBot checks for releases a minute or two after it starts, then every 6 hours.
+When a new release is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message. The container does not restart. The service pauses briefly during the switch: new web requests usually wait a moment and then complete, but a few may have to be repeated. YaBot checks for releases a minute or two after it starts, then every 6 hours.
 
 You must [upgrade by image](#upgrade-by-image) instead if:
 
@@ -247,11 +247,11 @@ You must [upgrade by image](#upgrade-by-image) instead if:
 The update is complete once the new version has worked for a minute or two; it then sends "Updated to …". If it exits before that, the container restarts, returns to the previous version and tells the maintainers. It does not return automatically if:
 
 - The new version has already upgraded the database. The log shows `cannot roll back the unconfirmed release`, and YaBot keeps trying to start the new version. If it never starts, follow [Rollback](#rollback).
-- The new version hangs without exiting. Run `docker compose restart` to return.
+- The new version hangs without exiting. Run `docker compose restart` to return. If the database has already been upgraded, YaBot does not return; follow [Rollback](#rollback) instead.
 
 > [!NOTE]
 > - Until you receive "Updated to …", do not restart the container, or it may return to the previous version (select "Update" again). Do not add config keys that only the new version knows either: the previous version could not start, so the automatic return would not work.
-> - The notice can occasionally fail to arrive. `release confirmed` in the log also means that the update is complete.
+> - The notice can occasionally fail to arrive. `release confirmed` for the new version in the log also means that the update is complete.
 > - The button does not change `docker-compose.yml` or the image. `docker ps` still shows the image version; see [Find the running version](#find-the-running-version). System files in the image, such as CA certificates, are updated only by an image upgrade.
 
 #### Upgrade by image
@@ -273,21 +273,19 @@ When a new version migrates the database, it first takes a snapshot `data/backup
 
 #### Find the running version
 
-Read `version` in the latest startup log entry:
-
-```sh
-docker compose logs | grep 'starting YaBot' | tail -n 1
-```
-
-If this prints nothing (the log level is above `info`, or the entry is past the retention period), run this as root:
+Run this as root:
 
 ```sh
 readlink "/proc/$(docker inspect --format '{{.State.Pid}}' "$(docker compose ps -q yabot)")/exe"
 ```
 
-Output ending in `release/v1.2.3/yabot` means that v1.2.3, installed with the button, is running. `/usr/local/bin/yabot` means that the version in the image is running.
+Output ending in `release/v1.2.3/yabot` means that v1.2.3, installed with the button, is running. `/usr/local/bin/yabot` means that the version in the image is running. In that case, read the version of the image:
 
-If the running version is not a release (an earlier `edge` installation, for example), or the steps above do not show a version number, record the digest of the image instead:
+```sh
+docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$(docker compose ps -q yabot)"
+```
+
+If the output is not a release version such as `1.2.3` (an earlier `edge` installation, for example), record the digest of the image instead:
 
 ```sh
 docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
@@ -308,7 +306,7 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### Restore
 
-Restore into the version that matches the snapshot: on another machine, set `image` to the version that was [running](#find-the-running-version) when the snapshot was taken (for a version that is not a release, the digest recorded at that time), and do not copy `data/release/`.
+Restore into the version that matches the snapshot. A daily snapshot matches the version that was [running](#find-the-running-version) when it was taken; a pre-migration snapshot `yabot-premigrate-*.db` matches the version **before** the upgrade. On another machine, set `image` to that version (for a version that is not a release, the digest recorded at that time), and do not copy `data/release/`.
 
 Run as root during a maintenance window, with `snapshot` set to the snapshot to use (a file in `data/backup/` or one fetched from off-site):
 
