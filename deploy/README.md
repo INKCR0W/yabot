@@ -53,7 +53,7 @@ Create a production Turnstile widget in Cloudflare with your domain as its hostn
 
 ### 3. Download the files
 
-Run the following as root (`sudo -i`). `ref` selects the branch or tag to download from and `tag` selects the image version; they must match. The default is the main branch with the `edge` image; once releases are published, use a pair such as `ref=v1.2.3 tag=1.2.3`.
+Run the following as root (`sudo -i`). The script installs the latest release and pins the image to that version.
 
 ```sh
 (
@@ -61,12 +61,14 @@ Run the following as root (`sudo -i`). `ref` selects the branch or tag to downlo
   install -d -m 0750 /opt/yabot
   cd /opt/yabot
   test ! -e .env
-  ref=main tag=edge   # for a release: ref=v1.2.3 tag=1.2.3
-  base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
+  version=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/INKCR0W/yabot/releases/latest)
+  version=${version##*/v}   # for a specific version, replace these two lines with version=1.2.3
+  printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo 'No release found' >&2; exit 1; }
+  base="https://raw.githubusercontent.com/INKCR0W/yabot/v$version/deploy"
   install -d -o 65532 -g 65532 -m 0700 data
   curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
-  sed -i "s|^\( *image: inkcrow/yabot:\).*|\1$tag|" docker-compose.yml
-  grep -q "image: inkcrow/yabot:$tag\$" docker-compose.yml
+  sed -i "s|^\( *image: inkcrow/yabot:\).*|\1$version|" docker-compose.yml
+  grep -q "image: inkcrow/yabot:$version\$" docker-compose.yml
   curl -fsSL "$base/config.example.toml" -o config.toml
   chmod 0644 config.toml
   env=$(curl -fsSL "$base/env.example")
@@ -76,7 +78,7 @@ Run the following as root (`sudo -i`). `ref` selects the branch or tag to downlo
 cd /opt/yabot
 ```
 
-The script stops at the first failed step and does nothing if `.env` already exists. `data/` is owned by 65532, the non-root user YaBot runs as inside the image. The image in `docker-compose.yml` defaults to `latest` (the newest release); the script replaces it with `tag`.
+The script stops at the first failed step and does nothing if `.env` already exists. `data/` is owned by 65532, the non-root user YaBot runs as inside the image.
 
 > [!NOTE]
 > The config file and the image must come from the same version. YaBot refuses to start on config keys it does not recognize.
@@ -104,7 +106,7 @@ In `config.toml`:
 Leave the other keys at their defaults; the comments in the file describe them.
 
 > [!NOTE]
-> Each maintainer must send `/start` to the bot in a private chat once, or they will not receive alerts. To use a status channel, make the bot a channel admin (post messages and invite users), then set the channel under "Service alerts" in the Mini App.
+> Each maintainer must send `/start` to the bot in a private chat once, or they will not receive alerts and new version notices. To use a status channel, make the bot a channel admin (post messages and invite users), then set the channel under "Service alerts" in the Mini App.
 
 ### 5. Configure the reverse proxy
 
@@ -226,13 +228,35 @@ curl -i http://127.0.0.1:9090/healthz  # health check
 
 ### Upgrade
 
-1. Record the digest of the running image and back up the config (both are needed to roll back). Look the digest up from the container, because after a `pull` without `up` the tag already points to the new image.
+When a new release is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message. The container does not restart. The service pauses briefly during the switch: new web requests wait instead of failing, but a few slow ones may have to be repeated. YaBot checks for releases a minute or two after it starts, then every 6 hours.
 
-   ```sh
-   docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
-   cp config.toml config.toml.bak
-   ```
+You must [upgrade by image](#upgrade-by-image) instead if:
 
+- The current version does not have the update button yet (the first upgrade from such a version).
+- The image you use is not a release.
+- `update.check = false`.
+- The new version changed the signing key (its release notes say so). The old version then sends no notice, and `update check failed` in its log mentions `manifest signature does not match`.
+
+#### Update with the button
+
+1. [Find and record the running version](#find-the-running-version) (needed to roll back), and back up the config: `cp config.toml config.toml.bak`.
+2. Select "Update". YaBot switches only after the new version has been downloaded and has passed its checks. If the download or a check fails, the running service is not affected.
+3. If the message says that the database will be upgraded, select "Update anyway" once you accept the consequences it describes. The switch takes a snapshot `data/backup/yabot-premigrate-*.db` automatically.
+4. After you receive "Updated to …", add new keys from the new version's `deploy/config.example.toml`, then restart.
+
+The update is complete once the new version has worked for a minute or two; it then sends "Updated to …". If it exits before that, the container restarts, returns to the previous version and tells the maintainers. It does not return automatically if:
+
+- The new version has already upgraded the database. The log shows `cannot roll back the unconfirmed release`, and YaBot keeps trying to start the new version. If it never starts, follow [Rollback](#rollback).
+- The new version hangs without exiting. Run `docker compose restart` to return.
+
+> [!NOTE]
+> - Until you receive "Updated to …", do not restart the container, or it may return to the previous version (select "Update" again). Do not add config keys that only the new version knows either: the previous version could not start, so the automatic return would not work.
+> - The notice can occasionally fail to arrive. `release confirmed` in the log also means that the update is complete.
+> - The button does not change `docker-compose.yml` or the image. `docker ps` still shows the image version; see [Find the running version](#find-the-running-version). System files in the image, such as CA certificates, are updated only by an image upgrade.
+
+#### Upgrade by image
+
+1. [Find and record the running version](#find-the-running-version) (needed to roll back), and back up the config: `cp config.toml config.toml.bak`.
 2. Update `config.toml` against the new version's `deploy/config.example.toml`. When switching versions, also change `image` in `docker-compose.yml`.
 3. Pull and start the new version:
 
@@ -244,19 +268,47 @@ curl -i http://127.0.0.1:9090/healthz  # health check
 
 When a new version migrates the database, it first takes a snapshot `data/backup/yabot-premigrate-*.db` automatically.
 
+> [!NOTE]
+> Once the image version changes, the image decides, and versions installed with the button are no longer used. Do not change to an image older than the running version; to go back, follow [Rollback](#rollback).
+
+#### Find the running version
+
+Read `version` in the latest startup log entry:
+
+```sh
+docker compose logs | grep 'starting YaBot' | tail -n 1
+```
+
+If this prints nothing (the log level is above `info`, or the entry is past the retention period), run this as root:
+
+```sh
+readlink "/proc/$(docker inspect --format '{{.State.Pid}}' "$(docker compose ps -q yabot)")/exe"
+```
+
+Output ending in `release/v1.2.3/yabot` means that v1.2.3, installed with the button, is running. `/usr/local/bin/yabot` means that the version in the image is running.
+
+If the running version is not a release (an earlier `edge` installation, for example), or the steps above do not show a version number, record the digest of the image instead:
+
+```sh
+docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
+```
+
 ### Rollback
 
-1. Set `image` in `docker-compose.yml` to the digest recorded before the upgrade (like `inkcrow/yabot@sha256:…`).
-2. Run `cp config.toml.bak config.toml` (the old image does not recognize new config keys and fails with `unknown TOML keys`).
-3. Run `docker compose pull && docker compose up -d`.
-4. If the old version refuses to start with `store migration component … binary knows version …` in the log, the new version changed the database schema. Use the [restore](#restore) script to put back the pre-migration snapshot `yabot-premigrate-*.db` created by this upgrade.
+1. Stop the container: `docker compose stop`.
+2. Delete versions installed with the button: `rm -rf data/release`.
+3. Restore the config: `cp config.toml.bak config.toml` (the old version does not recognize new config keys and fails with `unknown TOML keys`).
+4. Set `image` in `docker-compose.yml` to the version recorded before the upgrade, such as `inkcrow/yabot:1.2.3` (image tags do not have the leading `v` of the version; a recorded digest is used as it is, like `inkcrow/yabot@sha256:…`), then run `docker compose pull`.
+5. If the new version changed the database schema, use the [restore](#restore) script to put back the pre-migration snapshot `yabot-premigrate-*.db` created by this upgrade; the script also starts the container. Otherwise run `docker compose up -d`. If you are not sure, start it first: when the old version refuses to start with `store migration component … binary knows version …` in the log, the snapshot is needed.
 
 > [!WARNING]
-> - Change `image` before restoring the snapshot. In the reverse order, the new version migrates the snapshot again.
+> - Complete steps 1 to 4 before restoring the snapshot. In the reverse order, the new version migrates the snapshot again.
 > - Data written after the snapshot is lost.
 > - Pre-migration snapshots are also pruned by `store.backup_keep` (default 7). Roll back as soon as possible.
 
 ### Restore
+
+Restore into the version that matches the snapshot: on another machine, set `image` to the version that was [running](#find-the-running-version) when the snapshot was taken (for a version that is not a release, the digest recorded at that time), and do not copy `data/release/`.
 
 Run as root during a maintenance window, with `snapshot` set to the snapshot to use (a file in `data/backup/` or one fetched from off-site):
 
@@ -315,6 +367,7 @@ curl -i http://127.0.0.1:9090/healthz
 ### Common problems
 
 - **getMe returns 401 or 404**: 401 means the token is wrong; check `.env`. 404 means the token is malformed or `telegram.api_server` is wrong (default `https://api.telegram.org`). Run `docker compose up -d` after fixing it.
+- **An update fails**: `update failed` in the log gives the reason. If the download failed, check the network from the server to GitHub. The partition that holds `data/` must not be mounted with `noexec` or be full. Then select "Retry".
 - **Turnstile reports a hostname mismatch**: The widget's domain must match the domain in `http.public_base_url`, and the site key and secret must come from the same production widget.
 - **The page returns 502**: YaBot is not running (check with `docker compose ps`), or the reverse proxy cannot reach `127.0.0.1:8080`.
 - **No join requests after a restore or restart**: If `/healthz` is healthy but the log keeps showing `retry deleting Telegram webhook`, YaBot has not started polling yet. Check the network from the server to Telegram.

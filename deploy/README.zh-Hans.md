@@ -51,7 +51,7 @@ YaBot 通过 Docker Compose 部署，镜像为 `inkcrow/yabot`。一个目录对
 
 ### 3. 下载文件
 
-以 root 身份（`sudo -i`）执行以下命令。`ref` 指定下载文件的分支或标签，`tag` 指定镜像版本，两者必须对应：默认为 main 分支配 `edge` 镜像；发布正式版后使用 `ref=v1.2.3 tag=1.2.3` 这类组合。
+以 root 身份（`sudo -i`）执行以下命令。脚本会安装最新的正式版，并把镜像固定到该版本。
 
 ```sh
 (
@@ -59,12 +59,14 @@ YaBot 通过 Docker Compose 部署，镜像为 `inkcrow/yabot`。一个目录对
   install -d -m 0750 /opt/yabot
   cd /opt/yabot
   test ! -e .env
-  ref=main tag=edge   # 正式版：ref=v1.2.3 tag=1.2.3
-  base="https://raw.githubusercontent.com/INKCR0W/yabot/$ref/deploy"
+  version=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/INKCR0W/yabot/releases/latest)
+  version=${version##*/v}   # 要安装指定版本，把这两行换成 version=1.2.3
+  printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo 'No release found' >&2; exit 1; }
+  base="https://raw.githubusercontent.com/INKCR0W/yabot/v$version/deploy"
   install -d -o 65532 -g 65532 -m 0700 data
   curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
-  sed -i "s|^\( *image: inkcrow/yabot:\).*|\1$tag|" docker-compose.yml
-  grep -q "image: inkcrow/yabot:$tag\$" docker-compose.yml
+  sed -i "s|^\( *image: inkcrow/yabot:\).*|\1$version|" docker-compose.yml
+  grep -q "image: inkcrow/yabot:$version\$" docker-compose.yml
   curl -fsSL "$base/config.example.toml" -o config.toml
   chmod 0644 config.toml
   env=$(curl -fsSL "$base/env.example")
@@ -74,7 +76,7 @@ YaBot 通过 Docker Compose 部署，镜像为 `inkcrow/yabot`。一个目录对
 cd /opt/yabot
 ```
 
-脚本在任一步失败时停止；`.env` 已存在时不做任何操作。`data/` 的属主为 65532，即镜像内运行 YaBot 的非 root 用户。`docker-compose.yml` 中的镜像默认为 `latest`（最新正式版），脚本会将其替换为 `tag`。
+脚本在任一步失败时停止；`.env` 已存在时不做任何操作。`data/` 的属主为 65532，即镜像内运行 YaBot 的非 root 用户。
 
 > **注意**：配置文件与镜像必须来自同一版本。YaBot 遇到无法识别的配置项会拒绝启动。
 
@@ -100,7 +102,7 @@ cd /opt/yabot
 
 其余配置项保持默认即可，说明见文件内注释。
 
-> **注意**：维护者需要先私聊 bot 发送一次 `/start`，否则收不到故障推送。如需使用状态频道，先将 bot 设为频道管理员（发送消息和邀请用户权限），再在 Mini App 的「故障推送」中填写频道。
+> **注意**：维护者需要先私聊 bot 发送一次 `/start`，否则收不到故障推送和新版本通知。如需使用状态频道，先将 bot 设为频道管理员（发送消息和邀请用户权限），再在 Mini App 的「故障推送」中填写频道。
 
 ### 5. 配置反向代理
 
@@ -219,13 +221,36 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 
 ### 升级
 
-1. 记录当前运行镜像的 digest，并备份配置文件（回滚时需要）。digest 须按容器查询，因为执行过 `pull` 而未 `up` 时，标签已指向新镜像。
+有新正式版时，YaBot 私聊通知所有维护者（需要先向 bot 发送过 `/start`）。点击消息中的「更新」即可，容器不会重启。切换时服务停顿片刻，新的网页请求会等待，不会失败；个别耗时较长的请求可能需要重试。启动后约一两分钟检查一次，之后每 6 小时检查一次。
 
-   ```sh
-   docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
-   cp config.toml config.toml.bak
-   ```
+以下情况只能[用镜像升级](#用镜像升级)：
 
+- 当前版本还没有更新按钮（从这类版本第一次升级时）。
+- 使用的镜像不是正式版。
+- `update.check = false`。
+- 新版本更换了签名密钥（发布说明会写明）。旧版本此时收不到通知，日志中的 `update check failed` 带有 `manifest signature does not match`。
+
+#### 用按钮更新
+
+1. [查看并记录运行中的版本](#查看运行中的版本)（回滚时需要），并备份配置：`cp config.toml config.toml.bak`。
+2. 点击「更新」。新版本下载并通过检查后才会切换，下载或检查失败不影响正在运行的服务。
+3. 如果提示会升级数据库，确认可以接受提示中的后果后，点击「继续更新」。切换时会自动生成快照 `data/backup/yabot-premigrate-*.db`。
+4. 收到「已更新到 …」后，再按新版本的 `deploy/config.example.toml` 添加新配置项，然后重启。
+
+新版本正常运行约一两分钟后才算更新完成，随后发出「已更新到 …」。在此之前退出时，容器重启后会自动退回之前的版本并通知维护者。以下情况不会自动退回：
+
+- 新版本已经升级过数据库。日志会出现 `cannot roll back the unconfirmed release`，YaBot 继续尝试启动新版本。一直无法启动时，请按[回滚](#回滚)处理。
+- 新版本卡住但没有退出。执行 `docker compose restart` 后会退回。
+
+> **注意**：
+>
+> - 收到「已更新到 …」之前，不要重启容器，否则可能退回旧版本（再点一次「更新」即可）；也不要添加新版本才有的配置项，否则旧版本无法启动，自动退回会失效。
+> - 通知偶尔可能发不出来。日志中出现 `release confirmed` 同样表示更新已完成。
+> - 按钮更新不改变 `docker-compose.yml` 和镜像。`docker ps` 显示的仍是镜像版本，请按[查看运行中的版本](#查看运行中的版本)确认实际版本。镜像中的系统文件（例如 CA 证书）只能用镜像升级更新。
+
+#### 用镜像升级
+
+1. [查看并记录运行中的版本](#查看运行中的版本)（回滚时需要），并备份配置：`cp config.toml config.toml.bak`。
 2. 对照新版本的 `deploy/config.example.toml` 修改 `config.toml`。更换版本时同时修改 `docker-compose.yml` 中的 `image`。
 3. 拉取并启动新版本：
 
@@ -237,20 +262,47 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 
 新版本需要迁移数据库时，会在迁移前自动生成快照 `data/backup/yabot-premigrate-*.db`。
 
+> **注意**：镜像版本变化后，以镜像为准，之前用按钮安装的版本不再使用。请不要换成比运行中的版本更旧的镜像，需要退回时按[回滚](#回滚)操作。
+
+#### 查看运行中的版本
+
+查看最近一次启动日志中的 `version`：
+
+```sh
+docker compose logs | grep 'starting YaBot' | tail -n 1
+```
+
+没有输出时（日志级别高于 `info`，或启动日志已过保留期），以 root 身份执行：
+
+```sh
+readlink "/proc/$(docker inspect --format '{{.State.Pid}}' "$(docker compose ps -q yabot)")/exe"
+```
+
+输出以 `release/v1.2.3/yabot` 结尾，表示正在运行用按钮安装的 v1.2.3；输出 `/usr/local/bin/yabot`，表示正在运行镜像自带的版本。
+
+运行的不是正式版（例如以前安装的 `edge`），或者用以上方法查不出版本号时，改为记录镜像的 digest：
+
+```sh
+docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q yabot)")"
+```
+
 ### 回滚
 
-1. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的 digest（形如 `inkcrow/yabot@sha256:…`）。
-2. 执行 `cp config.toml.bak config.toml`（旧镜像无法识别新配置项，会报 `unknown TOML keys`）。
-3. 执行 `docker compose pull && docker compose up -d`。
-4. 如果旧版本拒绝启动，日志中出现 `store migration component … binary knows version …`，说明新版本修改过数据库结构。此时使用[恢复](#恢复)脚本换回本次升级生成的迁移前快照 `yabot-premigrate-*.db`。
+1. 停止容器：`docker compose stop`。
+2. 删除用按钮安装的版本：`rm -rf data/release`。
+3. 还原配置：`cp config.toml.bak config.toml`（旧版本无法识别新配置项，会报 `unknown TOML keys`）。
+4. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的版本，例如 `inkcrow/yabot:1.2.3`（镜像标签不带版本号开头的 `v`；记录的是 digest 时，直接填写 `inkcrow/yabot@sha256:…`），然后执行 `docker compose pull`。
+5. 如果新版本修改过数据库结构，使用[恢复](#恢复)脚本换回本次升级生成的迁移前快照 `yabot-premigrate-*.db`，脚本会同时启动容器。否则执行 `docker compose up -d`。不确定时先直接启动：旧版本拒绝启动，且日志中出现 `store migration component … binary knows version …`，说明需要恢复快照。
 
 > **警告**：
 >
-> - 必须先修改 `image` 再恢复快照。顺序颠倒时，新版本会再次迁移该快照。
+> - 必须先完成前 4 步再恢复快照。顺序颠倒时，新版本会再次迁移该快照。
 > - 快照之后写入的数据会丢失。
 > - 迁移前快照同样按 `store.backup_keep`（默认 7）清理，需要回滚时请尽快操作。
 
 ### 恢复
+
+恢复到与快照对应的版本：在其他机器恢复时，`image` 设为生成快照时[运行的版本](#查看运行中的版本)（非正式版使用当时记录的 digest），不要复制 `data/release/`。
 
 在维护窗口内以 root 身份执行，将 `snapshot` 改为要使用的快照（`data/backup/` 中的文件或从异机取回的文件）：
 
@@ -308,6 +360,7 @@ curl -i http://127.0.0.1:9090/healthz
 ### 常见问题
 
 - **getMe 返回 401 或 404**：401 表示 token 错误，请检查 `.env`。404 表示 token 格式错误，或 `telegram.api_server` 配置错误（默认 `https://api.telegram.org`）。修改后执行 `docker compose up -d`。
+- **更新失败**：日志中的 `update failed` 写明原因。下载失败时，检查服务器到 GitHub 的网络；`data/` 所在分区不能以 `noexec` 挂载，也不能写满。处理后点击「重试」。
 - **Turnstile 提示 hostname 不符**：widget 的域名须与 `http.public_base_url` 的域名一致，site key 和 secret 须来自同一个正式 widget。
 - **页面返回 502**：YaBot 未运行（用 `docker compose ps` 检查），或反向代理无法访问 `127.0.0.1:8080`。
 - **恢复或重启后收不到申请**：`/healthz` 正常但日志持续出现 `retry deleting Telegram webhook` 时，YaBot 尚未开始拉取更新，请检查服务器到 Telegram 的网络。
