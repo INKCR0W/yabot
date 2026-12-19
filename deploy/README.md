@@ -228,7 +228,7 @@ curl -i http://127.0.0.1:9090/healthz  # health check
 
 ### Upgrade
 
-When a new version is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message. The container does not restart. The service pauses briefly during the switch: new web requests usually wait a moment and then complete, but a few may have to be repeated. YaBot checks for new versions a minute or two after it starts, then every 6 hours.
+When a new version is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message, or use [automatic updates](#automatic-updates). The container does not restart. The service pauses briefly during the switch: new web requests usually wait a moment and then complete, but a few may have to be repeated. YaBot checks for new versions a minute or two after it starts, then every 6 hours.
 
 You must [upgrade by image](#upgrade-by-image) instead if:
 
@@ -265,6 +265,20 @@ After you switch, "Update" buttons you received earlier still work.
 
 > [!WARNING]
 > Development builds are not checked as releases and have no image with a fixed version, so if one fails you may have to wait for a fix. Use stable if the bot has to keep running. Switching from rolling back to stable does not downgrade: the next update is a higher stable release.
+
+#### Automatic updates
+
+Turn on "Automatic updates" in the Mini App under "Maintainer" → "Updates". It is off by default. Turning it on starts a check at once. From then on, every new version that a check finds is installed, and all maintainers then get the private message "Updated to …".
+
+In these cases nothing is installed automatically. Maintainers get a private message with a button and decide:
+
+- The new version upgrades the database.
+- The new version cannot be downloaded, does not pass its checks, or the switch fails.
+- An announcement is being sent, or another update is in progress.
+- The version has just failed to start and YaBot returned from it. After a restart of the container it is tried once more; to prevent that, turn automatic updates off first.
+
+> [!WARNING]
+> YaBot returns to the previous version only if the new one exits within a minute or two of starting. Later problems have to be handled by hand. If the bot stays unresponsive, run `docker compose restart`: it returns from an update that was not yet confirmed. Together with rolling updates, development builds that were not checked as releases are installed as well. Keep a backup of `config.toml` whenever you change it. To roll back, find the earlier version in the "Updated to …" messages.
 
 #### Upgrade by image
 
@@ -308,7 +322,7 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 1. Set `image` in `docker-compose.yml` to the version recorded before the upgrade, such as `inkcrow/yabot:1.2.3` (image tags do not have the leading `v` of the version; a recorded digest is used as it is, like `inkcrow/yabot@sha256:…`), then run `docker compose pull`. Do not continue if the pull fails: development builds installed with the button (`v1.2.1-edge.57`) have no image of their own, so this procedure cannot return to them. If a development build does not start, wait until a fix is published, set `image` to `inkcrow/yabot:edge`, then run `docker compose pull` and `docker compose up -d`.
 2. Stop the container: `docker compose stop`.
 3. Delete versions installed with the button: `rm -rf data/release`.
-4. Restore the config: `cp config.toml.bak config.toml` (the old version does not recognize new config keys and fails with `unknown TOML keys`).
+4. Restore the config: `cp config.toml.bak config.toml` (the old version does not recognize new config keys and fails with `unknown TOML keys`). If automatic updates are on, also set `check = false` under `[update]` in `config.toml`; otherwise YaBot soon installs the version again that you are leaving. Once a fix is published, change it back to `true` and restart.
 5. If the new version changed the database schema, use the [restore](#restore) script to put back the pre-migration snapshot `yabot-premigrate-*.db` created by this upgrade; the script also starts the container. Otherwise run `docker compose up -d`. If you are not sure, start it first: when the old version refuses to start with `store migration component … binary knows version …` in the log, the snapshot is needed.
 
 > [!WARNING]
