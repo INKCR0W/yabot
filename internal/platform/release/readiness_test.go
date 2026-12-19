@@ -16,7 +16,14 @@ func TestReadinessConfirmsAfterDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		r := NewReadiness(ReadinessDeps{Manager: h.Manager})
+		reports := make(chan bool, 2)
+		var r *Readiness
+		r = NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(isConfirmed bool) {
+			if !r.Ready() {
+				t.Error("reported before being ready")
+			}
+			reports <- isConfirmed
+		}})
 		h.syncDir = func(string) error {
 			if r.Ready() {
 				t.Error("ready before the confirmation was saved")
@@ -35,13 +42,16 @@ func TestReadinessConfirmsAfterDelay(t *testing.T) {
 		r.PollSucceeded()
 		time.Sleep(59 * time.Second)
 		synctest.Wait()
-		if r.Ready() || h.stateText(t) != onTrial {
+		if r.Ready() || h.stateText(t) != onTrial || len(reports) != 0 {
 			t.Error("ready after 59 seconds")
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
 		if got := h.stateText(t); !r.Ready() || got != confirmed {
 			t.Errorf("after 60 seconds: ready = %t, state = %s, want %s", r.Ready(), got, confirmed)
+		}
+		if len(reports) != 1 || !<-reports {
+			t.Error("want exactly one report of a confirmation")
 		}
 		if err := r.Stop(t.Context()); err != nil {
 			t.Errorf("Stop: %v", err)
@@ -76,7 +86,7 @@ func TestReadinessCanceled(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				r := NewReadiness(ReadinessDeps{Manager: h.Manager})
+				r := NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(bool) { t.Error("reported as ready") }})
 				if err := r.Start(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -124,7 +134,9 @@ func TestReadinessLeavesOtherStates(t *testing.T) {
 			if tc.state != "" {
 				h.putState(t, tc.state)
 			}
-			becomeReady(t, h)
+			if becomeReady(t, h) {
+				t.Error("reported a confirmation")
+			}
 			if got := h.stateText(t); got != tc.state {
 				t.Errorf("state = %s, want %s", got, tc.state)
 			}
@@ -138,17 +150,19 @@ func TestReadyDespiteFailedConfirmation(t *testing.T) {
 	onTrial := stateJSON(imageVersion, newVersion, "", true)
 	h.putState(t, onTrial)
 	h.blockStateWrite(t)
-	becomeReady(t, h)
+	if becomeReady(t, h) {
+		t.Error("reported a confirmation")
+	}
 	if got := h.stateText(t); got != onTrial {
 		t.Errorf("state = %s, want %s", got, onTrial)
 	}
 	h.assertErrorLogged(t, true)
 }
 
-func becomeReady(t *testing.T, h *harness) {
+func becomeReady(t *testing.T, h *harness) (isConfirmed bool) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		r := NewReadiness(ReadinessDeps{Manager: h.Manager})
+		r := NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(got bool) { isConfirmed = got }})
 		if err := r.Start(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -159,4 +173,5 @@ func becomeReady(t *testing.T, h *harness) {
 			t.Error("not ready")
 		}
 	})
+	return isConfirmed
 }

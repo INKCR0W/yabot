@@ -707,6 +707,10 @@ func TestReadinessWatchesUpdates(t *testing.T) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			announced = append(announced, version)
+		}, OnReady: func(bool) {
+			if len(announced) != 0 {
+				t.Error("announced an update before reporting readiness")
+			}
 		}})
 		expect := func(when string, wantChecks int, want ...string) {
 			t.Helper()

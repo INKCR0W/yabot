@@ -1,0 +1,233 @@
+package maintainer
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
+)
+
+const (
+	SpaceMaintainer dispatch.Space = 4
+
+	updateAction        = "update"
+	updateConfirmAction = "update_confirm"
+	clickAnswerTimeout  = 5 * time.Second
+	// A switch waits this long at most for the message that announces it.
+	updateEditTimeout = 30 * time.Second
+)
+
+// Updates lets maintainers replace the running program from their private chat.
+type Updates struct {
+	Router     interface{ Register(dispatch.Route) }
+	Dispatcher interface {
+		RegisterSpace(string, dispatch.Space)
+	}
+	Updater interface {
+		// Newer fails if version is not a valid release version.
+		Newer(version string) (bool, error)
+		Install(ctx context.Context, version string) (migrates bool, err error)
+	}
+	// Ready reports whether the running program has proven to work.
+	Ready func() bool
+	// Switch begins shutdown and returns immediately. On error it has changed nothing.
+	Switch      func(version string) error
+	ReleasesURL string // Releases page without a trailing slash.
+}
+
+func (u *Updates) isComplete() bool {
+	return u.Router != nil && u.Dispatcher != nil && u.Updater != nil && u.Ready != nil && u.Switch != nil && u.ReleasesURL != ""
+}
+
+type updateClick struct {
+	callbackID  string
+	userID      int64 // Also the private chat.
+	language    string
+	messageID   int
+	version     string
+	isConfirmed bool
+}
+
+func (m *Maintainer) registerUpdates() {
+	u := m.deps.Updates
+	u.Dispatcher.RegisterSpace("maintainer", SpaceMaintainer)
+	u.Router.Register(dispatch.Route{
+		Name: "maintainer_update", Kinds: dispatch.KindCallbackQuery.Mask(),
+		Match: func(u *models.Update) bool {
+			_, ok := m.parseUpdateClick(u.CallbackQuery)
+			return ok
+		},
+		Key: func(u *models.Update) dispatch.Key {
+			return dispatch.Key{Space: SpaceMaintainer, A: u.CallbackQuery.From.ID}
+		},
+		Handle: func(_ context.Context, _ *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
+			c, _ := m.parseUpdateClick(u.CallbackQuery)
+			m.answerClick(c, m.startUpdate(c))
+		},
+	})
+}
+
+// parseUpdateClick accepts only a maintainer's click in their own private chat.
+func (m *Maintainer) parseUpdateClick(q *models.CallbackQuery) (updateClick, bool) {
+	if q == nil || q.Message.Type != models.MaybeInaccessibleMessageTypeMessage || q.Message.Message == nil {
+		return updateClick{}, false
+	}
+	message := q.Message.Message
+	if message.Chat.Type != models.ChatTypePrivate || message.Chat.ID != q.From.ID || !m.IsMaintainer(q.From.ID) {
+		return updateClick{}, false
+	}
+	action, version, _ := strings.Cut(q.Data, ":")
+	if action != updateAction && action != updateConfirmAction {
+		return updateClick{}, false
+	}
+	if _, err := m.deps.Updates.Updater.Newer(version); err != nil {
+		return updateClick{}, false
+	}
+	return updateClick{
+		callbackID: q.ID, userID: q.From.ID, messageID: message.ID, version: version,
+		language:    i18n.Resolve(m.deps.UserLanguage(q.From.ID), q.From.LanguageCode),
+		isConfirmed: action == updateConfirmAction,
+	}, true
+}
+
+// startUpdate returns the key of the refusal, or "" after starting the update or if the service is stopping.
+func (m *Maintainer) startUpdate(c updateClick) (refusal string) {
+	// The version has been valid since Match.
+	if newer, _ := m.deps.Updates.Updater.Newer(c.version); !newer {
+		return "current"
+	}
+	if !m.deps.Updates.Ready() {
+		return "not_ready"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.isAnnouncing():
+		return "announcing"
+	case m.isUpdating:
+		return "in_progress"
+	case m.running && m.service.Err() == nil:
+		m.isUpdating = true
+		ctx := m.service
+		m.updates.Go(func() { m.runUpdate(ctx, c) })
+	}
+	return ""
+}
+
+// runUpdate keeps the update slot after a successful switch, because the process is about to be replaced.
+func (m *Maintainer) runUpdate(ctx context.Context, c updateClick) {
+	m.editClicked(ctx, c, "downloading", "")
+	migrates, err := m.deps.Updates.Updater.Install(ctx, c.version)
+	if err == nil {
+		// Shutdown may have begun after the check passed.
+		err = ctx.Err()
+	}
+	if err != nil {
+		m.failUpdate(ctx, c, err)
+		return
+	}
+	if migrates && !c.isConfirmed {
+		m.releaseUpdate()
+		m.editClicked(ctx, c, "migrates", updateConfirmAction)
+		return
+	}
+	m.mu.Lock()
+	isAnnouncing := m.isAnnouncing()
+	m.mu.Unlock()
+	if isAnnouncing {
+		m.releaseUpdate()
+		m.editClicked(ctx, c, "postponed", updateAction)
+		return
+	}
+	m.editClicked(ctx, c, "switching", "")
+	err = ctx.Err()
+	if err == nil {
+		err = m.deps.Updates.Switch(c.version)
+	}
+	if err != nil {
+		m.failUpdate(ctx, c, err)
+	}
+}
+
+func (m *Maintainer) failUpdate(ctx context.Context, c updateClick, err error) {
+	if ctx.Err() != nil {
+		m.deps.Log.Log(ctx, slog.LevelInfo, "update canceled by shutdown", "release", c.version, "error", err)
+		return
+	}
+	m.deps.Log.Log(ctx, slog.LevelError, "update failed", "release", c.version, "error", err)
+	m.releaseUpdate()
+	m.editClicked(ctx, c, "failed", updateAction)
+}
+
+// releaseUpdate must precede the edit that offers a button, or a quick click would be refused.
+func (m *Maintainer) releaseUpdate() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.isUpdating = false
+}
+
+func (m *Maintainer) answerClick(c updateClick, refusal string) {
+	params := bot.AnswerCallbackQueryParams{CallbackQueryID: c.callbackID}
+	if refusal != "" {
+		params.Text = m.deps.Catalog.T(c.language, "maintainer.update_alert."+refusal, i18n.Args{"current": m.deps.Version})
+		params.ShowAlert = true
+	}
+	logFailure := func(result sender.Result) {
+		if !delivered(result) {
+			m.deps.Log.Log(context.Background(), slog.LevelInfo, "update click not answered", "outcome", failureOutcome(result))
+		}
+	}
+	err := m.deps.Sender.Enqueue(sender.Request{
+		Class: sender.Interactive, ChatID: c.userID, Method: "answerCallbackQuery", NoRetry: true,
+		Deadline: m.deps.Now().Add(clickAnswerTimeout),
+		Do: func(ctx context.Context, b *bot.Bot) error {
+			_, err := b.AnswerCallbackQuery(ctx, &params)
+			return telegram.SafeError(err, b.Token())
+		},
+		Done: logFailure,
+	})
+	if err != nil {
+		logFailure(sender.RejectedResult(err))
+	}
+}
+
+// editClicked waits for the result so that edits stay in order. An empty action removes the button.
+func (m *Maintainer) editClicked(ctx context.Context, c updateClick, text, action string) {
+	params := bot.EditMessageTextParams{
+		ChatID: c.userID, MessageID: c.messageID, ParseMode: models.ParseModeHTML,
+		Text: m.deps.Catalog.HTML(c.language, "maintainer.update."+text, i18n.Args{"version": c.version}),
+	}
+	switch action {
+	case updateAction:
+		params.ReplyMarkup = m.updateButton(c.language, "retry", action, c.version)
+	case updateConfirmAction:
+		params.ReplyMarkup = m.updateButton(c.language, "confirm", action, c.version)
+	}
+	ctx, cancel := context.WithTimeout(ctx, updateEditTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	result := sender.CallContext(ctx, m.deps.Sender, sender.Request{
+		Class: sender.Interactive, ChatID: c.userID, Method: "editMessageText", Deadline: deadline,
+		Do: func(ctx context.Context, b *bot.Bot) error {
+			_, err := b.EditMessageText(ctx, &params)
+			return telegram.SafeError(err, b.Token())
+		},
+	})
+	if !delivered(result) {
+		m.deps.Log.Log(ctx, slog.LevelInfo, "update message edit not confirmed", "text", text, "outcome", failureOutcome(result))
+	}
+}
+
+func (m *Maintainer) updateButton(lang, label, action, version string) models.InlineKeyboardMarkup {
+	return models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{
+		Text: m.deps.Catalog.T(lang, "maintainer.update_button."+label, nil), CallbackData: action + ":" + version,
+	}}}}
+}

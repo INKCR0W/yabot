@@ -36,8 +36,8 @@ type statusChannel struct {
 	Title string `json:"title"`
 }
 
-// Start loads settings from the migrated store and starts alert delivery. Call it once, before the API
-// starts serving requests.
+// Start loads settings from the migrated store and starts alert and notice delivery. Call it once, before
+// the API starts serving requests. Canceling ctx also cancels an update.
 func (m *Maintainer) Start(ctx context.Context) error {
 	var config alertSettings
 	var channelID sql.NullInt64
@@ -56,8 +56,9 @@ func (m *Maintainer) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.stopping() {
-		m.running = true
+		m.running, m.service = true, ctx
 		go m.runAlerts()
+		go m.runNotices()
 	}
 	return nil
 }

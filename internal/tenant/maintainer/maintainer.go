@@ -52,6 +52,7 @@ type Deps struct {
 	Catalog interface {
 		Register(string, fs.FS) error
 		T(string, string, i18n.Args) string
+		HTML(string, string, i18n.Args) string
 	}
 	// UserLanguage returns a maintainer's raw preference, or an empty string when none is set.
 	UserLanguage func(userID int64) string
@@ -64,28 +65,38 @@ type Deps struct {
 	}
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
 	Now     func() time.Time
+	Version string   // Version of the running program.
+	Updates *Updates // Nil turns updates from private chat off.
 }
 
 //go:embed en.toml zh-Hans.toml
 var translations embed.FS
 
 type Maintainer struct {
-	deps   Deps
-	alerts atomic.Pointer[alertSettings]
-	queue  chan alertJob
-	stop   chan struct{}
+	deps    Deps
+	alerts  atomic.Pointer[alertSettings]
+	queue   chan alertJob
+	notices chan notice
+	stop    chan struct{}
+	updates sync.WaitGroup
 
 	mu           sync.Mutex
 	running      bool
 	failures     map[string]*verifierFailures
 	announcement *announcementProgress
+	service      context.Context // Canceled when shutdown begins. Set by Start.
+	isUpdating   bool            // Set while the only update slot is taken.
 }
 
 // New creates the maintainer API. Call Start before serving routes mounted on the shared Mini App API.
+// With Deps.Updates it must run before the Router freezes and the dispatcher starts.
 func New(deps Deps) (*Maintainer, error) {
 	if deps.Store == nil || deps.Chats == nil || deps.Lists == nil || deps.Settings == nil || deps.Sender == nil ||
 		deps.Catalog == nil || deps.UserLanguage == nil || deps.API == nil || deps.Log == nil || deps.Metrics == nil {
 		return nil, errors.New("maintainer: store, chats, lists, settings, sender, catalog, user language, API, logger and metrics are required")
+	}
+	if deps.Updates != nil && !deps.Updates.isComplete() {
+		return nil, errors.New("maintainer: updates need a router, dispatcher, updater, readiness, switch and releases page")
 	}
 	if err := deps.Catalog.Register("maintainer", translations); err != nil {
 		return nil, fmt.Errorf("register maintainer translations: %w", err)
@@ -93,10 +104,14 @@ func New(deps Deps) (*Maintainer, error) {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	return &Maintainer{
-		deps: deps, queue: make(chan alertJob, alertQueueSize), stop: make(chan struct{}),
-		failures: make(map[string]*verifierFailures),
-	}, nil
+	m := &Maintainer{
+		deps: deps, queue: make(chan alertJob, alertQueueSize), notices: make(chan notice, noticeQueueSize),
+		stop: make(chan struct{}), failures: make(map[string]*verifierFailures),
+	}
+	if deps.Updates != nil {
+		m.registerUpdates()
+	}
+	return m, nil
 }
 
 func (*Maintainer) Name() string { return "maintainer" }
@@ -169,16 +184,27 @@ func (m *Maintainer) storeFailure(w http.ResponseWriter, r *http.Request, err er
 	m.fail(w, r, http.StatusServiceUnavailable, api.CodeBusy, level, "error_type", fmt.Sprintf("%T", err))
 }
 
-// Stop ends the alert and announcement goroutines without waiting for the request in flight,
+// Stop ends the alert, notice and announcement goroutines without waiting for the request in flight,
 // which the sender finishes. Verifier results that arrive later are ignored.
-func (m *Maintainer) Stop(context.Context) error {
+// It does wait for an update, which can take minutes unless the context given to Start has been canceled.
+func (m *Maintainer) Stop(ctx context.Context) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.running = false
 	if !m.stopping() {
 		close(m.stop)
 	}
-	return nil
+	m.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		m.updates.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (m *Maintainer) stopping() bool {

@@ -1,3 +1,24 @@
 [alerts]
 failing = "YaBot: the {kind} verification service is failing repeatedly ({failures} failed checks in {elapsed}). Join requests that use it cannot be verified until it recovers."
 recovered = "YaBot: the {kind} verification service has recovered. Checks are passing again."
+
+[update]
+available = 'YaBot {version} is available. Current version: {current}. <a href="{url}">Release notes</a>'
+downloading = "Downloading and checking {version}. The service keeps running."
+migrates = "{version} will upgrade the database. If it fails to start afterwards, it cannot roll back automatically. You will need to restore a snapshot on the server and will lose any data written after it."
+switching = "Switching to {version}. You will be notified when it is done."
+failed = "{version} was not installed. The service is not affected. See the server log for the reason."
+postponed = "An announcement is being sent, so YaBot did not switch to {version}."
+updated = "Updated to {version}."
+rolled_back = "{failed} failed to start. YaBot is back on {current}. See the server log for the reason."
+
+[update_button]
+update = "Update"
+confirm = "Update anyway"
+retry = "Retry"
+
+[update_alert]
+in_progress = "An update is already in progress."
+not_ready = "YaBot has just started. Try again in about two minutes."
+current = "Already on {current}. No update needed."
+announcing = "An announcement is being sent. Update after it finishes."

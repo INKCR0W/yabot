@@ -157,24 +157,25 @@ func (m *Manager) Switch(ctx context.Context, version string, listenFD int) erro
 	return err
 }
 
-// confirm ends the trial of the running release, if it is the one on trial.
-func (m *Manager) confirm() {
+// confirm ends the trial of the running release, if it is the one on trial, and reports whether it did.
+func (m *Manager) confirm() bool {
 	if m.deps.Release == "" {
-		return
+		return false
 	}
 	s, err := m.readState()
 	if err != nil {
 		m.deps.Log.Error("cannot read the release state to confirm this release", "error", err)
-		return
+		return false
 	}
 	if s.Current != m.deps.Release || !s.Trial {
-		return
+		return false
 	}
 	if err := m.writeState(state{Base: s.Base, Current: s.Current}); err != nil {
 		m.deps.Log.Error("cannot confirm this release", "release", s.Current, "error", err)
-		return
+		return false
 	}
 	m.deps.Log.Info("release confirmed", "release", s.Current)
+	return true
 }
 
 func (m *Manager) execInstalled(ctx context.Context, version string, env ...string) error {

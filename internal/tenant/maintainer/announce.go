@@ -44,7 +44,7 @@ func (m *Maintainer) announce(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 		m.fail(w, r, http.StatusServiceUnavailable, api.CodeBusy, slog.LevelInfo, "reason", "stopped")
 		return
-	case m.announcement != nil && m.announcement.Running:
+	case m.isAnnouncing():
 		m.mu.Unlock()
 		m.fail(w, r, http.StatusConflict, api.CodeConflict, slog.LevelInfo)
 		return
@@ -58,6 +58,11 @@ func (m *Maintainer) announce(w http.ResponseWriter, r *http.Request) {
 	m.deps.API.WriteJSON(w, http.StatusAccepted, struct {
 		OK bool `json:"ok"`
 	}{OK: true})
+}
+
+// isAnnouncing must be called with m.mu held.
+func (m *Maintainer) isAnnouncing() bool {
+	return m.announcement != nil && m.announcement.Running
 }
 
 func utf16Len(text string) int {

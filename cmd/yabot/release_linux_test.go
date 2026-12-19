@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/VictoriaMetrics/metrics"
@@ -100,6 +101,29 @@ func TestSwitchKeepsProcessAndListener(t *testing.T) {
 	}
 }
 
+func TestUpdateButtonSwitchesAssembledService(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newUpdateService(t, serviceSetup{version: "v1.0.5", isChecking: true})
+		program := fmt.Appendf(nil, "#!/bin/sh\necho '{\"version\":\"v1.0.6\",\"store_dir\":\"%s\"}'\n", s.dir)
+		for name, data := range signedProgram(t, "v1.0.6", program, s.key) {
+			s.writeRelease(t, "v1.0.6/"+name, data)
+		}
+		// The HTTP server does not run in the bubble.
+		s.switcher.dupListener = func() (int, error) { return 7, nil }
+		s.start(t)
+		time.Sleep(2 * time.Minute)
+		s.updates <- `[{"update_id":1,"callback_query":{"id":"1","from":{"id":71,"first_name":"M"},"chat_instance":"x",
+			"data":"update:v1.0.6","message":{"message_id":5,"date":1,"chat":{"id":71,"type":"private"},"text":"x"}}}]`
+		<-s.ctx.Done()
+		if next := s.switcher.accepted(t.Context(), nil); next == nil || *next != (nextRelease{version: "v1.0.6", listenFD: 7}) {
+			t.Errorf("accepted = %+v, want v1.0.6", next)
+		}
+		s.expectCalls(t, "answerCallbackQuery", "")
+		s.expectCalls(t, "editMessageText", "Downloading and checking v1.0.6. The service keeps running.",
+			"Switching to v1.0.6. You will be notified when it is done.")
+	})
+}
+
 func runPredecessor(t *testing.T) {
 	storeDir := os.Getenv(switchDirEnv)
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
@@ -167,21 +191,25 @@ func installSelf(t *testing.T, dir string, key ed25519.PrivateKey) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range signedProgram(t, filepath.Base(dir), program, key) {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// signedProgram returns the files of an installed release.
+func signedProgram(t *testing.T, version string, program []byte, key ed25519.PrivateKey) map[string][]byte {
+	t.Helper()
 	sum := sha256.Sum256(program)
-	manifest, err := json.Marshal(map[string]any{"version": filepath.Base(dir), "files": map[string]any{
+	manifest, err := json.Marshal(map[string]any{"version": version, "files": map[string]any{
 		runtime.GOOS + "/" + runtime.GOARCH: map[string]any{"size": len(program), "sha256": hex.EncodeToString(sum[:])},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for name, data := range map[string][]byte{
-		"yabot": program, "manifest.json": manifest, "manifest.json.sig": ed25519.Sign(key, manifest),
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	return map[string][]byte{"yabot": program, "manifest.json": manifest, "manifest.json.sig": ed25519.Sign(key, manifest)}
 }

@@ -1,3 +1,24 @@
 [alerts]
 failing = "YaBot：{kind} 核验服务连续失败（{elapsed} 内失败 {failures} 次）。使用该服务的入群申请在恢复前无法完成核验。"
 recovered = "YaBot：{kind} 核验服务已恢复，核验重新通过。"
+
+[update]
+available = 'YaBot {version} 已发布，当前版本 {current}。<a href="{url}">查看更新内容</a>'
+downloading = "正在下载并检查 {version}，期间服务照常运行。"
+migrates = "{version} 会升级数据库。更新后如果无法启动，不能自动退回，需要在服务器上恢复快照，快照之后的数据会丢失。"
+switching = "正在切换到 {version}，完成后会再通知你。"
+failed = "没有更新到 {version}，服务不受影响。原因见服务器日志。"
+postponed = "公告正在发送，暂未切换到 {version}。"
+updated = "已更新到 {version}。"
+rolled_back = "{failed} 启动失败，已退回 {current}。原因见服务器日志。"
+
+[update_button]
+update = "更新"
+confirm = "继续更新"
+retry = "重试"
+
+[update_alert]
+in_progress = "正在更新，请稍候。"
+not_ready = "YaBot 刚启动，请约两分钟后再试。"
+current = "当前已是 {current}，无需更新。"
+announcing = "公告正在发送，请等发送完再更新。"

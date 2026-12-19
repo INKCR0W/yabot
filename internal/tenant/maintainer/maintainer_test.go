@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,6 +138,7 @@ type fixture struct {
 	metrics   *metrics.Set
 	now       time.Time
 	languages map[int64]string // Preferences by user ID; set before mount.
+	service   context.Context  // Given to Start. Nil means the context of the test.
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -219,7 +221,11 @@ func (f *fixture) mount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.component.Start(t.Context()); err != nil {
+	service := f.service
+	if service == nil {
+		service = t.Context()
+	}
+	if err := f.component.Start(service); err != nil {
 		t.Fatal(err)
 	}
 	component := f.component
@@ -312,9 +318,14 @@ func (s *settingsFixture) Render(id int64, lang string) settings.Schema {
 	}}}
 }
 
-type recordedLog struct{ records []string }
+type recordedLog struct {
+	mu      sync.Mutex
+	records []string
+}
 
 func (l *recordedLog) Log(_ context.Context, level slog.Level, message string, attrs ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.records = append(l.records, fmt.Sprint(level, " ", message, " ", attrs))
 }
 

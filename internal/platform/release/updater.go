@@ -48,10 +48,19 @@ func (u *Updater) Latest(ctx context.Context) (version string, newer bool, err e
 	if err != nil {
 		return "", false, err
 	}
-	if err := validateVersion(m.Version); err != nil {
+	newer, err = u.Newer(m.Version)
+	if err != nil {
 		return "", false, err
 	}
-	return m.Version, compareVersions(m.Version, u.manager.deps.Version) > 0, nil
+	return m.Version, newer, nil
+}
+
+// Newer reports whether version is newer than the running one. It fails only if version is invalid.
+func (u *Updater) Newer(version string) (bool, error) {
+	if err := validateVersion(version); err != nil {
+		return false, err
+	}
+	return compareVersions(version, u.manager.deps.Version) > 0, nil
 }
 
 // Install downloads and verifies version, then runs its check. migrates reports whether it would upgrade the database.

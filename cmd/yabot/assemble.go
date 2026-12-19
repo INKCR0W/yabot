@@ -59,6 +59,8 @@ type assembly struct {
 	switcher *switcher
 	updater  *release.Updater // Nil if update checks are off.
 	listener net.Listener     // Inherited HTTP listener. Nil means that the server opens its own.
+	// version is the running one. rolledBack is the failed release that it replaced, or empty.
+	version, rolledBack string
 }
 
 // assemble opens and migrates the store and builds every component without starting any.
@@ -199,9 +201,19 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if err := verifiers.Register(check); err != nil {
 		return nil, err
 	}
+	// Maintainers and readiness need each other. Readiness is assigned before anything starts.
+	var readiness *release.Readiness
+	var updates *maintainer.Updates
+	if a.updater != nil {
+		updates = &maintainer.Updates{
+			Router: router, Dispatcher: d, Updater: a.updater, ReleasesURL: releasesURL,
+			Ready: func() bool { return readiness.Ready() }, Switch: a.switcher.switchTo,
+		}
+	}
 	maintainers, err := maintainer.New(maintainer.Deps{
 		Maintainers: cfg.Maintainer.UserIDs, Store: db, Chats: view, Lists: lists, Settings: registry,
 		Sender: outbound, Catalog: catalog, UserLanguage: preferences.Language, API: miniApp, Log: log, Metrics: set,
+		Version: a.version, Updates: updates,
 	})
 	if err != nil {
 		return nil, err
@@ -252,7 +264,16 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	miniApp.Mount(owners)
 
-	readiness := release.NewReadiness(release.ReadinessDeps{Manager: a.releases, Updater: a.updater})
+	readiness = release.NewReadiness(release.ReadinessDeps{
+		Manager: a.releases, Updater: a.updater, OnUpdate: maintainers.NotifyAvailable,
+		OnReady: func(isConfirmed bool) {
+			if isConfirmed {
+				maintainers.NotifyUpdated()
+			} else if a.rolledBack != "" {
+				maintainers.NotifyRolledBack(a.rolledBack)
+			}
+		},
+	})
 	poller, err := ingress.New(ingress.Deps{
 		Source: ingress.TelegramSource(a.client), Router: router, Store: db, Skew: a.skew, Fatal: a.fatal,
 		PollTimeout: cfg.Telegram.PollTimeout.Std(), SettleTimeout: config.TelegramSettleTimeout,
