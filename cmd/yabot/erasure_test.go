@@ -25,6 +25,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
 	"github.com/INKCR0W/yabot/internal/platform/obs"
+	"github.com/INKCR0W/yabot/internal/platform/release"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -123,6 +124,7 @@ func startErasureService(t *testing.T) (*store.Store, *chats.Chats, *httptest.Se
 	components, err := assemble(t.Context(), assembly{
 		cfg: cfg, log: slog.New(slog.DiscardHandler), metrics: metrics.NewSet(), health: obs.NewHealth(),
 		fatal: func(name string, err error) { t.Errorf("%s: %v", name, err) }, client: client, skew: skew, me: me,
+		releases: release.New(release.Deps{}), switcher: &switcher{},
 	})
 	if err != nil {
 		t.Fatal(err)

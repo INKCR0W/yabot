@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/app"
 	"github.com/INKCR0W/yabot/internal/platform/config"
 	"github.com/INKCR0W/yabot/internal/platform/obs"
+	"github.com/INKCR0W/yabot/internal/platform/release"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 )
 
@@ -60,6 +62,21 @@ func run() int {
 		return printCheck(context.Background(), *configPath, os.LookupEnv, os.Stdout, os.Stderr)
 	}
 
+	env, err := release.TakeEnv()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "clear internal environment variables: %v\n", err)
+		return 1
+	}
+	releaseKey, err := base64.StdEncoding.DecodeString(releasePublicKey)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "decode release public key: %v\n", err)
+		return 1
+	}
+	if env.Release == "" {
+		// Must precede config.Load: the image program may not know keys used by the installed release.
+		env.RolledBack = selectRelease(*configPath, releaseKey)
+	}
+
 	cfg, err := config.Load(*configPath, os.LookupEnv)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load config: %v\n", err)
@@ -91,19 +108,31 @@ func run() int {
 		return 1
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancel(signalCtx)
+	defer cancel()
 
 	logger.Info("starting YaBot",
 		"version", version, "go_version", runtime.Version(), "gomemlimit_bytes", debug.SetMemoryLimit(-1),
 		"config_path", *configPath, "admin_listen", cfg.Admin.Listen, "http_listen", cfg.HTTP.Listen)
+	if env.RolledBack != "" {
+		logger.Warn("rolled back from a release that stopped before it was confirmed", "failed_release", env.RolledBack)
+	}
+	listener := inheritListener(env.ListenFD, cfg.HTTP.Listen, logger)
 	me, status := checkTelegram(ctx, client, skew, logger)
 	if status != startupOK {
 		return exitCode(status)
 	}
 
+	releases := release.New(release.Deps{
+		StoreDir: cfg.Store.Dir, ConfigPath: *configPath, PublicKey: releaseKey,
+		Version: version, Release: env.Release, Log: logger,
+	})
+	switcher := &switcher{stopService: cancel}
 	components, err := assemble(ctx, assembly{
 		cfg: cfg, log: logger, metrics: set, health: health, fatal: runner.Fatal(), client: client, skew: skew, me: me,
+		releases: releases, switcher: switcher, listener: listener,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -115,7 +144,15 @@ func run() int {
 	}
 	// The Runner logs every failure it returns: fatal reports and component start errors.
 	// Its other errors (a nil or duplicate component, a second Run) cannot happen with the fixed list above.
-	if err := runner.Run(ctx, components...); err != nil {
+	runErr := runner.Run(ctx, components...)
+	if next := switcher.accepted(signalCtx, runErr); next != nil {
+		logger.Info("switching release", "release", next.version)
+		if err := releases.Switch(signalCtx, next.version, next.listenFD); err != nil {
+			logger.Error("switch release", "release", next.version, "error", err)
+			return 1
+		}
+	}
+	if runErr != nil {
 		return 1
 	}
 	logger.Info("YaBot stopped")

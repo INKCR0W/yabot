@@ -57,6 +57,9 @@ type Deps struct {
 	Metrics         *metrics.Set
 	Now             func() time.Time
 	RetryDelay      time.Duration
+	// OnFirstPoll is optional. It is called once, after the first successful poll and before its batch is
+	// handled, and must not block.
+	OnFirstPoll func()
 }
 
 type Ingress struct {
@@ -165,6 +168,7 @@ func (i *Ingress) run(ctx context.Context, allowed []string) {
 	state := newBatchState()
 	var offset int64
 	var needsConfirmation bool
+	onFirstPoll := i.deps.OnFirstPoll
 	const maxDuration = time.Duration(1<<63 - 1)
 	requestTimeout := min(i.deps.PollTimeout, maxDuration-pollRequestGrace) + pollRequestGrace
 	for ctx.Err() == nil {
@@ -187,6 +191,10 @@ func (i *Ingress) run(ctx context.Context, allowed []string) {
 
 		// Only a completed request is known to have confirmed the offset with Telegram.
 		needsConfirmation = false
+		if onFirstPoll != nil {
+			onFirstPoll()
+			onFirstPoll = nil
+		}
 		i.metrics.observeBatch(updates, i.deps.Now, i.deps.Skew)
 		if len(updates) == 0 {
 			continue

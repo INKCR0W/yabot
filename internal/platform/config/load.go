@@ -138,3 +138,25 @@ func (c *Config) applyEnv(lookupEnv func(string) (string, bool)) {
 		}
 	}
 }
+
+// StoreDir reads only store.dir, so that it works on configuration files written for other yabot versions.
+func StoreDir(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read config: %w", err)
+	}
+	var partial struct {
+		Store struct {
+			Dir string `toml:"dir"`
+		} `toml:"store"`
+	}
+	partial.Store.Dir = Default().Store.Dir
+	if err := toml.Unmarshal(data, &partial); err != nil {
+		// The decoder error can quote input values, including secrets.
+		return "", errors.New("config has invalid TOML syntax or a store.dir that is not a string")
+	}
+	if strings.TrimSpace(partial.Store.Dir) == "" {
+		return "", errors.New("store.dir is empty")
+	}
+	return partial.Store.Dir, nil
+}

@@ -3,7 +3,9 @@ package config
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -309,5 +311,38 @@ func TestExampleConfig(t *testing.T) {
 	}
 	if want := Default(); !reflect.DeepEqual(got, want) {
 		t.Errorf("example config = %+v, want %+v", got, want)
+	}
+}
+
+func TestStoreDir(t *testing.T) {
+	defaultDir := Default().Store.Dir
+	for _, tc := range []struct {
+		name, data, want string
+	}{
+		{"empty file", "", defaultDir},
+		{"no store.dir", "[store]\nbackup_keep = 3\n", defaultDir},
+		{"set", "[store]\ndir = '/data'\n", "/data"},
+		{"unknown keys", "future = 1\n[store]\ndir = '/data'\nfuture = []\n[other]\nkey = 1\n", "/data"},
+		{"other values invalid", "telegram = 5\n[store]\ndir = '/data'\nbackup_keep = 'x'\n[http]\nmax_inflight = -1\n", "/data"},
+		{"syntax error", "[store]\ndir = '/data'\ntoken = secret-value\n", ""},
+		{"not a string", "[store]\ndir = 5\n", ""},
+		{"blank", "[store]\ndir = ' '\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := StoreDir(path)
+			if got != tc.want || (err == nil) != (tc.want != "") {
+				t.Errorf("StoreDir = %q, %v, want %q", got, err, tc.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "secret") {
+				t.Errorf("error quotes the configuration: %v", err)
+			}
+		})
+	}
+	if _, err := StoreDir(filepath.Join(t.TempDir(), "missing.toml")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("StoreDir of a missing file = %v, want not found", err)
 	}
 }

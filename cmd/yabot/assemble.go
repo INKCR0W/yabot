@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"time"
 
 	"github.com/VictoriaMetrics/metrics"
@@ -20,6 +21,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/static"
 	"github.com/INKCR0W/yabot/internal/platform/obs"
+	"github.com/INKCR0W/yabot/internal/platform/release"
 	"github.com/INKCR0W/yabot/internal/platform/scheduler"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
@@ -52,6 +54,10 @@ type assembly struct {
 	client  *telegram.Client
 	skew    *telegram.TimeSkew
 	me      telegram.Me
+	// releases and switcher are shared with run, which replaces the process after shutdown.
+	releases *release.Manager
+	switcher *switcher
+	listener net.Listener // Inherited HTTP listener. Nil means that the server opens its own.
 }
 
 // assemble opens and migrates the store and builds every component without starting any.
@@ -162,9 +168,10 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	h := cfg.HTTP
 	server := httpx.New(httpx.Deps{
-		Listen: h.Listen, TrustedProxyHeader: h.TrustedProxyHeader, MaxInflight: h.MaxInflight,
+		Listen: h.Listen, Listener: a.listener, TrustedProxyHeader: h.TrustedProxyHeader, MaxInflight: h.MaxInflight,
 		IPRPS: h.IPRPS, IPBurst: h.IPBurst, Metrics: set, Log: log, Fatal: a.fatal,
 	})
+	a.switcher.dupListener = server.DupListener
 	miniApp, err := api.New(api.Deps{
 		Server: server, BotToken: cfg.Telegram.Token.Reveal(), MaxAge: cfg.Security.InitDataMaxAge.Std(),
 		UserRPS: h.UserRPS, UserBurst: h.UserBurst, Catalog: catalog, Metrics: set, Log: log,
@@ -244,11 +251,12 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	miniApp.Mount(owners)
 
+	readiness := release.NewReadiness(a.releases)
 	poller, err := ingress.New(ingress.Deps{
 		Source: ingress.TelegramSource(a.client), Router: router, Store: db, Skew: a.skew, Fatal: a.fatal,
 		PollTimeout: cfg.Telegram.PollTimeout.Std(), SettleTimeout: config.TelegramSettleTimeout,
 		TransientBudget: config.TelegramTransientBudget, PoisonThreshold: config.TelegramPoisonThreshold,
-		Log: log, Metrics: set,
+		Log: log, Metrics: set, OnFirstPoll: readiness.PollSucceeded,
 	})
 	if err != nil {
 		return nil, err
@@ -258,7 +266,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	return []app.Component{
 		admin, db, d, tasks, outbound,
 		lists, registry, preferences, view, maintainers, joins,
-		jobs, server, poller,
+		jobs, server, readiness, poller,
 		newBotSetup(a.client.Bot, catalog, cfg.Telegram.Commands, h.PublicBaseURL, log),
 	}, nil
 }

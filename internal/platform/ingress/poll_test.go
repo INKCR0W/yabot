@@ -532,3 +532,57 @@ func TestPollWebhookHonorsRetryAfter(t *testing.T) {
 	h.stop(t, i)
 	assertPollMetric(t, h.metrics, "yabot_ingress_delete_webhook_retries_total", 1)
 }
+
+func TestPollReportsFirstSuccessOnce(t *testing.T) {
+	h := newPollHarness(t)
+	events := make(chan string, 16)
+	h.deps.OnFirstPoll = func() { events <- "first poll" }
+	registerRoute(h.router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(_ *models.Update, ack dispatch.Ack) {
+		events <- "update"
+		ack.Done(nil)
+	})
+	i := h.start(t)
+	h.webhookOK(t)
+	h.next(t, "getUpdates").respond(http.StatusBadGateway, `{"ok":false,"error_code":502,"description":"Bad Gateway"}`, false)
+	poll := h.next(t, "getUpdates")
+	if len(events) != 0 {
+		t.Fatal("reported a failed poll as success")
+	}
+	poll.ok(`[{"update_id":1,"chat_join_request":{"date":100}}]`)
+	h.next(t, "getUpdates").ok(`[]`)
+	h.next(t, "getUpdates").ok(`[{"update_id":2,"chat_join_request":{"date":100}}]`)
+	h.next(t, "getUpdates")
+	h.stop(t, i)
+	close(events)
+	var got []string
+	for event := range events {
+		got = append(got, event)
+	}
+	if want := []string{"first poll", "update", "update"}; !slices.Equal(got, want) {
+		t.Errorf("events = %q, want %q", got, want)
+	}
+}
+
+func TestPollReportsEmptyFirstSuccess(t *testing.T) {
+	h := newPollHarness(t)
+	calls := make(chan struct{}, 4)
+	h.deps.OnFirstPoll = func() { calls <- struct{}{} }
+	h.start(t)
+	h.webhookOK(t)
+	h.next(t, "getUpdates").ok(`[]`)
+	h.next(t, "getUpdates").ok(`[]`)
+	h.next(t, "getUpdates")
+	if len(calls) != 1 {
+		t.Errorf("first poll reported %d times, want once", len(calls))
+	}
+}
+
+func TestPollConflictIsNotFirstSuccess(t *testing.T) {
+	h := newPollHarness(t)
+	h.deps.OnFirstPoll = func() { t.Error("reported a conflict as success") }
+	i := h.start(t)
+	h.webhookOK(t)
+	h.next(t, "getUpdates").respond(http.StatusConflict, `{"ok":false,"error_code":409,"description":"Conflict"}`, false)
+	awaitValue(t, h.fatals)
+	h.awaitExit(t, i)
+}
