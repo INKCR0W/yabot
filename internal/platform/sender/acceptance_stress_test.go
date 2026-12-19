@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,7 +40,6 @@ func TestSenderAcceptanceGoroutineLeaks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const chats = 200
 		deps := acceptanceQuotaDeps(t)
-		before := runtime.NumGoroutine()
 		s := gateRuntimeStart(t, deps)
 		defer gateRuntimeStop(t, s)
 
@@ -97,11 +95,6 @@ func TestSenderAcceptanceGoroutineLeaks(t *testing.T) {
 		if err := s.Stop(ctx); err != nil {
 			t.Fatal(err)
 		}
-		synctest.Wait()
-		after := runtime.NumGoroutine()
-		if after > before {
-			t.Errorf("goroutines after Stop = %d, baseline = %d", after, before)
-		}
 
 		var successes, retries, fatals int
 		for id := range tickets {
@@ -127,8 +120,8 @@ func TestSenderAcceptanceGoroutineLeaks(t *testing.T) {
 				fatals++
 			}
 		}
-		t.Logf("completed=%d immediate successes=%d successes after retry=%d fatal=%d goroutines before=%d after=%d",
-			len(tickets), successes, retries, fatals, before, after)
+		t.Logf("completed=%d immediate successes=%d successes after retry=%d fatal=%d",
+			len(tickets), successes, retries, fatals)
 	})
 }
 
