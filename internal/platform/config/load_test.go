@@ -53,6 +53,7 @@ hmac_key = %q
 	partial.Telegram.PollTimeout = Duration(30 * time.Second)
 	partial.Telegram.Commands = false
 	partial.Sender.MessageBurst = 3
+	partial.Update.Check = false
 	partial.Maintainer.UserIDs = []int64{1, 9223372036854775807}
 
 	tests := []struct {
@@ -74,6 +75,8 @@ commands = false
 message_burst = 3
 [maintainer]
 user_ids = [1, 9223372036854775807]
+[update]
+check = false
 `,
 			lookupEnv: lookup,
 			want:      partial,

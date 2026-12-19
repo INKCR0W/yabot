@@ -100,12 +100,7 @@ func checkSignedAssets(t *testing.T, dir, version string, public ed25519.PublicK
 	if err != nil {
 		t.Fatal(err)
 	}
-	var m struct {
-		Files map[string]struct {
-			Name string
-			manifestFile
-		}
-	}
+	var m manifest
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +117,7 @@ func checkSignedAssets(t *testing.T, dir, version string, public ed25519.PublicK
 		if err != nil || string(program) != arch {
 			t.Fatalf("program for %s = %q, %v", arch, program, err)
 		}
-		if err := verifyFile(path, entry.manifestFile); err != nil {
+		if err := verifyFile(path, entry); err != nil {
 			t.Fatal(err)
 		}
 	}

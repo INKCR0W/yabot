@@ -19,6 +19,8 @@ import (
 // deploy/sign-release.sh parses this line.
 const releasePublicKey = "IMsgnK4LAYoeZd4xByyM/Cl7yvMJQtC4VIje/SgpMU0="
 
+const releasesURL = "https://github.com/INKCR0W/yabot/releases"
+
 // selectRelease returns only if this program should continue, with the version of a failed release it replaces.
 func selectRelease(configPath string, key ed25519.PublicKey) (rolledBack string) {
 	storeDir, err := config.StoreDir(configPath)
@@ -52,6 +54,19 @@ func inheritListener(listenFD, listen string, log *slog.Logger) net.Listener {
 		return nil
 	}
 	return listener
+}
+
+// newUpdater returns nil if updates are turned off or the running program is not a stable release.
+func newUpdater(enabled bool, releases *release.Manager, log *slog.Logger) *release.Updater {
+	if !enabled {
+		return nil
+	}
+	updater, err := release.NewUpdater(releases, releasesURL)
+	if err != nil {
+		log.Info("update checks are off because this program is not a stable release", "error", err)
+		return nil
+	}
+	return updater
 }
 
 // switcher stops the service so that another installed release can replace this process.

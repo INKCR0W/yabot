@@ -62,6 +62,7 @@ type Config struct {
 	Security   SecurityConfig   `toml:"security"`
 	Tenant     TenantConfig     `toml:"tenant"`
 	Maintainer MaintainerConfig `toml:"maintainer"`
+	Update     UpdateConfig     `toml:"update"`
 	Stats      StatsConfig      `toml:"stats"`
 	Retention  RetentionConfig  `toml:"retention"`
 }
@@ -151,6 +152,10 @@ type MaintainerConfig struct {
 	UserIDs []int64 `toml:"user_ids"`
 }
 
+type UpdateConfig struct {
+	Check bool `toml:"check"`
+}
+
 type StatsConfig struct {
 	Timezone string `toml:"timezone"`
 }
@@ -197,6 +202,7 @@ func Default() Config {
 		Security:   SecurityConfig{InitDataMaxAge: Duration(24 * time.Hour)},
 		Tenant:     TenantConfig{AcceptNewChats: true, IdleLeaveAfter: Duration(168 * time.Hour)},
 		Maintainer: MaintainerConfig{UserIDs: []int64{}},
+		Update:     UpdateConfig{Check: true},
 		Stats:      StatsConfig{Timezone: "UTC"},
 		Retention: RetentionConfig{
 			SettingsAudit: Duration(2160 * time.Hour),

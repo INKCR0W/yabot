@@ -90,3 +90,47 @@ func TestSwitchInterruptedDuringVerification(t *testing.T) {
 	}
 	assertRuns(t, "exec", h.execs)
 }
+
+func TestInstallChecksRealProgram(t *testing.T) {
+	h := newUpdateHarness(t, "")
+	h.runProgram = runProgram
+	h.publishScript(t, `echo '{"version":"v1.0.5","store_dir":"`+h.checkResult.StoreDir+`","migrates":true}'`)
+	if migrates, err := h.updater.Install(t.Context(), newVersion); err != nil || !migrates {
+		t.Errorf("Install = %t, %v, want true", migrates, err)
+	}
+}
+
+func TestInstallCancelKillsCheck(t *testing.T) {
+	h := newUpdateHarness(t, "")
+	h.runProgram = runProgram
+	pipe := filepath.Join(t.TempDir(), "started")
+	if err := syscall.Mkfifo(pipe, 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.publishScript(t, `echo started > "`+pipe+`"; exec sleep 60`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan error, 1)
+	go func() {
+		_, err := os.ReadFile(pipe)
+		cancel()
+		started <- err
+	}()
+	start := time.Now()
+	_, err := h.updater.Install(ctx, newVersion)
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 20*time.Second {
+		t.Fatalf("Install = %v after %v, want a prompt cancellation", err, time.Since(start))
+	}
+	if err := <-started; err != nil {
+		t.Error(err)
+	}
+	h.assertTree(t, map[string]string{})
+}
+
+func (h *updateHarness) publishScript(t *testing.T, script string) {
+	t.Helper()
+	program := []byte("#!/bin/sh\n" + script + "\n")
+	source := "download/" + newVersion
+	h.publishManifest(t, source, map[string]any{"version": newVersion, "files": platformFiles(program)})
+	h.files[source+"/asset"] = program
+}

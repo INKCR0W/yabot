@@ -7,24 +7,34 @@ import (
 	"time"
 )
 
-const readyDelay = 60 * time.Second
+const (
+	readyDelay     = 60 * time.Second
+	updateInterval = 6 * time.Hour
+)
 
-// Readiness is the component that confirms a release on trial once it has proven to work.
+type ReadinessDeps struct {
+	Manager *Manager
+	Updater *Updater // Nil turns update checks off.
+	// OnUpdate receives each newer version once. It must return immediately. Nil means that the version is only logged.
+	OnUpdate func(version string)
+}
+
+// Readiness is the component that confirms a release on trial once it has proven to work, and then looks for updates.
 type Readiness struct {
-	manager   *Manager
+	deps      ReadinessDeps
 	pollOnce  sync.Once
 	firstPoll chan struct{}
 	isReady   atomic.Bool
 	done      chan struct{}
 }
 
-func NewReadiness(manager *Manager) *Readiness {
-	return &Readiness{manager: manager, firstPoll: make(chan struct{}), done: make(chan struct{})}
+func NewReadiness(deps ReadinessDeps) *Readiness {
+	return &Readiness{deps: deps, firstPoll: make(chan struct{}), done: make(chan struct{})}
 }
 
 func (*Readiness) Name() string { return "release" }
 
-// Start must be called only once. Canceling ctx ends the wait for confirmation.
+// Start must be called only once. Canceling ctx ends the wait for confirmation and any update check.
 func (r *Readiness) Start(ctx context.Context) error {
 	go r.run(ctx)
 	return nil
@@ -65,6 +75,36 @@ func (r *Readiness) run(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	r.manager.confirm()
+	r.deps.Manager.confirm()
 	r.isReady.Store(true)
+	if r.deps.Updater != nil {
+		r.watchUpdates(ctx)
+	}
+}
+
+func (r *Readiness) watchUpdates(ctx context.Context) {
+	log := r.deps.Manager.deps.Log
+	ticker := time.NewTicker(updateInterval)
+	defer ticker.Stop()
+	announced := map[string]bool{}
+	for {
+		version, newer, err := r.deps.Updater.Latest(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			log.Info("update check failed", "error", err)
+		} else if newer && !announced[version] {
+			announced[version] = true
+			log.Info("newer release available", "release", version)
+			if r.deps.OnUpdate != nil {
+				r.deps.OnUpdate(version)
+			}
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+	}
 }

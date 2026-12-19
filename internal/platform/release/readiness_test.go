@@ -16,7 +16,7 @@ func TestReadinessConfirmsAfterDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		r := NewReadiness(h.Manager)
+		r := NewReadiness(ReadinessDeps{Manager: h.Manager})
 		h.syncDir = func(string) error {
 			if r.Ready() {
 				t.Error("ready before the confirmation was saved")
@@ -76,7 +76,7 @@ func TestReadinessCanceled(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				r := NewReadiness(h.Manager)
+				r := NewReadiness(ReadinessDeps{Manager: h.Manager})
 				if err := r.Start(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -97,7 +97,7 @@ func TestReadinessCanceled(t *testing.T) {
 
 func TestReadinessStopHonorsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := NewReadiness(newHarness(t, "").Manager)
+		r := NewReadiness(ReadinessDeps{Manager: newHarness(t, "").Manager})
 		if err := r.Start(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +148,7 @@ func TestReadyDespiteFailedConfirmation(t *testing.T) {
 func becomeReady(t *testing.T, h *harness) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		r := NewReadiness(h.Manager)
+		r := NewReadiness(ReadinessDeps{Manager: h.Manager})
 		if err := r.Start(t.Context()); err != nil {
 			t.Fatal(err)
 		}

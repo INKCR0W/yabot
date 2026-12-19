@@ -57,7 +57,8 @@ type assembly struct {
 	// releases and switcher are shared with run, which replaces the process after shutdown.
 	releases *release.Manager
 	switcher *switcher
-	listener net.Listener // Inherited HTTP listener. Nil means that the server opens its own.
+	updater  *release.Updater // Nil if update checks are off.
+	listener net.Listener     // Inherited HTTP listener. Nil means that the server opens its own.
 }
 
 // assemble opens and migrates the store and builds every component without starting any.
@@ -251,7 +252,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	miniApp.Mount(owners)
 
-	readiness := release.NewReadiness(a.releases)
+	readiness := release.NewReadiness(release.ReadinessDeps{Manager: a.releases, Updater: a.updater})
 	poller, err := ingress.New(ingress.Deps{
 		Source: ingress.TelegramSource(a.client), Router: router, Store: db, Skew: a.skew, Fatal: a.fatal,
 		PollTimeout: cfg.Telegram.PollTimeout.Std(), SettleTimeout: config.TelegramSettleTimeout,

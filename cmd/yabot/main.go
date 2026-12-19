@@ -133,6 +133,7 @@ func run() int {
 	components, err := assemble(ctx, assembly{
 		cfg: cfg, log: logger, metrics: set, health: health, fatal: runner.Fatal(), client: client, skew: skew, me: me,
 		releases: releases, switcher: switcher, listener: listener,
+		updater: newUpdater(cfg.Update.Check, releases, logger),
 	})
 	if err != nil {
 		if ctx.Err() != nil {
