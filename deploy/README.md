@@ -268,7 +268,7 @@ After you switch, "Update" buttons you received earlier still work.
 
 #### Automatic updates
 
-Turn on "Automatic updates" in the Mini App under "Maintainer" → "Updates". It is off by default. Turning it on starts a check at once. From then on, every new version that a check finds is installed, and all maintainers then get the private message "Updated to …".
+Turn on "Automatic updates" in the Mini App under "Maintainer" → "Updates". It is off by default. Turning it on starts a check at once. From then on, every new version that a check finds is installed. All maintainers get a private message before the switch, "Updating to …", and another afterwards, "Updated to …".
 
 In these cases nothing is installed automatically. Maintainers get a private message with a button and decide:
 
