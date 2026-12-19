@@ -16,6 +16,7 @@ import (
 )
 
 // releasePublicKey verifies release manifests. It is a raw ed25519 key in base64.
+// deploy/sign-release.sh parses this line.
 const releasePublicKey = "IMsgnK4LAYoeZd4xByyM/Cl7yvMJQtC4VIje/SgpMU0="
 
 // selectRelease returns only if this program should continue, with the version of a failed release it replaces.
