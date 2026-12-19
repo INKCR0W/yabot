@@ -47,6 +47,8 @@ func TestSelect(t *testing.T) {
 		{name: "no state"},
 		{name: "corrupt state", state: `{"base":`, wantState: `{"base":`, wantError: true},
 		{name: "incomplete state", state: `{}`, wantState: `{}`, wantError: true},
+		{name: "invalid current version", state: `{"base":"v1.0.3","current":"invalid","trial":true}`, wantState: `{"base":"v1.0.3","current":"invalid","trial":true}`, wantError: true},
+		{name: "invalid previous version", state: `{"base":"v1.0.3","current":"v1.0.5","previous":"../v1.0.4","trial":true}`, wantState: `{"base":"v1.0.3","current":"v1.0.5","previous":"../v1.0.4","trial":true}`, wantError: true},
 		{
 			name: "missing current version", state: `{"base":"v1.0.3","previous":"v1.0.4","trial":true}`,
 			wantState: `{"base":"v1.0.3","previous":"v1.0.4","trial":true}`, wantError: true,

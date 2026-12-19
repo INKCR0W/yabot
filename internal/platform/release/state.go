@@ -28,8 +28,16 @@ func (m *Manager) readState() (state, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return state{}, fmt.Errorf("parse release state: %w", err)
 	}
-	if s.Base == "" || s.Current == "" {
-		return state{}, errors.New("release state has no base or current version")
+	if s.Base == "" {
+		return state{}, errors.New("release state has no base version")
+	}
+	if err := validateVersion(s.Current); err != nil {
+		return state{}, fmt.Errorf("release state: %w", err)
+	}
+	if s.Previous != "" {
+		if err := validateVersion(s.Previous); err != nil {
+			return state{}, fmt.Errorf("release state: %w", err)
+		}
 	}
 	return s, nil
 }
