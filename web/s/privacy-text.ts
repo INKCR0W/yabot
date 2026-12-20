@@ -1,7 +1,7 @@
 export const policy = {
   zh: {
     title: "YaBot 隐私政策",
-    effectiveDate: "生效日期：2026-12-11",
+    effectiveDate: "生效日期：2026-12-21",
     contact: [
       "联系方式：请通过",
       { label: "开源仓库的 issue", url: "https://github.com/INKCR0W/yabot/issues" },
@@ -9,7 +9,7 @@ export const policy = {
     ],
     scope: {
       heading: "服务范围",
-      body: "YaBot 是 Telegram 群管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 加入的频道，“群主”包括频道创建者。YaBot 不为频道提供管理功能，频道创建者将 YaBot 移出频道后，频道数据按移出群的规则删除。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息，只处理发给它的命令，不保存其他消息内容。",
+      body: "YaBot 是 Telegram 群管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 加入的频道，“群主”包括频道创建者。YaBot 不为频道提供管理功能，也不会因频道向其创建者发送提示或公告。频道创建者将 YaBot 移出频道后，频道数据按移出群的规则删除。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息，只处理发给它的命令，不保存其他消息内容。",
     },
     verification: {
       heading: "Cloudflare Turnstile 人机验证",
@@ -52,9 +52,9 @@ export const policy = {
         { heading: "个人语言偏好", body: "主动选择中文或 English 时，保存 Telegram 用户 ID 和所选语言，以便使用该语言显示界面及发送适用的消息。选择“跟随 Telegram”或删除个人数据时清除偏好。" },
         {
           heading: "维护者账号",
-          body: "运营者指定的维护者账号，其 Telegram 用户 ID 保存在实例配置中，用于授权维护功能和发送故障通知，保留到运营者从配置中移除。维护者设置的状态频道 ID 保存在维护设置中，用于故障通知和公告，直到维护者更换或清空。",
+          body: "运营者指定的维护者账号，其 Telegram 用户 ID 保存在实例配置中，用于授权维护功能，以及发送故障和更新通知，保留到运营者从配置中移除。维护者设置的状态频道 ID 保存在维护设置中，用于故障通知和公告，直到维护者更换或清空。",
         },
-        { heading: "死信", body: "Telegram 更新反复遇到无法处理的错误时，保存更新 ID、更新类型、简短错误摘要和记录时间，用于排查故障。死信不包含原始更新正文，默认保留 30 天。" },
+        { heading: "死信", body: "Telegram 更新无法处理时，保存更新 ID、更新类型、简短错误摘要和记录时间，用于排查故障。死信不包含原始更新正文，默认保留 30 天。" },
         { heading: "退群或迁移后的群数据", body: "YaBot 退群或群迁移后，旧群的数据默认保留 30 天，再由后台清理。清理要求 YaBot 一直处于已退群状态。YaBot 因群一直未启用、长期闲置而主动退出时，数据会更早清除。" },
         {
           heading: "备份",
@@ -101,7 +101,7 @@ export const policy = {
   },
   en: {
     title: "YaBot Privacy Policy",
-    effectiveDate: "Effective date: 2026-12-11",
+    effectiveDate: "Effective date: 2026-12-21",
     contact: [
       "Contact us by opening an ",
       { label: "issue in the open-source repository", url: "https://github.com/INKCR0W/yabot/issues" },
@@ -109,7 +109,7 @@ export const policy = {
     ],
     scope: {
       heading: "Scope",
-      body: "YaBot manages Telegram groups, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels that YaBot has joined, and “group owner” includes channel creators. YaBot provides no management features for channels. After a channel creator removes YaBot, the channel's data is deleted under the same rules as for a group. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages, processes only commands addressed to it, and does not retain the contents of other messages.",
+      body: "YaBot manages Telegram groups, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels that YaBot has joined, and “group owner” includes channel creators. YaBot provides no management features for channels and sends their creators no notices or announcements about them. After a channel creator removes YaBot, the channel's data is deleted under the same rules as for a group. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages, processes only commands addressed to it, and does not retain the contents of other messages.",
     },
     verification: {
       heading: "Cloudflare Turnstile verification",
@@ -155,11 +155,11 @@ export const policy = {
         },
         {
           heading: "Maintainer accounts",
-          body: "The operator stores the Telegram user IDs of designated maintainers in the instance configuration to authorize access to maintenance features and send outage notifications. The IDs stay in the configuration until the operator removes them. YaBot stores the status channel ID in maintenance settings for outage notifications and announcements until a maintainer changes or clears it.",
+          body: "The operator stores the Telegram user IDs of designated maintainers in the instance configuration to authorize access to maintenance features and send outage and update notifications. The IDs stay in the configuration until the operator removes them. YaBot stores the status channel ID in maintenance settings for outage notifications and announcements until a maintainer changes or clears it.",
         },
         {
           heading: "Dead letters",
-          body: "If a Telegram update repeatedly fails with an error that prevents processing, YaBot stores the update ID, update type, a short error summary, and the time it was recorded for troubleshooting. The original update payload is excluded. The default retention is 30 days.",
+          body: "If a Telegram update cannot be processed, YaBot stores the update ID, update type, a short error summary, and the time it was recorded for troubleshooting. The original update payload is excluded. The default retention is 30 days.",
         },
         {
           heading: "Data for groups the bot left or that migrated",
