@@ -228,7 +228,7 @@ curl -i http://127.0.0.1:9090/healthz  # health check
 
 ### Upgrade
 
-When a new version is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message, or use [automatic updates](#automatic-updates). The container does not restart. The service pauses briefly during the switch: new web requests usually wait a moment and then complete, but a few may have to be repeated. YaBot checks for new versions a minute or two after it starts, then every 6 hours.
+When a new version is out, YaBot messages every maintainer privately (each must have sent `/start` to the bot once). Select "Update" in the message, or use [automatic updates](#automatic-updates). The container does not restart. The service pauses briefly during the switch: new web requests usually wait a moment and then complete, but a few may have to be repeated. YaBot checks for new versions a minute or two after it starts, then every hour.
 
 You must [upgrade by image](#upgrade-by-image) instead if:
 

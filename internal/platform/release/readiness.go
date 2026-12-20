@@ -9,7 +9,7 @@ import (
 
 const (
 	readyDelay     = 60 * time.Second
-	updateInterval = 6 * time.Hour
+	updateInterval = time.Hour
 )
 
 type ReadinessDeps struct {

@@ -800,26 +800,26 @@ func TestReadinessWatchesUpdates(t *testing.T) {
 		if !r.Ready() {
 			t.Error("not ready")
 		}
-		time.Sleep(6*time.Hour - time.Second)
+		time.Sleep(time.Hour - time.Second)
 		expect("before the next period", 1, newVersion)
 		time.Sleep(time.Second)
 		expect("same version", 2, newVersion)
 		h.mu.Lock()
 		clear(h.files)
 		h.mu.Unlock()
-		time.Sleep(6 * time.Hour)
+		time.Sleep(time.Hour)
 		expect("failed check", 3, newVersion)
 		if logs := h.logs.String(); !strings.Contains(logs, "404") || strings.Contains(logs, "level=ERROR") {
 			t.Errorf("failure is not logged as information: %s", logs)
 		}
 		publish("v1.0.6")
-		time.Sleep(6 * time.Hour)
+		time.Sleep(time.Hour)
 		expect("newer version", 4, newVersion, "v1.0.6")
 		publish(newVersion)
-		time.Sleep(6 * time.Hour)
+		time.Sleep(time.Hour)
 		expect("withdrawn version", 5, newVersion, "v1.0.6")
 		publish(imageVersion)
-		time.Sleep(6 * time.Hour)
+		time.Sleep(time.Hour)
 		expect("running version", 6, newVersion, "v1.0.6")
 		cancel()
 		if err := r.Stop(t.Context()); err != nil {
