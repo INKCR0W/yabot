@@ -40,7 +40,7 @@ func (m *Maintainer) readSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chat, ok := m.deps.Chats.State(id)
-	if !ok || chat.State == chats.Removed || chat.State == chats.NoRecord {
+	if !ok || chat.Type == models.ChatTypeChannel || chat.State == chats.Removed || chat.State == chats.NoRecord {
 		m.fail(w, r, http.StatusNotFound, api.CodeNotFound, slog.LevelInfo)
 		return
 	}

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/go-telegram/bot/models"
+
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -35,7 +37,8 @@ func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chat, ok := c.deps.Chats.State(chatID)
-	if !ok || (chat.State != chats.Onboarding && chat.State != chats.Active && chat.State != chats.Degraded) {
+	if !ok || chat.Type == models.ChatTypeChannel ||
+		(chat.State != chats.Onboarding && chat.State != chats.Active && chat.State != chats.Degraded) {
 		c.rejectClaim(w, r, chatID, "chat_forbidden", authz.ErrForbidden)
 		return
 	}

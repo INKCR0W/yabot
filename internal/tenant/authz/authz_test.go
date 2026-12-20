@@ -16,6 +16,7 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
@@ -208,29 +209,31 @@ func TestAuthorizeSnapshot(t *testing.T) {
 	tests := []struct {
 		name   string
 		state  chats.ChatState
+		kind   models.ChatType
 		owner  int64
 		actor  int64
 		ops    []authz.Op
 		want   error
 		result string
 	}{
-		{"no record", chats.NoRecord, 0, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
-		{"removed owner", chats.Removed, userID, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
-		{"unknown state", "unknown", userID, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
-		{"no owner", chats.Active, 0, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
-		{"zero is not an owner", chats.Active, 0, 0, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
-		{"non-owner", chats.Active, userID, userID + 1, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
-		{"onboarding owner", chats.Onboarding, userID, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrBotNotAdmin, "bot_not_admin"},
-		{"onboarding other user", chats.Onboarding, userID, userID + 1, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
-		{"active view", chats.Active, userID, userID, []authz.Op{authz.View}, nil, "ok"},
-		{"degraded view", chats.Degraded, userID, userID, []authz.Op{authz.View}, nil, "ok"},
-		{"unknown operation", chats.Active, userID, userID, []authz.Op{0}, authz.ErrForbidden, "forbidden"},
+		{"no record", chats.NoRecord, models.ChatTypeSupergroup, 0, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
+		{"removed owner", chats.Removed, models.ChatTypeSupergroup, userID, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
+		{"unknown state", "unknown", models.ChatTypeSupergroup, userID, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
+		{"no owner", chats.Active, models.ChatTypeSupergroup, 0, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
+		{"zero is not an owner", chats.Active, models.ChatTypeSupergroup, 0, 0, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
+		{"non-owner", chats.Active, models.ChatTypeSupergroup, userID, userID + 1, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
+		{"onboarding owner", chats.Onboarding, models.ChatTypeSupergroup, userID, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrBotNotAdmin, "bot_not_admin"},
+		{"onboarding other user", chats.Onboarding, models.ChatTypeSupergroup, userID, userID + 1, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
+		{"active view", chats.Active, models.ChatTypeSupergroup, userID, userID, []authz.Op{authz.View}, nil, "ok"},
+		{"degraded view", chats.Degraded, models.ChatTypeSupergroup, userID, userID, []authz.Op{authz.View}, nil, "ok"},
+		{"channel owner", chats.Active, models.ChatTypeChannel, userID, userID, []authz.Op{authz.View, authz.Edit}, authz.ErrForbidden, "forbidden"},
+		{"unknown operation", chats.Active, models.ChatTypeSupergroup, userID, userID, []authz.Op{0}, authz.ErrForbidden, "forbidden"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			snapshots := chatSnapshots{}
 			if tt.state != chats.NoRecord {
-				snapshots[chatID] = chats.ChatSnapshot{ChatID: chatID, State: tt.state, OwnerID: tt.owner, Title: "Chat title", MemberEpoch: 3}
+				snapshots[chatID] = chats.ChatSnapshot{ChatID: chatID, State: tt.state, Type: tt.kind, OwnerID: tt.owner, Title: "Chat title", MemberEpoch: 3}
 			}
 			counters := metrics.NewSet()
 			z := newAuthz(t, authz.Deps{

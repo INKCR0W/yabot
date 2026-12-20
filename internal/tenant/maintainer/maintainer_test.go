@@ -111,6 +111,7 @@ func TestPresentChatsAndReadOnlySettings(t *testing.T) {
 		{"GET", "/chats/-8/settings", "", 200},
 		{"GET", "/chats/-9/settings", "not_found", 404},
 		{"GET", "/chats/-10/settings", "not_found", 404},
+		{"GET", "/chats/-1011/settings", "not_found", 404},
 		{"GET", "/chats/invalid/settings", "bad_request", 400},
 		{"PUT", "/chats/-7/settings", "not_found", 404},
 		{"PUT", "/chats/-7/settings/guard", "not_found", 404},
@@ -158,9 +159,10 @@ func newFixture(t *testing.T) *fixture {
 				{ID: -7, Title: "Known <group>", Type: models.ChatTypeSupergroup, State: chats.Degraded, GuardAssigned: true, OwnerID: 999},
 			},
 			states: map[int64]chats.ChatSnapshot{
-				-7: {ChatID: -7, Title: "Known <group>", State: chats.Degraded},
-				-8: {ChatID: -8, Title: "Waiting", State: chats.Onboarding},
-				-9: {ChatID: -9, Title: "Old group", State: chats.Removed},
+				-7:    {ChatID: -7, Title: "Known <group>", State: chats.Degraded},
+				-8:    {ChatID: -8, Title: "Waiting", State: chats.Onboarding},
+				-9:    {ChatID: -9, Title: "Old group", State: chats.Removed},
+				-1011: {ChatID: -1011, Title: "Channel", Type: models.ChatTypeChannel, State: chats.Active},
 			},
 		},
 	}

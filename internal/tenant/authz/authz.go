@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/go-telegram/bot/models"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/INKCR0W/yabot/internal/platform/sender"
@@ -80,7 +81,7 @@ func (z *Authz) Authorize(ctx context.Context, userID, chatID int64, group strin
 	defer func() { z.observeDecision(ctx, userID, chatID, op, err) }()
 
 	snapshot, exists := z.deps.Chats.State(chatID)
-	if !exists || snapshot.OwnerID == 0 || snapshot.OwnerID != userID {
+	if !exists || snapshot.Type == models.ChatTypeChannel || snapshot.OwnerID == 0 || snapshot.OwnerID != userID {
 		return Grant{}, ErrForbidden
 	}
 	switch snapshot.State {

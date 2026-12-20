@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-telegram/bot/models"
+
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 )
 
@@ -65,13 +67,18 @@ func TestClaimRejectsMalformedRequest(t *testing.T) {
 }
 
 func TestClaimHidesUnavailableChats(t *testing.T) {
-	for _, tc := range []struct{ name, url string }{
-		{"missing", missingClaimURL},
-		{"removed", otherClaimURL},
+	for _, tc := range []struct {
+		name, url string
+		kind      models.ChatType
+		state     chats.ChatState
+	}{
+		{"missing", missingClaimURL, models.ChatTypeSupergroup, chats.Active},
+		{"removed", otherClaimURL, models.ChatTypeSupergroup, chats.Removed},
+		{"channel", otherClaimURL, models.ChatTypeChannel, chats.Active},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, view := newClaimFixture(t, nil)
-			view.fixtureChats[1].State = chats.Removed
+			view.fixtureChats[1].Type, view.fixtureChats[1].State = tc.kind, tc.state
 			for userID := int64(1); userID <= 11; userID++ {
 				assertResponse(t, f.claim(t, userID, tc.url), http.StatusForbidden, errorJSON("forbidden", "Access denied."))
 			}
