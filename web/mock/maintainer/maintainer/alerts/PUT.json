@@ -1,6 +1,7 @@
 {
   "status": 200,
   "body": {
+    "etag": "\"false:0\"",
     "maintainers": false,
     "status_channel": null
   }

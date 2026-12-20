@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
@@ -35,7 +36,12 @@ type alertSettings struct {
 	channelID   int64
 }
 
+var errAlertsChanged = errors.New("maintainer: alert settings have changed")
+
+func (s alertSettings) etag() string { return fmt.Sprintf(`"%t:%d"`, s.maintainers, s.channelID) }
+
 type alertsResponse struct {
+	ETag          string         `json:"etag"`
 	Maintainers   bool           `json:"maintainers"`
 	StatusChannel *statusChannel `json:"status_channel"`
 }
@@ -48,18 +54,8 @@ type statusChannel struct {
 // Start loads settings from the migrated store and starts alert and notice delivery. Call it once, before
 // the API starts serving requests. Canceling ctx also cancels an update.
 func (m *Maintainer) Start(ctx context.Context) error {
-	var config alertSettings
-	var channelID sql.NullInt64
-	var updates updateSettings
-	err := m.deps.Store.Read().QueryRowContext(ctx, `
-		SELECT alert_maintainers, status_channel_id, update_channel, auto_update FROM maintainer_settings WHERE id = 1
-	`).Scan(&config.maintainers, &channelID, &updates.channel, &updates.isAutomatic)
-	switch {
-	case err == nil:
-		config.channelID = channelID.Int64
-	case errors.Is(err, sql.ErrNoRows):
-		config.maintainers = true
-	default:
+	config, updates, err := readSettings(m.deps.Store.Read().QueryRowContext(ctx, selectSettings))
+	if err != nil {
 		return fmt.Errorf("load maintainer settings: %w", err)
 	}
 	if updates.channel == "" {
@@ -77,6 +73,21 @@ func (m *Maintainer) Start(ctx context.Context) error {
 	return nil
 }
 
+const selectSettings = `SELECT alert_maintainers, status_channel_id, update_channel, auto_update FROM maintainer_settings WHERE id = 1`
+
+// readSettings returns the defaults if nothing has been saved.
+func readSettings(row *sql.Row) (alertSettings, updateSettings, error) {
+	var alerts alertSettings
+	var channelID sql.NullInt64
+	var updates updateSettings
+	err := row.Scan(&alerts.maintainers, &channelID, &updates.channel, &updates.isAutomatic)
+	if errors.Is(err, sql.ErrNoRows) {
+		return alertSettings{maintainers: true}, updateSettings{}, nil
+	}
+	alerts.channelID = channelID.Int64
+	return alerts, updates, err
+}
+
 func (m *Maintainer) readAlerts(w http.ResponseWriter, r *http.Request) {
 	m.respondAlerts(w, *m.alerts.Load())
 }
@@ -86,7 +97,8 @@ func (m *Maintainer) writeAlerts(w http.ResponseWriter, r *http.Request) {
 		Maintainers   *bool   `json:"maintainers"`
 		StatusChannel *string `json:"status_channel"`
 	}
-	if err := api.DecodeJSON(r, &input); err != nil || input.Maintainers == nil || input.StatusChannel == nil {
+	ifMatch := r.Header.Get("If-Match")
+	if err := api.DecodeJSON(r, &input); err != nil || ifMatch == "" || input.Maintainers == nil || input.StatusChannel == nil {
 		m.badRequest(w, r)
 		return
 	}
@@ -103,17 +115,29 @@ func (m *Maintainer) writeAlerts(w http.ResponseWriter, r *http.Request) {
 		}
 		config.channelID = id
 	}
-	if err := m.saveAlerts(r.Context(), config); err != nil {
+	switch err := m.saveAlerts(r.Context(), config, ifMatch); {
+	case errors.Is(err, errAlertsChanged):
+		m.fail(w, r, http.StatusConflict, api.CodeConflict, slog.LevelInfo)
+		return
+	case err != nil:
 		m.storeFailure(w, r, err)
 		return
 	}
 	m.respondAlerts(w, config)
 }
 
-func (m *Maintainer) saveAlerts(ctx context.Context, config alertSettings) error {
+// saveAlerts compares ifMatch with the stored settings, because an earlier write may not have reached m.alerts yet.
+func (m *Maintainer) saveAlerts(ctx context.Context, config alertSettings, ifMatch string) error {
 	channelID := sql.NullInt64{Int64: config.channelID, Valid: config.channelID != 0}
 	return m.saveSettings(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`
+		current, _, err := readSettings(tx.QueryRow(selectSettings))
+		if err != nil {
+			return err
+		}
+		if current.etag() != ifMatch {
+			return errAlertsChanged
+		}
+		_, err = tx.Exec(`
 			INSERT INTO maintainer_settings (id, alert_maintainers, status_channel_id)
 			VALUES (1, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
@@ -142,7 +166,7 @@ func (m *Maintainer) saveSettings(ctx context.Context, op store.Op, apply func()
 }
 
 func (m *Maintainer) respondAlerts(w http.ResponseWriter, config alertSettings) {
-	response := alertsResponse{Maintainers: config.maintainers}
+	response := alertsResponse{ETag: config.etag(), Maintainers: config.maintainers}
 	if config.channelID != 0 {
 		response.StatusChannel = &statusChannel{ID: config.channelID, Title: m.chatTitle(config.channelID)}
 	}

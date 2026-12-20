@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,8 @@ import (
 const (
 	channelResult = `{"ok":true,"result":{"id":-81,"type":"channel","title":"Remote title"}}`
 	adminResult   = `{"ok":true,"result":{"status":"administrator","can_invite_users":true,"can_post_messages":true}}`
-	defaultAlerts = `{"maintainers":true,"status_channel":null}`
+	defaultAlerts = `{"etag":"\"true:0\"","maintainers":true,"status_channel":null}`
+	alertsOff     = `{"etag":"\"false:0\"","maintainers":false,"status_channel":null}`
 )
 
 func TestAlertSettingsPersistAndClear(t *testing.T) {
@@ -42,16 +44,14 @@ func TestAlertSettingsPersistAndClear(t *testing.T) {
 			})
 			assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, defaultAlerts)
 			payload := fmt.Sprintf(`{"maintainers":false,"status_channel":%q}`, tc.value)
-			want := fmt.Sprintf(`{"maintainers":false,"status_channel":{"id":-81,"title":%q}}`, tc.title)
-			assertJSON(t, f.request(t, "PUT", alertsPath, payload, maintainerID), 200, want)
+			want := fmt.Sprintf(`{"etag":"\"false:-81\"","maintainers":false,"status_channel":{"id":-81,"title":%q}}`, tc.title)
+			assertJSON(t, f.saveAlerts(t, payload), 200, want)
 			assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, want)
 			f.component = nil
 			assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, want)
-			assertJSON(t, f.request(t, "PUT", alertsPath, clearChannel, maintainerID), 200,
-				`{"maintainers":false,"status_channel":null}`)
+			assertJSON(t, f.saveAlerts(t, clearChannel), 200, alertsOff)
 			f.component = nil
-			assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200,
-				`{"maintainers":false,"status_channel":null}`)
+			assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, alertsOff)
 			if *calls != 2 {
 				t.Errorf("Telegram calls = %d, want 2", *calls)
 			}
@@ -94,7 +94,7 @@ func TestAlertSettingsVerifyChannelAndBotPermissions(t *testing.T) {
 				replies = append(replies, botReply{"getChatMember", "-81", tc.memberStatus, tc.member})
 			}
 			calls := setupTelegram(t, f, replies)
-			assertError(t, f.request(t, "PUT", alertsPath, `{"maintainers":false,"status_channel":"@status_channel"}`, maintainerID),
+			assertError(t, f.saveAlerts(t, `{"maintainers":false,"status_channel":"@status_channel"}`),
 				tc.status, tc.code)
 			assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, defaultAlerts)
 			if *calls != len(replies) {
@@ -120,10 +120,63 @@ func TestAlertSettingsRequireBothFieldsAndValidTarget(t *testing.T) {
 		`{"maintainers":true,"status_channel":"@"}`, `{"maintainers":true,"status_channel":"bad"}`,
 	} {
 		t.Run(body, func(t *testing.T) {
-			assertError(t, f.request(t, "PUT", alertsPath, body, maintainerID), 400, "bad_request")
+			assertError(t, f.saveAlerts(t, body), 400, "bad_request")
 		})
 	}
 	assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, defaultAlerts)
+}
+
+func TestAlertSettingsRejectStaleSave(t *testing.T) {
+	const saveChannel = `{"maintainers":true,"status_channel":"@status_channel"}`
+	f := newFixture(t)
+	setupTelegram(t, f, []botReply{{"getChat", "@status_channel", 200, channelResult}, {"getChatMember", "-81", 200, adminResult}})
+	// Another maintainer saves while the channel of the first save is being verified.
+	inner := f.deps.Sender
+	interrupted := false
+	f.deps.Sender = sendFunc(func(req sender.Request) error {
+		if !interrupted {
+			interrupted = true
+			assertJSON(t, f.request(t, "PUT", alertsPath, clearChannel, maintainerID), 200, alertsOff)
+		}
+		return inner.Enqueue(req)
+	})
+	assertError(t, f.request(t, "PUT", alertsPath, clearChannel, maintainerID), 400, "bad_request")
+	assertError(t, f.saveAlerts(t, saveChannel), 409, "conflict")
+	assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, alertsOff)
+	f.component = nil
+	assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, alertsOff)
+}
+
+func TestAlertSettingsRejectStaleSaveBeforeSnapshotChanges(t *testing.T) {
+	f := newFixture(t)
+	var second *httptest.ResponseRecorder
+	f.deps.Store = &lateAlertStore{Store: f.store, beforeDone: func() {
+		// The first save is committed, but the component has not been told yet.
+		second = f.request(t, "PUT", alertsPath, `{"maintainers":true,"status_channel":""}`, maintainerID)
+	}}
+	assertJSON(t, f.saveAlerts(t, clearChannel), 200, alertsOff)
+	assertError(t, second, 409, "conflict")
+	assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, alertsOff)
+}
+
+// lateAlertStore runs beforeDone between the commit of the first write and its callback.
+type lateAlertStore struct {
+	*store.Store
+	beforeDone func()
+}
+
+func (s *lateAlertStore) Write(op store.Op, done func(error)) error {
+	before := s.beforeDone
+	s.beforeDone = nil
+	if before == nil {
+		return s.Store.Write(op, done)
+	}
+	return s.Store.Write(op, func(err error) {
+		go func() {
+			before()
+			done(err)
+		}()
+	})
 }
 
 func TestAlertSettingsFailedWritesLeaveSnapshotUnchanged(t *testing.T) {
@@ -138,7 +191,7 @@ func TestAlertSettingsFailedWritesLeaveSnapshotUnchanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.deps.Store = failingAlertStore{f.store, tc.err}
-			assertError(t, f.request(t, "PUT", alertsPath, clearChannel, maintainerID), 503, "busy")
+			assertError(t, f.saveAlerts(t, clearChannel), 503, "busy")
 			assertJSON(t, f.request(t, "GET", alertsPath, "", maintainerID), 200, defaultAlerts)
 			if len(f.log.records) != 1 || !strings.HasPrefix(f.log.records[0], tc.level+" ") ||
 				strings.Contains(f.log.records[0], privateText) {

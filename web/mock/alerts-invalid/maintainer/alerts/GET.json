@@ -1,6 +1,7 @@
 {
   "status": 200,
   "body": {
+    "etag": "\"true:-1001234567888\"",
     "maintainers": true,
     "status_channel": {
       "id": -1001234567888,

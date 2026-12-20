@@ -46,6 +46,7 @@ const (
 func TestMaintainerAuthorization(t *testing.T) {
 	f := newUpdateFixture(t)
 	f.deps.Maintainers = []int64{maintainerID}
+	f.ifMatch = `"true:0"`
 	for _, route := range []struct {
 		method, path, body string
 	}{
@@ -130,6 +131,7 @@ func TestPresentChatsAndReadOnlySettings(t *testing.T) {
 }
 
 type fixture struct {
+	ifMatch   string // Sent with every request if set.
 	api       *api.API
 	mux       *http.ServeMux
 	component *maintainer.Maintainer
@@ -246,10 +248,25 @@ func (f *fixture) request(t *testing.T, method, path, body string, userID int64)
 	return f.requestContext(t, context.Background(), method, path, body, userID)
 }
 
+// saveAlerts sends the settings as a page would that has just loaded them.
+func (f *fixture) saveAlerts(t *testing.T, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	var loaded struct{ ETag string }
+	if err := json.Unmarshal(f.request(t, "GET", alertsPath, "", maintainerID).Body.Bytes(), &loaded); err != nil {
+		t.Fatal(err)
+	}
+	f.ifMatch = loaded.ETag
+	defer func() { f.ifMatch = "" }()
+	return f.request(t, "PUT", alertsPath, body, maintainerID)
+}
+
 func (f *fixture) requestContext(t *testing.T, ctx context.Context, method, path, body string, userID int64) *httptest.ResponseRecorder {
 	t.Helper()
 	f.mount(t)
 	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	if f.ifMatch != "" {
+		req.Header.Set("If-Match", f.ifMatch)
+	}
 	if userID != 0 {
 		fields := url.Values{
 			"auth_date": {strconv.FormatInt(f.now.Unix(), 10)},

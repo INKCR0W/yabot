@@ -12,7 +12,7 @@ import type { Load } from "../store";
 import { settingsText } from "../text";
 import { LoadError, MaintainerDenied, PageTitle } from "./common";
 
-type Alerts = { maintainers: boolean; status_channel: { id: number; title: string } | null };
+type Alerts = { etag: string; maintainers: boolean; status_channel: { id: number; title: string } | null };
 type LoadFailure = Extract<Load<unknown>, { status: "error" }>;
 
 export function useMaintainerLoad<T>(path: string) {
@@ -142,7 +142,7 @@ function AlertsForm({ data, onForbidden }: { data: Alerts; onForbidden: (message
     banner.value = "";
     channelError.value = "";
     const payload = { ...form.value, status_channel: form.value.status_channel.trim() };
-    const result = await call<Alerts>("PUT", alertsPath, payload);
+    const result = await call<Alerts>("PUT", alertsPath, payload, { "If-Match": saved.value.etag });
     saving.value = false;
     if (result.ok) {
       saved.value = result.data;

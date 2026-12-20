@@ -32,7 +32,6 @@ func TestUpdateChannelDefaultsToRunningVersion(t *testing.T) {
 }
 
 func TestUpdateChannelIsIndependentOfAlerts(t *testing.T) {
-	const alertsOff = `{"maintainers":false,"status_channel":null}`
 	f := newUpdateFixture(t)
 	put := func(path, body, want string) {
 		t.Helper()
@@ -46,7 +45,7 @@ func TestUpdateChannelIsIndependentOfAlerts(t *testing.T) {
 	}
 	put(updatesPath, `{"channel":"edge"}`, updatesBody("v1.0.3", "edge", true))
 	expectAfterRestart("edge", defaultAlerts)
-	put(alertsPath, clearChannel, alertsOff)
+	assertJSON(t, f.saveAlerts(t, clearChannel), 200, alertsOff)
 	expectAfterRestart("edge", alertsOff)
 	put(updatesPath, `{"channel":"stable"}`, updatesBody("v1.0.3", "stable", true))
 	expectAfterRestart("stable", alertsOff)
@@ -92,7 +91,7 @@ func TestAutomaticUpdatesAreIndependentOfOtherSettings(t *testing.T) {
 		if !slices.Equal(f.checked, step.checked) {
 			t.Errorf("checked %q after %s, want %q", f.checked, step.body, step.checked)
 		}
-		requireStatus(t, f.request(t, "PUT", alertsPath, clearChannel, maintainerID), 200)
+		requireStatus(t, f.saveAlerts(t, clearChannel), 200)
 		f.component = nil
 		assertJSON(t, f.request(t, "GET", updatesPath, "", maintainerID), 200, want)
 	}

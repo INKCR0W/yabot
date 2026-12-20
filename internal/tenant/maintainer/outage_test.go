@@ -207,8 +207,7 @@ func TestRecoveryGoesOnlyToDeliveredTargets(t *testing.T) {
 		tg.expect(t, http.StatusForbidden, otherMaintainer)
 		tg.expect(t, http.StatusOK, statusChannelID)
 		tg.idle(t)
-		assertJSON(t, f.request(t, "PUT", alertsPath, clearChannel, maintainerID), 200,
-			`{"maintainers":false,"status_channel":null}`)
+		assertJSON(t, f.saveAlerts(t, clearChannel), 200, alertsOff)
 		m.VerifierResult("turnstile", true)
 		tg.expect(t, http.StatusOK, maintainerID)
 		tg.expect(t, http.StatusOK, statusChannelID)

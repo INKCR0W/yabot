@@ -293,6 +293,9 @@ func (h *e2e) request(method, target string, user int64, body string, extra url.
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if method == http.MethodPut {
+		req.Header.Set("If-Match", `"true:0"`) // The default alert settings.
+	}
 	w := httptest.NewRecorder()
 	h.http.ServeHTTP(w, req)
 	return w

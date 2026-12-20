@@ -202,7 +202,7 @@ func TestEndToEndVerifierOutageAlertsAndRecovery(t *testing.T) {
 		channel := strconv.FormatInt(e2eChannel, 10)
 		h.assertResponse(h.request(http.MethodPut, "/api/v1/maintainer/alerts", e2eMaintainer,
 			fmt.Sprintf(`{"maintainers":true,"status_channel":%q}`, channel), nil), http.StatusOK,
-			`{"maintainers":true,"status_channel":{"id":-1009,"title":""}}`)
+			`{"etag":"\"true:-1009\"","maintainers":true,"status_channel":{"id":-1009,"title":""}}`)
 		h.tg.take(t, "getChat", "chat_id", channel)
 		h.tg.take(t, "getChatMember", "chat_id", channel, "user_id", strconv.FormatInt(e2eBotID, 10))
 		h.tg.idle(t)
