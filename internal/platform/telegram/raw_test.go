@@ -406,6 +406,7 @@ func TestGetUpdatesKeepsIDsOfMalformedEntries(t *testing.T) {
 		{"wrong type", `"chat_join_request":"` + private + `"`, "models.ChatJoinRequest"},
 		{"number too large", `"chat_join_request":{"user_chat_id":` + private + `}`, `"chat_join_request.user_chat_id" is not int64`},
 		{"rejected by the model", `"my_chat_member":{"new_chat_member":{"custom_title":"` + private + `"}}`, "my_chat_member"},
+		{"quoted by the model", `"message":{"rich_message":{"blocks":[{"type":"paragraph","text":` + private + `}]}}`, "message"},
 		{"wrong type inside the model", `"my_chat_member":{"new_chat_member":{"status":"kicked","until_date":"` + private + `"}}`, "until_date"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

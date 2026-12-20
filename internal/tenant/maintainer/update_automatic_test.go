@@ -89,6 +89,19 @@ func TestAutomaticUpdate(t *testing.T) {
 	}
 }
 
+func TestAutomaticUpdateCanBeConfirmed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newAutomaticFixture(t)
+		f.install = func(context.Context) (bool, error) { return true, nil }
+		f.component.OfferUpdate("v1.0.5")
+		f.expectEvents(t, "install v1.0.5")
+		f.click(maintainerID, "update_confirm:v1.0.5")
+		f.expectAnswers(t, "")
+		f.expectEvents(t, "install v1.0.5", downloading, "install v1.0.5",
+			"edit Switching to v1.0.5. You will be notified when it is done.", "switch v1.0.5")
+	})
+}
+
 func TestAutomaticUpdateWaitsForItsMessages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newAutomaticFixture(t)
