@@ -96,7 +96,7 @@ func TestReadResponses(t *testing.T) {
 		],"maintainer":false,"language":"","stats":` + weeklyJSON + `}`, ownerID},
 		{"no owned chats", listPath, `{"chats":[],"maintainer":false,"language":""}`, otherUserID},
 		{"chat information and summaries", detailPath, `{
-			"id":-1001234567890,"title":"Main room","state":"active","guard_assigned":true,
+			"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
 				"pin_messages":false,"promote_members":false,"change_info":true},
 			"blocked_total":15,"blocked_today":3,
@@ -182,7 +182,7 @@ func TestAdministratorWithViewGrantCanReadChat(t *testing.T) {
 	authorization := signedAuthorization(otherUserID, "en", f.now)
 	for _, test := range []struct{ name, path, response string }{
 		{"details", detailPath, `{
-			"id":-1001234567890,"title":"Authorized room","state":"active","guard_assigned":true,
+			"id":-1001234567890,"title":"Authorized room","type":"supergroup","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
 				"pin_messages":false,"promote_members":false,"change_info":true},"summaries":[],"blocked_total":15,"blocked_today":3
 		}`},
@@ -363,7 +363,7 @@ func TestDetailUsesFinalAuthorizationSnapshot(t *testing.T) {
 			})
 			response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
 			assertResponse(t, response, http.StatusOK, `{
-				"id":-1001234567890,"title":"Renamed room","state":"active","guard_assigned":true,
+				"id":-1001234567890,"title":"Renamed room","type":"supergroup","state":"active","guard_assigned":true,
 				"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":true,
 					"pin_messages":false,"promote_members":false,"change_info":false},
 				"summaries":[],"blocked_total":15,"blocked_today":3
@@ -501,7 +501,7 @@ func TestEmptyDetailSummaries(t *testing.T) {
 	f := newReadFixture(t, nil)
 	authorization := signedAuthorization(ownerID, "en", f.now)
 	assertResponse(t, f.get(t, "/api/v1/chats/-8", authorization, "en"), 200, `{
-		"id":-8,"title":"News channel","state":"degraded","guard_assigned":false,
+		"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false,
 		"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":false,
 			"pin_messages":true,"promote_members":true,"change_info":false},"summaries":[],"blocked_total":0,"blocked_today":0
 	}`)

@@ -24,6 +24,11 @@ func (g *Guard) sendNotice(chatID int64, kind string, args i18n.Args) {
 	if !ok || chat.State != chats.Active {
 		return
 	}
+	isChannel := chat.Type == models.ChatTypeChannel
+	// Telegram lets only groups assign a bot to join requests, so a channel owner has nothing to fix.
+	if isChannel && kind == noticeUnassigned {
+		return
+	}
 	cfg := g.settings.Get(chatID)
 	if !cfg.Enabled {
 		return
@@ -44,7 +49,7 @@ func (g *Guard) sendNotice(chatID int64, kind string, args i18n.Args) {
 	args["title"] = chat.Title
 	lang := i18n.Resolve(g.deps.UserLanguage(chat.OwnerID))
 	g.deps.Notifier.Send(notify.Notice{
-		ChatID: chatID, OwnerID: chat.OwnerID, Channel: chat.Type == models.ChatTypeChannel,
+		ChatID: chatID, OwnerID: chat.OwnerID, Channel: isChannel,
 		Kind: kind, Cooldown: cooldown, Text: g.deps.Catalog.HTML(lang, key, args),
 	})
 }

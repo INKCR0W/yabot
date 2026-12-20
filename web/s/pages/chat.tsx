@@ -15,6 +15,7 @@ type Summary = { feature: string; title: string; lines: string[] };
 type ChatDetail = {
   id: number;
   title: string;
+  type: string;
   state: "active" | "degraded";
   guard_assigned: boolean;
   blocked_total: number;
@@ -142,7 +143,9 @@ export function ChatPage({ chatID }: { chatID: number }) {
           <div class="chat-card-id">{detail.id}</div>
           <div class="chat-card-badges">
             <Badge ok={rightsOK}>{rightsOK ? text.rightsOK : text.rightsMissing}</Badge>
-            <Badge ok={detail.guard_assigned}>{detail.guard_assigned ? text.assigned : text.unassigned}</Badge>
+            {detail.type !== "channel" && (
+              <Badge ok={detail.guard_assigned}>{detail.guard_assigned ? text.assigned : text.unassigned}</Badge>
+            )}
           </div>
         </div>
         <dl class="stats-totals">

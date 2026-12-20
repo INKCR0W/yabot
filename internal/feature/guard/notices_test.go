@@ -48,7 +48,7 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
 		{"active_channel_uses_owner_language", chats.Active, models.ChatTypeChannel, 41, "zh-CN", false, false, []string{
-			"请在群设置中查看并完成指派", "私信申请人也没有成功", "请查看入群申请列表", "照常验证新申请",
+			"私信申请人也没有成功", "请查看入群申请列表", "照常验证新申请",
 			"统计 11 分钟：申请 21 条，通过 4 条，拒绝 2 条，转人工 3 条",
 		}},
 		{"assigned_group_keeps_each_kind", chats.Active, models.ChatTypeSupergroup, 41, "", false, true, []string{
@@ -98,10 +98,13 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 				}
 				return
 			}
+			cooldowns := []time.Duration{24 * time.Hour, 24 * time.Hour, time.Hour, 0, 0}
+			if tc.chatType == models.ChatTypeChannel {
+				kinds, cooldowns = kinds[1:], cooldowns[1:] // A channel cannot assign the bot.
+			}
 			if len(sent) != len(kinds) {
 				t.Fatalf("sent %d notices, want %d", len(sent), len(kinds))
 			}
-			cooldowns := []time.Duration{24 * time.Hour, 24 * time.Hour, time.Hour, 0, 0}
 			for i, n := range sent {
 				if n.ChatID != chatID || n.OwnerID != tc.owner || n.Channel != (tc.chatType == models.ChatTypeChannel) ||
 					n.Kind != kinds[i] || n.Cooldown != cooldowns[i] || len(n.Buttons) != 0 {

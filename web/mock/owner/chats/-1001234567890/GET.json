@@ -3,6 +3,7 @@
   "body": {
     "id": -1001234567890,
     "title": "Go 语言中文交流",
+    "type": "supergroup",
     "state": "active",
     "bot_rights": {
       "manage_chat": true,
