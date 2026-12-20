@@ -32,7 +32,7 @@ func TestStopSettlesSuccessfulPollAfterCancellation(t *testing.T) {
 		registerRoute(router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(u *models.Update, ack dispatch.Ack) {
 			delivered <- delivery{u.ID, ack}
 		})
-		source := stubSource{poll: func(ctx context.Context, offset int64, limit int, _ time.Duration, _ []string) ([]models.Update, error) {
+		source := stubSource{poll: func(ctx context.Context, offset int64, limit int, _ time.Duration, _ []string) ([]telegram.Update, error) {
 			if limit == 1 {
 				confirmations <- offset
 				return nil, nil
@@ -40,7 +40,7 @@ func TestStopSettlesSuccessfulPollAfterCancellation(t *testing.T) {
 			close(pollStarted)
 			<-ctx.Done()
 			// The result is successful even when cancellation wins the race to the caller.
-			return []models.Update{{ID: updateID, ChatJoinRequest: &models.ChatJoinRequest{}}}, nil
+			return []telegram.Update{{Update: models.Update{ID: updateID, ChatJoinRequest: &models.ChatJoinRequest{}}}}, nil
 		}}
 		i := startTestIngress(t, testDeps(source, router, telegram.NewTimeSkew(nil, nil), make(chan fatalCall, 1)))
 		awaitValue(t, pollStarted)
@@ -92,9 +92,9 @@ func TestStopConfirmationTimesOut(t *testing.T) {
 		registerRoute(router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(_ *models.Update, ack dispatch.Ack) {
 			acks <- ack
 		})
-		source := stubSource{poll: func(ctx context.Context, _ int64, limit int, _ time.Duration, _ []string) ([]models.Update, error) {
+		source := stubSource{poll: func(ctx context.Context, _ int64, limit int, _ time.Duration, _ []string) ([]telegram.Update, error) {
 			if limit != 1 {
-				return []models.Update{{ID: 10, ChatJoinRequest: &models.ChatJoinRequest{}}}, nil
+				return []telegram.Update{{Update: models.Update{ID: 10, ChatJoinRequest: &models.ChatJoinRequest{}}}}, nil
 			}
 			confirmationStarted <- time.Now()
 			select {

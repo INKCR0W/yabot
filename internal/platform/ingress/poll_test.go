@@ -378,21 +378,6 @@ func TestPollWebhookRetryDiagnostics(t *testing.T) {
 	}
 }
 
-func TestPollMalformedUpdate(t *testing.T) {
-	h := newPollHarness(t)
-	registerRoute(h.router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(u *models.Update, ack dispatch.Ack) {
-		ack.Done(errors.New("malformed update was routed"))
-		t.Errorf("routed undecodable update %d", u.ID)
-	})
-	h.start(t)
-	h.webhookOK(t)
-	h.next(t, "getUpdates").ok(`[{"update_id":50,"chat_join_request":{"date":"invalid"}}]`)
-	if got := h.next(t, "getUpdates").offset; got != 51 {
-		t.Fatalf("offset = %d, want 51", got)
-	}
-	assertPollMetric(t, h.metrics, `yabot_updates_total{kind="unknown"}`, 1)
-}
-
 func TestPollBatchMetrics(t *testing.T) {
 	h := newPollHarness(t)
 	received := time.Unix(105, 0)

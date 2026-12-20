@@ -87,12 +87,12 @@ func TestBatchSharesSettleDeadline(t *testing.T) {
 			},
 		})
 		calls := 0
-		source := stubSource{poll: func(ctx context.Context, offset int64, _ int, _ time.Duration, _ []string) ([]models.Update, error) {
+		source := stubSource{poll: func(ctx context.Context, offset int64, _ int, _ time.Duration, _ []string) ([]telegram.Update, error) {
 			deadline, _ := ctx.Deadline()
 			requests <- pollRecord{offset: offset, at: time.Now(), deadline: deadline}
 			calls++
 			if calls == 1 {
-				return []models.Update{{ID: 1, Message: &models.Message{Date: 1}}, {ID: 2, Message: &models.Message{}}}, nil
+				return []telegram.Update{{Update: models.Update{ID: 1, Message: &models.Message{Date: 1}}}, {Update: models.Update{ID: 2, Message: &models.Message{}}}}, nil
 			}
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -156,7 +156,7 @@ func TestPollRoutesBatchReceiveTime(t *testing.T) {
 			deliveries <- delivery{id: u.ID, recvAt: recvAt, at: time.Now()}
 		}}
 		calls := 0
-		source := stubSource{poll: func(ctx context.Context, offset int64, _ int, timeout time.Duration, _ []string) ([]models.Update, error) {
+		source := stubSource{poll: func(ctx context.Context, offset int64, _ int, timeout time.Duration, _ []string) ([]telegram.Update, error) {
 			if timeout == 0 {
 				return nil, nil
 			}
@@ -168,7 +168,7 @@ func TestPollRoutesBatchReceiveTime(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 			polls <- response{offset: offset, at: time.Now()}
-			return []models.Update{{ID: 1, Message: &models.Message{Date: 1}}, {ID: 2, Message: &models.Message{Date: 1}}}, nil
+			return []telegram.Update{{Update: models.Update{ID: 1, Message: &models.Message{Date: 1}}}, {Update: models.Update{ID: 2, Message: &models.Message{Date: 1}}}}, nil
 		}}
 		skew := pollSkewFunc(func(time.Time, int64) time.Duration {
 			// Advance the fake clock between the response and routing.
@@ -225,10 +225,10 @@ func TestStopBeforeStart(t *testing.T) {
 }
 
 type stubSource struct {
-	poll func(context.Context, int64, int, time.Duration, []string) ([]models.Update, error)
+	poll func(context.Context, int64, int, time.Duration, []string) ([]telegram.Update, error)
 }
 
-func (s stubSource) GetUpdates(ctx context.Context, offset int64, limit int, timeout time.Duration, allowed []string) ([]models.Update, error) {
+func (s stubSource) GetUpdates(ctx context.Context, offset int64, limit int, timeout time.Duration, allowed []string) ([]telegram.Update, error) {
 	if s.poll == nil {
 		return nil, errors.New("unexpected poll")
 	}

@@ -25,7 +25,7 @@ const (
 
 type Source interface {
 	// GetUpdates returns an ordered batch whose updates won't be mutated or reused by the source.
-	GetUpdates(ctx context.Context, offset int64, limit int, timeout time.Duration, allowed []string) ([]models.Update, error)
+	GetUpdates(ctx context.Context, offset int64, limit int, timeout time.Duration, allowed []string) ([]telegram.Update, error)
 	DeleteWebhook(ctx context.Context) error
 }
 

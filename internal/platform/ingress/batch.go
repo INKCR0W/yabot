@@ -8,6 +8,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/go-telegram/bot/models"
 )
 
@@ -67,9 +68,9 @@ func (r *dedupeRing) add(id int64) {
 	r.next = (r.next + 1) % len(r.ids)
 }
 
-func (i *Ingress) settleBatch(ctx context.Context, state *batchState, updates []models.Update, received time.Time) (bool, error) {
+func (i *Ingress) settleBatch(ctx context.Context, state *batchState, updates []telegram.Update, received time.Time) (bool, error) {
 	type routedUpdate struct {
-		update  *models.Update
+		update  *telegram.Update
 		receipt dispatch.Receipt
 	}
 	deadline := received.Add(i.deps.SettleTimeout)
@@ -77,12 +78,19 @@ func (i *Ingress) settleBatch(ctx context.Context, state *batchState, updates []
 	for idx := range updates {
 		update := &updates[idx]
 		if !state.dedupe.has(update.ID) {
-			pending = append(pending, routedUpdate{update: update, receipt: i.deps.Router.Accept(update, received)})
+			pending = append(pending, routedUpdate{update: update, receipt: i.deps.Router.Accept(&update.Update, received)})
 		}
 	}
 	batchOK := true
 	for _, item := range pending {
-		ok, err := i.settle(ctx, state, item.update, item.receipt.Wait(time.Until(deadline)))
+		var ok bool
+		var err error
+		if item.update.DecodeErr != nil {
+			// Fetching the update again would fail in the same way.
+			ok, err = i.moveToDeadLetter(ctx, state, &item.update.Update, item.update.DecodeErr)
+		} else {
+			ok, err = i.settle(ctx, state, &item.update.Update, item.receipt.Wait(time.Until(deadline)))
+		}
 		if err != nil {
 			return false, err
 		}
@@ -112,7 +120,11 @@ func (i *Ingress) settle(ctx context.Context, state *batchState, update *models.
 		i.deps.Log.InfoContext(ctx, "retry permanently failed update", "update_id", id, "attempt", state.poison[id], "error", err)
 		return false, nil
 	}
+	return i.moveToDeadLetter(ctx, state, update, err)
+}
 
+func (i *Ingress) moveToDeadLetter(ctx context.Context, state *batchState, update *models.Update, err error) (bool, error) {
+	id := update.ID
 	kind, _ := updateKind(update)
 	summary := errorSummary(err)
 	if err := i.writeDeadLetter(ctx, id, kind, summary); err != nil {

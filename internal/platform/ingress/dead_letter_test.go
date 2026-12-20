@@ -81,6 +81,55 @@ func TestPoisonDeadLetterThreshold(t *testing.T) {
 	assertDeadLetterColumns(t, s)
 }
 
+func TestUndecodableUpdateMovesToDeadLetter(t *testing.T) {
+	h := newPollHarness(t)
+	s := openDeadLetterStore(t)
+	var writes atomic.Int64
+	h.deps.Store = testWriter(func(ctx context.Context, op store.Op) error {
+		if writes.Add(1) == 1 {
+			return store.ErrBusy
+		}
+		return s.WriteWait(ctx, op)
+	})
+	h.deps.PoisonThreshold = 3
+	var accepted []int64
+	registerRoute(h.router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(u *models.Update, ack dispatch.Ack) {
+		accepted = append(accepted, u.ID)
+		if u.ID == 92 && len(accepted) < 4 {
+			ack.Done(errors.New("temporary failure"))
+			return
+		}
+		ack.Done(nil)
+	})
+	h.start(t)
+	h.webhookOK(t)
+	batch := `[{"update_id":90,"chat_join_request":{"date":1}},{"update_id":91,"chat_join_request":"` + privateJoinBio +
+		`"},{"update_id":92,"chat_join_request":{"date":1}}]`
+	// The first fetch fails to write the dead letter; the second writes it, but another update still fails.
+	for _, wantDeadLetters := range []uint64{0, 0, 1} {
+		call := h.next(t, "getUpdates")
+		if call.offset != 0 {
+			t.Fatalf("offset = %d, want 0", call.offset)
+		}
+		assertDeadLetterMetrics(t, h.metrics, 0, wantDeadLetters)
+		call.ok(batch)
+	}
+	if call := h.next(t, "getUpdates"); call.offset != 93 {
+		t.Fatalf("offset = %d, want 93", call.offset)
+	}
+	if !slices.Equal(accepted, []int64{90, 92, 92, 92}) || writes.Load() != 2 {
+		t.Errorf("routed updates = %v with %d writes, want settled updates skipped", accepted, writes.Load())
+	}
+	assertPollMetric(t, h.metrics, `yabot_updates_total{kind="unknown"}`, 3) // Counted once per fetch.
+	assertDeadLetterMetrics(t, h.metrics, 0, 1)
+	assertDeadLetterCount(t, s, 1)
+	var summary string
+	if err := s.Read().QueryRowContext(t.Context(), `SELECT error FROM dead_letter WHERE update_id = 91`).Scan(&summary); err != nil ||
+		!strings.Contains(summary, "chat_join_request") || strings.Contains(summary, privateJoinBio) {
+		t.Errorf("summary = %q, err = %v", summary, err)
+	}
+}
+
 func TestDeadLetterTransientWriteRetries(t *testing.T) {
 	h := newPollHarness(t)
 	s := openDeadLetterStore(t)

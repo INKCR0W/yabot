@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,9 +45,14 @@ func (c *Client) GetMe(ctx context.Context) (Me, error) {
 	return *me, nil
 }
 
-// GetUpdates omits allowed_updates when allowed is nil. An undecodable update with a readable
-// update_id is logged and replaced by an ID-only update. An unreadable ID rejects the batch.
-func (c *Client) GetUpdates(ctx context.Context, offset int64, limit int, timeout time.Duration, allowed []string) ([]models.Update, error) {
+// Update has only its ID when DecodeErr is set. The error never contains the payload.
+type Update struct {
+	models.Update
+	DecodeErr error
+}
+
+// GetUpdates omits allowed_updates when allowed is nil. An unreadable update_id rejects the batch.
+func (c *Client) GetUpdates(ctx context.Context, offset int64, limit int, timeout time.Duration, allowed []string) ([]Update, error) {
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("telegram getUpdates limit must be between 1 and 100")
 	}
@@ -66,9 +73,9 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, limit int, timeou
 	if err != nil {
 		return nil, fmt.Errorf("decode telegram getUpdates result: %w", redactError(err, c.token))
 	}
-	updates := make([]models.Update, 0, len(raw))
+	updates := make([]Update, 0, len(raw))
 	for _, entry := range raw {
-		update, err := c.decodeUpdate(ctx, entry)
+		update, err := c.decodeUpdate(entry)
 		if err != nil {
 			return nil, err
 		}
@@ -104,9 +111,9 @@ func readUpdateBatch(result json.RawMessage, limit int) ([]json.RawMessage, erro
 	return batch, nil
 }
 
-func (c *Client) decodeUpdate(ctx context.Context, raw json.RawMessage) (models.Update, error) {
-	var update models.Update
-	decodeErr := json.Unmarshal(raw, &update)
+func (c *Client) decodeUpdate(raw json.RawMessage) (Update, error) {
+	var update Update
+	decodeErr := json.Unmarshal(raw, &update.Update)
 	if decodeErr == nil && update.ID != 0 {
 		return update, nil
 	}
@@ -114,21 +121,28 @@ func (c *Client) decodeUpdate(ctx context.Context, raw json.RawMessage) (models.
 		ID *int64 `json:"update_id"`
 	}
 	if err := json.Unmarshal(raw, &header); err != nil {
-		return models.Update{}, fmt.Errorf("decode telegram update_id: %w", redactError(err, c.token))
+		return Update{}, fmt.Errorf("decode telegram update_id: %w", redactError(err, c.token))
 	}
 	if header.ID == nil {
-		return models.Update{}, errors.New("telegram update has no update_id")
+		return Update{}, errors.New("telegram update has no update_id")
 	}
 	if decodeErr == nil {
 		return update, nil
 	}
+	return Update{Update: models.Update{ID: *header.ID}, DecodeErr: payloadFreeError(raw, decodeErr)}, nil
+}
+
+// payloadFreeError names the update type and field, because the original error may quote values from the payload.
+func payloadFreeError(raw json.RawMessage, err error) error {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields) // The caller has already read the update ID from this object.
+	delete(fields, "update_id")
+	kind := strings.Join(slices.Sorted(maps.Keys(fields)), ", ")
 	var typeErr *json.UnmarshalTypeError
-	if !errors.As(decodeErr, &typeErr) {
-		// Some model unmarshallers include fragments of the input in their errors.
-		decodeErr = fmt.Errorf("telegram update model rejected its payload (%T)", decodeErr)
+	if errors.As(err, &typeErr) {
+		return fmt.Errorf("telegram update (%s) does not fit its model: field %q is not %s", kind, typeErr.Field, typeErr.Type)
 	}
-	c.log.ErrorContext(ctx, "decode telegram update", "update_id", *header.ID, "error", redactError(decodeErr, c.token))
-	return models.Update{ID: *header.ID}, nil
+	return fmt.Errorf("telegram update (%s) does not fit its model: %T", kind, err)
 }
 
 type apiResponse struct {

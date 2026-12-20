@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/VictoriaMetrics/metrics"
 	"github.com/go-telegram/bot/models"
 )
@@ -47,7 +48,7 @@ func newIngressMetrics(set *metrics.Set) ingressMetrics {
 	}
 }
 
-func (m *ingressMetrics) observeBatch(updates []models.Update, now func() time.Time, skew Skew) {
+func (m *ingressMetrics) observeBatch(updates []telegram.Update, now func() time.Time, skew Skew) {
 	if m.set == nil {
 		return
 	}
@@ -67,7 +68,7 @@ func (m *ingressMetrics) observeBatch(updates []models.Update, now func() time.T
 	m.fullRatio.Set(float64(m.fullCount) / float64(m.batchCount))
 
 	for idx := range updates {
-		update := &updates[idx]
+		update := &updates[idx].Update
 		name, kind := updateKind(update)
 		m.set.GetOrCreateCounter(`yabot_updates_total{kind="` + name + `"}`).Inc()
 		if date := updateDate(update, kind); date != 0 {

@@ -401,31 +401,42 @@ func TestGetUpdatesTimeout(t *testing.T) {
 }
 
 func TestGetUpdatesKeepsIDsOfMalformedEntries(t *testing.T) {
-	var logs bytes.Buffer
-	log := slog.New(slog.NewJSONHandler(&logs, nil))
-	client, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeTestResponse(t, w, fmt.Sprintf(`{"ok":true,"result":[
-			{"update_id":100,"chat_join_request":{"query_id":"good-before"}},
-			{"chat_join_request":"private-payload %s","update_id":101},
-			{"update_id":102,"chat_join_request":{"query_id":"good-after"}}
-		]}`, testToken))
-	}, log)
-	updates, err := client.GetUpdates(t.Context(), 0, 100, 0, nil)
-	if err != nil || len(updates) != 3 {
-		t.Fatalf("updates = %+v, error = %v", updates, err)
-	}
-	if !reflect.DeepEqual(updates[1], models.Update{ID: 101}) ||
-		updates[0].ChatJoinRequest == nil || updates[0].ChatJoinRequest.QueryID != "good-before" ||
-		updates[2].ChatJoinRequest == nil || updates[2].ChatJoinRequest.QueryID != "good-after" {
-		t.Errorf("unexpected batch: %+v", updates)
-	}
-	var record map[string]any
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
-		t.Fatalf("expected exactly one error record: %v", err)
-	}
-	if record["level"] != "ERROR" || record["update_id"] != float64(101) || record["error"] == nil ||
-		strings.Contains(logs.String(), testToken) || strings.Contains(logs.String(), "private-payload") {
-		t.Errorf("unexpected log record: %s", logs.String())
+	const private = "7123456789012345678901"
+	for _, tc := range []struct{ name, payload, want string }{
+		{"wrong type", `"chat_join_request":"` + private + `"`, "models.ChatJoinRequest"},
+		{"number too large", `"chat_join_request":{"user_chat_id":` + private + `}`, `"chat_join_request.user_chat_id" is not int64`},
+		{"rejected by the model", `"my_chat_member":{"new_chat_member":{"custom_title":"` + private + `"}}`, "my_chat_member"},
+		{"wrong type inside the model", `"my_chat_member":{"new_chat_member":{"status":"kicked","until_date":"` + private + `"}}`, "until_date"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			client, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				writeTestResponse(t, w, `{"ok":true,"result":[
+					{"update_id":100,"chat_join_request":{"query_id":"good-before"}},
+					{`+tc.payload+`,"update_id":101},
+					{"update_id":102,"chat_join_request":{"query_id":"good-after"}}
+				]}`)
+			}, slog.New(slog.NewJSONHandler(&logs, nil)))
+			updates, err := client.GetUpdates(t.Context(), 0, 100, 0, nil)
+			if err != nil || len(updates) != 3 {
+				t.Fatalf("updates = %+v, error = %v", updates, err)
+			}
+			for i, query := range map[int]string{0: "good-before", 2: "good-after"} {
+				if u := updates[i]; u.DecodeErr != nil || u.ChatJoinRequest == nil || u.ChatJoinRequest.QueryID != query {
+					t.Errorf("update %d = %+v, want %s", i, u, query)
+				}
+			}
+			bad := updates[1]
+			if !reflect.DeepEqual(bad.Update, models.Update{ID: 101}) || bad.DecodeErr == nil {
+				t.Fatalf("malformed update = %+v, want only its ID and an error", bad)
+			}
+			if text := bad.DecodeErr.Error(); !strings.Contains(text, tc.want) || strings.Contains(text, private) {
+				t.Errorf("error = %q, want it to name %s without the payload", text, tc.want)
+			}
+			if logs.Len() != 0 {
+				t.Errorf("logs = %s, want the caller to report the error", logs.String())
+			}
+		})
 	}
 }
 
