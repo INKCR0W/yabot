@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-自托管的 Telegram 群和频道管理 bot，提供基于 Cloudflare Turnstile 的入群验证，以及用于群设置和名单管理的 Mini App。
+自托管的 Telegram 群管理 bot，提供基于 Cloudflare Turnstile 的入群验证，以及用于群设置和名单管理的 Mini App。
 
 ## 功能
 

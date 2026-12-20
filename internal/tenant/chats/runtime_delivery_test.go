@@ -156,18 +156,13 @@ func TestRuntimeDowngradeNoticeUsesCommittedChatAndOwnerLanguage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, owner, actor string
-		channel            bool
 		fragments          []string
 		button             string
 	}{
-		{"owner preference wins over actor", "zh-Hans", "en", false,
+		{"owner preference wins over actor", "zh-Hans", "en",
 			[]string{"邀请用户权限", "处理入群申请", "封禁权限用于 /ban 踢人，可以不给", "选择当前群"}, "授予邀请用户权限"},
-		{"owner without preference gets English, not the actor's language", "", "zh-CN", false,
+		{"owner without preference gets English, not the actor's language", "", "zh-CN",
 			[]string{"lost the Invite Users permission", "handle join requests", "Restrict Members is optional", "/ban", "Select this chat"}, "Grant Invite Users"},
-		{"channel follows owner preference", "zh-Hans", "es", true,
-			[]string{"邀请用户权限", "处理加入申请", "选择这个频道"}, "授予邀请用户权限"},
-		{"channel owner without preference gets English", "", "zh-CN", true,
-			[]string{"lost the Invite Users permission", "handle join requests", "Select this channel"}, "Grant Invite Users"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const id int64 = -100799
@@ -184,13 +179,9 @@ func TestRuntimeDowngradeNoticeUsesCommittedChatAndOwnerLanguage(t *testing.T) {
 			update.MyChatMember.From.LanguageCode = tc.actor
 			update.MyChatMember.Chat.Title = title
 			url := "https://t.me/ExampleGuardBot?startgroup&admin=invite_users+restrict_members"
-			if tc.channel {
-				update.MyChatMember.Chat.Type = models.ChatTypeChannel
-				url = "https://t.me/ExampleGuardBot?startchannel&admin=invite_users"
-			}
 			h.apply(update)
 			notice := runtimeReceive(t, notices)
-			if notice.ChatID != id || notice.OwnerID != 81 || notice.Channel != tc.channel ||
+			if notice.ChatID != id || notice.OwnerID != 81 ||
 				notice.Kind != "permission_lost" || notice.Cooldown != 24*time.Hour {
 				t.Fatalf("downgrade notice = %+v", notice)
 			}
@@ -198,9 +189,6 @@ func TestRuntimeDowngradeNoticeUsesCommittedChatAndOwnerLanguage(t *testing.T) {
 				if !strings.Contains(notice.Text, fragment) {
 					t.Errorf("notice text %q does not contain %q", notice.Text, fragment)
 				}
-			}
-			if tc.channel && strings.Contains(notice.Text, "/ban") {
-				t.Errorf("channel notice includes group permissions: %q", notice.Text)
 			}
 			if len(notice.Buttons) != 1 || len(notice.Buttons[0]) != 1 ||
 				notice.Buttons[0][0].URL != url || notice.Buttons[0][0].Text != tc.button {
@@ -211,6 +199,25 @@ func TestRuntimeDowngradeNoticeUsesCommittedChatAndOwnerLanguage(t *testing.T) {
 			h.settleEffects(id)
 			h.assertNoRequest()
 		})
+	}
+}
+
+func TestChannelOwnerIsNotToldAboutLostPermission(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100798
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+		configure: func(d *runtimeDeps) {
+			d.Notifier = runtimeNotifier(func(n notify.Notice) { t.Errorf("notice = %+v, want none", n) })
+		},
+	})
+	update := runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeMember, false)
+	update.MyChatMember.Chat.Type = models.ChatTypeChannel
+	h.apply(update)
+	h.nextRequest("getChat").Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
+	h.settleEffects(id)
+	if got := h.snapshot(id).State; got != Onboarding {
+		t.Fatalf("state = %v, want the downgrade to apply", got)
 	}
 }
 

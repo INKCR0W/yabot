@@ -25,7 +25,6 @@ type chatListEntry struct {
 type chatDetails struct {
 	ID            int64           `json:"id"`
 	Title         string          `json:"title"`
-	Type          models.ChatType `json:"type"`
 	State         chats.ChatState `json:"state"`
 	BotRights     map[string]bool `json:"bot_rights"`
 	GuardAssigned bool            `json:"guard_assigned"`
@@ -145,7 +144,7 @@ func (c *Console) chatDetail(r *http.Request, chatID int64) (viewResponse, error
 	}
 	return func(chat chats.ChatSnapshot) any {
 		return chatDetails{
-			ID: chat.ChatID, Title: chat.Title, Type: chat.Type, State: chat.State, BotRights: botRights(chat.BotRights),
+			ID: chat.ChatID, Title: chat.Title, State: chat.State, BotRights: botRights(chat.BotRights),
 			GuardAssigned: chat.GuardAssigned, Summaries: summaries,
 			BlockedTotal: total, BlockedToday: today,
 		}

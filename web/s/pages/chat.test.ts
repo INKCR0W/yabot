@@ -56,7 +56,7 @@ afterEach(() => {
 });
 
 const detail = {
-  id: 1, title: "Group", type: "supergroup", state: "active" as const, guard_assigned: true, summaries: [],
+  id: 1, title: "Group", state: "active" as const, guard_assigned: true, summaries: [],
   blocked_total: 1204, blocked_today: 8,
 };
 const settings = { schema_version: 1, specs: [] };
@@ -112,19 +112,6 @@ it.each([
   await vi.waitFor(() => expect(findAll(renderChat(1), LoadError)).toHaveLength(1));
   expect(findAll(renderChat(1), LoadError)[0]!.props.message).toBe(busy.message);
   expect(findAll(renderChat(1), Cell)).toHaveLength(0);
-});
-
-it.each([
-  ["supergroup", ["rightsOK", "unassigned"]],
-  ["channel", ["rightsOK"]],
-] as const)("shows the %s badges that apply", async (type, want) => {
-  vi.stubGlobal("fetch", vi.fn(async (path: string) =>
-    Response.json(path.endsWith("/settings") ? settings : { ...detail, type, guard_assigned: false })));
-
-  const card = () => findAll(renderChat(1), "div").find(node => node.props.class === "chat-card-badges");
-  await vi.waitFor(() => expect(card()).toBeDefined());
-  const badges = [card()!.props.children].flat().filter(Boolean) as VNode[];
-  expect(badges.map(badge => badge.props.children)).toEqual(want.map(key => settingsText()[key]));
 });
 
 it("shows the settings before the member count arrives", async () => {

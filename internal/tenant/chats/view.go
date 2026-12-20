@@ -96,7 +96,7 @@ func (v *view) lookup(chatID int64) (viewEntry, bool) {
 
 func (v *view) Version() uint64 { return v.version.Load() }
 
-// OwnedBy scans the snapshot and sorts matching chats by ID in ascending order.
+// OwnedBy lists the chats in Present that belong to userID.
 func (v *view) OwnedBy(userID int64) []ChatRef {
 	if userID == 0 {
 		return []ChatRef{}
@@ -104,7 +104,7 @@ func (v *view) OwnedBy(userID int64) []ChatRef {
 	return v.listPresent(userID)
 }
 
-// Present lists all chats whose published state has the bot as a member, sorted by ascending ID.
+// Present lists all groups whose published state has the bot as a member, sorted by ascending ID. Channels are left out: the bot has nothing to manage there.
 func (v *view) Present() []ChatRef {
 	return v.listPresent(0)
 }
@@ -115,7 +115,7 @@ func (v *view) listPresent(ownerID int64) []ChatRef {
 		if rows := v.buckets[i].Load(); rows != nil {
 			for _, entry := range *rows {
 				s := entry.snapshot
-				if s.State.isPresent() && (ownerID == 0 || s.OwnerID == ownerID) {
+				if s.State.isPresent() && s.Type != models.ChatTypeChannel && (ownerID == 0 || s.OwnerID == ownerID) {
 					refs = append(refs, ChatRef{
 						ID: s.ChatID, Title: s.Title, Type: s.Type, State: s.State, GuardAssigned: s.GuardAssigned, OwnerID: s.OwnerID,
 					})

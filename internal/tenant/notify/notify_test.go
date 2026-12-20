@@ -45,7 +45,6 @@ func TestDeliveryOutcomes(t *testing.T) {
 
 	for _, tc := range []struct {
 		name        string
-		channel     bool
 		noOwner     bool
 		attempts    []attempt
 		wantOutcome string
@@ -71,11 +70,6 @@ func TestDeliveryOutcomes(t *testing.T) {
 		{name: "drop takes precedence over forbidden", attempts: []attempt{private(sender.Result{Outcome: forbidden.Outcome, Dropped: sender.Shutdown})}, wantOutcome: "failed", wantLog: "INFO"},
 		{name: "drop takes precedence over chat gone", attempts: []attempt{private(sender.Result{Outcome: chatGone.Outcome, Dropped: sender.Shutdown})}, wantOutcome: "failed", wantLog: "INFO"},
 		{name: "group without owner", noOwner: true, attempts: []attempt{group(ok)}, wantOutcome: "group"},
-		{name: "channel private success", channel: true, attempts: []attempt{private(ok)}, wantOutcome: "private"},
-		{name: "channel without owner", channel: true, noOwner: true, wantOutcome: "undeliverable", wantLog: "INFO"},
-		{name: "channel forbidden", channel: true, attempts: []attempt{private(forbidden)}, wantOutcome: "undeliverable", wantLog: "INFO"},
-		{name: "channel chat gone", channel: true, attempts: []attempt{private(chatGone)}, wantOutcome: "undeliverable", wantLog: "INFO"},
-		{name: "channel other failure", channel: true, attempts: []attempt{private(completion(telegram.Permission, 0))}, wantOutcome: "failed", wantLog: "INFO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests []sender.Request
@@ -89,7 +83,7 @@ func TestDeliveryOutcomes(t *testing.T) {
 				Metrics: set,
 				Log:     slog.New(slog.NewJSONHandler(&logs, nil)),
 			})
-			notice := Notice{ChatID: chatID, OwnerID: ownerID, Channel: tc.channel, Kind: "permission_lost"}
+			notice := Notice{ChatID: chatID, OwnerID: ownerID, Kind: "permission_lost"}
 			if tc.noOwner {
 				notice.OwnerID = 0
 			}

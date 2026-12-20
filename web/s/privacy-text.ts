@@ -9,7 +9,7 @@ export const policy = {
     ],
     scope: {
       heading: "服务范围",
-      body: "YaBot 是 Telegram 群和频道管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 管理的频道，“群主”包括频道创建者。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息，只处理发给它的命令，不保存其他消息内容。",
+      body: "YaBot 是 Telegram 群管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 加入的频道，“群主”包括频道创建者。YaBot 不为频道提供管理功能，频道创建者将 YaBot 移出频道后，频道数据按移出群的规则删除。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息，只处理发给它的命令，不保存其他消息内容。",
     },
     verification: {
       heading: "Cloudflare Turnstile 人机验证",
@@ -109,7 +109,7 @@ export const policy = {
     ],
     scope: {
       heading: "Scope",
-      body: "YaBot manages Telegram groups and channels, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels managed by YaBot, and “group owner” includes channel creators. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages, processes only commands addressed to it, and does not retain the contents of other messages.",
+      body: "YaBot manages Telegram groups, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels that YaBot has joined, and “group owner” includes channel creators. YaBot provides no management features for channels. After a channel creator removes YaBot, the channel's data is deleted under the same rules as for a group. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages, processes only commands addressed to it, and does not retain the contents of other messages.",
     },
     verification: {
       heading: "Cloudflare Turnstile verification",

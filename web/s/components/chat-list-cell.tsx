@@ -17,8 +17,7 @@ function chatStatus(chat: ChatEntry, text: SettingsText): { line: string; warn: 
     case "degraded":
       return { line: text.chatDegraded, warn: true };
     default:
-      // Telegram lets only groups assign a bot to join requests.
-      return chat.guard_assigned || chat.type === "channel" ? { line: text.chatWorking, warn: false } : { line: text.chatUnassigned, warn: false };
+      return chat.guard_assigned ? { line: text.chatWorking, warn: false } : { line: text.chatUnassigned, warn: false };
   }
 }
 

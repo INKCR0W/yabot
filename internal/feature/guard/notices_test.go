@@ -47,8 +47,8 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 			"Please check the pending join requests", "verifying new requests as usual",
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
-		{"active_channel_uses_owner_language", chats.Active, models.ChatTypeChannel, 41, "zh-CN", false, false, []string{
-			"私信申请人也没有成功", "请查看入群申请列表", "照常验证新申请",
+		{"active_group_uses_owner_language", chats.Active, models.ChatTypeSupergroup, 41, "zh-CN", false, false, []string{
+			"请在群设置中查看并完成指派", "私信申请人也没有成功", "请查看入群申请列表", "照常验证新申请",
 			"统计 11 分钟：申请 21 条，通过 4 条，拒绝 2 条，转人工 3 条",
 		}},
 		{"assigned_group_keeps_each_kind", chats.Active, models.ChatTypeSupergroup, 41, "", false, true, []string{
@@ -57,7 +57,7 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
 		{"active_group_unknown_owner", chats.Active, models.ChatTypeSupergroup, 0, "", false, false, nil},
-		{"active_channel_unknown_owner", chats.Active, models.ChatTypeChannel, 0, "", false, false, nil},
+		{"channel", chats.Active, models.ChatTypeChannel, 41, "", false, false, nil},
 		{"missing", chats.NoRecord, models.ChatTypeSupergroup, 41, "", false, false, nil},
 		{"onboarding", chats.Onboarding, models.ChatTypeSupergroup, 41, "", false, false, nil},
 		{"degraded", chats.Degraded, models.ChatTypeSupergroup, 41, "", false, false, nil},
@@ -92,21 +92,18 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 				chatID: chatID, startedAt: now, lastExceededAt: now.Add(30 * time.Second),
 				applications: 21, approved: 4, declined: 2, queued: 3,
 			})
-			if tc.state != chats.Active || tc.disabled {
+			if tc.state != chats.Active || tc.chatType == models.ChatTypeChannel || tc.disabled {
 				if len(sent) != 0 {
 					t.Fatalf("sent notices for an ineligible chat: %+v", sent)
 				}
 				return
 			}
 			cooldowns := []time.Duration{24 * time.Hour, 24 * time.Hour, time.Hour, 0, 0}
-			if tc.chatType == models.ChatTypeChannel {
-				kinds, cooldowns = kinds[1:], cooldowns[1:] // A channel cannot assign the bot.
-			}
 			if len(sent) != len(kinds) {
 				t.Fatalf("sent %d notices, want %d", len(sent), len(kinds))
 			}
 			for i, n := range sent {
-				if n.ChatID != chatID || n.OwnerID != tc.owner || n.Channel != (tc.chatType == models.ChatTypeChannel) ||
+				if n.ChatID != chatID || n.OwnerID != tc.owner ||
 					n.Kind != kinds[i] || n.Cooldown != cooldowns[i] || len(n.Buttons) != 0 {
 					t.Errorf("unexpected %s notice: %+v", kinds[i], n)
 				}

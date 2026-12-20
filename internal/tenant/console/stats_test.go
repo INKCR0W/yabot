@@ -58,7 +58,7 @@ func TestStatsReadFailureAndScope(t *testing.T) {
 	auth := signedAuthorization(ownerID, "en", f.now)
 	assertResponse(t, f.get(t, listPath, auth, "en"), http.StatusOK, `{"chats":[
 		{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
-		{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
+		{"id":-8,"title":"News group","type":"supergroup","state":"degraded","guard_assigned":false},
 		{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
 	],"maintainer":false,"language":""}`)
 	f.assertBusinessLogs(t, "console request failed")

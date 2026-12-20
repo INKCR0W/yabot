@@ -9,7 +9,6 @@ has_invite = "YaBot has the Invite Users permission."
 
 [downgrade]
 group = "YaBot lost the Invite Users permission in <b>{title}</b>. Restore it to handle join requests. Restrict Members is optional and lets /ban kick users. Select this chat when Telegram asks you to choose a chat."
-channel = "YaBot lost the Invite Users permission in <b>{title}</b>. Restore it to handle join requests. Select this channel when Telegram asks you to choose a channel."
 
 [buttons]
 settings = "Open settings"

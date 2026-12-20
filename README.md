@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-Hans.md)
 
-A self-hosted Telegram bot for managing groups and channels, with join verification through Cloudflare Turnstile and a Mini App for group settings and lists.
+A self-hosted Telegram bot for managing groups, with join verification through Cloudflare Turnstile and a Mini App for group settings and lists.
 
 ## Features
 

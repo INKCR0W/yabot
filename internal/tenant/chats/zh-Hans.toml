@@ -9,7 +9,6 @@ has_invite = "YaBot 已获得邀请用户权限。"
 
 [downgrade]
 group = "YaBot 已失去 <b>{title}</b> 的邀请用户权限。恢复权限后才能处理入群申请。封禁权限用于 /ban 踢人，可以不给。在 Telegram 的选群界面请选择当前群。"
-channel = "YaBot 已失去 <b>{title}</b> 的邀请用户权限。恢复权限后才能处理加入申请。在 Telegram 的选频道界面请选择这个频道。"
 
 [buttons]
 settings = "打开设置"

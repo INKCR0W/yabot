@@ -91,12 +91,12 @@ func TestReadResponses(t *testing.T) {
 	}{
 		{"owned chats in numeric order", listPath, `{"chats":[
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
-			{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
+			{"id":-8,"title":"News group","type":"supergroup","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
 		],"maintainer":false,"language":"","stats":` + weeklyJSON + `}`, ownerID},
 		{"no owned chats", listPath, `{"chats":[],"maintainer":false,"language":""}`, otherUserID},
 		{"chat information and summaries", detailPath, `{
-			"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true,
+			"id":-1001234567890,"title":"Main room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
 				"pin_messages":false,"promote_members":false,"change_info":true},
 			"blocked_total":15,"blocked_today":3,
@@ -161,7 +161,7 @@ func TestListChatsReportsMaintainer(t *testing.T) {
 		{"maintainer", otherUserID, `{"chats":[],"maintainer":true,"language":""}`},
 		{"maintainer with owned chats", ownerID, `{"chats":[
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
-			{"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false},
+			{"id":-8,"title":"News group","type":"supergroup","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
 		],"maintainer":true,"language":"","stats":` + weeklyJSON + `}`},
 		{"ordinary user", otherUserID + 1, `{"chats":[],"maintainer":false,"language":""}`},
@@ -182,7 +182,7 @@ func TestAdministratorWithViewGrantCanReadChat(t *testing.T) {
 	authorization := signedAuthorization(otherUserID, "en", f.now)
 	for _, test := range []struct{ name, path, response string }{
 		{"details", detailPath, `{
-			"id":-1001234567890,"title":"Authorized room","type":"supergroup","state":"active","guard_assigned":true,
+			"id":-1001234567890,"title":"Authorized room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
 				"pin_messages":false,"promote_members":false,"change_info":true},"summaries":[],"blocked_total":15,"blocked_today":3
 		}`},
@@ -363,7 +363,7 @@ func TestDetailUsesFinalAuthorizationSnapshot(t *testing.T) {
 			})
 			response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
 			assertResponse(t, response, http.StatusOK, `{
-				"id":-1001234567890,"title":"Renamed room","type":"supergroup","state":"active","guard_assigned":true,
+				"id":-1001234567890,"title":"Renamed room","state":"active","guard_assigned":true,
 				"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":true,
 					"pin_messages":false,"promote_members":false,"change_info":false},
 				"summaries":[],"blocked_total":15,"blocked_today":3
@@ -501,7 +501,7 @@ func TestEmptyDetailSummaries(t *testing.T) {
 	f := newReadFixture(t, nil)
 	authorization := signedAuthorization(ownerID, "en", f.now)
 	assertResponse(t, f.get(t, "/api/v1/chats/-8", authorization, "en"), 200, `{
-		"id":-8,"title":"News channel","type":"channel","state":"degraded","guard_assigned":false,
+		"id":-8,"title":"News group","state":"degraded","guard_assigned":false,
 		"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":false,
 			"pin_messages":true,"promote_members":true,"change_info":false},"summaries":[],"blocked_total":0,"blocked_today":0
 	}`)
@@ -580,7 +580,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	view := fixtureChats{
 		{ChatID: -1001234567890, Title: "Main room", Type: models.ChatTypeSupergroup, State: chats.Active, OwnerID: ownerID,
 			BotRights: chats.ManageChat | chats.InviteUsers | chats.RestrictMembers | chats.ChangeInfo, GuardAssigned: true},
-		{ChatID: -8, Title: "News channel", Type: models.ChatTypeChannel, State: chats.Degraded, OwnerID: ownerID,
+		{ChatID: -8, Title: "News group", Type: models.ChatTypeSupergroup, State: chats.Degraded, OwnerID: ownerID,
 			BotRights: chats.DeleteMessages | chats.PinMessages | chats.PromoteMembers},
 		{ChatID: -7, Title: "A new room", Type: models.ChatTypeGroup, State: chats.Onboarding, OwnerID: ownerID},
 	}

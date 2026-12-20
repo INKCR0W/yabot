@@ -23,7 +23,7 @@ func TestPresentListsMemberChatsByIDWithOwners(t *testing.T) {
 	for _, record := range []Record{
 		{ChatID: -300, State: Active, Type: models.ChatTypeSupergroup, Title: "Active", OwnerID: 20, GuardAssigned: true},
 		{ChatID: -400, State: Removed, Type: models.ChatTypeSupergroup, Title: "Removed", OwnerID: 20},
-		{ChatID: -200, State: Degraded, Type: models.ChatTypeChannel, Title: "Channel", OwnerID: 10},
+		{ChatID: -200, State: Active, Type: models.ChatTypeChannel, Title: "Channel", OwnerID: 10},
 		{ChatID: -500, State: Onboarding, Type: models.ChatTypeGroup, Title: "New group"},
 	} {
 		v.publish(&chatEntity{state: State{Record: record}})
@@ -31,10 +31,12 @@ func TestPresentListsMemberChatsByIDWithOwners(t *testing.T) {
 	want := []ChatRef{
 		{ID: -500, State: Onboarding, Type: models.ChatTypeGroup, Title: "New group"},
 		{ID: -300, State: Active, Type: models.ChatTypeSupergroup, Title: "Active", OwnerID: 20, GuardAssigned: true},
-		{ID: -200, State: Degraded, Type: models.ChatTypeChannel, Title: "Channel", OwnerID: 10},
 	}
 	if got := v.Present(); !slices.Equal(got, want) {
 		t.Fatalf("Present() = %+v, want %+v", got, want)
+	}
+	if got := v.OwnedBy(10); len(got) != 0 {
+		t.Fatalf("OwnedBy(10) = %+v, want no channels", got)
 	}
 	if got := v.OwnedBy(0); len(got) != 0 {
 		t.Fatalf("OwnedBy(0) = %+v, want no chats", got)

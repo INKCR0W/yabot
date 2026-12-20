@@ -19,7 +19,6 @@ import (
 
 type Notice struct {
 	ChatID, OwnerID int64
-	Channel         bool
 	// Kind is a fixed metric label and scopes cooldown within a chat.
 	Kind     string
 	Cooldown time.Duration
@@ -79,10 +78,6 @@ func (n *Notifier) Send(notice Notice) {
 		n.count(notice.Kind, "cooldown")
 		return
 	}
-	if notice.OwnerID == 0 && notice.Channel {
-		n.finishWithLog(notice, "undeliverable", slog.LevelInfo)
-		return
-	}
 	if notice.OwnerID == 0 {
 		n.sendGroup(notice)
 		return
@@ -97,11 +92,7 @@ func (n *Notifier) Send(notice Notice) {
 			n.count(notice.Kind, "private")
 		case result.Outcome.Class == telegram.Forbidden,
 			result.Outcome.Class == telegram.Done && result.Outcome.Reason == telegram.ChatGone:
-			if notice.Channel {
-				n.finishWithLog(notice, "undeliverable", slog.LevelInfo)
-			} else {
-				n.sendGroup(notice)
-			}
+			n.sendGroup(notice)
 		default:
 			n.fail(notice, result)
 		}

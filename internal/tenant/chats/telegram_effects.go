@@ -252,7 +252,7 @@ func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.Sen
 	}}}
 	if effect.NeedsInviteUsers {
 		parts = append(parts, c.catalog.HTML(lang, "chats.onboarding.missing_invite", nil))
-		buttons = append(buttons, []models.InlineKeyboardButton{c.inviteButton(lang, false)})
+		buttons = append(buttons, []models.InlineKeyboardButton{c.inviteButton(lang)})
 	} else {
 		parts = append(parts, c.catalog.HTML(lang, "chats.onboarding.has_invite", nil))
 	}
@@ -263,28 +263,22 @@ func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.Sen
 }
 
 func (c *Chats) notifyPermissionLost(record Record) {
+	if record.Type == models.ChatTypeChannel {
+		return
+	}
 	const cooldown = 24 * time.Hour
 	lang := i18n.Resolve(c.userLanguage(record.OwnerID))
-	channel := record.Type == models.ChatTypeChannel
-	key := "chats.downgrade.group"
-	if channel {
-		key = "chats.downgrade.channel"
-	}
 	c.notifier.Send(notify.Notice{
-		ChatID: record.ChatID, OwnerID: record.OwnerID, Channel: channel, Kind: "permission_lost", Cooldown: cooldown,
-		Text:    c.catalog.HTML(lang, key, i18n.Args{"title": record.Title}),
-		Buttons: [][]models.InlineKeyboardButton{{c.inviteButton(lang, channel)}},
+		ChatID: record.ChatID, OwnerID: record.OwnerID, Kind: "permission_lost", Cooldown: cooldown,
+		Text:    c.catalog.HTML(lang, "chats.downgrade.group", i18n.Args{"title": record.Title}),
+		Buttons: [][]models.InlineKeyboardButton{{c.inviteButton(lang)}},
 	})
 }
 
-func (c *Chats) inviteButton(lang string, channel bool) models.InlineKeyboardButton {
-	query := "?startgroup&admin=invite_users+restrict_members"
-	if channel {
-		query = "?startchannel&admin=invite_users"
-	}
+func (c *Chats) inviteButton(lang string) models.InlineKeyboardButton {
 	return models.InlineKeyboardButton{
 		Text: c.catalog.T(lang, "chats.buttons.grant_invite", nil),
-		URL:  "https://t.me/" + c.botUsername + query,
+		URL:  "https://t.me/" + c.botUsername + "?startgroup&admin=invite_users+restrict_members",
 	}
 }
 
