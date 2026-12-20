@@ -27,7 +27,7 @@ function fail(status: number, code = "x"): APIResult<unknown> {
 }
 
 function respond(call: Call, response: APIResult<unknown>, nowMs = 0): Event {
-  return { type: "response", call, response, nowMs };
+  return { type: "response", call, response, sentMs: nowMs, nowMs };
 }
 
 function run(events: Event[], from = start(0)[0]): [State, Effect[]] {
@@ -379,6 +379,17 @@ describe("countdown", () => {
       respond(open, ok(presented({ remaining_sec: 5 })), 240_000),
     ]);
     expect(step(state, { type: "tick", nowMs: 245_000 })[1]).toEqual([{ type: "call", call: open }]);
+  });
+
+  it("resets the widget if it gave a token while the session was opened again", () => {
+    const [state, effects] = run([
+      ...ready,
+      { type: "tick", nowMs: 240_000 },
+      { type: "token", token: "lost" },
+      respond(open, ok(presented({ remaining_sec: 5 })), 240_000),
+    ]);
+    expect(state.screen).toBe("challenge");
+    expect(effects).toEqual(reset);
   });
 
   it("does not open while a check is running", () => {

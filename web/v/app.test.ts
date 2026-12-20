@@ -153,7 +153,7 @@ describe("busy requests", () => {
     const app = setup({ open: [busy, ok(presented)] });
     await vi.advanceTimersByTimeAsync(0);
     expect(app.last().screen).toBe("loading");
-    app.dispatch({ type: "response", call: open, response: ok({ state: "closed", result: "expired" }), nowMs: 0 });
+    app.dispatch({ type: "response", call: open, response: ok({ state: "closed", result: "expired" }), sentMs: 0, nowMs: 0 });
     await vi.advanceTimersByTimeAsync(1000);
     expect(app.calls).toEqual([open]);
     expect(app.last().screen).toBe("result");
@@ -214,6 +214,20 @@ it("opens again when the countdown reaches zero and shows the returned result", 
   expect(app.last()).toMatchObject({ screen: "result", result: "expired" });
   await vi.advanceTimersByTimeAsync(10_000);
   expect(app.calls).toHaveLength(2);
+});
+
+it.each([
+  ["expired", 60_000, ok({ state: "closed", result: "expired" }), { screen: "result", result: "expired" }],
+  ["still open", 60_000, ok(patient), { screen: "challenge", session: { deadlineMs: 261_000 } }],
+] as const)("checks a session again that ran out while the first response was held back: %s", async (_name, heldMs, second, want) => {
+  const app = setup({ open: [ok(presented), second] });
+  // The page was suspended after the request went out, so the response is handled late.
+  vi.setSystemTime(heldMs);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.last()).toMatchObject({ screen: "challenge", nowMs: heldMs, session: { deadlineMs: 30_000 } });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(app.calls).toEqual([{ route: "open" }, { route: "open" }]);
+  expect(app.last()).toMatchObject(want);
 });
 
 it("resets the widget for the next attempt", async () => {

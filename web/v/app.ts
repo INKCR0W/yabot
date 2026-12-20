@@ -27,15 +27,17 @@ export function run(deps: Deps): (event: Event) => void {
 
   const perform = (effect: Effect) => {
     switch (effect.type) {
-      case "call":
+      case "call": {
+        const sentMs = Date.now();
         void deps.send(effect.call).then((response) => {
           // Switch before the state is shown, so the page and a first widget use the saved language.
           if (effect.call.route === "open" && response.ok) {
             setLanguagePreference((response.data as { language?: unknown } | null)?.language);
           }
-          dispatch({ type: "response", call: effect.call, response, nowMs: Date.now() });
+          dispatch({ type: "response", call: effect.call, response, sentMs, nowMs: Date.now() });
         });
         return;
+      }
       case "retry-later":
         setTimeout(() => {
           if (state.busyRetry === effect.retry) {

@@ -45,7 +45,7 @@ export type State = {
 };
 
 export type Event =
-  | { type: "response"; call: Call; response: APIResult<unknown>; nowMs: number }
+  | { type: "response"; call: Call; response: APIResult<unknown>; sentMs: number; nowMs: number }
   | { type: "tick"; nowMs: number }
   | { type: "token"; token: string }
   | { type: "widget-ready" }
@@ -136,7 +136,7 @@ function showResult(state: State, value: unknown, isClientFail = false): Step {
   return finish({ ...state, screen: "result", result, isClientFail: clientFail });
 }
 
-function onOpen(state: State, data: OpenData, nowMs: number): Step {
+function onOpen(state: State, data: OpenData, sentMs: number): Step {
   // A deciding session is still executing its decision, which may yet end differently.
   if (data.state === "deciding") {
     return finish({ ...state, screen: "deciding" });
@@ -149,7 +149,9 @@ function onOpen(state: State, data: OpenData, nowMs: number): Step {
     title: data.chat?.title ?? "",
     attempt: data.attempt ?? 1,
     maxAttempts: data.max_attempts ?? 1,
-    deadlineMs: nowMs + remainingSec * 1000,
+    // The app may have been suspended before the response was handled. Count from the request; if that
+    // ends too early, the page asks the server again.
+    deadlineMs: sentMs + remainingSec * 1000,
     site: data.challenge?.public ?? { site_key: "", action: "", cdata: "" },
   };
   const isExpiryReopened = remainingSec > 0 ? false : state.isExpiryReopened;
@@ -172,7 +174,7 @@ function onFailure(state: State, failed: Call, response: Extract<APIResult<unkno
   }, []];
 }
 
-function onResponse(state: State, sent: Call, response: APIResult<unknown>, nowMs: number): Step {
+function onResponse(state: State, sent: Call, response: APIResult<unknown>, sentMs: number, nowMs: number): Step {
   if (!response.ok && response.status === 503) {
     const count = state.busyRetry?.count ?? 0;
     const delayMs = busyDelaysMs[count];
@@ -186,7 +188,7 @@ function onResponse(state: State, sent: Call, response: APIResult<unknown>, nowM
     return onFailure(state, sent, response);
   }
   if (sent.route === "open") {
-    return onOpen(state, response.data as OpenData, nowMs);
+    return onOpen(state, response.data as OpenData, sentMs);
   }
   const data = response.data as ResultData;
   if (sent.route === "submit" && data.result === "retry" && state.session) {
@@ -235,7 +237,7 @@ function onLoadTimeout(state: State, code: string): Step {
 export function step(state: State, event: Event): Step {
   switch (event.type) {
     case "response":
-      return onResponse(state, event.call, event.response, event.nowMs);
+      return onResponse(state, event.call, event.response, event.sentMs, event.nowMs);
     case "tick": {
       const next = { ...state, nowMs: event.nowMs };
       const isExpired = next.session !== undefined && event.nowMs >= next.session.deadlineMs;
@@ -246,7 +248,8 @@ export function step(state: State, event: Event): Step {
     }
     case "token":
       if (state.screen !== "challenge" || !state.session) {
-        return [state, []];
+        // The widget gives each token once, so it must be reset if the challenge comes back.
+        return [{ ...state, isTokenUsed: true }, []];
       }
       return call({ ...state, isTokenUsed: true }, { route: "submit", attempt: state.session.attempt, token: event.token });
     case "widget-ready":
