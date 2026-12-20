@@ -274,3 +274,33 @@ func TestChatNameLookupsShareOneDeadline(t *testing.T) {
 		(<-hung).Done(sender.Result{})
 	})
 }
+
+type migrationLog struct {
+	fixtureChats
+	reports [][2]int64
+}
+
+func (l *migrationLog) ReportMigrated(oldID, newID int64) {
+	l.reports = append(l.reports, [2]int64{oldID, newID})
+}
+
+func TestNameLookupsReportMigration(t *testing.T) {
+	migrated := memberReply{http.StatusBadRequest, `{"ok":false,"error_code":400,` +
+		`"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":-10055}}`}
+	for _, path := range []string{namesPath + "1,3", detailPath + "/peers/1"} {
+		t.Run(path, func(t *testing.T) {
+			var log *migrationLog
+			f := newConsoleFixture(t, fixtureOptions{
+				transport: memberNameTransport(t, map[string]memberReply{"1": migrated, "3": migrated}),
+			}, func(d *Deps) {
+				log = &migrationLog{fixtureChats: d.Chats.(fixtureChats)}
+				d.Chats = log
+				d.Lists = localPeers(t)
+			})
+			f.get(t, path, signedAuthorization(ownerID, "en", f.now), "en")
+			if want := [][2]int64{{fixtureChatID, -10055}}; !slices.Equal(log.reports, want) {
+				t.Errorf("migration reports = %v, want %v", log.reports, want)
+			}
+		})
+	}
+}

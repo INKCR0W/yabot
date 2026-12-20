@@ -755,6 +755,7 @@ type flowView struct{ rows sync.Map }
 type flowStateFunc func(int64) (chats.ChatSnapshot, bool)
 
 func (f flowStateFunc) State(id int64) (chats.ChatSnapshot, bool) { return f(id) }
+func (flowStateFunc) ReportMigrated(int64, int64)                 {}
 
 func newFlowView() *flowView {
 	v := &flowView{}

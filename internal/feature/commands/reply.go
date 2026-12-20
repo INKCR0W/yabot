@@ -205,10 +205,14 @@ func (c *Commands) interactive(ctx context.Context, chatID int64, method string,
 	if !ok {
 		return sender.Result{Outcome: telegram.Outcome{Class: telegram.Retry}}
 	}
-	return sender.Call(c.deps.Sender, sender.Request{
+	result := sender.Call(c.deps.Sender, sender.Request{
 		Class: sender.Interactive, ChatID: chatID, Method: method, Deadline: deadline, NoRetry: true,
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			return telegram.SafeError(call(ctx, b), b.Token())
 		},
 	})
+	if result.Dropped == 0 && result.Outcome.Class == telegram.Migrated {
+		c.deps.Chats.ReportMigrated(chatID, result.Outcome.MigrateTo)
+	}
+	return result
 }

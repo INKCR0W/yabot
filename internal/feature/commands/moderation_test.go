@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -36,6 +37,7 @@ const (
 	restrictingAdmin    = `{"ok":true,"result":{"status":"administrator","user":{"id":41},"can_restrict_members":true}}`
 	nonRestrictingAdmin = `{"ok":true,"result":{"status":"administrator","user":{"id":41},"can_restrict_members":false}}`
 	ordinaryMember      = `{"ok":true,"result":{"status":"member","user":{"id":41}}}`
+	migration           = `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":-10012345}}`
 	missingMember       = `{"ok":false,"error_code":400,"description":"Bad Request: user not found"}`
 	unavailableMember   = `{"ok":false,"error_code":502,"description":"Bad Gateway"}`
 )
@@ -244,7 +246,6 @@ func TestBanExecution(t *testing.T) {
 		absentMember    = `{"ok":true,"result":{"status":"left","user":{"id":43}}}`
 		kickedMember    = `{"ok":true,"result":{"status":"kicked","user":{"id":43}}}`
 		permissionError = `{"ok":false,"error_code":400,"description":"Bad Request: CHAT_ADMIN_REQUIRED"}`
-		migration       = `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":-10012345}}`
 	)
 	for _, tc := range []struct {
 		name       string
@@ -273,6 +274,7 @@ func TestBanExecution(t *testing.T) {
 		{name: "user missing when kicking", target: moderationTargetID, kickBody: missingMember, want: resultBanAbsent, events: []string{"getChatMember", "add", "unbanChatMember"}, listed: true},
 		{name: "missing ban permission", target: moderationTargetID, kickBody: permissionError, want: resultBanNoPermission, events: []string{"getChatMember", "add", "unbanChatMember"}, listed: true},
 		{name: "migrated chat", target: moderationTargetID, kickBody: migration, want: resultBanNotRemoved, events: []string{"getChatMember", "add", "unbanChatMember"}, listed: true},
+		{name: "migrated basic group", target: moderationTargetID, basicGroup: true, kickBody: migration, want: resultBanNotRemoved, events: []string{"getChatMember", "add", "banChatMember"}, listed: true},
 		{name: "sender rejects kick", target: moderationTargetID, enqueueErr: sender.ErrBusy, want: resultBanNotRemoved, events: []string{"getChatMember", "add", "unbanChatMember"}, listed: true},
 		{name: "list full", target: moderationTargetID, writeError: &store.OpError{Err: peerlist.ErrFull}, want: resultFull, events: []string{"getChatMember", "add"}},
 		{name: "stale write", target: moderationTargetID, writeError: &store.OpError{Err: peerlist.ErrStale}, want: resultDenied, events: []string{"getChatMember", "add"}},
@@ -306,6 +308,10 @@ func TestBanExecution(t *testing.T) {
 			}
 			if f.blacklisted != tc.listed || !slices.Equal(f.events, tc.events) {
 				t.Errorf("listed = %t, operations = %v, want %t and %v", f.blacklisted, f.events, tc.listed, tc.events)
+			}
+			if migrated := tc.kickBody == migration; (len(f.migrations) == 1) != migrated ||
+				migrated && f.migrations[0] != [2]int64{moderationChatID, -10012345} {
+				t.Errorf("migration reports = %v", f.migrations)
 			}
 			for _, request := range f.requests {
 				if request.Method == "getChatMember" {
@@ -392,13 +398,14 @@ type moderationFixture struct {
 	access                        string
 	operator, blacklisted         bool
 	actorResponse, targetResponse string
-	kickResponse                  string
+	kickResponse, replyResponse   string
 	onActorLookup                 func()
 	beforeWrite                   func()
 	writeError, kickEnqueueErr    error
 	writes                        int
 	listTarget                    int64
 	events                        []string
+	migrations                    [][2]int64
 	requests                      []sender.Request
 	calls                         []moderationCall
 }
@@ -446,7 +453,9 @@ func (*moderationFixture) OwnedBy(int64) []chats.ChatRef { return nil }
 
 func (*moderationFixture) ReportOwnerStale(int64) {}
 
-func (*moderationFixture) ReportMigrated(int64, int64) {}
+func (f *moderationFixture) ReportMigrated(oldID, newID int64) {
+	f.migrations = append(f.migrations, [2]int64{oldID, newID})
+}
 
 func (f *moderationFixture) Get(chatID int64) commandSettings {
 	if chatID != moderationChatID {
@@ -549,9 +558,20 @@ func (f *moderationFixture) Do(r *http.Request) (*http.Response, error) {
 	case "banChatMember", "unbanChatMember":
 		response = f.kickResponse
 	case "sendMessage":
-		response = `{"ok":true,"result":{"message_id":1}}`
+		response = cmp.Or(f.replyResponse, `{"ok":true,"result":{"message_id":1}}`)
 	default:
 		return nil, errors.New("unexpected Telegram method")
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response))}, nil
+}
+
+func TestReplyReportsMigration(t *testing.T) {
+	f := newModerationFixture(t)
+	f.replyResponse = migration
+	if f.commands.reply(t.Context(), messageCommand{chatID: moderationChatID}, "text", nil) {
+		t.Error("reply to a migrated chat succeeded")
+	}
+	if want := [][2]int64{{moderationChatID, -10012345}}; !slices.Equal(f.migrations, want) {
+		t.Errorf("migration reports = %v, want %v", f.migrations, want)
+	}
 }

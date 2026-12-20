@@ -3,6 +3,7 @@ package console
 import (
 	"net/http"
 
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
@@ -34,10 +35,20 @@ func (c *Console) readNames(r *http.Request, chatID int64) (viewResponse, error)
 		lookups[i] = peerlist.MemberLookup(chatID, id)
 	}
 	found := peerlist.LookupNames(r.Context(), c.deps.Sender, lookups)
+	c.reportMigration(chatID, found)
 	names := peerlist.OrderedNames(ids, known, found)
 	return func(chats.ChatSnapshot) any {
 		return struct {
 			Names []peerlist.NamedPeer `json:"names"`
 		}{names}
 	}, nil
+}
+
+func (c *Console) reportMigration(chatID int64, results []peerlist.NameResult) {
+	for _, r := range results {
+		if r.Result.Dropped == 0 && r.Result.Outcome.Class == telegram.Migrated {
+			c.deps.Chats.ReportMigrated(chatID, r.Result.Outcome.MigrateTo)
+			return
+		}
+	}
 }

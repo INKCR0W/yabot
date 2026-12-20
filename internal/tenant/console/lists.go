@@ -48,6 +48,7 @@ func (c *Console) previewPeer(r *http.Request, chatID int64) (viewResponse, erro
 		return nil, errBadRequest
 	}
 	found := peerlist.PreviewName(r.Context(), c.deps.Sender, peerlist.MemberLookup(chatID, userID))
+	c.reportMigration(chatID, []peerlist.NameResult{found})
 	if err := lookupError(found.Result); err != nil {
 		return nil, err
 	}

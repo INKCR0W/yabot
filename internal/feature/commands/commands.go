@@ -39,6 +39,7 @@ type Deps struct {
 	Sender     interface{ Enqueue(sender.Request) error }
 	Chats      interface {
 		State(chatID int64) (chats.ChatSnapshot, bool)
+		ReportMigrated(oldID, newID int64)
 	}
 	Authz interface {
 		Authorize(ctx context.Context, userID, chatID int64, group string, op authz.Op) (authz.Grant, error)
