@@ -270,7 +270,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 - 正在发送公告，或另一个更新正在进行。
 - 该版本启动失败，刚刚退回。重启容器后会再自动试一次，不想再试时请先关闭自动更新。
 
-> **警告**：只有新版本在启动后约一两分钟内退出，才会自动退回，之后出现的问题需要手动处理。bot 一直没有反应时，执行 `docker compose restart`，刚更新的版本如果还没有确认成功，就会退回。同时使用滚动更新时，未经发版确认的开发版本也会直接安装。每次修改 `config.toml` 后请保留一份备份。回滚时，从「已更新到 …」消息中查找之前的版本。
+> **警告**：只有新版本在启动后约一两分钟内退出，才会自动退回，之后出现的问题需要手动处理。bot 一直没有反应时，执行 `docker compose restart`，刚更新的版本如果还没有确认成功，就会退回。同时使用滚动更新时，未经发版确认的开发版本也会直接安装。每次修改 `config.toml` 后请保留一份备份。回滚时，从「已更新到 …」消息中查找之前的版本；消息里没有更早的版本时，就是 `docker-compose.yml` 中的镜像版本。
 
 #### 用镜像升级
 
@@ -286,7 +286,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 
 新版本需要迁移数据库时，会在迁移前自动生成快照 `data/backup/yabot-premigrate-*.db`。
 
-> **注意**：镜像版本变化后，以镜像为准，之前用按钮安装的版本不再使用。请不要换成比运行中的版本更旧的镜像，需要退回时按[回滚](#回滚)操作。
+> **注意**：镜像版本变化后，以镜像为准，之前更新安装的版本不再使用。请不要换成比运行中的版本更旧的镜像，需要退回时按[回滚](#回滚)操作。
 
 #### 查看运行中的版本
 
@@ -296,7 +296,7 @@ curl -i http://127.0.0.1:9090/healthz  # 健康检查
 readlink "/proc/$(docker inspect --format '{{.State.Pid}}' "$(docker compose ps -q yabot)")/exe"
 ```
 
-输出以 `release/v1.2.3/yabot` 结尾，表示正在运行用按钮安装的 v1.2.3（开发版本形如 `v1.2.1-edge.57`）；输出 `/usr/local/bin/yabot`，表示正在运行镜像自带的版本，此时再查看镜像的版本号：
+输出以 `release/v1.2.3/yabot` 结尾，表示正在运行更新安装的 v1.2.3（开发版本形如 `v1.2.1-edge.57`）；输出 `/usr/local/bin/yabot`，表示正在运行镜像自带的版本，此时再查看镜像的版本号：
 
 ```sh
 docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$(docker compose ps -q yabot)"
@@ -310,9 +310,9 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### 回滚
 
-1. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的版本，例如 `inkcrow/yabot:1.2.3`（镜像标签不带版本号开头的 `v`；记录的是 digest 时，直接填写 `inkcrow/yabot@sha256:…`），然后执行 `docker compose pull`。拉取失败时不要继续：用按钮安装的开发版本（`v1.2.1-edge.57`）没有对应的镜像，不能用此方法退回。开发版本无法启动时，等修复发布后，将 `image` 改为 `inkcrow/yabot:edge`，再执行 `docker compose pull` 和 `docker compose up -d`。
+1. 将 `docker-compose.yml` 中的 `image` 改为升级前记录的版本，例如 `inkcrow/yabot:1.2.3`（镜像标签不带版本号开头的 `v`；记录的是 digest 时，直接填写 `inkcrow/yabot@sha256:…`），然后执行 `docker compose pull`。拉取失败时不要继续：更新安装的开发版本（`v1.2.1-edge.57`）没有对应的镜像，不能用此方法退回。开发版本无法启动时，等修复发布后，将 `image` 改为 `inkcrow/yabot:edge`，再执行 `docker compose pull` 和 `docker compose up -d`。
 2. 停止容器：`docker compose stop`。
-3. 删除用按钮安装的版本：`rm -rf data/release`。
+3. 删除更新安装的版本：`rm -rf data/release`。
 4. 还原配置：`cp config.toml.bak config.toml`（旧版本无法识别新配置项，会报 `unknown TOML keys`）。如果打开了自动更新，还要在 `config.toml` 的 `[update]` 中设置 `check = false`，否则启动后会自动装回刚退掉的版本。等修复版本发布后再改回 `true` 并重启。
 5. 如果新版本修改过数据库结构，使用[恢复](#恢复)脚本换回本次升级生成的迁移前快照 `yabot-premigrate-*.db`，脚本会同时启动容器。否则执行 `docker compose up -d`。不确定时先直接启动：旧版本拒绝启动，且日志中出现 `store migration component … binary knows version …`，说明需要恢复快照。
 
@@ -324,7 +324,9 @@ docker image inspect --format '{{index .RepoDigests 0}}' "$(docker inspect --for
 
 ### 恢复
 
-恢复到与快照对应的版本：每日快照对应生成时[运行的版本](#查看运行中的版本)，迁移前快照 `yabot-premigrate-*.db` 对应升级**之前**的版本。在其他机器恢复时，将 `image` 设为该版本（非正式版使用当时记录的 digest；用按钮安装的开发版本没有 digest，使用不早于它的 `inkcrow/yabot:edge`，并先执行 `docker compose pull`），不要复制 `data/release/`。
+恢复到与快照对应的版本：每日快照对应生成时[运行的版本](#查看运行中的版本)，迁移前快照 `yabot-premigrate-*.db` 对应升级**之前**的版本。在其他机器恢复时，将 `image` 设为该版本（非正式版使用当时记录的 digest；更新安装的开发版本没有 digest，使用不早于它的 `inkcrow/yabot:edge`，并先执行 `docker compose pull`），不要复制 `data/release/`。
+
+快照也会恢复当时的自动更新开关。不希望启动后自动安装新版本时，先在 `config.toml` 的 `[update]` 中设置 `check = false`，确认恢复无误后再改回 `true` 并重启。
 
 在维护窗口内以 root 身份执行，将 `snapshot` 改为要使用的快照（`data/backup/` 中的文件或从异机取回的文件）：
 
@@ -382,7 +384,7 @@ curl -i http://127.0.0.1:9090/healthz
 ### 常见问题
 
 - **getMe 返回 401 或 404**：401 表示 token 错误，请检查 `.env`。404 表示 token 格式错误，或 `telegram.api_server` 配置错误（默认 `https://api.telegram.org`）。修改后执行 `docker compose up -d`。
-- **更新失败**：日志中的 `update failed` 写明原因。下载失败时，检查服务器到 GitHub 的网络；`data/` 所在分区不能以 `noexec` 挂载，也不能写满。处理后点击「重试」。
+- **更新失败**：日志中的 `update failed` 写明原因。下载失败时，检查服务器到 GitHub 的网络；`data/` 所在分区不能以 `noexec` 挂载，也不能写满。处理后点击消息中的「重试」或「更新」。
 - **Turnstile 提示 hostname 不符**：widget 的域名须与 `http.public_base_url` 的域名一致，site key 和 secret 须来自同一个正式 widget。
 - **页面返回 502**：YaBot 未运行（用 `docker compose ps` 检查），或反向代理无法访问 `127.0.0.1:8080`。
 - **恢复或重启后收不到申请**：`/healthz` 正常但日志持续出现 `retry deleting Telegram webhook` 时，YaBot 尚未开始拉取更新，请检查服务器到 Telegram 的网络。

@@ -66,7 +66,7 @@ type Deps struct {
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }
 	Now     func() time.Time
 	Version string   // Version of the running program.
-	Updates *Updates // Nil turns updates from private chat off.
+	Updates *Updates // Nil turns updates off.
 }
 
 //go:embed en.toml zh-Hans.toml

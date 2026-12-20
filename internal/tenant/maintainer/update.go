@@ -21,11 +21,11 @@ const (
 	updateAction        = "update"
 	updateConfirmAction = "update_confirm"
 	clickAnswerTimeout  = 5 * time.Second
-	// A switch waits this long at most for the message that announces it.
+	// A switch waits up to this long for each message that announces it.
 	updateEditTimeout = 30 * time.Second
 )
 
-// Updates lets maintainers replace the running program from their private chat.
+// Updates replaces the running program, automatically or when a maintainer asks in private chat.
 type Updates struct {
 	Router     interface{ Register(dispatch.Route) }
 	Dispatcher interface {

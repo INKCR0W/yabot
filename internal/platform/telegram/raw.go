@@ -132,7 +132,7 @@ func (c *Client) decodeUpdate(raw json.RawMessage) (Update, error) {
 	return Update{Update: models.Update{ID: *header.ID}, DecodeErr: payloadFreeError(raw, decodeErr)}, nil
 }
 
-// payloadFreeError names the update type and field, because the original error may quote values from the payload.
+// payloadFreeError describes err without its text, which may quote values from the payload.
 func payloadFreeError(raw json.RawMessage, err error) error {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields) // The caller has already read the update ID from this object.
