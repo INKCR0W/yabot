@@ -85,10 +85,13 @@ export function toOutcome(value: unknown): Outcome {
   return typeof value === "string" && outcomes.includes(value) ? value as Outcome : "error";
 }
 
-export function start(nowMs: number): Step {
+// Reported instead of verifying when the page was not opened by a Telegram client.
+export const notInTelegram = { code: "not_in_telegram", phase: "load" } as const;
+
+export function start(nowMs: number, giveUp?: State["giveUp"]): Step {
   const state: State = {
     screen: "loading", nowMs, widget: "none", isTokenUsed: false, failures: 0, isSlow: false, isLoadRetried: false,
-    isExpiryReopened: false,
+    isExpiryReopened: false, giveUp,
   };
   return [state, [{ type: "call", call: { route: "open" } }]];
 }

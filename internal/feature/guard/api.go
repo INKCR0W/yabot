@@ -261,7 +261,7 @@ func validReportCode(code string) bool {
 // normalizeClientError maps a client-supplied code to the closed set that may be stored and logged.
 func normalizeClientError(code string) string {
 	switch code {
-	case "unsupported", "load_error", "script_timeout", "widget_timeout":
+	case "unsupported", "load_error", "script_timeout", "widget_timeout", "not_in_telegram":
 		return code
 	}
 	if isTurnstileCode(code) {

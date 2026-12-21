@@ -58,6 +58,7 @@ const copy = {
       widget_timeout: "无法验证：验证组件没有响应",
       load_error: "无法验证：验证组件加载失败",
       unsupported: "无法验证：设备不支持",
+      not_in_telegram: "无法验证：不是在 Telegram 里打开的",
     },
     turnstileError: (code: string) => `无法验证：Turnstile 错误 ${code}`,
     // Shown when these statuses carry no reason.
@@ -105,6 +106,7 @@ const copy = {
       widget_timeout: "Couldn't verify: verification didn't respond",
       load_error: "Couldn't verify: verification failed to load",
       unsupported: "Couldn't verify: device not supported",
+      not_in_telegram: "Couldn't verify: not opened in Telegram",
     },
     turnstileError: (code: string) => `Couldn't verify: Turnstile error ${code}`,
     statusNotes: {

@@ -1,6 +1,6 @@
 import type { APIResult } from "../shared/api";
 import { setLanguagePreference } from "../shared/lang";
-import { mainAction, start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
+import { mainAction, notInTelegram, start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
 
 export type WidgetEvent = Extract<Event, { type: "token" | "widget-ready" | "widget-failed" }>;
 
@@ -15,6 +15,7 @@ export type Deps = {
   };
   show(state: State): void;
   close(): void;
+  isInTelegram: boolean;
 };
 
 const loadTimeoutMs = 30_000;
@@ -84,8 +85,14 @@ export function run(deps: Deps): (event: Event) => void {
   }
 
   const ticker = setInterval(() => dispatch({ type: "tick", nowMs: Date.now() }), tickMs);
-  apply(start(Date.now()));
+  apply(start(Date.now(), deps.isInTelegram ? undefined : notInTelegram));
   return dispatch;
+}
+
+// Telegram's apps inject a bridge into the page, and its web clients show the page in a frame, which the CSP allows
+// only inside web.telegram.org. A plain browser tab has neither. Safari has no window.external.
+export function isInTelegram(win: Window): boolean {
+  return "TelegramWebviewProxy" in win || (win.external != null && "notify" in win.external) || win.parent !== win;
 }
 
 // ticket comes from the t query parameter of a link sent in a private chat.

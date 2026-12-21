@@ -646,6 +646,7 @@ func TestGuardReportCommitsClientFailureFromBothPresentationStates(t *testing.T)
 		{"load_error", "load_error", "load", "load_error", "load_error", "queue", "queued", true, `,"prior_code":"widget_timeout"`, "widget_timeout"},
 		{"script_timeout", "script_timeout", "load", "script_timeout", "script_timeout", "queue", "queued", true, "", ""},
 		{"widget_timeout", "widget_timeout", "load", "widget_timeout", "widget_timeout", "queue", "queued", true, "", ""},
+		{"not_in_telegram", "not_in_telegram", "load", "not_in_telegram", "not_in_telegram", "decline", "declined", true, "", ""},
 		{"seven digits", "6000100", "challenge", "other", "other", "queue", "queued", true, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
