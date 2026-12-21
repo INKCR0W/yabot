@@ -1,7 +1,7 @@
 export const policy = {
   zh: {
     title: "YaBot 隐私政策",
-    effectiveDate: "生效日期：2026-12-21",
+    effectiveDate: "生效日期：2026-12-22",
     contact: [
       "联系方式：请通过",
       { label: "开源仓库的 issue", url: "https://github.com/INKCR0W/yabot/issues" },
@@ -101,7 +101,7 @@ export const policy = {
   },
   en: {
     title: "YaBot Privacy Policy",
-    effectiveDate: "Effective date: 2026-12-21",
+    effectiveDate: "Effective date: 2026-12-22",
     contact: [
       "Contact us by opening an ",
       { label: "issue in the open-source repository", url: "https://github.com/INKCR0W/yabot/issues" },
