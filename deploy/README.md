@@ -278,7 +278,7 @@ In these cases nothing is installed automatically. Maintainers get a private mes
 - The version has just failed to start and YaBot returned from it. After a restart of the container it is tried once more; to prevent that, turn automatic updates off first.
 
 > [!WARNING]
-> YaBot returns to the previous version only if the new one exits within a minute or two of starting. Later problems have to be handled by hand. If the bot stays unresponsive, run `docker compose restart`: it returns from an update that was not yet confirmed. Together with rolling updates, development builds that were not checked as releases are installed as well. Keep a backup of `config.toml` whenever you change it. To roll back, find the earlier version in the "Updated to …" messages. If they name no earlier version, it is the image version in `docker-compose.yml`.
+> YaBot returns to the previous version automatically under the same conditions as in [Update with the button](#update-with-the-button): only if the new version exits before it is confirmed (the log shows `release confirmed`) and has not upgraded the database. Later problems have to be handled by hand. If the bot stays unresponsive, run `docker compose restart`. Together with rolling updates, development builds that were not checked as releases are installed as well. Keep a backup of `config.toml` whenever you change it. Before rolling back, find the version that ran before: an "Updated to …" message can be missed, so also check `version` in the `starting YaBot` line logged at each start.
 
 #### Upgrade by image
 
