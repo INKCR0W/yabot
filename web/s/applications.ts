@@ -150,11 +150,14 @@ export function modeText(mode: Application["mode"], lang: Language): string {
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
+export function clockText(time: number): string {
+  const date = new Date(time);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 // The row title is the applicant's name, looked up separately.
 export function applicationSubtitle(entry: Application, lang: Language): string {
-  const date = new Date(entry.requested_at);
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  const parts = [time, entry.mode === "private" ? copy[lang].privateChat : undefined, reasonText(entry, lang)];
+  const parts = [clockText(entry.requested_at), entry.mode === "private" ? copy[lang].privateChat : undefined, reasonText(entry, lang)];
   return parts.filter(Boolean).join(" · ");
 }
 

@@ -16,9 +16,6 @@
     "profile": {
       "first_name": "王五",
       "last_name": "Wang",
-      "usernames": [
-        "wangwu"
-      ],
       "language": "ru",
       "status": "left",
       "bio": "Backend dev. Coffee & cats.",

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  avatarLetter, avatarURL, birthdateText, dcText, fullName, languageText, memberStatusText, ratingText, requestedText,
+  avatarLetter, avatarURL, birthdateText, currentApplication, dcText, fullName, languageText, memberStatusText, ratingText,
+  requestedText,
 } from "./applicant";
+import type { Application } from "./applications";
 
 const now = new Date(2026, 11, 8, 15, 0);
 
@@ -99,5 +101,25 @@ describe("profile values", () => {
     expect(requestedText(new Date(2026, 11, 8, 9, 5).getTime(), now, "zh")).toBe("今天 09:05");
     expect(requestedText(new Date(2026, 11, 7, 23, 40).getTime(), now, "en")).toBe("Yesterday 23:40");
     expect(requestedText(new Date(2026, 11, 2, 14, 32).getTime(), now, "zh")).toBe("12月2日 14:32");
+  });
+});
+
+describe("current application", () => {
+  const record = (status: string, requested_at: number): Application => ({ id: 5, status, reason: "", requested_at });
+
+  it("prefers the record with the same time and status", () => {
+    const history = [record("superseded", 2000), record("approved", 2000), record("declined", 1000)];
+    expect(currentApplication(record("approved", 2000), history)).toBe(1);
+  });
+
+  it("follows a request that closed after the list loaded", () => {
+    const history = [record("approved", 2000), record("declined", 1000)];
+    expect(currentApplication(record("verifying", 2000), history)).toBe(0);
+  });
+
+  it("marks nothing when the time is ambiguous or missing", () => {
+    const history = [record("approved", 2000), record("superseded", 2000)];
+    expect(currentApplication(record("verifying", 2000), history)).toBe(-1);
+    expect(currentApplication(record("verifying", 3000), history)).toBe(-1);
   });
 });

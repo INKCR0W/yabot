@@ -1,5 +1,5 @@
 import type { Language } from "../shared/lang";
-import { dayLabel } from "./applications";
+import { clockText, dayLabel } from "./applications";
 import type { Application } from "./applications";
 
 export type MemberStatus = "creator" | "administrator" | "member" | "restricted" | "left" | "kicked";
@@ -8,7 +8,7 @@ export type MemberStatus = "creator" | "administrator" | "member" | "restricted"
 export type ApplicantProfile = {
   first_name?: string;
   last_name?: string;
-  // The primary username first.
+  // As Telegram lists them; the first one is used for the avatar and the link.
   usernames?: string[];
   is_premium?: boolean;
   // IETF language tag.
@@ -142,9 +142,20 @@ export function languageText(tag: string, lang: Language): string {
   return name && name.toLowerCase() !== tag.toLowerCase() ? `${name} · ${tag}` : tag;
 }
 
-const pad = (value: number) => String(value).padStart(2, "0");
-
 export function requestedText(time: number, now: Date, lang: Language): string {
-  const date = new Date(time);
-  return `${dayLabel(time, now, lang)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${dayLabel(time, now, lang)} ${clockText(time)}`;
+}
+
+// Finds the opened row in the fresh history. The list may be older than the
+// history, so a request that has since closed is matched by its time alone
+// when that is unambiguous; applications delivered in one batch share a time.
+export function currentApplication(entry: Application, applications: Application[]): number {
+  const exact = applications.findIndex(application =>
+    application.requested_at === entry.requested_at && application.status === entry.status);
+  if (exact >= 0) {
+    return exact;
+  }
+  const sameTime = (application: Application) => application.requested_at === entry.requested_at;
+  const first = applications.findIndex(sameTime);
+  return applications.filter(sameTime).length === 1 ? first : -1;
 }

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { language } from "../../shared/lang";
 import { tg } from "../../shared/tg";
 import {
-  avatarLetter, avatarURL, birthdateText, dcText, fullName, languageText, memberStatusText, ratingText, requestedText,
+  avatarLetter, avatarURL, birthdateText, currentApplication, dcText, fullName, languageText, memberStatusText, ratingText,
+  requestedText,
 } from "../applicant";
 import type { ApplicantDetail, ApplicantProfile } from "../applicant";
 import { modeText, reasonText, statusLabel } from "../applications";
@@ -13,7 +14,10 @@ import { call, chatPath, closeSheet } from "../store";
 import { settingsText } from "../text";
 
 // failed carries the API's message, so a refusal or a busy server is not reported as a Telegram failure.
-type Detail = { status: "loading" } | { status: "failed"; message: string } | { status: "ready"; data: ApplicantDetail };
+type Detail =
+  | { status: "loading" }
+  | { status: "failed"; message: string; isRetryable: boolean }
+  | { status: "ready"; data: ApplicantDetail };
 
 const copyNoticeMs = 1500;
 
@@ -128,7 +132,10 @@ export function ApplicantSheet({ chatID, entry, listName, onClose }: ApplicantSh
     void call<ApplicantDetail>("GET", chatPath(chatID, `/applicants/${entry.id}`), undefined, undefined, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) {
-          setDetail(result.ok ? { status: "ready", data: result.data } : { status: "failed", message: result.message });
+          // A missing record or a lost permission does not change on retry.
+          setDetail(result.ok
+            ? { status: "ready", data: result.data }
+            : { status: "failed", message: result.message, isRetryable: result.status === 0 || result.status === 429 || result.status >= 500 });
         }
       });
     return () => controller.abort();
@@ -175,10 +182,9 @@ export function ApplicantSheet({ chatID, entry, listName, onClose }: ApplicantSh
   const profile = data?.profile ?? undefined;
   const name = (profile && fullName(profile)) || listName || "";
   const usernames = profile?.usernames ?? [];
-  const reason = reasonText(entry, lang);
-  // Applications delivered in one batch share a receive time; mark only the first match.
-  const current = data?.applications.findIndex(application =>
-    application.requested_at === entry.requested_at && application.status === entry.status) ?? -1;
+  const current = data ? currentApplication(entry, data.applications) : -1;
+  const shown = (current >= 0 && data?.applications[current]) || entry;
+  const reason = reasonText(shown, lang);
 
   return (
     <>
@@ -215,7 +221,7 @@ export function ApplicantSheet({ chatID, entry, listName, onClose }: ApplicantSh
           </div>
         </div>
 
-        <SheetSection header={text.telegramProfile} footer={profile ? text.telegramProfileFooter : undefined}>
+        <SheetSection header={text.telegramProfile}>
           {loading && (
             <div role="status" aria-label={text.loading}>
               {[text.inThisGroup, text.bio, text.dataCenter].map(label => <Row key={label} label={label}><Bar width="5rem" /></Row>)}
@@ -225,20 +231,21 @@ export function ApplicantSheet({ chatID, entry, listName, onClose }: ApplicantSh
           {!loading && !profile && (
             <div class="ad-row">
               <span class="ad-failed">{detail.status === "failed" ? detail.message : text.profileFailed}</span>
-              <button type="button" class="ad-retry" onClick={retry}>{text.retry}</button>
+              {(detail.status !== "failed" || detail.isRetryable) &&
+                <button type="button" class="ad-retry" onClick={retry}>{text.retry}</button>}
             </div>
           )}
         </SheetSection>
 
         <SheetSection header={text.thisRequest}>
-          {(statusLabel(entry.status, lang) || reason) && (
+          {(statusLabel(shown.status, lang) || reason) && (
             <Row label={text.result}>
-              <StatusBadge status={entry.status} />
+              <StatusBadge status={shown.status} />
               {reason && <span class="ad-note">{reason}</span>}
             </Row>
           )}
-          <Row label={text.requested}>{requestedText(entry.requested_at, now, lang)}</Row>
-          <Row label={text.verifiedIn}>{modeText(entry.mode, lang)}</Row>
+          <Row label={text.requested}>{requestedText(shown.requested_at, now, lang)}</Row>
+          <Row label={text.verifiedIn}>{modeText(shown.mode, lang)}</Row>
         </SheetSection>
 
         {loading && (
