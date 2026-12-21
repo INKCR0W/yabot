@@ -16,13 +16,13 @@
     "guard_assigned": true,
     "blocked_total": 147,
     "blocked_today": 4,
+    "verifying": 0,
     "summaries": [
       {
         "feature": "guard",
         "title": "入群验证",
         "lines": [
-          "已开启",
-          "正在验证（0 人）"
+          "已开启"
         ]
       },
       {

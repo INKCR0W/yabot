@@ -99,7 +99,7 @@ func TestReadResponses(t *testing.T) {
 			"id":-1001234567890,"title":"Main room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
 				"pin_messages":false,"promote_members":false,"change_info":true},
-			"blocked_total":15,"blocked_today":3,
+			"blocked_total":15,"blocked_today":3,"verifying":2,
 			"summaries":[{"feature":"guard","title":"Summary guard","lines":["Enabled","Ready"]},
 				{"feature":"extra","title":"Summary extra","lines":[]}]
 		}`, ownerID},
@@ -184,7 +184,7 @@ func TestAdministratorWithViewGrantCanReadChat(t *testing.T) {
 		{"details", detailPath, `{
 			"id":-1001234567890,"title":"Authorized room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
-				"pin_messages":false,"promote_members":false,"change_info":true},"summaries":[],"blocked_total":15,"blocked_today":3
+				"pin_messages":false,"promote_members":false,"change_info":true},"summaries":[],"blocked_total":15,"blocked_today":3,"verifying":2
 		}`},
 		{"settings", settingsURL, `{"schema_version":1,"specs":[{
 			"feature":"guard","title":"Verification","groups":[{"id":"general","title":"General"}],
@@ -366,7 +366,7 @@ func TestDetailUsesFinalAuthorizationSnapshot(t *testing.T) {
 				"id":-1001234567890,"title":"Renamed room","state":"active","guard_assigned":true,
 				"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":true,
 					"pin_messages":false,"promote_members":false,"change_info":false},
-				"summaries":[],"blocked_total":15,"blocked_today":3
+				"summaries":[],"blocked_total":15,"blocked_today":3,"verifying":2
 			}`)
 		})
 	}
@@ -503,7 +503,7 @@ func TestEmptyDetailSummaries(t *testing.T) {
 	assertResponse(t, f.get(t, "/api/v1/chats/-8", authorization, "en"), 200, `{
 		"id":-8,"title":"News group","state":"degraded","guard_assigned":false,
 		"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":false,
-			"pin_messages":true,"promote_members":true,"change_info":false},"summaries":[],"blocked_total":0,"blocked_today":0
+			"pin_messages":true,"promote_members":true,"change_info":false},"summaries":[],"blocked_total":0,"blocked_today":0,"verifying":0
 	}`)
 }
 

@@ -2,9 +2,7 @@ package guard
 
 import (
 	"context"
-	"strconv"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
@@ -24,15 +22,16 @@ func (g *Guard) Summary(_ context.Context, chatID int64, lang string) (contract.
 	summary := contract.Summary{
 		Feature: "guard",
 		Title:   translate(lang, "guard.settings.title", nil),
-		Lines: []string{
-			translate(lang, status, nil),
-			translate(lang, "guard.summary.verifying", i18n.Args{"count": strconv.Itoa(g.quota.chatCount(chatID))}),
-		},
+		Lines:   []string{translate(lang, status, nil)},
 	}
 	if g.raid.isActive(chatID, cfg.RaidRate) {
 		summary.Lines = append(summary.Lines, translate(lang, "guard.summary.raid", nil))
 	}
 	return summary, true
+}
+
+func (g *Guard) Verifying(chatID int64) int {
+	return g.quota.chatCount(chatID)
 }
 
 func (q *sessionQuota) chatCount(chatID int64) int {

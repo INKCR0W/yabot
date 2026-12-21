@@ -44,7 +44,6 @@ days_30 = "30 days"
 [summary]
 enabled = "Enabled"
 disabled = "Disabled"
-verifying = "Applicants in verification ({count})"
 raid = "Join requests are surging"
 
 [private]

@@ -19,6 +19,7 @@ type ChatDetail = {
   guard_assigned: boolean;
   blocked_total: number;
   blocked_today: number;
+  verifying: number;
   summaries: Summary[];
 };
 type Loaded = { detail: ChatDetail; settings: SettingsResponse };
@@ -166,7 +167,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
         })}
       </Section>
       <Section header={text.recordsAndLists}>
-        <Cell title={text.applications} subtitle={days === undefined ? undefined : text.keptDays(days)} chevron
+        <Cell title={text.applications} subtitle={applicationsSubtitle(text, detail.verifying, days)} chevron
           onClick={() => navigate({ type: "push", page: { kind: "applications", chatID } })} />
         <Cell title={text.blacklist} chevron
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "blacklist" } })} />
@@ -179,4 +180,9 @@ export function ChatPage({ chatID }: { chatID: number }) {
       </Section>
     </>
   );
+}
+
+function applicationsSubtitle(text: ReturnType<typeof settingsText>, verifying: number, days: number | undefined): string | undefined {
+  const parts = [verifying > 0 ? text.verifying(verifying) : undefined, days === undefined ? undefined : text.keptDays(days)];
+  return parts.filter(Boolean).join(" · ") || undefined;
 }

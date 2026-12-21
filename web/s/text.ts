@@ -50,6 +50,7 @@ const text = {
     recordsAndLists: "记录与名单",
     applications: "申请记录",
     keptDays: (days: number) => `保存 ${days} 天`,
+    verifying: (count: number) => `正在验证 ${count} 人`,
     applicationsFooter: (days: number) => `记录保存 ${days} 天，可在“入群验证”设置里修改。`,
     noApplications: "暂无申请记录",
     noApplicationsHint: (days: number) => `有人申请入群后，会在这里显示。记录保存 ${days} 天。`,
@@ -175,6 +176,7 @@ const text = {
     recordsAndLists: "Records and lists",
     applications: "Join requests",
     keptDays: (days: number) => days === 1 ? "Kept for 1 day" : `Kept for ${days} days`,
+    verifying: (count: number) => `${count} being verified`,
     applicationsFooter: (days: number) =>
       `Records are kept for ${days === 1 ? "1 day" : `${days} days`}. You can change this in the Join request verification settings.`,
     noApplications: "No join requests yet",

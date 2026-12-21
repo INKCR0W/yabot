@@ -34,6 +34,13 @@ func (s fixtureStats) WeeklyStats(ctx context.Context, ids []int64) (contract.St
 	return stats, err
 }
 
+func (fixtureStats) Verifying(id int64) int {
+	if id == -1001234567890 {
+		return 2
+	}
+	return 0
+}
+
 func (s fixtureStats) Blocked(_ context.Context, id int64) (int64, int64, error) {
 	if id == -1001234567890 {
 		return 15, 3, s.err

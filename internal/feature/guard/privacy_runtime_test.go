@@ -3,7 +3,6 @@ package guard
 import (
 	"context"
 	"net/http"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
@@ -189,9 +187,8 @@ func TestPrivacyDeleteUserBeforeVerificationReturnsOnlyGlobalQuota(t *testing.T)
 	privacyDelete(t, r)
 	assertPrivacyOpen(t, r, apiChat, apiUser, apiQuery, http.StatusNotFound)
 	assertPrivacyOpen(t, r, apiChat, verifyingUser, "verifying", http.StatusOK)
-	summary, ok := r.g.Summary(t.Context(), apiChat, i18n.En)
-	if !ok || !slices.Contains(summary.Lines, "Applicants in verification (1)") {
-		t.Fatalf("summary after deletion = (%+v, %t), want one applicant in verification", summary, ok)
+	if got := r.g.Verifying(apiChat); got != 1 {
+		t.Fatalf("applicants in verification after deletion = %d, want 1", got)
 	}
 
 	const newUser = apiUser + 2

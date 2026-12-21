@@ -31,6 +31,7 @@ type chatDetails struct {
 	Summaries     []summary       `json:"summaries"`
 	BlockedTotal  int64           `json:"blocked_total"`
 	BlockedToday  int64           `json:"blocked_today"`
+	Verifying     int             `json:"verifying"`
 }
 
 type summary struct {
@@ -133,6 +134,7 @@ func (c *Console) chatDetail(r *http.Request, chatID int64) (viewResponse, error
 	if err != nil {
 		return nil, err
 	}
+	verifying := c.deps.Stats.Verifying(chatID)
 	lang := api.RequestLanguage(r)
 	summaries := make([]summary, 0, len(c.deps.Summarizers))
 	for _, summarizer := range c.deps.Summarizers {
@@ -146,7 +148,7 @@ func (c *Console) chatDetail(r *http.Request, chatID int64) (viewResponse, error
 		return chatDetails{
 			ID: chat.ChatID, Title: chat.Title, State: chat.State, BotRights: botRights(chat.BotRights),
 			GuardAssigned: chat.GuardAssigned, Summaries: summaries,
-			BlockedTotal: total, BlockedToday: today,
+			BlockedTotal: total, BlockedToday: today, Verifying: verifying,
 		}
 	}, nil
 }

@@ -44,7 +44,6 @@ days_30 = "30 天"
 [summary]
 enabled = "已开启"
 disabled = "已关闭"
-verifying = "正在验证（{count} 人）"
 raid = "入群申请正在激增"
 
 [private]

@@ -57,7 +57,7 @@ afterEach(() => {
 
 const detail = {
   id: 1, title: "Group", state: "active" as const, guard_assigned: true, summaries: [],
-  blocked_total: 1204, blocked_today: 8,
+  blocked_total: 1204, blocked_today: 8, verifying: 0,
 };
 const settings = { schema_version: 1, specs: [] };
 const forbidden = { ok: false, status: 403, code: "forbidden", message: "Access denied." } as const;
@@ -178,4 +178,22 @@ it.each([
   await vi.waitFor(() => expect(counts()).toEqual(["–", "1,205", "9"]));
   expect(findAll(renderChat(1), LoadError)).toHaveLength(0);
   expect(shownTitle()).toBe("Renamed");
+});
+
+it("shows the applicants in verification on the join requests entry", async () => {
+  const applications = () => findAll(renderChat(1), Cell).find(cell => cell.props.title === settingsText().applications);
+  const text = settingsText();
+  const kept = { schema_version: 1, specs: [{ feature: "guard", title: "Guard", groups: [], fields: [], values: { history_days: "30" }, etag: "\"e1\"" }] };
+  for (const [verifying, days, subtitle] of [
+    [2, settings, text.verifying(2)],
+    [2, kept, `${text.verifying(2)} · ${text.keptDays(30)}`],
+    [0, kept, text.keptDays(30)],
+    [0, settings, undefined],
+  ] as const) {
+    hooks.slots = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string) =>
+      Response.json(path.endsWith("/settings") ? days : path.endsWith("/members") ? { count: 0 } : { ...detail, verifying })));
+    await vi.waitFor(() => expect(applications()).toBeDefined());
+    expect(applications()!.props.subtitle).toBe(subtitle);
+  }
 });

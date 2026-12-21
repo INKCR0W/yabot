@@ -38,6 +38,8 @@ type StatsReader interface {
 	WeeklyStats(ctx context.Context, chatIDs []int64) (Stats, error)
 	// Blocked returns the all-time and current-day decline counts for one chat.
 	Blocked(ctx context.Context, chatID int64) (total, today int64, err error)
+	// Verifying returns how many applicants of the chat are being verified now.
+	Verifying(chatID int64) int
 }
 
 type Stats struct {
