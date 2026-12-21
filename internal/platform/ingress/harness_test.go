@@ -63,7 +63,8 @@ func (call *botCall) respond(status int, body string, truncated bool) {
 
 func newPollHarness(t *testing.T) *pollHarness {
 	t.Helper()
-	router := newTestRouter(t)
+	set := metrics.NewSet()
+	router := newTestRouter(t, set)
 	calls := make(chan *botCall, 16)
 	fatals := make(chan fatalCall, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +76,6 @@ func newPollHarness(t *testing.T) *pollHarness {
 	if err != nil {
 		t.Fatalf("create Telegram client: %v", err)
 	}
-	set := metrics.NewSet()
 	deps := testDeps(TelegramSource(client), router, skew, fatals)
 	deps.Metrics = set
 	return &pollHarness{deps: deps, router: router, metrics: set, calls: calls, fatals: fatals}
@@ -219,7 +219,7 @@ func (h *pollHarness) awaitExit(t *testing.T, i *Ingress) {
 	}
 }
 
-func newTestRouter(t *testing.T) *dispatch.Router {
+func newTestRouter(t *testing.T, set *metrics.Set) *dispatch.Router {
 	t.Helper()
 	d, err := dispatch.New(dispatch.Deps{Shards: 1, Inbox: 512, TicketsPerShard: 4, MailboxPerEntity: 4})
 	if err != nil {
@@ -236,7 +236,7 @@ func newTestRouter(t *testing.T) *dispatch.Router {
 			t.Errorf("stop dispatcher: %v", err)
 		}
 	})
-	return dispatch.NewRouter(d, dispatch.RouterDeps{})
+	return dispatch.NewRouter(d, dispatch.RouterDeps{Metrics: set})
 }
 
 func registerRoute(r *dispatch.Router, name string, kinds dispatch.KindMask, critical bool, handle func(*models.Update, dispatch.Ack)) {

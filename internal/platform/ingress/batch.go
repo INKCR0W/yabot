@@ -77,9 +77,15 @@ func (i *Ingress) settleBatch(ctx context.Context, state *batchState, updates []
 	pending := make([]routedUpdate, 0, len(updates))
 	for idx := range updates {
 		update := &updates[idx]
-		if !state.dedupe.has(update.ID) {
-			pending = append(pending, routedUpdate{update: update, receipt: i.deps.Router.Accept(&update.Update, received)})
+		if state.dedupe.has(update.ID) {
+			continue
 		}
+		item := routedUpdate{update: update}
+		// An update that failed to decode carries only its ID and goes straight to the dead letter table.
+		if update.DecodeErr == nil {
+			item.receipt = i.deps.Router.Accept(&update.Update, received)
+		}
+		pending = append(pending, item)
 	}
 	batchOK := true
 	for _, item := range pending {

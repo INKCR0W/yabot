@@ -17,7 +17,7 @@ import (
 func TestNewRejectsInvalidDeps(t *testing.T) {
 	source := stubSource{}
 	skew := telegram.NewTimeSkew(nil, nil)
-	deps := testDeps(source, newTestRouter(t), skew, nil)
+	deps := testDeps(source, newTestRouter(t, nil), skew, nil)
 	for _, tc := range []struct {
 		name   string
 		change func(*Deps)
@@ -69,7 +69,7 @@ func TestBatchSharesSettleDeadline(t *testing.T) {
 		requests := make(chan pollRecord, 2)
 		acks := make(chan dispatch.Ack, 2)
 		fatals := make(chan fatalCall, 1)
-		router := newTestRouter(t)
+		router := newTestRouter(t, nil)
 		const routingDelay = 750 * time.Millisecond
 		router.Register(dispatch.Route{
 			Name:     "unsettled",
@@ -141,7 +141,7 @@ func TestPollRoutesBatchReceiveTime(t *testing.T) {
 		polls := make(chan response, 3)
 		deliveries := make(chan delivery, 4)
 		fatals := make(chan fatalCall, 1)
-		router := newTestRouter(t)
+		router := newTestRouter(t, nil)
 		retry := errors.New("retry update")
 		failed := false
 		registerRoute(router, "message", dispatch.KindMessage.Mask(), true, func(u *models.Update, ack dispatch.Ack) {
@@ -212,7 +212,7 @@ func TestPollRoutesBatchReceiveTime(t *testing.T) {
 
 func TestStopBeforeStart(t *testing.T) {
 	source := stubSource{}
-	deps := testDeps(source, newTestRouter(t), telegram.NewTimeSkew(nil, nil), nil)
+	deps := testDeps(source, newTestRouter(t, nil), telegram.NewTimeSkew(nil, nil), nil)
 	ingress, err := New(deps)
 	if err != nil {
 		t.Fatalf("create ingress: %v", err)

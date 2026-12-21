@@ -28,7 +28,7 @@ func TestStopSettlesSuccessfulPollAfterCancellation(t *testing.T) {
 		pollStarted := make(chan struct{})
 		confirmations := make(chan int64, 1)
 		delivered := make(chan delivery, 1)
-		router := newTestRouter(t)
+		router := newTestRouter(t, nil)
 		registerRoute(router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(u *models.Update, ack dispatch.Ack) {
 			delivered <- delivery{u.ID, ack}
 		})
@@ -88,7 +88,7 @@ func TestStopConfirmationTimesOut(t *testing.T) {
 		confirmationStarted := make(chan time.Time, 1)
 		releaseConfirmation := make(chan struct{})
 		defer close(releaseConfirmation)
-		router := newTestRouter(t)
+		router := newTestRouter(t, nil)
 		registerRoute(router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(_ *models.Update, ack dispatch.Ack) {
 			acks <- ack
 		})

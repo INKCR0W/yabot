@@ -121,6 +121,7 @@ func TestUndecodableUpdateMovesToDeadLetter(t *testing.T) {
 		t.Errorf("routed updates = %v with %d writes, want settled updates skipped", accepted, writes.Load())
 	}
 	assertPollMetric(t, h.metrics, `yabot_updates_total{kind="unknown"}`, 3) // Counted once per fetch.
+	assertPollMetric(t, h.metrics, "yabot_dispatch_unrouted_total", 0)
 	assertDeadLetterMetrics(t, h.metrics, 0, 1)
 	assertDeadLetterCount(t, s, 1)
 	var summary string
