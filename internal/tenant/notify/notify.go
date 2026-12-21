@@ -142,28 +142,28 @@ func (n *Notifier) enqueue(notice Notice, targetID int64, silent bool, done func
 		Done: done,
 	})
 	if err != nil {
-		n.finishWithLog(notice, "failed", slog.LevelInfo)
+		n.finishWithLog(notice, slog.LevelInfo)
 	}
 }
 
 func (n *Notifier) fail(notice Notice, result sender.Result) {
 	if result.Dropped != 0 {
-		n.finishWithLog(notice, "failed", slog.LevelInfo)
+		n.finishWithLog(notice, slog.LevelInfo)
 		return
 	}
 	switch result.Outcome.Class {
 	case telegram.Retry, telegram.Fatal:
 		n.count(notice.Kind, "failed")
 	case telegram.Forbidden, telegram.Permission, telegram.Migrated, telegram.Done:
-		n.finishWithLog(notice, "failed", slog.LevelInfo)
+		n.finishWithLog(notice, slog.LevelInfo)
 	default:
-		n.finishWithLog(notice, "failed", slog.LevelError)
+		n.finishWithLog(notice, slog.LevelError)
 	}
 }
 
-func (n *Notifier) finishWithLog(notice Notice, outcome string, level slog.Level) {
-	n.count(notice.Kind, outcome)
-	n.log.Log(context.Background(), level, "chat notice not delivered", "chat_id", notice.ChatID, "kind", notice.Kind, "outcome", outcome)
+func (n *Notifier) finishWithLog(notice Notice, level slog.Level) {
+	n.count(notice.Kind, "failed")
+	n.log.Log(context.Background(), level, "chat notice not delivered", "chat_id", notice.ChatID, "kind", notice.Kind, "outcome", "failed")
 }
 
 func (n *Notifier) count(kind, outcome string) {

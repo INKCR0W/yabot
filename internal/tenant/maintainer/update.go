@@ -21,7 +21,7 @@ const (
 	updateAction        = "update"
 	updateConfirmAction = "update_confirm"
 	clickAnswerTimeout  = 5 * time.Second
-	// A switch waits up to this long for each message that announces it.
+	// Each progress or switch message waits up to this long.
 	updateEditTimeout = 30 * time.Second
 )
 

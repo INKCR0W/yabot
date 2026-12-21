@@ -21,7 +21,7 @@ const (
 
 func (g *Guard) sendNotice(chatID int64, kind string, args i18n.Args) {
 	chat, ok := g.deps.Chats.State(chatID)
-	// Telegram lets only groups assign a bot to join requests, so a channel owner has nothing to fix.
+	// Channel owners get no notices; a channel is kept only for the status channel name and idle cleanup.
 	if !ok || chat.State != chats.Active || chat.Type == models.ChatTypeChannel {
 		return
 	}
