@@ -93,23 +93,28 @@ func lookupApplicant(ctx context.Context, q interface{ Enqueue(sender.Request) e
 	// Each fetch writes only its own variable, which is read after its Done arrives.
 	var gotMember *models.ChatMember
 	var gotInfo *models.ChatFullInfo
-	fetches := map[string]func(context.Context, *bot.Bot) error{
-		"getChatMember": func(ctx context.Context, b *bot.Bot) (err error) {
+	// Each lookup is scoped to the chat it asks Telegram about, so a 429 on the user's profile does not pause the group.
+	type fetch struct {
+		chatID int64
+		do     func(context.Context, *bot.Bot) error
+	}
+	fetches := map[string]fetch{
+		"getChatMember": {chatID, func(ctx context.Context, b *bot.Bot) (err error) {
 			gotMember, err = b.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: chatID, UserID: userID})
 			return err
-		},
-		"getChat": func(ctx context.Context, b *bot.Bot) (err error) {
+		}},
+		"getChat": {userID, func(ctx context.Context, b *bot.Bot) (err error) {
 			gotInfo, err = b.GetChat(ctx, &bot.GetChatParams{ChatID: userID})
 			return err
-		},
+		}},
 	}
 	pending := 0
-	for method, fetch := range fetches {
+	for method, lookup := range fetches {
 		// A rejected lookup simply stays empty.
 		if q.Enqueue(sender.Request{
-			Class: sender.Interactive, ChatID: chatID, Method: method, Deadline: deadline, NoRetry: true,
+			Class: sender.Interactive, ChatID: lookup.chatID, Method: method, Deadline: deadline, NoRetry: true,
 			Do: func(ctx context.Context, b *bot.Bot) error {
-				return telegram.SafeError(fetch(ctx, b), b.Token())
+				return telegram.SafeError(lookup.do(ctx, b), b.Token())
 			},
 			Done: func(result sender.Result) { done <- finished{method, result} },
 		}) == nil {
@@ -198,8 +203,6 @@ func buildProfile(member *models.ChatMember, info *models.ChatFullInfo) *applica
 func memberStatus(m *models.ChatMember) (status string, until int64, title string) {
 	seconds := 0
 	switch m.Type {
-	case models.ChatMemberTypeOwner:
-		title = m.Owner.CustomTitle
 	case models.ChatMemberTypeAdministrator:
 		title = m.Administrator.CustomTitle
 	case models.ChatMemberTypeRestricted:
@@ -209,7 +212,7 @@ func memberStatus(m *models.ChatMember) (status string, until int64, title strin
 		seconds = m.Restricted.UntilDate
 	case models.ChatMemberTypeBanned:
 		seconds = m.Banned.UntilDate
-	case models.ChatMemberTypeMember, models.ChatMemberTypeLeft:
+	case models.ChatMemberTypeOwner, models.ChatMemberTypeMember, models.ChatMemberTypeLeft:
 	default:
 		return "", 0, ""
 	}

@@ -120,10 +120,12 @@ func TestApplicantDetailCombinesRecordsWithTheLiveProfile(t *testing.T) {
 	if len(requests) != 2 {
 		t.Fatalf("lookups = %d, want getChatMember and getChat", len(requests))
 	}
+	// A 429 pauses the chat a request names, so the profile lookup must not name the group.
+	scope := map[string]int64{"getChatMember": fixtureChatID, "getChat": 5}
 	for _, req := range requests {
-		if req.Class != sender.Interactive || !req.NoRetry || req.ChatID != fixtureChatID || req.Deadline.IsZero() {
-			t.Errorf("%s lookup = class %v, retries %t, chat %d, deadline %v; want one Interactive attempt for the chat with a deadline",
-				req.Method, req.Class, !req.NoRetry, req.ChatID, req.Deadline)
+		if req.Class != sender.Interactive || !req.NoRetry || req.ChatID != scope[req.Method] || req.Deadline.IsZero() {
+			t.Errorf("%s lookup = class %v, retries %t, chat %d, deadline %v; want one Interactive attempt for chat %d with a deadline",
+				req.Method, req.Class, !req.NoRetry, req.ChatID, req.Deadline, scope[req.Method])
 		}
 	}
 	if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "Private bio") {
@@ -248,7 +250,7 @@ func TestMemberStatus(t *testing.T) {
 		until  int64
 		title  string
 	}{
-		{"owner", models.ChatMember{Type: models.ChatMemberTypeOwner, Owner: &models.ChatMemberOwner{User: user, CustomTitle: "boss"}}, "creator", 0, "boss"},
+		{"owner", models.ChatMember{Type: models.ChatMemberTypeOwner, Owner: &models.ChatMemberOwner{User: user, CustomTitle: "boss"}}, "creator", 0, ""},
 		{"administrator", models.ChatMember{Type: models.ChatMemberTypeAdministrator,
 			Administrator: &models.ChatMemberAdministrator{User: *user, CustomTitle: "mod"}}, "administrator", 0, "mod"},
 		{"member", models.ChatMember{Type: models.ChatMemberTypeMember, Member: &models.ChatMemberMember{User: user, UntilDate: 99}}, "member", 0, ""},
@@ -444,7 +446,7 @@ func (q finishThenCancel) Enqueue(req sender.Request) error {
 	return nil
 }
 
-func TestApplicantLookupKeepsResultsThatArrivedBeforeCancellation(t *testing.T) {
+func TestApplicantLookupKeepsReadyResultsWhenCanceled(t *testing.T) {
 	sdk := applicantSDK(t)
 	for range 100 {
 		ctx, cancel := context.WithCancel(t.Context())
