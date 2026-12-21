@@ -12,7 +12,7 @@ import (
 	"testing/fstest"
 )
 
-const expectedCSP = "default-src 'self'; script-src 'self' https://telegram.org https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors https://web.telegram.org"
+const expectedCSP = "default-src 'self'; script-src 'self' https://telegram.org https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://t.me https://*.telesco.pe; connect-src 'self'; frame-ancestors https://web.telegram.org"
 
 func TestRepresentationHeaders(t *testing.T) {
 	t.Parallel()

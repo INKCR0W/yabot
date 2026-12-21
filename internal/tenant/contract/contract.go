@@ -63,6 +63,9 @@ type ApplicationLog interface {
 	// Applicants returns, in no particular order, those of userIDs with an active application or a kept history
 	// record in the chat. userIDs must be distinct and few, such as one page of names.
 	Applicants(ctx context.Context, chatID int64, userIDs []int64) ([]int64, error)
+	// ApplicantHistory returns the user's applications in the chat in the order of Applications: the active one
+	// first, then closed ones newest first, at most a bounded number. It is empty when the user has none.
+	ApplicantHistory(ctx context.Context, chatID, userID int64) ([]Application, error)
 }
 
 type Application struct {

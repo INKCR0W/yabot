@@ -1,0 +1,38 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "id": 6200457712,
+    "retention_days": 30,
+    "applications": [
+      {
+        "id": 6200457712,
+        "status": "declined",
+        "reason": "cooldown",
+        "mode": "query",
+        "requested_at": 1796519520000
+      },
+      {
+        "id": 6200457712,
+        "status": "declined",
+        "reason": "client_failed",
+        "client_error": "widget_timeout",
+        "mode": "private",
+        "requested_at": 1796513700000
+      }
+    ],
+    "profile": {
+      "first_name": "陈七",
+      "usernames": [
+        "chen7"
+      ],
+      "language": "zh-hant",
+      "status": "restricted",
+      "until": 1798941600000,
+      "personal_chat": {
+        "title": "陈七的日常"
+      },
+      "dc": 1
+    }
+  }
+}

@@ -19,6 +19,8 @@ const contentSecurityPolicy = "default-src 'self'; " +
 	"script-src 'self' https://telegram.org https://challenges.cloudflare.com; " +
 	"frame-src https://challenges.cloudflare.com; " +
 	"style-src 'self' 'unsafe-inline'; " +
+	// Applicant avatars load from Telegram's public userpic URL, which redirects to its CDN.
+	"img-src 'self' https://t.me https://*.telesco.pe; " +
 	"connect-src 'self'; " +
 	"frame-ancestors https://web.telegram.org"
 

@@ -1,0 +1,39 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "id": 5338190246,
+    "retention_days": 30,
+    "applications": [
+      {
+        "id": 5338190246,
+        "status": "missed",
+        "reason": "",
+        "mode": "query",
+        "requested_at": 1796655000000
+      },
+      {
+        "id": 5338190246,
+        "status": "superseded",
+        "reason": "",
+        "mode": "query",
+        "requested_at": 1796654880000
+      },
+      {
+        "id": 5338190246,
+        "status": "queued",
+        "reason": "client_failed",
+        "client_error": "load_error",
+        "mode": "query",
+        "requested_at": 1796513400000
+      }
+    ],
+    "profile": {
+      "first_name": "行情老师 💰",
+      "language": "en",
+      "status": "kicked",
+      "bio": "每天分享行情，进群看主页 👉 t.me/example_channel，长期有效，先到先得。",
+      "dc": 2
+    }
+  }
+}

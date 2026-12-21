@@ -20,7 +20,7 @@ import { UpdatesPage } from "./pages/updates";
 import { AnnouncementsPage } from "./pages/announcements";
 import { MyDataPage } from "./pages/my-data";
 import { PrivacyPage } from "./pages/privacy";
-import { dirty, EntryContext, expired, go, saving, stack } from "./store";
+import { closeOpenSheet, dirty, EntryContext, expired, go, saving, stack } from "./store";
 import { settingsText } from "./text";
 
 function PageView({ page }: { page: Page }) {
@@ -70,6 +70,9 @@ function PageView({ page }: { page: Page }) {
 }
 
 async function back() {
+  if (closeOpenSheet()) {
+    return;
+  }
   const top = stack.value[stack.value.length - 1];
   const decision = backDecision({ saving: saving.value, dirty: dirty.value });
   if (!top || decision === "ignore") {

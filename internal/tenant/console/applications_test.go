@@ -16,7 +16,15 @@ import (
 type fixtureApplications struct {
 	read       func(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error)
 	applicants func(ctx context.Context, chatID int64, userIDs []int64) ([]int64, error)
+	history    func(ctx context.Context, chatID, userID int64) ([]contract.Application, error)
 	days       int
+}
+
+func (a fixtureApplications) ApplicantHistory(ctx context.Context, chatID, userID int64) ([]contract.Application, error) {
+	if a.history == nil {
+		return nil, nil
+	}
+	return a.history(ctx, chatID, userID)
 }
 
 func (a fixtureApplications) Applicants(ctx context.Context, chatID int64, userIDs []int64) ([]int64, error) {

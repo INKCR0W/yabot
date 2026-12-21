@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "id": 6630012874,
+    "retention_days": 30,
+    "applications": [
+      {
+        "id": 6630012874,
+        "status": "declined",
+        "reason": "verify_failed",
+        "mode": "query",
+        "requested_at": 1796708400000
+      }
+    ],
+    "profile": {
+      "first_name": "王五",
+      "last_name": "Wang",
+      "usernames": [
+        "wangwu"
+      ],
+      "language": "ru",
+      "status": "left",
+      "bio": "Backend dev. Coffee & cats.",
+      "rating": 3,
+      "dc": 4
+    }
+  }
+}

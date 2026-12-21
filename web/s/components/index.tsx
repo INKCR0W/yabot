@@ -1,4 +1,4 @@
-import type { ComponentChildren, TargetedEvent } from "preact";
+import type { ComponentChildren, TargetedEvent, TargetedMouseEvent } from "preact";
 import { useId } from "preact/hooks";
 import { language } from "../../shared/lang";
 import type { Language } from "../../shared/lang";
@@ -35,7 +35,7 @@ type CellProps = {
   disabled?: boolean;
   // Marks the selected item in a list of choices for screen readers.
   current?: boolean;
-  onClick?: () => void;
+  onClick?: (event: TargetedMouseEvent<HTMLButtonElement>) => void;
 };
 
 export function Cell({ class: className, title, subtitle, value, chevron, ellipsis, tone, disabled, current, onClick }: CellProps) {

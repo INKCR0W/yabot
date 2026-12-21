@@ -43,7 +43,8 @@ func ChatName(chat *models.ChatFullInfo) PeerName {
 	return PeerName{Name: strings.TrimSpace(chat.FirstName + " " + chat.LastName), Username: chat.Username}
 }
 
-func memberUser(member *models.ChatMember) *models.User {
+// MemberUser is the user a chat member entry describes, or nil for an unknown status.
+func MemberUser(member *models.ChatMember) *models.User {
 	switch member.Type {
 	case models.ChatMemberTypeOwner:
 		return member.Owner.User
@@ -79,7 +80,7 @@ func MemberLookup(chatID, userID int64) NameLookup {
 		if member == nil {
 			return PeerName{}, errors.New("getChatMember returned no member")
 		}
-		return UserName(memberUser(member)), nil
+		return UserName(MemberUser(member)), nil
 	}}
 }
 

@@ -31,7 +31,7 @@ export const policy = {
         },
         {
           heading: "已结束的申请记录",
-          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因（验证组件无法运行时，还包括其错误代码）及验证方式，供群主查看并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。此外按天累计每个群的申请处理数量，不含用户身份，不随申请记录过期，随群数据清除。",
+          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因（验证组件无法运行时，还包括其错误代码）及验证方式，供群主查看并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。群主打开某位申请人的详情时，YaBot 会向 Telegram 实时查询此人的公开资料（名字、用户名、简介、生日、个人频道、Star 评级、客户端语言、是否为 Premium 用户、在本群的状态，以及根据头像推断的数据中心），只展示给该群主；申请人头像由群主的设备直接从 Telegram 加载。此外按天累计每个群的申请处理数量，不含用户身份，不随申请记录过期，随群数据清除。",
         },
         {
           heading: "私信验证",
@@ -65,7 +65,7 @@ export const policy = {
           body: "用于诊断和运行维护，可能包含 Telegram 用户 ID、群 ID、私聊 ID，以及相关操作和结果，例如入群申请的处理结果与原因、设置页的访问与权限判定、请求失败的原因。保留期由运营者在宿主机上设置，部署手册建议 30 天。",
         },
       ],
-      details: "YaBot 不把原始 Telegram 登录数据、Turnstile 验证令牌、用户 IP 地址、个人简介、头像、用户名字、Telegram 用户名或把机器人加入群的人的身份写入业务数据库。名单和申请记录需要显示名字时，YaBot 按需向 Telegram 查询，服务端不缓存这些名字，也不将其写入日志。把机器人加入群的人的 Telegram 语言代码只用于选择当次引导消息的语言。YaBot 的 HTTP 服务访问日志不记录客户端 IP，YaBot 会在内存中用 IP 限制请求频率。",
+      details: "YaBot 不把原始 Telegram 登录数据、Turnstile 验证令牌、用户 IP 地址、个人简介、头像、用户名字、Telegram 用户名或把机器人加入群的人的身份写入业务数据库。名单和申请记录需要显示名字或申请人详情时，YaBot 按需向 Telegram 查询，服务端不缓存这些资料，也不将其写入日志。把机器人加入群的人的 Telegram 语言代码只用于选择当次引导消息的语言。YaBot 的 HTTP 服务访问日志不记录客户端 IP，YaBot 会在内存中用 IP 限制请求频率。",
     },
     deletion: {
       heading: "删除数据",
@@ -131,7 +131,7 @@ export const policy = {
         },
         {
           heading: "Completed application records",
-          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason (including the error code if the verification component could not run), and verification method. This supports request processing and lets the group owner review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed. YaBot also keeps daily counts of how join requests ended in each group. These counts contain no user identity and do not expire with the records. They are cleared with the group’s data.",
+          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason (including the error code if the verification component could not run), and verification method. This supports request processing and lets the group owner review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed. When the group owner opens an applicant’s details, YaBot looks up that person’s public profile from Telegram (name, usernames, bio, birthday, personal channel, Star rating, client language, Premium status, standing in the group, and the data center inferred from the profile photo) and shows it only to that owner. The applicant’s profile photo is loaded by the owner’s device directly from Telegram. YaBot also keeps daily counts of how join requests ended in each group. These counts contain no user identity and do not expire with the records. They are cleared with the group’s data.",
         },
         {
           heading: "Private chat verification",
@@ -174,7 +174,7 @@ export const policy = {
           body: "Logs help diagnose problems and run the service. They may contain Telegram user IDs, group IDs, private chat IDs, and related actions and outcomes, such as join request outcomes and reasons, settings page access and authorization decisions, and reasons for request failures. The operator configures retention on the host. The deployment guide recommends 30 days.",
         },
       ],
-      details: "YaBot does not write raw Telegram login data, Turnstile tokens, user IP addresses, bios, profile photos, display names, Telegram usernames, or the identity of the person who added the bot to a group to its database. When a list or application record needs to display a name, YaBot looks it up from Telegram as needed and does not cache it on the server or write it to logs. YaBot uses the Telegram language code of the person who added the bot only to choose the language of that onboarding message. YaBot’s HTTP access logs omit client IP addresses. YaBot uses IP addresses in memory to rate-limit requests.",
+      details: "YaBot does not write raw Telegram login data, Turnstile tokens, user IP addresses, bios, profile photos, display names, Telegram usernames, or the identity of the person who added the bot to a group to its database. When a list, an application record or an applicant’s details need a name or profile, YaBot looks it up from Telegram as needed and does not cache it on the server or write it to logs. YaBot uses the Telegram language code of the person who added the bot only to choose the language of that onboarding message. YaBot’s HTTP access logs omit client IP addresses. YaBot uses IP addresses in memory to rate-limit requests.",
     },
     deletion: {
       heading: "Deleting data",

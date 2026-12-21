@@ -1,0 +1,46 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "id": 6013245871,
+    "retention_days": 30,
+    "applications": [
+      {
+        "id": 6013245871,
+        "status": "verifying",
+        "reason": "",
+        "mode": "query",
+        "requested_at": 1796711520000
+      },
+      {
+        "id": 6013245871,
+        "status": "declined",
+        "reason": "timeout",
+        "mode": "query",
+        "requested_at": 1794963900000
+      }
+    ],
+    "profile": {
+      "first_name": "张三",
+      "usernames": [
+        "zhangsan",
+        "zs_photo"
+      ],
+      "is_premium": true,
+      "language": "zh-hans",
+      "status": "member",
+      "bio": "摄影、徒步、猫。\n作品集见频道。",
+      "birthdate": {
+        "day": 14,
+        "month": 3,
+        "year": 1996
+      },
+      "personal_chat": {
+        "title": "张三的照片",
+        "username": "zhangsan_photos"
+      },
+      "rating": 7,
+      "dc": 5
+    }
+  }
+}

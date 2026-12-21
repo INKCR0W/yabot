@@ -516,3 +516,93 @@ func TestPrivateQueueKeepsTheClientError(t *testing.T) {
 	assertGuardJSON(t, takeRuntime(t, report), 200, `{"result":"queued"}`)
 	assertClientError(t, p.runtimeHarness, apiChat, "queued", "widget_timeout")
 }
+
+func TestApplicantHistoryListsOneApplicantInTheChat(t *testing.T) {
+	r, db := newHistoryRuntime(t)
+	const other = apiChat - 1
+	now := r.clock.Now()
+	seedHistory(t, db, apiChat, 5, ResultDeclined, ReasonTimeout, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	seedHistory(t, db, apiChat, 5, ResultApproved, ReasonVerified, now.Add(-time.Hour), now.Add(-time.Hour))
+	seedHistory(t, db, apiChat, 6, ResultApproved, ReasonVerified, now, now)
+	seedHistory(t, db, other, 5, ResultApproved, ReasonVerified, now, now)
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 5, now, "")))
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(other, 8, now, "")))
+
+	got, err := r.g.ApplicantHistory(t.Context(), apiChat, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []contract.Application{
+		{UserID: 5, Status: statusVerifying, RequestedAt: now.UTC(), Mode: "query"},
+		{UserID: 5, Status: "approved", Reason: "verified", RequestedAt: now.Add(-time.Hour).UTC(), Mode: "query"},
+		{UserID: 5, Status: "declined", Reason: "timeout", RequestedAt: now.Add(-2 * time.Hour).UTC(), Mode: "query"},
+	}
+	if !slices.EqualFunc(got, want, func(a, b contract.Application) bool { return a == b }) {
+		t.Errorf("ApplicantHistory = %+v, want the active application, then closed ones newest first, of this chat only: %+v", got, want)
+	}
+	// 4 sorts before an applicant with an active application and 8 applied only to the other chat.
+	for _, user := range []int64{4, 7, 8} {
+		if got, err := r.g.ApplicantHistory(t.Context(), apiChat, user); err != nil || len(got) != 0 {
+			t.Errorf("ApplicantHistory(%d) without applications in the chat = %v, %v", user, got, err)
+		}
+	}
+}
+
+func TestApplicantHistoryQueriesUseUserAndSessionKeys(t *testing.T) {
+	_, db := newHistoryRuntime(t)
+	var plan []string
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{applicantSessionSQL, []any{apiChat, 5}},
+		{applicantHistorySQL, []any{5, apiChat, applicantHistoryLimit}},
+	} {
+		rows, err := db.Read().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+q.sql, q.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	joined := strings.Join(plan, "; ")
+	if !strings.Contains(joined, "guard_history USING INDEX guard_history_user_id") ||
+		!strings.Contains(joined, "guard_sessions USING INDEX sqlite_autoindex_guard_sessions_1") || strings.Contains(joined, "SCAN") {
+		t.Errorf("plan = %s, want the session key and the history user index without scans", joined)
+	}
+}
+
+func TestApplicantHistoryKeepsTheNewestWithinTheLimit(t *testing.T) {
+	r, db := newHistoryRuntime(t)
+	now := r.clock.Now()
+	oldest := now.Add(-time.Duration(applicantHistoryLimit+1) * time.Minute)
+	for i := range applicantHistoryLimit + 1 {
+		at := oldest.Add(time.Duration(i) * time.Minute)
+		seedHistory(t, db, apiChat, 5, ResultDeclined, ReasonTimeout, at, at)
+	}
+	got, err := r.g.ApplicantHistory(t.Context(), apiChat, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != applicantHistoryLimit || !got[len(got)-1].RequestedAt.Equal(oldest.Add(time.Minute)) {
+		t.Fatalf("without an active application: %d records ending at %v, want the newest %d", len(got), got[len(got)-1].RequestedAt, applicantHistoryLimit)
+	}
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 5, now, "")))
+	got, err = r.g.ApplicantHistory(t.Context(), apiChat, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != applicantHistoryLimit || got[0].Status != statusVerifying || !got[len(got)-1].RequestedAt.Equal(oldest.Add(2*time.Minute)) {
+		t.Errorf("with an active application: %d records, first %q, last %v; want %d including the active one first",
+			len(got), got[0].Status, got[len(got)-1].RequestedAt, applicantHistoryLimit)
+	}
+}

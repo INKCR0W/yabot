@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  appendPage, applicationSubtitle, dayLabel, groupByDay, historyDays, reasonText, statusLabel,
+  appendPage, applicationSubtitle, dayLabel, groupByDay, historyDays, modeText, reasonText, statusLabel,
 } from "./applications";
 import type { Application, ApplicationPage } from "./applications";
 import type { RenderedSpec } from "./schema/types";
@@ -118,6 +118,12 @@ describe("statuses and reasons", () => {
       .toBe("09:05 · Private chat");
     expect(applicationSubtitle({ ...entry(9, at(8, 9, 5), "approved", "verified"), mode: "query" }, "en"))
       .toBe("09:05 · Verified");
+  });
+
+  it("names where the applicant was verified, the join request page when the mode is missing", () => {
+    expect(modeText("private", "zh")).toBe("私信验证");
+    expect(modeText("query", "zh")).toBe("申请页");
+    expect(modeText(undefined, "en")).toBe("Join request page");
   });
 });
 

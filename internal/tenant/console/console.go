@@ -130,6 +130,7 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/chats/{id}/peers/{user_id}", Handler: c.withView(c.previewPeer)},
 		{Method: http.MethodGet, Path: "/chats/{id}/applications", Handler: c.withView(c.readApplications)},
 		{Method: http.MethodGet, Path: "/chats/{id}/names", Handler: c.withView(c.readNames)},
+		{Method: http.MethodGet, Path: "/chats/{id}/applicants/{user_id}", Handler: c.withView(c.readApplicant)},
 		{Method: http.MethodGet, Path: "/chats/{id}/members", Handler: c.withView(c.readMembers)},
 	}
 	for _, kind := range [...]peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {

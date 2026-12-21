@@ -57,3 +57,15 @@ export function GroupIcon() {
 export function ListIcon() {
   return <Icon size={30}><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></Icon>;
 }
+
+export function CloseIcon() {
+  return <Icon size={22}><path d="M6 6l12 12M18 6 6 18" /></Icon>;
+}
+
+export function OpenIcon() {
+  return (
+    <Icon size={20}>
+      <path d="M14 4h6v6" /><path d="M20 4 11 13" /><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+    </Icon>
+  );
+}

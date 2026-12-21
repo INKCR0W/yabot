@@ -159,6 +159,9 @@ export function installDevTelegram() {
     openLink(url: string) {
       open(url, "_blank", "noopener,noreferrer");
     },
+    openTelegramLink(url: string) {
+      open(url, "_blank", "noopener,noreferrer");
+    },
   };
   window.Telegram = { ...window.Telegram, WebApp: fake } as unknown as typeof window.Telegram;
 }

@@ -140,4 +140,13 @@ export const tg = {
       globalThis.window?.open(url, "_blank", "noopener,noreferrer");
     }
   },
+  // For t.me links, which Telegram opens inside the app.
+  openTelegramLink(url: string) {
+    const app = supported("6.1");
+    if (app) {
+      app.openTelegramLink(url);
+    } else {
+      globalThis.window?.open(url, "_blank", "noopener,noreferrer");
+    }
+  },
 };

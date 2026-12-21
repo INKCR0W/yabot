@@ -2,7 +2,7 @@ import { computed, signal } from "@preact/signals";
 import { afterEach, expect, it, vi } from "vitest";
 import { initialForm, saveRequest } from "./patch";
 import type { APIResult } from "../shared/api";
-import { call, createDelay, createLoad, dirty, draft, expired, isTop, resetStack, stack } from "./store";
+import { call, closeOpenSheet, closeSheet, createDelay, createLoad, dirty, draft, expired, isTop, resetStack, stack } from "./store";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -222,4 +222,13 @@ it("cancels a pending name lookup when the caller aborts", async () => {
   controller.abort();
   expect(aborted).toHaveBeenCalledOnce();
   expect(await result).toMatchObject({ ok: false, status: 0, code: "network" });
+});
+
+it("lets Back close an open sheet before leaving the page", () => {
+  expect(closeOpenSheet()).toBe(false);
+  const close = vi.fn(() => { closeSheet.value = undefined; });
+  closeSheet.value = close;
+  expect(closeOpenSheet()).toBe(true);
+  expect(close).toHaveBeenCalledOnce();
+  expect(closeOpenSheet()).toBe(false);
 });

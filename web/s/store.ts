@@ -14,6 +14,15 @@ export const draft = signal<ReadonlySignal<boolean> | undefined>(undefined);
 export const dirty = computed(() => draft.value?.value ?? false);
 export const saving = signal(false);
 export const expired = signal(false);
+// Closes the sheet on screen; Telegram's Back button closes it before leaving the page.
+export const closeSheet = signal<(() => void) | undefined>(undefined);
+
+// Back closes an open sheet instead of leaving the page; reports whether it did.
+export function closeOpenSheet(): boolean {
+  const close = closeSheet.value;
+  close?.();
+  return close !== undefined;
+}
 
 export function resetStack(pages: Page[]) {
   stack.value = pages.map(page => ({ id: ++lastID, page }));

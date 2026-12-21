@@ -106,6 +106,42 @@ func (g *Guard) Applicants(ctx context.Context, chatID int64, userIDs []int64) (
 	return found, err
 }
 
+// applicantHistoryLimit bounds one applicant's records; a user rarely applies to one chat this often within retention.
+const applicantHistoryLimit = 100
+
+const (
+	applicantSessionSQL = `SELECT user_id, recv_at, mode FROM guard_sessions WHERE chat_id = ? AND user_id = ?`
+	applicantHistorySQL = `SELECT id, user_id, result, reason, recv_at, mode, client_error
+FROM guard_history INDEXED BY guard_history_user_id
+WHERE user_id = ? AND chat_id = ? ORDER BY recv_at DESC, id DESC LIMIT ?`
+)
+
+// ApplicantHistory reads committed rows only.
+func (g *Guard) ApplicantHistory(ctx context.Context, chatID, userID int64) ([]contract.Application, error) {
+	// One transaction keeps an application that closes mid-read from appearing both active and closed.
+	tx, err := g.deps.Store.Read().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin guard applicant read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var entries []contract.Application
+	err = readRows(ctx, tx, "guard applicant session", applicantSessionSQL, scanActiveApplication, func(a contract.Application) error {
+		entries = append(entries, a)
+		return nil
+	}, chatID, userID)
+	if err != nil {
+		return nil, err
+	}
+	err = readRows(ctx, tx, "guard applicant history", applicantHistorySQL, scanClosedApplication, func(row closedApplication) error {
+		entries = append(entries, row.Application)
+		return nil
+	}, userID, chatID, applicantHistoryLimit-len(entries))
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
 // RetentionDays is the chat's history setting.
 func (g *Guard) RetentionDays(chatID int64) int {
 	days, _ := strconv.Atoi(g.settings.Get(chatID).HistoryDays)

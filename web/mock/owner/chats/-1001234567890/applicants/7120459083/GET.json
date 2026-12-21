@@ -1,0 +1,28 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "id": 7120459083,
+    "retention_days": 30,
+    "applications": [
+      {
+        "id": 7120459083,
+        "status": "approved",
+        "reason": "admin_handled",
+        "mode": "query",
+        "requested_at": 1796512200000
+      }
+    ],
+    "profile": {
+      "first_name": "Olivia",
+      "usernames": [
+        "olivia_mod"
+      ],
+      "language": "en-us",
+      "status": "administrator",
+      "title": "Moderator",
+      "rating": 12,
+      "dc": 3
+    }
+  }
+}

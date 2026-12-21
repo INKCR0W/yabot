@@ -36,10 +36,7 @@ func (c *Console) readApplications(r *http.Request, chatID int64) (viewResponse,
 	page := applicationPage{Entries: make([]applicationEntry, 0, len(entries)), Next: next,
 		RetentionDays: c.deps.Applications.RetentionDays(chatID)}
 	for _, entry := range entries {
-		page.Entries = append(page.Entries, applicationEntry{
-			ID: entry.UserID, Status: entry.Status, Reason: entry.Reason, RequestedAt: entry.RequestedAt.UnixMilli(), Mode: entry.Mode,
-			ClientError: entry.ClientError,
-		})
+		page.Entries = append(page.Entries, toApplicationEntry(entry))
 	}
 	return func(chats.ChatSnapshot) any { return page }, nil
 }

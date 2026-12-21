@@ -23,6 +23,7 @@ const copy = {
     today: "今天",
     yesterday: "昨天",
     privateChat: "私信验证",
+    joinRequestPage: "申请页",
     statuses: {
       verifying: "验证中",
       approved: "已通过",
@@ -69,6 +70,7 @@ const copy = {
     today: "Today",
     yesterday: "Yesterday",
     privateChat: "Private chat",
+    joinRequestPage: "Join request page",
     statuses: {
       verifying: "Verifying",
       approved: "Approved",
@@ -140,6 +142,10 @@ export function reasonText(
       : lookup(strings.clientErrors, clientError) ?? strings.reasons.client_failed;
   }
   return reason ? lookup(strings.reasons, reason) : lookup(strings.statusNotes, status);
+}
+
+export function modeText(mode: Application["mode"], lang: Language): string {
+  return mode === "private" ? copy[lang].privateChat : copy[lang].joinRequestPage;
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
