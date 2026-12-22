@@ -1,0 +1,26 @@
+[
+  {
+    "status": 200,
+    "delay": 800,
+    "body": {
+      "ok": true
+    }
+  },
+  {
+    "status": 403,
+    "delay": 800,
+    "body": {
+      "error": {
+        "code": "forbidden",
+        "message": "没有访问权限。"
+      }
+    }
+  },
+  {
+    "status": 200,
+    "delay": 800,
+    "body": {
+      "ok": true
+    }
+  }
+]

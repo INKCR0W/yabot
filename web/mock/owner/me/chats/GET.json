@@ -22,6 +22,13 @@
         "type": "supergroup",
         "state": "active",
         "guard_assigned": false
+      },
+      {
+        "id": -1001234567893,
+        "title": "城市夜跑团",
+        "type": "supergroup",
+        "state": "active",
+        "guard_assigned": true
       }
     ],
     "maintainer": true,

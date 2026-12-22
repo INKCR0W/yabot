@@ -1,20 +1,33 @@
 import { useComputed, useSignal } from "@preact/signals";
+import type { Signal } from "@preact/signals";
 import type { FieldError } from "../../shared/api";
-import { Banner } from "../components";
+import { Banner, Cell, Section } from "../components";
 import { errorKind } from "../errors";
 import { useMainButton } from "../main-button";
 import { initialForm, saveRequest } from "../patch";
-import type { SaveResponse } from "../patch";
+import type { FormState, SaveResponse } from "../patch";
 import { SpecForm } from "../schema/renderer";
 import type { RenderedSpec } from "../schema/types";
-import { call, chatPath, saving, useNavigate, useUnsavedChanges } from "../store";
+import { call, chatPath, saving, useLoad, useNavigate, useUnsavedChanges } from "../store";
 import { settingsText } from "../text";
 import { PageTitle } from "./common";
 
-export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSpec }) {
+function AllowlistSection({ chatID }: { chatID: number }) {
   const text = settingsText();
   const navigate = useNavigate();
-  const form = useSignal(initialForm(spec));
+  const { load } = useLoad(() => call<{ total: number }>("GET", chatPath(chatID, "/operators")), chatID);
+  const state = load.value;
+  return (
+    <Section>
+      <Cell title={text.operators} value={state.status === "ready" ? text.peopleCount(state.data.total) : undefined} chevron
+        disabled={saving.value} onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "operators" } })} />
+    </Section>
+  );
+}
+
+export function FeaturePage({ chatID, spec, form }: { chatID: number; spec: RenderedSpec; form: Signal<FormState> }) {
+  const text = settingsText();
+  const navigate = useNavigate();
   const errors = useSignal<Record<string, FieldError>>({});
   const banner = useSignal("");
 
@@ -74,6 +87,7 @@ export function FeaturePage({ chatID, spec }: { chatID: number; spec: RenderedSp
           }
         }}
       />
+      {spec.feature === "commands" && <AllowlistSection chatID={chatID} />}
     </>
   );
 }

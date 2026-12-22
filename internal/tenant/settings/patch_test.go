@@ -521,3 +521,38 @@ func TestPatchLimitsAuditPerChat(t *testing.T) {
 		})
 	}
 }
+
+func TestCopyReplacesTheWholeValueOnce(t *testing.T) {
+	r, h, s := newSampleRegistry(t, nil)
+	// A hidden field keeps its value, and copying must carry it along.
+	source := patchSample(t, h, 1, `{"enabled":true,"mode":"fast","count":8,"delay":720}`, defaultETag)
+	patchSample(t, h, 1, `{"enabled":false}`, source.ETag)
+	patchSample(t, h, 2, `{"enabled":true,"count":4}`, defaultETag)
+	actor := Actor{UserID: 42, Public: true, Erasure: r.erasure.Mark()}
+
+	if err := r.Copy(t.Context(), 1, 2, actor, func() bool { return false }); !errors.Is(err, ErrChatUnavailable) {
+		t.Fatalf("copy without access = %v, want ErrChatUnavailable", err)
+	}
+	if got := h.Get(2).Count; got != 4 {
+		t.Fatalf("count after a rejected copy = %d, want 4", got)
+	}
+	for range 2 {
+		if err := r.Copy(t.Context(), 1, 2, actor, alwaysValid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := sampleSettings{Enabled: false, Mode: "fast", Count: 8, Delay: 720}
+	if got := h.Get(2); got != want || storedSample(t, s, 2) != want || h.Get(1) != want {
+		t.Errorf("copied settings = %+v, stored %+v, source %+v, want %+v", got, storedSample(t, s, 2), h.Get(1), want)
+	}
+	if got := countRows(t, s, `SELECT count(*) FROM settings_audit WHERE chat_id = 2`); got != 2 {
+		t.Errorf("target audit rows = %d, want the first save and one copy", got)
+	}
+	// Copying defaults over a customized chat resets it.
+	if err := r.Copy(t.Context(), 3, 2, actor, alwaysValid); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Get(2); got != h.Get(3) {
+		t.Errorf("settings after copying defaults = %+v, want %+v", got, h.Get(3))
+	}
+}

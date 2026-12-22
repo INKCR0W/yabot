@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
@@ -18,6 +19,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
@@ -25,6 +27,7 @@ import (
 type peerLists interface {
 	Page(ctx context.Context, kind peerlist.Kind, chatID, after int64) ([]peerlist.Entry, int64, bool, error)
 	Listed(kind peerlist.Kind, chatID, peerID int64) bool
+	Count(kind peerlist.Kind, chatID int64) int
 	Add(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) error
 	Remove(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error)
 }
@@ -53,9 +56,14 @@ type Deps struct {
 		Render(chatID int64, lang string) settings.Schema
 		PermGroup(feature string) (string, bool)
 		Patch(ctx context.Context, feature string, chatID int64, actor settings.Actor, patch map[string]json.RawMessage, ifMatch string, valid func() bool) (settings.PatchResult, error)
+		Copy(ctx context.Context, fromChat, toChat int64, actor settings.Actor, valid func() bool) error
 		LocalizeFields(lang string, result settings.PatchResult) map[string]settings.LocalizedFieldResult
 	}
-	Lists  peerLists
+	Lists      peerLists
+	Moderation interface {
+		Block(ctx context.Context, chatID, userID int64, valid func() bool) error
+		Ban(ctx context.Context, chatID int64, chatType models.ChatType, userID int64, valid func() bool) (moderation.Outcome, error)
+	}
 	Sender interface{ Enqueue(sender.Request) error }
 	Prefs  interface {
 		Language(userID int64) string
@@ -87,10 +95,10 @@ type Console struct {
 
 // New requires at least one user eraser. The caller mounts the result on the shared Mini App API before the server starts.
 func New(deps Deps) (*Console, error) {
-	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil || deps.Lists == nil ||
+	if deps.API == nil || deps.Authz == nil || deps.Chats == nil || deps.Settings == nil || deps.Lists == nil || deps.Moderation == nil ||
 		deps.Sender == nil || deps.Prefs == nil || deps.Erasure == nil || deps.Maintainer == nil || deps.Applications == nil ||
 		deps.Stats == nil || deps.Log == nil || deps.Metrics == nil {
-		return nil, errors.New("console: API, authz, chats, settings, lists, sender, preferences, erasure gate, maintainer, applications, statistics, logger and metrics are required")
+		return nil, errors.New("console: API, authz, chats, settings, lists, moderation, sender, preferences, erasure gate, maintainer, applications, statistics, logger and metrics are required")
 	}
 	if len(deps.UserErasers) == 0 {
 		return nil, errors.New("console: at least one user eraser is required")
@@ -125,6 +133,8 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.withRefreshedView(c.chatDetail)},
 		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(c.chatSettings)},
 		{Method: http.MethodPut, Path: "/chats/{id}/settings/{feature}", Handler: http.HandlerFunc(c.patchSettings)},
+		{Method: http.MethodPost, Path: "/chats/{id}/settings/copy", Handler: http.HandlerFunc(c.copySettings)},
+		{Method: http.MethodPost, Path: "/chats/{id}/applicants/{user_id}/ban", Handler: http.HandlerFunc(c.banUser)},
 		{Method: http.MethodPost, Path: "/chats/{id}/purge", Handler: http.HandlerFunc(c.purgeChat)},
 		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
 		{Method: http.MethodGet, Path: "/chats/{id}/peers/{user_id}", Handler: c.withView(c.previewPeer)},

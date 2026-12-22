@@ -46,6 +46,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/maintainer"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
 	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
@@ -174,8 +175,10 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 		PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second, MaxActivePerChat: 20, MaxActiveTotal: 20,
 		StatsLocation: time.UTC, RaidWeight: .25, VerifierResult: alerts.VerifierResult})
 	checkFlow(t, err)
+	bans, err := moderation.New(moderation.Deps{Authz: access, Lists: h.lists, DeclinePending: g.DeclineBlacklisted, Chats: view, Sender: outbound})
+	checkFlow(t, err)
 	_, err = commands.New(commands.Deps{Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access,
-		Lists: h.lists, Settings: h.registry, Catalog: catalog, BotID: e2eBotID,
+		Lists: h.lists, Moderation: bans, Settings: h.registry, Catalog: catalog, BotID: e2eBotID,
 		UserLanguage: func(int64) string { return "" },
 		BotUsername:  e2eBotName, PublicBaseURL: e2eBaseURL, Log: logger, Metrics: h.metrics})
 	checkFlow(t, err)

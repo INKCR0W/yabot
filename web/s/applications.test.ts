@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  appendPage, applicationSubtitle, dayLabel, groupByDay, historyDays, modeText, reasonText, statusLabel,
+  appendPage, applicationsQuery, applicationSubtitle, dayLabel, groupByDay, historyDays, modeText, reasonText, statusLabel,
 } from "./applications";
 import type { Application, ApplicationPage } from "./applications";
 import type { RenderedSpec } from "./schema/types";
@@ -157,4 +157,13 @@ describe("retention from the settings", () => {
   it("ignores other features", () => {
     expect(historyDays({ schema_version: 1, specs: [{ ...guard({ history_days: "7" }), feature: "general" }] })).toBeUndefined();
   });
+});
+
+it.each([
+  ["all", null, ""],
+  ["all", "1796631600000.88", "?before=1796631600000.88"],
+  ["declined", null, "?status=declined"],
+  ["other", "1796631600000.88", "?status=other&before=1796631600000.88"],
+] as const)("asks for %s records before %s", (filter, before, expected) => {
+  expect(applicationsQuery(filter, before)).toBe(expected);
 });

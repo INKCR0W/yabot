@@ -1,0 +1,21 @@
+{
+  "status": 200,
+  "body": {
+    "id": 5512340987,
+    "applications": [
+      {
+        "id": 5512340987,
+        "status": "declined",
+        "reason": "timeout",
+        "mode": "query",
+        "requested_at": 1796709480000
+      }
+    ],
+    "retention_days": 30,
+    "profile": {
+      "first_name": "新朋友",
+      "status": "left"
+    },
+    "blacklisted": false
+  }
+}

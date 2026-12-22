@@ -29,6 +29,21 @@ func (g *Guard) handleApplication(_ context.Context, sh *dispatch.Shard, u *mode
 	}
 }
 
+func (g *Guard) isBlacklisted(chatID, userID int64) bool {
+	return g.deps.Blacklisted != nil && g.deps.Blacklisted(chatID, userID)
+}
+
+// DeclineBlacklisted declines the user's undecided application in the chat, if any. Call it once the blacklist entry
+// is visible to Deps.Blacklisted. It returns without waiting; a full or stopped dispatcher only logs.
+func (g *Guard) DeclineBlacklisted(chatID, userID int64) {
+	k := keyOf(chatID, userID)
+	work := &eventWork{source: Session{Chat: chatID, User: userID}, event: event{Kind: eventBlacklisted}}
+	err := g.deps.Dispatcher.Submit(k, func(_ context.Context, sh *dispatch.Shard) { sh.DeferInternal(k, g.item(work)) })
+	if err != nil {
+		g.observe(work.source, "blacklist_decline_dropped", slog.LevelError)
+	}
+}
+
 func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardState, w *eventWork, now time.Time) {
 	if w.source.QueryID == "" {
 		// Without a query YaBot can only message the applicant, and only where it is the assigned join request bot.
@@ -73,7 +88,7 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 			}
 			return raiding
 		},
-		isBlacklisted: func() bool { return g.deps.Blacklisted != nil && g.deps.Blacklisted(s.Chat, s.User) },
+		isBlacklisted: func() bool { return g.isBlacklisted(s.Chat, s.User) },
 		reserveChat: func() bool {
 			w.claim.chat = g.quota.takeChat(s.Chat)
 			return w.claim.chat

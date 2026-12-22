@@ -5,6 +5,7 @@ import (
 	"net/url"
 
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
 const applicationPageSize = 50
@@ -29,7 +30,13 @@ func (c *Console) readApplications(r *http.Request, chatID int64) (viewResponse,
 	if err != nil {
 		return nil, errBadRequest
 	}
-	entries, next, err := c.deps.Applications.Applications(r.Context(), chatID, query.Get("before"), applicationPageSize)
+	filter := contract.ApplicationFilter(query.Get("status"))
+	switch filter {
+	case "", contract.ApprovedApplications, contract.DeclinedApplications, contract.OtherApplications:
+	default:
+		return nil, errBadRequest
+	}
+	entries, next, err := c.deps.Applications.Applications(r.Context(), chatID, filter, query.Get("before"), applicationPageSize)
 	if err != nil {
 		return nil, err
 	}

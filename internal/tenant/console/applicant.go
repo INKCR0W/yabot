@@ -50,6 +50,7 @@ type applicantDetail struct {
 	ID            int64              `json:"id"`
 	Applications  []applicationEntry `json:"applications"`
 	RetentionDays int                `json:"retention_days"`
+	Blacklisted   bool               `json:"blacklisted"`
 	Profile       *applicantProfile  `json:"profile"`
 }
 
@@ -75,6 +76,7 @@ func (c *Console) readApplicant(r *http.Request, chatID int64) (viewResponse, er
 	member, info, memberResult := lookupApplicant(r.Context(), c.deps.Sender, chatID, userID)
 	c.reportMigration(chatID, []peerlist.NameResult{{Result: memberResult}})
 	detail.Profile = buildProfile(member, info)
+	detail.Blacklisted = c.deps.Lists.Listed(peerlist.Blacklist, chatID, userID)
 	return func(chats.ChatSnapshot) any { return detail }, nil
 }
 

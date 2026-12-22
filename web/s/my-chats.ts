@@ -16,6 +16,11 @@ export function loadMyChats() {
   return call<MyChats>("GET", "/api/v1/me/chats").then(withLanguage);
 }
 
+// The other groups that settings can be copied to.
+export function copyTargets(chats: readonly ChatEntry[], sourceID: number): ChatEntry[] {
+  return chats.filter(chat => chat.id !== sourceID && chat.state === "active");
+}
+
 // True while the startup request is in flight; the app waits so the first page shows in the saved language.
 export const starting = signal(false);
 

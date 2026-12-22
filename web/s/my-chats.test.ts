@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyLanguage, uiLanguage } from "./language";
-import { starting, startMyChats } from "./my-chats";
+import type { ChatEntry } from "./components/chat-list-cell";
+import { copyTargets, starting, startMyChats } from "./my-chats";
 import { expired } from "./store";
 
 const chats = { chats: [], maintainer: false };
@@ -42,4 +43,11 @@ it("lets the app go on in the Telegram language when the startup request fails",
   await vi.waitFor(() => expect(starting.value).toBe(false));
   expect(uiLanguage.value).toBe("zh");
   expect(expired.value).toBe(false);
+});
+
+it("offers only other working groups as copy targets", () => {
+  const chat = (id: number, state: ChatEntry["state"]): ChatEntry => ({ id, title: `Group ${id}`, type: "supergroup", state, guard_assigned: false });
+  const chats = [chat(1, "active"), chat(2, "active"), chat(3, "degraded"), chat(4, "onboarding"), chat(5, "active")];
+  expect(copyTargets(chats, 1).map(({ id }) => id)).toEqual([2, 5]);
+  expect(copyTargets(chats.slice(0, 1), 1)).toEqual([]);
 });

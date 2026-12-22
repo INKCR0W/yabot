@@ -31,7 +31,24 @@ export type ApplicantDetail = {
   applications: Application[];
   retention_days: number;
   profile: ApplicantProfile | null;
+  // Whether the applicant is on this group's blacklist.
+  blacklisted: boolean;
 };
+
+// All but target_admin leave the applicant on the blacklist; only removed and absent confirm they are out of the group.
+export type BanOutcome = "removed" | "absent" | "no_permission" | "not_removed" | "unconfirmed" | "target_admin";
+
+export function banFailed(outcome: BanOutcome): boolean {
+  return outcome !== "removed" && outcome !== "absent";
+}
+
+// The group owner and admins cannot be banned, but can still be taken off the blacklist.
+export function blacklistAction({ blacklisted, profile }: Pick<ApplicantDetail, "blacklisted" | "profile">): "ban" | "remove" | undefined {
+  if (blacklisted) {
+    return "remove";
+  }
+  return profile?.status === "creator" || profile?.status === "administrator" ? undefined : "ban";
+}
 
 const copy = {
   zh: {

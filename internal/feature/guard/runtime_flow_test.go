@@ -107,6 +107,45 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 	}
 }
 
+func TestRuntimeBlacklistingDeclinesTheRunningApplication(t *testing.T) {
+	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Verifiers = guardVerifierRegistry(t, apiVerifier{}) })
+	k := keyOf(apiChat, apiUser)
+	r.g.DeclineBlacklisted(apiChat, apiUser)
+	r.flush(k)
+	assertNoRuntimeEffects(t, r)
+	if got := r.metrics.GetOrCreateCounter("yabot_guard_ignored_event_total").Get(); got != 0 {
+		t.Errorf("ignored events without an application = %d, want none", got)
+	}
+
+	receipt := r.accept(apiChat, apiUser, 1, apiQuery)
+	// The event arrives while the new session is still being stored.
+	r.g.DeclineBlacklisted(apiChat, apiUser)
+	r.write().done(nil)
+	assertApplicationsAck(t, receipt)
+	presentation := r.send()
+	r.write().done(nil)
+	answer := r.send()
+	presentation.Done(flowResult(telegram.OK, telegram.ReasonNone))
+	if answer.Method != answerMethod {
+		t.Fatalf("sent %s, want the decline", answer.Method)
+	}
+	// The query may have expired before it was answered; the request itself can still be declined.
+	answer.Done(flowResult(telegram.Done, telegram.QueryExpired))
+	fallback := r.send()
+	if fallback.Method != declineMethod {
+		t.Fatalf("sent %s after the query expired, want the plain decline", fallback.Method)
+	}
+	fallback.Done(flowResult(telegram.OK, telegram.ReasonNone))
+	r.write().done(nil)
+	r.flush(k)
+	if got := r.metrics.GetOrCreateCounter(metricLabel("yabot_guard_closed_total", "result", string(ResultDeclined))).Get(); got != 1 {
+		t.Errorf("declined closures = %d, want 1", got)
+	}
+	if total, chats := r.g.quota.total, len(r.g.quota.chats); total != 0 || chats != 0 {
+		t.Errorf("quota after closing = %d sessions in %d chats, want everything returned", total, chats)
+	}
+}
+
 func TestRuntimeDelayedDecisionIsNotSentAfterReconciliationClosesIt(t *testing.T) {
 	view := &reconcileView{states: map[int64]chats.ChatState{apiChat: chats.Active}}
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {

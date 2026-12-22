@@ -1,0 +1,52 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "entries": [
+      {
+        "id": 7782323845,
+        "status": "declined",
+        "reason": "blacklisted",
+        "mode": "query",
+        "requested_at": 1796709480000
+      },
+      {
+        "id": 6630012874,
+        "status": "declined",
+        "reason": "verify_failed",
+        "mode": "query",
+        "requested_at": 1796708400000
+      },
+      {
+        "id": 5904417765,
+        "status": "declined",
+        "reason": "timeout",
+        "mode": "private",
+        "requested_at": 1796698920000
+      },
+      {
+        "id": 5871204466,
+        "status": "declined",
+        "reason": "attempts_exhausted",
+        "mode": "query",
+        "requested_at": 1796631600000
+      },
+      {
+        "id": 6200457712,
+        "status": "declined",
+        "reason": "cooldown",
+        "mode": "query",
+        "requested_at": 1796519520000
+      },
+      {
+        "id": 5512340987,
+        "status": "declined",
+        "reason": "raid",
+        "mode": "query",
+        "requested_at": 1796519460000
+      }
+    ],
+    "next": "1796519460000.60",
+    "retention_days": 30
+  }
+}

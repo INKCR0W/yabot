@@ -1,0 +1,118 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "entries": [
+      {
+        "id": 6013245871,
+        "status": "verifying",
+        "reason": "",
+        "mode": "query",
+        "requested_at": 1796711520000
+      },
+      {
+        "id": 6127700453,
+        "status": "queued",
+        "reason": "disabled",
+        "mode": "query",
+        "requested_at": 1796656620000
+      },
+      {
+        "id": 5338190246,
+        "status": "missed",
+        "reason": "",
+        "mode": "query",
+        "requested_at": 1796655000000
+      },
+      {
+        "id": 5338190246,
+        "status": "superseded",
+        "reason": "",
+        "mode": "query",
+        "requested_at": 1796654880000
+      },
+      {
+        "id": 6480021933,
+        "status": "expired",
+        "reason": "",
+        "mode": "query",
+        "requested_at": 1796645400000
+      },
+      {
+        "id": 6802211457,
+        "status": "withdrawn",
+        "reason": "",
+        "mode": "query",
+        "requested_at": 1796639400000
+      },
+      {
+        "id": 7010336521,
+        "status": "failed",
+        "reason": "bot_lost_rights",
+        "mode": "query",
+        "requested_at": 1796634000000
+      },
+      {
+        "id": 5512340988,
+        "status": "queued",
+        "reason": "raid",
+        "mode": "query",
+        "requested_at": 1796519460000
+      },
+      {
+        "id": 80044512,
+        "status": "queued",
+        "reason": "degraded",
+        "mode": "query",
+        "requested_at": 1796517000000
+      },
+      {
+        "id": 6301178843,
+        "status": "queued",
+        "reason": "client_failed",
+        "client_error": "script_timeout",
+        "mode": "query",
+        "requested_at": 1796514000000
+      },
+      {
+        "id": 5338190246,
+        "status": "queued",
+        "reason": "client_failed",
+        "client_error": "load_error",
+        "mode": "query",
+        "requested_at": 1796513400000
+      },
+      {
+        "id": 6802211457,
+        "status": "queued",
+        "reason": "client_failed",
+        "client_error": "300010",
+        "mode": "query",
+        "requested_at": 1796512800000
+      },
+      {
+        "id": 6301178844,
+        "status": "queued",
+        "reason": "chat_limit",
+        "mode": "query",
+        "requested_at": 1796480100000
+      },
+      {
+        "id": 6301178845,
+        "status": "failed",
+        "reason": "chat_closed",
+        "mode": "query",
+        "requested_at": 1796475600000
+      },
+      {
+        "id": 6301178846,
+        "status": "failed",
+        "reason": "error",
+        "mode": "query",
+        "requested_at": 1796474700000
+      }
+    ],
+    "next": "",
+    "retention_days": 30
+  }
+}

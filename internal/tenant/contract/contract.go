@@ -53,11 +53,20 @@ type DailyStats struct {
 	Queued   int64  `json:"queued"`
 }
 
+// ApplicationFilter selects applications by outcome; the zero value selects all of them.
+type ApplicationFilter string
+
+const (
+	ApprovedApplications ApplicationFilter = "approved"
+	DeclinedApplications ApplicationFilter = "declined"
+	OtherApplications    ApplicationFilter = "other" // Neither approved nor declined, active ones included.
+)
+
 type ApplicationLog interface {
 	// Applications returns active applications first (only when before is empty), then closed ones
 	// newest first by receive time; next is empty when there are no more.
-	// limit must be positive and bounds only the closed ones; the first page also holds every active one.
-	Applications(ctx context.Context, chatID int64, before string, limit int) (entries []Application, next string, err error)
+	// limit must be positive and bounds only the closed ones; the first page also holds every active one the filter selects.
+	Applications(ctx context.Context, chatID int64, filter ApplicationFilter, before string, limit int) (entries []Application, next string, err error)
 	// RetentionDays is the chat's history retention setting.
 	RetentionDays(chatID int64) int
 	// Applicants returns, in no particular order, those of userIDs with an active application or a kept history

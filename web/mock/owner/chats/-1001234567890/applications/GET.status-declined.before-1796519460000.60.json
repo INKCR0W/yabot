@@ -1,0 +1,55 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "entries": [
+      {
+        "id": 6301178842,
+        "status": "declined",
+        "reason": "verifier_error",
+        "mode": "query",
+        "requested_at": 1796515500000
+      },
+      {
+        "id": 6200457712,
+        "status": "declined",
+        "reason": "client_failed",
+        "client_error": "widget_timeout",
+        "mode": "private",
+        "requested_at": 1796513700000
+      },
+      {
+        "id": 6480021933,
+        "status": "declined",
+        "reason": "client_failed",
+        "client_error": "unsupported",
+        "mode": "query",
+        "requested_at": 1796513100000
+      },
+      {
+        "id": 6904417728,
+        "status": "declined",
+        "reason": "client_failed",
+        "client_error": "not_in_telegram",
+        "mode": "query",
+        "requested_at": 1796512950000
+      },
+      {
+        "id": 7010336521,
+        "status": "declined",
+        "reason": "client_failed",
+        "mode": "query",
+        "requested_at": 1796512500000
+      },
+      {
+        "id": 6301178847,
+        "status": "declined",
+        "reason": "new_reason",
+        "mode": "query",
+        "requested_at": 1796470200000
+      }
+    ],
+    "next": "",
+    "retention_days": 30
+  }
+}

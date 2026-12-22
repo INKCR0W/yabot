@@ -18,6 +18,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
@@ -27,7 +28,7 @@ const (
 	feature                       = "commands"
 	buttonRoute                   = "commands_button"
 	commandTimeout                = 130 * time.Second
-	// Kicks, replies, edits and deletes share the send rate, so a burst of bans can queue for about a minute.
+	// Replies, edits and deletes share the send rate with removals, so a burst of bans can queue for about a minute.
 	outboundTimeout = 60 * time.Second
 	// Button answers skip the send rate.
 	answerTimeout = 5 * time.Second
@@ -47,8 +48,10 @@ type Deps struct {
 	}
 	Lists interface {
 		Operator(chatID, userID int64) bool
-		Add(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) error
 		Remove(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error)
+	}
+	Moderation interface {
+		Ban(ctx context.Context, chatID int64, chatType models.ChatType, userID int64, valid func() bool) (moderation.Outcome, error)
 	}
 	Settings *settings.Registry
 	Catalog  interface {
@@ -78,7 +81,7 @@ type Commands struct {
 // the dispatcher starts, and before the settings registry's Freeze call.
 func New(d Deps) (*Commands, error) {
 	if d.Router == nil || d.Dispatcher == nil || d.Sender == nil || d.Chats == nil ||
-		d.Authz == nil || d.Lists == nil || d.Settings == nil || d.Catalog == nil ||
+		d.Authz == nil || d.Lists == nil || d.Moderation == nil || d.Settings == nil || d.Catalog == nil ||
 		d.UserLanguage == nil ||
 		d.BotID <= 0 || d.BotUsername == "" || d.PublicBaseURL == "" {
 		return nil, errors.New("commands: missing required dependency")

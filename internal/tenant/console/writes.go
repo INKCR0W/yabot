@@ -14,11 +14,13 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
-// Leave time to report a stalled write before the HTTP write deadline.
-const purgeRequestTimeout = 12 * time.Second
+// Leave time to report a stalled operation before the HTTP write deadline.
+const slowRequestTimeout = 12 * time.Second
 
 func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 	chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -68,6 +70,78 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 	c.deps.API.WriteJSON(w, http.StatusOK, result)
 }
 
+// copySettings needs View on the source chat in the path and Edit on the target chat in the body.
+func (c *Console) copySettings(w http.ResponseWriter, r *http.Request) {
+	fromChat, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		c.writeError(w, r, 0, errBadRequest, nil)
+		return
+	}
+	var request struct {
+		To int64 `json:"to"`
+	}
+	if err := api.DecodeJSON(r, &request); err != nil {
+		c.writeError(w, r, fromChat, fmt.Errorf("%w: %w", errBadRequest, err), nil)
+		return
+	}
+	if request.To == 0 || request.To == fromChat {
+		c.writeError(w, r, fromChat, errBadRequest, nil)
+		return
+	}
+	ctx := r.Context()
+	identity, _ := api.IdentityFrom(ctx)
+	sourceValid := c.editValidity(fromChat, identity.UserID)
+	if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, fromChat, "", authz.View); err != nil {
+		c.writeAuthzError(w, r, fromChat, err)
+		return
+	}
+	targetValid := c.editValidity(request.To, identity.UserID)
+	// The source may change hands during the live check of the target.
+	valid := func() bool { return sourceValid() && targetValid() }
+	mark := c.deps.Erasure.Mark()
+	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, request.To, "", authz.Edit)
+	if err != nil {
+		c.writeAuthzError(w, r, request.To, err)
+		return
+	}
+	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public, Erasure: mark}
+	if err := c.deps.Settings.Copy(ctx, fromChat, request.To, actor, valid); err != nil {
+		c.writeError(w, r, request.To, err, nil)
+		return
+	}
+	c.writeOK(w, http.StatusOK)
+}
+
+func (c *Console) banUser(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), slowRequestTimeout)
+	defer cancel()
+	chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		c.writeError(w, r, 0, errBadRequest, nil)
+		return
+	}
+	userID, err := strconv.ParseInt(r.PathValue("user_id"), 10, 64)
+	if err != nil || userID <= 0 || userID > peerlist.MaxPeerID {
+		c.writeError(w, r, chatID, errBadRequest, nil)
+		return
+	}
+	identity, _ := api.IdentityFrom(ctx)
+	valid := c.editValidity(chatID, identity.UserID)
+	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", authz.Edit)
+	if err != nil {
+		c.writeAuthzError(w, r, chatID, err)
+		return
+	}
+	outcome, err := c.deps.Moderation.Ban(ctx, chatID, grant.Chat.Type, userID, valid)
+	if err != nil {
+		c.writeError(w, r, chatID, err, nil)
+		return
+	}
+	c.deps.API.WriteJSON(w, http.StatusOK, struct {
+		Outcome moderation.Outcome `json:"outcome"`
+	}{outcome})
+}
+
 // Take the membership epoch before live authorization so a rejoin invalidates an in-flight edit.
 func (c *Console) editValidity(chatID, userID int64) func() bool {
 	before, exists := c.deps.Chats.State(chatID)
@@ -79,7 +153,7 @@ func (c *Console) editValidity(chatID, userID int64) func() bool {
 }
 
 func (c *Console) purgeChat(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), purgeRequestTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), slowRequestTimeout)
 	defer cancel()
 	chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {

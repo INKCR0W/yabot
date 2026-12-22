@@ -228,6 +228,8 @@ func TestChatNamesApplicationLogFailure(t *testing.T) {
 // blacklisted holds the fixture chat's blacklist without a store.
 type blacklisted []int64
 
+func (blacklisted) Count(peerlist.Kind, int64) int { return 0 }
+
 func (b blacklisted) Listed(kind peerlist.Kind, chatID, peerID int64) bool {
 	return kind == peerlist.Blacklist && chatID == fixtureChatID && slices.Contains(b, peerID)
 }

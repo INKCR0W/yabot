@@ -958,6 +958,51 @@ func TestSubmitClosingOrSupersedingSettlesWhileCheckIsStillRunning(t *testing.T)
 	}
 }
 
+func TestSubmitBlacklistedDuringCheckIsDeclinedDespiteAPass(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		isEventFirst bool
+	}{{"event before the pass", true}, {"pass before the event", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				entered, release := make(chan struct{}), make(chan struct{})
+				r := newSubmitRuntime(t, func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+					close(entered)
+					<-release
+					return verifier.Pass, nil
+				})
+				prepareSubmit(t, r, submitQuery, 1, true)
+				first := requestSubmit(r, t.Context(), submitQuery, submitFirst)
+				takeRuntime(t, entered)
+				if tc.isEventFirst {
+					r.g.DeclineBlacklisted(apiChat, apiUser)
+				} else {
+					// The check finishes before the shard gets to the event.
+					r.onShard(keyOf(apiChat, apiUser), func(*dispatch.Shard) {
+						r.g.deps.Blacklisted = func(chatID, userID int64) bool { return chatID == apiChat && userID == apiUser }
+					})
+					close(release)
+				}
+				r.write().done(nil)
+				answer := r.send()
+				// The page learns the result without waiting for Telegram to take the answer.
+				assertGuardJSON(t, takeRuntime(t, first), http.StatusOK, `{"result":"declined"}`)
+				if tc.isEventFirst {
+					close(release)
+				} else {
+					r.g.DeclineBlacklisted(apiChat, apiUser)
+				}
+				synctest.Wait()
+				answer.Done(flowResult(telegram.OK, telegram.ReasonNone))
+				r.write().done(nil)
+				synctest.Wait()
+				assertNoRuntimeEffects(t, r)
+				assertSubmitTicketsReturned(t, r, 8)
+			})
+		})
+	}
+}
+
 func TestSubmitShutdownSettlesQueuedReserveAndReturnsTickets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{}, 1)

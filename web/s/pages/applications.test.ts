@@ -1,0 +1,275 @@
+import type { VNode } from "preact";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { tg } from "../../shared/tg";
+import type { ApplicantDetail } from "../applicant";
+import type { Application } from "../applications";
+import { FullPage } from "../components";
+import { NameTitle } from "../components/loading";
+import { resetStack, stack } from "../store";
+import { settingsText } from "../text";
+import { ApplicantSheet } from "./applicant";
+import { ApplicationsPage } from "./applications";
+
+// Renders a component by calling it, keeping hook state between calls; an effect runs again when its dependencies change.
+const hooks = vi.hoisted(() => {
+  type Slot = { value?: unknown; deps?: unknown[]; cleanup?: unknown };
+  const state = {
+    slots: [] as Slot[],
+    next: 0,
+    slot(): Slot {
+      return state.slots[state.next++] ??= {};
+    },
+    changed(slot: Slot, deps?: unknown[]) {
+      const changed = !slot.deps || !deps || deps.some((value, index) => !Object.is(value, slot.deps![index]));
+      slot.deps = deps;
+      return changed;
+    },
+    unmount() {
+      for (const { cleanup } of state.slots) {
+        if (typeof cleanup === "function") {
+          cleanup();
+        }
+      }
+      state.slots = [];
+    },
+  };
+  return state;
+});
+vi.mock("preact/hooks", async original => {
+  const useMemo = (create: () => unknown, deps?: unknown[]) => {
+    const slot = hooks.slot();
+    if (hooks.changed(slot, deps)) {
+      slot.value = create();
+    }
+    return slot.value;
+  };
+  return {
+    ...await original<typeof import("preact/hooks")>(),
+    useMemo,
+    useCallback: (callback: unknown, deps?: unknown[]) => useMemo(() => callback, deps),
+    useRef: (current: unknown) => useMemo(() => ({ current }), []),
+    useState: (initial?: unknown) => {
+      const slot = hooks.slot();
+      if (!("value" in slot)) {
+        slot.value = initial;
+      }
+      return [slot.value, (next: unknown) => {
+        slot.value = typeof next === "function" ? next(slot.value) : next;
+      }];
+    },
+    useEffect: (effect: () => unknown, deps?: unknown[]) => {
+      const slot = hooks.slot();
+      if (hooks.changed(slot, deps)) {
+        if (typeof slot.cleanup === "function") {
+          slot.cleanup();
+        }
+        slot.cleanup = effect();
+      }
+    },
+    useContext: () => stack.value[stack.value.length - 1]!.id,
+  };
+});
+vi.mock("@preact/signals", async original => {
+  const signals = await original<typeof import("@preact/signals")>();
+  return {
+    ...signals,
+    useSignal: (value: unknown) => {
+      const slot = hooks.slot();
+      return slot.value ??= signals.signal(value);
+    },
+  };
+});
+
+function findAll(node: unknown, matches: (vnode: VNode<Record<string, unknown>>) => boolean): VNode<Record<string, unknown>>[] {
+  if (Array.isArray(node)) {
+    return node.flatMap(child => findAll(child, matches));
+  }
+  if (node === null || typeof node !== "object" || !("type" in node)) {
+    return [];
+  }
+  const vnode = node as VNode<Record<string, unknown>>;
+  return [...(matches(vnode) ? [vnode] : []), ...findAll([vnode.props.children, vnode.props.title], matches)];
+}
+
+type Pending = { method: string; path: string; answer: (status: number, body: unknown) => void };
+let requests: Pending[] = [];
+const text = settingsText();
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+const base = "/api/v1/chats/1";
+
+beforeEach(() => {
+  requests = [];
+  resetStack([{ kind: "home" }, { kind: "applications", chatID: 1 }]);
+  vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} });
+  vi.stubGlobal("fetch", vi.fn((path: string, { method }: RequestInit) => new Promise(resolve => requests.push({
+    method: method!, path, answer: (status, body) => resolve(Response.json(body, { status })),
+  }))));
+});
+afterEach(() => {
+  hooks.unmount();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const entry = (id: number, status = "approved"): Application => ({ id, status, reason: "", requested_at: 1796709900000 + id });
+
+function renderPage() {
+  hooks.next = 0;
+  const page = ApplicationsPage({ chatID: 1 });
+  const list = findAll(page, vnode => "pager" in vnode.props)[0]!;
+  const rows = (list.type as (props: unknown) => unknown)(list.props);
+  return {
+    chip: (label: string) => findAll(page, vnode => vnode.type === "button" && vnode.props.children === label)[0]!,
+    ids: findAll(rows, vnode => vnode.type === NameTitle).map(vnode => vnode.props.id),
+    emptyTitle: findAll(rows, vnode => vnode.type === FullPage)[0]?.props.title,
+  };
+}
+
+function choose(label: string) {
+  (renderPage().chip(label).props.onClick as () => void)();
+  return renderPage();
+}
+
+it("shows only the chosen filter's records when an earlier filter answers late", async () => {
+  renderPage();
+  const { chip } = choose(text.applicationFilters.approved);
+  expect(chip(text.applicationFilters.approved).props["aria-pressed"]).toBe(true);
+  choose(text.applicationFilters.declined);
+  expect(requests.map(({ path }) => path)).toEqual([
+    `${base}/applications`, `${base}/applications?status=approved`, `${base}/applications?status=declined`,
+  ]);
+  requests[2]!.answer(200, { entries: [entry(3, "declined")], next: "", retention_days: 30 });
+  await settled();
+  requests[1]!.answer(200, { entries: [entry(2)], next: "", retention_days: 30 });
+  requests[0]!.answer(200, { entries: [entry(1)], next: "", retention_days: 30 });
+  await settled();
+  expect(renderPage().ids).toEqual([3]);
+});
+
+it("ignores a late refusal of an earlier filter", async () => {
+  renderPage();
+  choose(text.applicationFilters.declined);
+  requests[1]!.answer(200, { entries: [entry(3, "declined")], next: "", retention_days: 30 });
+  requests[0]!.answer(403, { error: { code: "forbidden", message: "Access denied." } });
+  await settled();
+  expect(renderPage().ids).toEqual([3]);
+  expect(stack.value).toHaveLength(2);
+  expect(stack.value[1]).toMatchObject({ page: { kind: "applications" } });
+});
+
+it("tells an empty filter from having no records at all", async () => {
+  const none = { entries: [], next: "", retention_days: 30 };
+  renderPage();
+  requests[0]!.answer(200, none);
+  await settled();
+  expect(renderPage().emptyTitle).toBe(text.noApplications);
+  choose(text.applicationFilters.other);
+  requests[1]!.answer(200, none);
+  await settled();
+  expect(renderPage().emptyTitle).toBe(text.noMatchingApplications);
+});
+
+const detail: ApplicantDetail = { id: 7, applications: [entry(7)], retention_days: 30, profile: null, blacklisted: false };
+const onChanged = vi.fn();
+
+function renderSheet() {
+  hooks.next = 0;
+  const sheet = ApplicantSheet({ chatID: 1, entry: entry(7), listName: "Dana", onClose: () => {}, onChanged });
+  const action = findAll(sheet, vnode => vnode.props.class === "ad-action")[0];
+  const notice = findAll(sheet, vnode => vnode.props.class === "settings-section-footer" && "role" in vnode.props)[0];
+  return {
+    label: action?.props.children,
+    click: () => (action!.props.onClick as () => void)(),
+    notice: notice && [notice.props.role, notice.props.children],
+  };
+}
+
+async function openSheet() {
+  onChanged.mockReset();
+  renderSheet();
+  requests[0]!.answer(200, detail);
+  await settled();
+}
+
+it("bans once, keeps the result on screen while refreshing and reports the change on close", async () => {
+  const popup = vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  await openSheet();
+  const shown = renderSheet();
+  expect(shown.label).toBe(text.ban);
+  shown.click();
+  shown.click();
+  await settled();
+  expect(popup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: text.banTitle("Dana"), destructive: true }));
+  expect(requests.slice(1).map(({ method, path }) => `${method} ${path}`)).toEqual([`POST ${base}/applicants/7/ban`]);
+  requests[1]!.answer(200, { outcome: "no_permission" });
+  await settled();
+  expect(renderSheet()).toMatchObject({ label: text.unban, notice: ["alert", text.banOutcomes.no_permission] });
+  await vi.waitFor(() => {
+    renderSheet();
+    expect(requests).toHaveLength(3);
+  }, 3000);
+  requests[2]!.answer(503, { error: { code: "busy", message: "Busy." } });
+  await settled();
+  expect(renderSheet()).toMatchObject({ label: text.unban, notice: ["alert", text.banOutcomes.no_permission] });
+  expect(onChanged).not.toHaveBeenCalled();
+  hooks.unmount();
+  expect(onChanged).toHaveBeenCalledOnce();
+});
+
+it("does not let a refresh that was running bring back the state before the next change", async () => {
+  vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  await openSheet();
+  renderSheet().click();
+  await settled();
+  requests[1]!.answer(200, { outcome: "absent" });
+  await settled();
+  await vi.waitFor(() => {
+    renderSheet();
+    expect(requests).toHaveLength(3);
+  }, 3000);
+  renderSheet().click();
+  requests[3]!.answer(200, { ok: true });
+  await settled();
+  requests[2]!.answer(200, { ...detail, blacklisted: true });
+  await settled();
+  expect(renderSheet()).toMatchObject({ label: text.ban, notice: ["status", text.unbanned] });
+});
+
+it.each([
+  ["the target is an admin", 200, { outcome: "target_admin" }, text.banOutcomes.target_admin],
+  ["the list is full", 409, { error: { code: "limit_reached", message: "Full." } }, text.blacklistFull],
+])("changes nothing when %s", async (_name, status, body, message) => {
+  vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  await openSheet();
+  renderSheet().click();
+  await settled();
+  requests[1]!.answer(status, body);
+  await settled();
+  expect(renderSheet()).toMatchObject({ label: text.ban, notice: ["alert", message] });
+  expect(requests).toHaveLength(2);
+  hooks.unmount();
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
+it("ignores a lost permission reported after the sheet closed", async () => {
+  vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  await openSheet();
+  renderSheet().click();
+  await settled();
+  hooks.unmount();
+  requests[1]!.answer(403, { error: { code: "forbidden", message: "Denied." } });
+  await settled();
+  expect(stack.value.map(({ page }) => page.kind)).toEqual(["home", "applications"]);
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
+it("reports a ban that finishes after the sheet closed", async () => {
+  vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  await openSheet();
+  renderSheet().click();
+  await settled();
+  hooks.unmount();
+  requests[1]!.answer(200, { outcome: "removed" });
+  await settled();
+  expect(onChanged).toHaveBeenCalledOnce();
+});

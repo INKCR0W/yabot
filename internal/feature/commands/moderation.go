@@ -5,13 +5,12 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
 
@@ -78,29 +77,15 @@ func (c *Commands) execBan(ctx context.Context, basis permission, chatType model
 	if !c.validTarget(targetID) {
 		return resultUsage
 	}
-	if ctx.Err() != nil {
-		return resultUnavailable
-	}
-	member, err := c.deps.Authz.Member(ctx, targetID, basis.chatID)
-	if err != nil {
-		return resultUnavailable
-	}
-	if member.Admin {
-		return resultTargetAdmin
-	}
-	if ctx.Err() != nil {
-		return resultUnavailable
-	}
-	err = c.deps.Lists.Add(ctx, peerlist.Blacklist, basis.chatID, targetID, func() bool { return c.stillAllowed(basis) })
-	if err != nil {
+	outcome, err := c.deps.Moderation.Ban(ctx, basis.chatID, chatType, targetID, func() bool { return c.stillAllowed(basis) })
+	switch {
+	case err != nil:
 		return c.writeFailure(ctx, basis, banCommand, err)
+	case outcome == moderation.TargetAdmin:
+		return resultTargetAdmin
+	default:
+		return commandResult("ban_" + string(outcome))
 	}
-
-	result := resultBanAbsent
-	if member.Present {
-		result = c.kick(ctx, basis.chatID, chatType, targetID)
-	}
-	return result
 }
 
 func (c *Commands) execUnban(ctx context.Context, basis permission, targetID int64) commandResult {
@@ -120,41 +105,15 @@ func (c *Commands) execUnban(ctx context.Context, basis permission, targetID int
 	return resultUnbanRemoved
 }
 
-func (c *Commands) kick(ctx context.Context, chatID int64, chatType models.ChatType, targetID int64) commandResult {
-	method, call := "banChatMember", func(ctx context.Context, b *bot.Bot) error {
-		_, err := b.BanChatMember(ctx, &bot.BanChatMemberParams{ChatID: chatID, UserID: targetID})
-		return err
-	}
-	if chatType == models.ChatTypeSupergroup {
-		method, call = "unbanChatMember", func(ctx context.Context, b *bot.Bot) error {
-			_, err := b.UnbanChatMember(ctx, &bot.UnbanChatMemberParams{ChatID: chatID, UserID: targetID})
-			return err
-		}
-	}
-	result := c.interactive(ctx, chatID, method, call)
-	switch result.Outcome.Class {
-	case telegram.OK:
-		return resultBanRemoved
-	case telegram.Permission:
-		return resultBanNoPermission
-	case telegram.Done:
-		if result.Outcome.Reason == telegram.UserMissing {
-			return resultBanAbsent
-		}
-	}
-	if result.Ambiguous {
-		return resultBanUnconfirmed
-	}
-	return resultBanNotRemoved
-}
-
 func (c *Commands) writeFailure(ctx context.Context, basis permission, name commandName, err error) commandResult {
 	switch {
 	case errors.Is(err, peerlist.ErrStale):
 		return resultDenied
 	case errors.Is(err, peerlist.ErrFull):
 		return resultFull
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, authz.ErrUnavailable), errors.Is(err, chats.ErrMembershipChanged):
+		// A failed member lookup is already counted and logged.
 		return resultUnavailable
 	case errors.Is(err, store.ErrAborted), errors.Is(err, store.ErrFaulted):
 		// The writer already reports batch failures and fault transitions.

@@ -14,6 +14,8 @@ type policy struct {
 	Timeout                         time.Duration
 	MaxAttempts                     int
 	OnFail, OnTimeout, OnClientFail Decision
+	// Blacklisted is read when the event runs: completions can overtake eventBlacklisted, and a restart loses it.
+	Blacklisted bool
 }
 
 type eventKind uint8
@@ -33,6 +35,7 @@ const (
 	eventRecover
 	eventAbandon
 	eventMemberResult
+	eventBlacklisted // The applicant was blacklisted after applying.
 )
 
 type event struct {
@@ -155,7 +158,7 @@ const (
 )
 
 // step expects an API or asynchronous event to carry its query identity. Recovery,
-// abandonment, and chat removal are addressed directly to the supplied session.
+// abandonment, blacklisting, and chat removal are addressed directly to the supplied session.
 func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 	var kind replyKind
 	switch ev.Kind {
@@ -181,6 +184,10 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 		}
 	}
 	switch {
+	case ev.Kind == eventBlacklisted && undecided(s.State),
+		p.Blacklisted && ev.Kind == eventCheckResult && s.State == StateVerifying,
+		p.Blacklisted && ev.Kind == eventExpire && s.State == StatePresented:
+		return declineBlacklisted(s, now, p)
 	case ev.Kind == eventP0Result && s.State == StatePresenting:
 		return handleP0(s, ev.SendResult, now, p)
 	case (ev.Kind == eventAnswerResult || ev.Kind == eventFallbackResult) && s.State == StateDeciding:
@@ -197,6 +204,9 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 	case ev.Kind == eventResend && s.State == StateDeciding && !s.presentWindow():
 		s.Seq++
 		return s, []effect{send(s, answerMethod)}
+	case ev.Kind == eventBlacklisted && s.State == StateDeciding:
+		// The decision already made stands; its answer may be on the way to Telegram.
+		return s, nil
 	case ev.Kind == eventChatRemoved && validStoredState(s.State):
 		return closeSession(s, ResultChatClosed, now)
 	case ev.Kind == eventRecover && validStoredState(s.State):
@@ -214,7 +224,10 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 		return s, []effect{{Reply: &replyEffect{Kind: kind, Status: http.StatusNotFound}}, observe("not_found", "", slog.LevelInfo)}
 	}
 	var effects []effect
-	if s.State == StatePresented && !now.Before(s.Deadline) {
+	switch {
+	case p.Blacklisted && undecided(s.State):
+		s, effects = declineBlacklisted(s, now, p)
+	case s.State == StatePresented && !now.Before(s.Deadline):
 		s, effects = expire(s, now, p)
 	}
 	if s.State == StateClosed {
@@ -232,7 +245,7 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 		}
 		return s, append(effects, effect{Reply: &reply})
 	}
-	if s.State != StatePresenting && s.State != StatePresented && s.State != StateVerifying {
+	if !undecided(s.State) {
 		return s, ignoredEvent()
 	}
 	if kind == replyOpen {
@@ -353,6 +366,8 @@ func recoverSession(s Session, removed bool, now time.Time, p policy) (Session, 
 	switch {
 	case removed:
 		return closeSession(s, ResultChatClosed, now)
+	case p.Blacklisted && undecided(s.State):
+		return declineBlacklisted(s, now, p)
 	case s.State == StatePresenting:
 		s.P0Ambiguous = true
 		s.Seq++
@@ -373,6 +388,24 @@ func recoverSession(s Session, removed bool, now time.Time, p policy) (Session, 
 		s.Seq++
 		return s, []effect{scheduleExpiry(s)}
 	}
+}
+
+func undecided(state State) bool {
+	return state == StatePresenting || state == StatePresented || state == StateVerifying
+}
+
+func declineBlacklisted(s Session, now time.Time, p policy) (Session, []effect) {
+	if s.State == StatePresenting {
+		// The page may already be on its way, so the decline gets the retries and fallback of a presented session.
+		s = present(s, now, p)
+	}
+	next, effects := decide(s, DecisionDecline, ReasonBlacklisted, now)
+	if s.Inflight {
+		effects = append(effects, effect{Reply: &replyEffect{
+			Kind: replyCheck, Status: http.StatusOK, Seq: s.Seq, Result: pendingResult(next.Decision),
+		}})
+	}
+	return next, effects
 }
 
 func decide(s Session, decision Decision, reason Reason, now time.Time) (Session, []effect) {

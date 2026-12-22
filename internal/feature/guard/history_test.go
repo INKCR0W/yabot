@@ -87,7 +87,7 @@ func TestApplicationsPaging(t *testing.T) {
 
 	page := func(before string, limit int) ([]string, string) {
 		t.Helper()
-		entries, next, err := r.g.Applications(t.Context(), apiChat, before, limit)
+		entries, next, err := r.g.Applications(t.Context(), apiChat, "", before, limit)
 		if err != nil {
 			t.Fatalf("Applications(%q, %d) = %v", before, limit, err)
 		}
@@ -122,14 +122,50 @@ func TestApplicationsPaging(t *testing.T) {
 	}
 }
 
+func TestApplicationsFilterByOutcome(t *testing.T) {
+	r, db := newHistoryRuntime(t)
+	now := r.clock.Now()
+	at := func(minutes int) time.Time { return now.Add(-time.Duration(minutes) * time.Minute) }
+	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 1, at(1), "")))
+	for i, result := range []Result{ResultApproved, ResultDeclined, ResultQueued, ResultApproved, ResultDeclined, ResultChatClosed, ResultWithdrawn} {
+		seedHistory(t, db, apiChat, int64(10+i), result, "", at(10+i), now)
+	}
+	for _, tc := range []struct {
+		filter contract.ApplicationFilter
+		want   []int64
+	}{
+		{"", []int64{1, 10, 11, 12, 13, 14, 15, 16}},
+		{contract.ApprovedApplications, []int64{10, 13}},
+		{contract.DeclinedApplications, []int64{11, 14}},
+		{contract.OtherApplications, []int64{1, 12, 15, 16}},
+	} {
+		var got []int64
+		for before := ""; ; {
+			entries, next, err := r.g.Applications(t.Context(), apiChat, tc.filter, before, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				got = append(got, entry.UserID)
+			}
+			if before = next; next == "" {
+				break
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("filter %q lists %v, want %v", tc.filter, got, tc.want)
+		}
+	}
+}
+
 func TestApplicationsCursorErrors(t *testing.T) {
 	r, _ := newHistoryRuntime(t)
 	for _, before := range []string{"x", "1", "1.", ".1", "1.0", "-1.5", "01.5", "+1.5", "1.05", "1.5.6", "1.5 ", "1_000.5", "9223372036854775808.1"} {
-		if _, _, err := r.g.Applications(t.Context(), apiChat, before, 50); !errors.Is(err, contract.ErrInvalidCursor) {
+		if _, _, err := r.g.Applications(t.Context(), apiChat, "", before, 50); !errors.Is(err, contract.ErrInvalidCursor) {
 			t.Errorf("cursor %q returned %v, want ErrInvalidCursor", before, err)
 		}
 	}
-	if entries, next, err := r.g.Applications(t.Context(), apiChat, "0.1", 50); err != nil || len(entries) != 0 || next != "" {
+	if entries, next, err := r.g.Applications(t.Context(), apiChat, "", "0.1", 50); err != nil || len(entries) != 0 || next != "" {
 		t.Errorf("smallest cursor returned %v, %q, %v", entries, next, err)
 	}
 }
@@ -164,7 +200,10 @@ func TestHistoryQueriesUseChatIndex(t *testing.T) {
 		query string
 		args  []any
 	}{
-		{closedApplicationsSQL, []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(""), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(contract.ApprovedApplications), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(contract.DeclinedApplications), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(contract.OtherApplications), []any{apiChat, 1, 1, 51}},
 		{nextHistoryChatSQL, []any{apiChat}},
 		{expireHistorySQL, []any{apiChat, 1, 1, 100}},
 		{purgeChatHistorySQL, []any{apiChat, 500}},
@@ -432,7 +471,7 @@ func TestApplicantsQueryUsesUserAndSessionKeys(t *testing.T) {
 
 func assertClientError(t *testing.T, r *runtimeHarness, chat int64, status, want string) {
 	t.Helper()
-	entries, _, err := r.g.Applications(t.Context(), chat, "", 50)
+	entries, _, err := r.g.Applications(t.Context(), chat, "", "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,3 +64,5 @@ export function createPager<P, C>({ fetch, append, active, handled }: PagerOptio
 
   return { page, loading, firstError, refreshError, moreError, load };
 }
+
+export type Pager<P, C> = ReturnType<typeof createPager<P, C>>;

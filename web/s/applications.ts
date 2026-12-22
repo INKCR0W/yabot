@@ -16,6 +16,23 @@ export type Application = {
 // next is empty when there are no more entries.
 export type ApplicationPage = { entries: Application[]; next: string; retention_days: number };
 
+export type ApplicationFilter = "all" | "approved" | "declined" | "other";
+
+export const applicationFilters: readonly ApplicationFilter[] = ["all", "approved", "declined", "other"];
+
+// The query string of one page; before is null for the first page.
+export function applicationsQuery(filter: ApplicationFilter, before: string | null): string {
+  const query = new URLSearchParams();
+  if (filter !== "all") {
+    query.set("status", filter);
+  }
+  if (before !== null) {
+    query.set("before", before);
+  }
+  const encoded = query.toString();
+  return encoded && `?${encoded}`;
+}
+
 export type StatusTone = "live" | "ok" | "warn" | "muted";
 
 const copy = {

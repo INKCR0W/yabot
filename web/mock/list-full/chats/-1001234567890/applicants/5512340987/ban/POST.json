@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "limit_reached",
+      "message": "本群的黑名单已满。"
+    }
+  }
+}

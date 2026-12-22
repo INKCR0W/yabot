@@ -23,6 +23,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
 
@@ -309,6 +310,9 @@ func TestBanExecution(t *testing.T) {
 			if f.blacklisted != tc.listed || !slices.Equal(f.events, tc.events) {
 				t.Errorf("listed = %t, operations = %v, want %t and %v", f.blacklisted, f.events, tc.listed, tc.events)
 			}
+			if declined := slices.Equal(f.declined, [][2]int64{{moderationChatID, tc.target}}); declined != tc.listed {
+				t.Errorf("declined applications = %v, want the target only if listed", f.declined)
+			}
 			if migrated := tc.kickBody == migration; (len(f.migrations) == 1) != migrated ||
 				migrated && f.migrations[0] != [2]int64{moderationChatID, -10012345} {
 				t.Errorf("migration reports = %v", f.migrations)
@@ -405,7 +409,7 @@ type moderationFixture struct {
 	writes                        int
 	listTarget                    int64
 	events                        []string
-	migrations                    [][2]int64
+	migrations, declined          [][2]int64
 	requests                      []sender.Request
 	calls                         []moderationCall
 }
@@ -433,9 +437,14 @@ func newModerationFixture(t *testing.T) *moderationFixture {
 	if err := catalog.Register("commands", translations); err != nil {
 		t.Fatal(err)
 	}
+	bans, err := moderation.New(moderation.Deps{Authz: z, Lists: f, Chats: f, Sender: f, Now: func() time.Time { return f.commands.deps.Now() },
+		DeclinePending: func(chatID, userID int64) { f.declined = append(f.declined, [2]int64{chatID, userID}) }})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.commands = &Commands{
 		deps: Deps{
-			Chats: f, Authz: z, Lists: f, Sender: f, Catalog: catalog,
+			Chats: f, Authz: z, Lists: f, Moderation: bans, Sender: f, Catalog: catalog,
 			UserLanguage: func(int64) string { return "" },
 			BotID:        moderationBotID,
 			Now:          time.Now, Log: slog.New(slog.NewJSONHandler(&f.logs, nil)),

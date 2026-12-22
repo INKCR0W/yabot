@@ -1,10 +1,11 @@
-import { useSignal } from "@preact/signals";
+import { signal, useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import { historyDays } from "../applications";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
+import { initialForm } from "../patch";
 import type { SettingsResponse } from "../schema/types";
 import { formatCount } from "../stats";
 import { call, chatPath, useDelay, useLoad, useNavigate } from "../store";
@@ -161,18 +162,17 @@ export function ChatPage({ chatID }: { chatID: number }) {
               title={spec.title}
               subtitle={lines.length > 0 ? lines.join(" · ") : undefined}
               chevron
-              onClick={() => navigate({ type: "push", page: { kind: "feature", chatID, spec } })}
+              onClick={() => navigate({ type: "push", page: { kind: "feature", chatID, spec, form: signal(initialForm(spec)) } })}
             />
           );
         })}
+        <Cell title={text.copySettings} chevron onClick={() => navigate({ type: "push", page: { kind: "copySettings", chatID } })} />
       </Section>
-      <Section header={text.recordsAndLists}>
+      <Section header={text.recordsAndBlacklist}>
         <Cell title={text.applications} subtitle={applicationsSubtitle(text, detail.verifying, days)} chevron
           onClick={() => navigate({ type: "push", page: { kind: "applications", chatID } })} />
         <Cell title={text.blacklist} chevron
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "blacklist" } })} />
-        <Cell title={text.operators} chevron
-          onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "operators" } })} />
       </Section>
       <Section>
         <Cell title={text.purgeChat} tone="danger" disabled={purging.value} onClick={() => void purge(detail.title)} />

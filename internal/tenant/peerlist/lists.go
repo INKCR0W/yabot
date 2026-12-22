@@ -135,6 +135,12 @@ func (l *Lists) Listed(kind Kind, chatID, peerID int64) bool {
 	return l.members.contains(listKey{chatID, kind}, peerID)
 }
 
+func (l *Lists) Count(kind Kind, chatID int64) int {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return len(l.members[listKey{chatID, kind}])
+}
+
 func (l *Lists) Operator(chatID, userID int64) bool {
 	return l.Listed(Operators, chatID, userID)
 }

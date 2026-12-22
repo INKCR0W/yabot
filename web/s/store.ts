@@ -6,12 +6,16 @@ import { request } from "../shared/api";
 import type { APIResult } from "../shared/api";
 import { navigate } from "./nav";
 import type { Entry, NavAction, Page } from "./nav";
+import { saveRequest } from "./patch";
 
 let lastID = 0;
 
 export const stack = signal<readonly Entry[]>([]);
 export const draft = signal<ReadonlySignal<boolean> | undefined>(undefined);
 export const dirty = computed(() => draft.value?.value ?? false);
+// Also counts forms on pages below the top one, which closing the app would lose.
+export const unsaved = computed(() => dirty.value
+  || stack.value.some(({ page }) => page.kind === "feature" && saveRequest(page.form.value) !== undefined));
 export const saving = signal(false);
 export const expired = signal(false);
 // Closes the sheet on screen; Telegram's Back button closes it before leaving the page.

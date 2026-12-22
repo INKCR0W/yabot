@@ -56,20 +56,45 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 	if strings.TrimSpace(ifMatch) != current.etag {
 		return PatchResult{}, ErrConflict
 	}
-	values := spec.values(value)
-	if value == current.value {
-		return PatchResult{ETag: current.etag, Values: values, Fields: fields}, nil
+	next, submitted, err := r.commitValue(ctx, spec, chatID, actor, current, value, valid)
+	if err != nil {
+		return PatchResult{}, err
 	}
+	return PatchResult{ETag: next.etag, Values: spec.values(value), Fields: fields}, nil
+}
 
+// Copy gives toChat the settings in effect in fromChat, one feature after another; equal ones are left alone. After an
+// error the features already copied stay copied, and copying again finishes the rest. valid runs inside each write transaction.
+func (r *Registry) Copy(ctx context.Context, fromChat, toChat int64, actor Actor, valid func() bool) error {
+	r.requireFrozen()
+	source, target := r.readSnapshot(fromChat), r.readSnapshot(toChat)
+	for _, spec := range r.specs {
+		_, submitted, err := r.commitValue(ctx, spec, toChat, actor, target.current(spec, toChat), source.current(spec, fromChat).value, valid)
+		if err != nil {
+			if !submitted {
+				r.reportPatch(ctx, toChat, spec.Feature, err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// commitValue replaces current with value and returns the entry then in effect. submitted is true once the store has
+// accepted the write, which then reports its own outcome.
+func (r *Registry) commitValue(ctx context.Context, spec *registeredSpec, chatID int64, actor Actor, current entry, value any, valid func() bool) (_ entry, submitted bool, err error) {
+	if value == current.value {
+		return current, false, nil
+	}
 	next, err := nextEntry(current, value)
 	if err != nil {
-		return PatchResult{}, err
+		return entry{}, false, err
 	}
-	data, diff, err := encodeChange(spec, current.value, values)
+	data, diff, err := encodeChange(spec, current.value, spec.values(value))
 	if err != nil {
-		return PatchResult{}, err
+		return entry{}, false, err
 	}
-	key := rowKey{chatID, feature}
+	key := rowKey{chatID, spec.Feature}
 	updatedAt := r.now().Unix()
 	submitted, err = r.writePatch(ctx, key, next, func(tx *sql.Tx) error {
 		if err := ctx.Err(); err != nil {
@@ -85,9 +110,9 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 		return persistPatch(tx, key, spec.Version, current, next, data, diff, actorID, updatedAt)
 	})
 	if err != nil {
-		return PatchResult{}, err
+		return entry{}, submitted, err
 	}
-	return PatchResult{ETag: next.etag, Values: values, Fields: fields}, nil
+	return next, submitted, nil
 }
 
 func (r *Registry) writePatch(ctx context.Context, key rowKey, next entry, op store.Op) (bool, error) {

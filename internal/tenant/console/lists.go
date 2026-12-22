@@ -19,6 +19,7 @@ type peerListEntry struct {
 type peerListPage struct {
 	Entries []peerListEntry `json:"entries"`
 	Next    *int64          `json:"next"`
+	Total   int             `json:"total"`
 }
 
 func (c *Console) readList(kind peerlist.Kind) viewReader {
@@ -31,7 +32,7 @@ func (c *Console) readList(kind peerlist.Kind) viewReader {
 		if err != nil {
 			return nil, err
 		}
-		page := peerListPage{Entries: make([]peerListEntry, 0, len(entries))}
+		page := peerListPage{Entries: make([]peerListEntry, 0, len(entries)), Total: c.deps.Lists.Count(kind, chatID)}
 		for _, entry := range entries {
 			page.Entries = append(page.Entries, peerListEntry{ID: entry.PeerID, AddedAt: entry.AddedAt.Unix()})
 		}
@@ -90,9 +91,12 @@ func (c *Console) editList(kind peerlist.Kind) http.HandlerFunc {
 			c.writeAuthzError(w, r, chatID, err)
 			return
 		}
-		if r.Method == http.MethodPut {
+		switch {
+		case r.Method == http.MethodPut && kind == peerlist.Blacklist:
+			err = c.deps.Moderation.Block(ctx, chatID, peerID, valid)
+		case r.Method == http.MethodPut:
 			err = c.deps.Lists.Add(ctx, kind, chatID, peerID, valid)
-		} else {
+		default:
 			_, err = c.deps.Lists.Remove(ctx, kind, chatID, peerID, valid)
 		}
 		if err != nil {

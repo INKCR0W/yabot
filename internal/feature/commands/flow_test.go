@@ -31,6 +31,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 	"github.com/VictoriaMetrics/metrics"
@@ -632,6 +633,10 @@ func startCommandFlow(t *testing.T, tickets int, settingsStore settings.Store, d
 	return startShardedCommandFlow(t, 1, tickets, settingsStore, deps)
 }
 
+type flowListAdder interface {
+	Add(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) error
+}
+
 func startShardedCommandFlow(t *testing.T, shards, tickets int, settingsStore settings.Store, deps commands.Deps) *commandFlow {
 	t.Helper()
 	set := metrics.NewSet()
@@ -652,6 +657,9 @@ func startShardedCommandFlow(t *testing.T, shards, tickets int, settingsStore se
 		deps.UserLanguage = func(int64) string { return "" }
 	}
 	deps.Now = time.Now
+	deps.Moderation, err = moderation.New(moderation.Deps{Authz: deps.Authz, Lists: deps.Lists.(flowListAdder), Chats: deps.Chats,
+		Sender: deps.Sender, DeclinePending: func(int64, int64) {}})
+	checkFlow(t, err)
 	c, err := commands.New(deps)
 	checkFlow(t, err)
 	registry.Freeze()

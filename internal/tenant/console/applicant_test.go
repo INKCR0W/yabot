@@ -88,7 +88,7 @@ var (
 const applicantRecordsJSON = `"applications":[
 	{"id":5,"status":"verifying","reason":"","requested_at":1700000000123,"mode":"private"},
 	{"id":5,"status":"declined","reason":"timeout","requested_at":1699990000000,"mode":"query"}
-],"retention_days":30`
+],"retention_days":30,"blacklisted":false`
 
 func applicantHistory(asked *[]int64) func(context.Context, int64, int64) ([]contract.Application, error) {
 	return func(_ context.Context, chatID, userID int64) ([]contract.Application, error) {
@@ -130,6 +130,33 @@ func TestApplicantDetailCombinesRecordsWithTheLiveProfile(t *testing.T) {
 	}
 	if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "Private bio") {
 		t.Errorf("logs contain the looked-up profile: %s", logs)
+	}
+}
+
+func TestApplicantDetailReportsOnlyTheBlacklistOfTheChat(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		chatID int64
+		want   bool
+	}{
+		{"this chat", fixtureChatID, true},
+		{"another chat", -8, false},
+		{"global", peerlist.Global, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lists := startConsoleLists(t, openConsoleTestStore(t, peerlist.Migrations()), nil)
+			if err := lists.Add(t.Context(), peerlist.Blacklist, tc.chatID, 5, func() bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			f := newConsoleFixture(t, fixtureOptions{transport: applicantTransport(t, applicantMember, applicantChat)}, func(d *Deps) {
+				d.Applications = fixtureApplications{days: 30, history: applicantHistory(nil)}
+				d.Lists = lists
+			})
+			response := f.get(t, applicantPath+"5", signedAuthorization(ownerID, "en", f.now), "en")
+			if want := fmt.Sprintf(`"blacklisted":%t`, tc.want); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), want) {
+				t.Errorf("response = %d %s, want %s", response.Code, response.Body, want)
+			}
+		})
 	}
 }
 

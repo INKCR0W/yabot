@@ -8,7 +8,21 @@
           "added_at": 1796126400
         }
       ],
-      "next": null
+      "next": null,
+      "total": 1
+    }
+  },
+  {
+    "status": 200,
+    "body": {
+      "entries": [
+        {
+          "id": 5130022871,
+          "added_at": 1796126400
+        }
+      ],
+      "next": null,
+      "total": 1
     }
   },
   {
@@ -24,7 +38,8 @@
           "added_at": 1796212800
         }
       ],
-      "next": null
+      "next": null,
+      "total": 2
     }
   }
 ]

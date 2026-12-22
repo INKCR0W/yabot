@@ -36,6 +36,8 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 	"github.com/VictoriaMetrics/metrics"
 	"github.com/go-telegram/bot"
@@ -516,7 +518,15 @@ type consoleFixture struct {
 	now           time.Time
 	enqueues      atomic.Int64
 	telegramCalls atomic.Int64
+	declined      [][2]int64
 }
+
+// emptyLists panics on writes.
+type emptyLists struct{ peerLists }
+
+func (emptyLists) Listed(peerlist.Kind, int64, int64) bool { return false }
+
+func (emptyLists) Count(peerlist.Kind, int64) int { return 0 }
 
 type consoleTestLogs struct {
 	mu      sync.Mutex
@@ -609,7 +619,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	gate := erasure.New()
 	registry := fixtureSettings(t, catalog, options.settingsStore, gate)
 	deps := Deps{
-		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate, Lists: struct{ peerLists }{},
+		API: f.miniApp, Authz: authorizer, Chats: view, Settings: registry, Erasure: gate, Lists: emptyLists{},
 		Sender:       outbound,
 		Prefs:        testLanguagePreferences{},
 		Maintainer:   func(int64) bool { return false },
@@ -620,6 +630,10 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 	}
 	if configure != nil {
 		configure(&deps)
+	}
+	if deps.Moderation, err = moderation.New(moderation.Deps{Authz: authorizer, Lists: deps.Lists, Chats: deps.Chats, Sender: deps.Sender,
+		DeclinePending: func(chatID, userID int64) { f.declined = append(f.declined, [2]int64{chatID, userID}) }}); err != nil {
+		t.Fatal(err)
 	}
 	if f.console, err = New(deps); err != nil {
 		t.Fatal(err)

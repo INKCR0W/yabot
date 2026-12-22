@@ -206,7 +206,7 @@ recv_at, closed_at, mode) VALUES (?, 18, X'00', ?, ?, ?, ?, ?, ?, 'query')`, s.C
 		t.Fatalf("sessions after upgrade = %+v, want %+v", got, s)
 	}
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Store = db })
-	entries, _, err := r.g.Applications(t.Context(), apiChat, "", 50)
+	entries, _, err := r.g.Applications(t.Context(), apiChat, "", "", 50)
 	if err != nil || len(entries) != 2 || entries[1].Reason != string(ReasonClientFailed) || entries[1].ClientError != "" {
 		t.Fatalf("applications after upgrade = %+v, %v, want the old row without a client error", entries, err)
 	}

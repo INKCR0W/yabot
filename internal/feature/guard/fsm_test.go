@@ -196,6 +196,7 @@ func TestStepStateEventMatrix(t *testing.T) {
 		{"expire", eventExpire, [5]State{1: StateDeciding}},
 		{"resend", eventResend, [5]State{3: StateDeciding}},
 		{"chat_removed", eventChatRemoved, [5]State{StateClosed, StateClosed, StateClosed, StateClosed}},
+		{"blacklisted", eventBlacklisted, [5]State{StateDeciding, StateDeciding, StateDeciding, StateDeciding}},
 		{"recover", eventRecover, [5]State{StatePresenting, StatePresented, StatePresented, StateDeciding}},
 		{"abandon", eventAbandon, [5]State{StateClosed, StateClosed, StateClosed, StateClosed}},
 	}
@@ -218,6 +219,92 @@ func TestStepStateEventMatrix(t *testing.T) {
 				}
 				if got.State != want || got.Inflight != (want == StateVerifying) {
 					t.Fatalf("state = %s (inflight %t), want %s", got.State, got.Inflight, want)
+				}
+			})
+		}
+	}
+}
+
+func TestStepBlacklistedDeclinesOnlyUndecidedSessions(t *testing.T) {
+	for _, state := range []State{StatePresenting, StatePresented, StateVerifying} {
+		t.Run(string(state), func(t *testing.T) {
+			s, now, p := stepTestSession(state)
+			got, effects := step(s, stepTestEvent(eventBlacklisted, s), now, p)
+			observed := inspectStepEffects(t, effects)
+			if got.Decision != DecisionDecline || got.Reason != ReasonBlacklisted || got.Seq == s.Seq {
+				t.Fatalf("session = %+v, want a blacklist decline with a new sequence", got)
+			}
+			if observed.persist == nil || observed.send == nil || observed.send.Method != answerMethod || observed.send.Decision != DecisionDecline {
+				t.Fatalf("effects = %+v, want the decline stored and sent at once", effects)
+			}
+			late := stepTestEvent(eventCheckResult, s)
+			late.CheckOutcome = verifier.Pass
+			if after, _ := step(got, late, now, p); after != got {
+				t.Errorf("a pass checked before the ban changed the session to %+v", after)
+			}
+		})
+	}
+	s, now, p := stepTestSession(StateDeciding)
+	if got, effects := step(s, stepTestEvent(eventBlacklisted, s), now, p); got != s || len(effects) != 0 {
+		t.Errorf("decided session = %+v with effects %+v, want it unchanged", got, effects)
+	}
+}
+
+func TestStepRecoveryDeclinesBlacklistedUndecidedSessions(t *testing.T) {
+	for _, state := range []State{StatePresenting, StatePresented, StateDeciding} {
+		for _, mode := range []Mode{ModeQuery, ModePrivate} {
+			t.Run(string(state)+"/"+mode.String(), func(t *testing.T) {
+				s, now, p := stepTestSession(state)
+				s.Mode, p.Blacklisted = mode, true
+				if state == StateDeciding {
+					s.Decision = DecisionApprove
+				}
+				got, effects := step(s, stepTestEvent(eventRecover, s), now, p)
+				want := DecisionDecline
+				if state == StateDeciding {
+					want = DecisionApprove
+				}
+				if observed := inspectStepEffects(t, effects); got.State != StateDeciding || got.Decision != want ||
+					observed.send == nil || observed.send.Decision != want {
+					t.Errorf("recovered session = %+v with effects %+v, want %s sent", got, effects, want)
+				}
+			})
+		}
+	}
+}
+
+func TestStepBlacklistOverridesTheChatPolicy(t *testing.T) {
+	for _, mode := range []Mode{ModeQuery, ModePrivate} {
+		for _, tc := range []struct {
+			name  string
+			state State
+			kind  eventKind
+			set   func(*event)
+		}{
+			{"failed check", StateVerifying, eventCheckResult, func(e *event) { e.CheckOutcome = verifier.Fail }},
+			{"retryable check", StateVerifying, eventCheckResult, func(e *event) { e.CheckOutcome = verifier.Retry }},
+			{"timeout", StatePresented, eventExpire, nil},
+			{"client failure", StatePresented, eventReport, nil},
+			{"new check", StatePresented, eventSubmit, nil},
+			{"open", StatePresenting, eventOpen, nil},
+			{"shown page", StatePresenting, eventP0Result, func(e *event) { e.SendResult = flowResult(telegram.OK, telegram.ReasonNone) }},
+			{"page not shown", StatePresenting, eventP0Result, func(e *event) { e.SendResult = flowResult(telegram.Retry, telegram.ReasonNone) }},
+			{"applicant unreachable", StatePresenting, eventP0Result, func(e *event) { e.SendResult = flowResult(telegram.Forbidden, telegram.ReasonNone) }},
+		} {
+			t.Run(tc.name+"/"+mode.String(), func(t *testing.T) {
+				s, now, p := stepTestSession(tc.state)
+				s.Mode, p.Blacklisted = mode, true
+				p.OnFail, p.OnTimeout, p.OnClientFail = DecisionQueue, DecisionQueue, DecisionQueue
+				ev := stepTestEvent(tc.kind, s)
+				if tc.set != nil {
+					tc.set(&ev)
+				}
+				got, effects := step(s, ev, now, p)
+				if got.State != StateDeciding || got.Decision != DecisionDecline || got.Reason != ReasonBlacklisted {
+					t.Fatalf("session = %+v, want a blacklist decline", got)
+				}
+				if observed := inspectStepEffects(t, effects); observed.send == nil || observed.send.Decision != DecisionDecline {
+					t.Errorf("effects = %+v, want the decline sent", effects)
 				}
 			})
 		}

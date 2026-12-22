@@ -32,6 +32,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/maintainer"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
 	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/prefs"
@@ -238,22 +239,28 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		return nil, err
 	}
 	lateGuard.guard = joins
+	bans, err := moderation.New(moderation.Deps{
+		Authz: access, Lists: lists, DeclinePending: joins.DeclineBlacklisted, Chats: view, Sender: outbound,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	summarizers := []contract.Summarizer{joins}
 	if cfg.Telegram.Commands {
-		moderation, err := commands.New(commands.Deps{
-			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access, Lists: lists,
+		groupCommands, err := commands.New(commands.Deps{
+			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access, Lists: lists, Moderation: bans,
 			Settings: registry, Catalog: catalog, UserLanguage: preferences.Language, BotID: a.me.ID,
 			BotUsername: a.me.Username, PublicBaseURL: h.PublicBaseURL, Log: log, Metrics: set,
 		})
 		if err != nil {
 			return nil, err
 		}
-		summarizers = append(summarizers, moderation)
+		summarizers = append(summarizers, groupCommands)
 	}
 
 	owners, err := console.New(console.Deps{
-		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Sender: outbound, Erasure: gate,
+		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Moderation: bans, Sender: outbound, Erasure: gate,
 		Prefs: preferences, Summarizers: summarizers, Applications: joins, Stats: joins,
 		// Guard runs first because its call time sets the cutoff for deleting applications.
 		UserErasers: []contract.UserEraser{joins, view, registry, preferences},

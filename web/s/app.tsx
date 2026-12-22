@@ -10,6 +10,7 @@ import type { Page } from "./nav";
 import { ApplicationsPage } from "./pages/applications";
 import { ChatPage } from "./pages/chat";
 import { ClaimPage } from "./pages/claim";
+import { CopySettingsPage } from "./pages/copy-settings";
 import { DonePage, ExpiredPage } from "./pages/common";
 import { FeaturePage } from "./pages/feature";
 import { HomePage } from "./pages/home";
@@ -20,7 +21,7 @@ import { UpdatesPage } from "./pages/updates";
 import { AnnouncementsPage } from "./pages/announcements";
 import { MyDataPage } from "./pages/my-data";
 import { PrivacyPage } from "./pages/privacy";
-import { closeOpenSheet, dirty, EntryContext, expired, go, saving, stack } from "./store";
+import { closeOpenSheet, dirty, EntryContext, expired, go, saving, stack, unsaved } from "./store";
 import { settingsText } from "./text";
 
 function PageView({ page }: { page: Page }) {
@@ -31,7 +32,9 @@ function PageView({ page }: { page: Page }) {
     case "chat":
       return <ChatPage chatID={page.chatID} />;
     case "feature":
-      return <FeaturePage chatID={page.chatID} spec={page.spec} />;
+      return <FeaturePage chatID={page.chatID} spec={page.spec} form={page.form} />;
+    case "copySettings":
+      return <CopySettingsPage chatID={page.chatID} />;
     case "lists":
       return <ListsPage chatID={page.chatID} list={page.list} />;
     case "applications":
@@ -102,7 +105,7 @@ export function App() {
   });
 
   useSignalEffect(() => {
-    if (dirty.value && !expired.value) {
+    if (unsaved.value && !expired.value) {
       tg.enableClosingConfirmation();
     } else {
       tg.disableClosingConfirmation();

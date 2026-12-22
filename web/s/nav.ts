@@ -1,4 +1,6 @@
+import type { Signal } from "@preact/signals";
 import type { LanguageChoice } from "./language";
+import type { FormState } from "./patch";
 import type { RenderedSpec } from "./schema/types";
 
 export type ListKind = "blacklist" | "operators";
@@ -6,7 +8,9 @@ export type ListKind = "blacklist" | "operators";
 export type Page =
   | { kind: "home" }
   | { kind: "chat"; chatID: number }
-  | { kind: "feature"; chatID: number; spec: RenderedSpec }
+  // Only the top page is mounted, so form lives in the entry to outlast pages opened above it.
+  | { kind: "feature"; chatID: number; spec: RenderedSpec; form: Signal<FormState> }
+  | { kind: "copySettings"; chatID: number }
   | { kind: "lists"; chatID: number; list: ListKind }
   | { kind: "applications"; chatID: number }
   | { kind: "claim"; chatID: number }

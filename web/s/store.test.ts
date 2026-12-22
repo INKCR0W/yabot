@@ -2,7 +2,7 @@ import { computed, signal } from "@preact/signals";
 import { afterEach, expect, it, vi } from "vitest";
 import { initialForm, saveRequest } from "./patch";
 import type { APIResult } from "../shared/api";
-import { call, closeOpenSheet, closeSheet, createDelay, createLoad, dirty, draft, expired, isTop, resetStack, stack } from "./store";
+import { call, closeOpenSheet, closeSheet, createDelay, createLoad, dirty, draft, expired, isTop, resetStack, stack, unsaved } from "./store";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -231,4 +231,16 @@ it("lets Back close an open sheet before leaving the page", () => {
   expect(closeOpenSheet()).toBe(true);
   expect(close).toHaveBeenCalledOnce();
   expect(closeOpenSheet()).toBe(false);
+});
+
+it("counts an edited form below the top page as unsaved without making Back ask", () => {
+  const form = signal(initialForm({ etag: "\"e1\"", values: { enabled: true } }));
+  const spec = { feature: "commands", title: "Commands", groups: [], fields: [], values: { enabled: true }, etag: "\"e1\"" };
+  resetStack([{ kind: "home" }, { kind: "feature", chatID: 1, spec, form }, { kind: "lists", chatID: 1, list: "operators" }]);
+  expect(unsaved.value).toBe(false);
+  form.value = { ...form.value, edited: { enabled: false } };
+  expect(unsaved.value).toBe(true);
+  expect(dirty.value).toBe(false);
+  resetStack([{ kind: "home" }]);
+  expect(unsaved.value).toBe(false);
 });

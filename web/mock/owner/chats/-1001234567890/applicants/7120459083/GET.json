@@ -20,6 +20,7 @@
       "title": "Moderator",
       "rating": 12,
       "dc": 3
-    }
+    },
+    "blacklisted": false
   }
 }

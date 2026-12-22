@@ -1,0 +1,17 @@
+{
+  "status": 200,
+  "delay": 0,
+  "body": {
+    "entries": [
+      {
+        "id": 5512340987,
+        "status": "declined",
+        "reason": "timeout",
+        "mode": "query",
+        "requested_at": 1796709480000
+      }
+    ],
+    "next": "",
+    "retention_days": 30
+  }
+}

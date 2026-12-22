@@ -1,0 +1,31 @@
+{
+  "status": 200,
+  "delay": 1500,
+  "body": {
+    "entries": [
+      {
+        "id": 5120448831,
+        "status": "approved",
+        "reason": "verified",
+        "mode": "private",
+        "requested_at": 1796709900000
+      },
+      {
+        "id": 7120459083,
+        "status": "approved",
+        "reason": "admin_handled",
+        "mode": "query",
+        "requested_at": 1796512200000
+      },
+      {
+        "id": 6301178848,
+        "status": "approved",
+        "reason": "verified",
+        "mode": "query",
+        "requested_at": 1796464920000
+      }
+    ],
+    "next": "",
+    "retention_days": 30
+  }
+}

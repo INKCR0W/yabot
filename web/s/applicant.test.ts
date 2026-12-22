@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  avatarLetter, avatarURL, birthdateText, currentApplication, dcText, fullName, languageText, memberStatusText, ratingText,
-  requestedText,
+  avatarLetter, avatarURL, birthdateText, blacklistAction, currentApplication, dcText, fullName, languageText, memberStatusText,
+  ratingText, requestedText,
 } from "./applicant";
 import type { Application } from "./applications";
 
@@ -122,4 +122,16 @@ describe("current application", () => {
     expect(currentApplication(record("verifying", 2000), history)).toBe(-1);
     expect(currentApplication(record("verifying", 3000), history)).toBe(-1);
   });
+});
+
+it.each([
+  [{ blacklisted: false, profile: null }, "ban"],
+  [{ blacklisted: false, profile: { status: "member" } }, "ban"],
+  [{ blacklisted: false, profile: { status: "kicked" } }, "ban"],
+  [{ blacklisted: false, profile: { status: "administrator" } }, undefined],
+  [{ blacklisted: false, profile: { status: "creator" } }, undefined],
+  [{ blacklisted: true, profile: { status: "administrator" } }, "remove"],
+  [{ blacklisted: true, profile: null }, "remove"],
+] as const)("offers the blacklist action for %j", (detail, expected) => {
+  expect(blacklistAction(detail)).toBe(expected);
 });

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -149,7 +150,7 @@ func TestChatListViewDoesNotRequireLiveOwnershipCheck(t *testing.T) {
 	authorization := signedAuthorization(ownerID, "en", f.now)
 	for _, list := range []string{"blacklist", "operators"} {
 		path := detailPath + "/" + list
-		assertResponse(t, f.get(t, path, authorization, "en"), http.StatusOK, `{"entries":[],"next":null}`)
+		assertResponse(t, f.get(t, path, authorization, "en"), http.StatusOK, `{"entries":[],"next":null,"total":0}`)
 		for _, method := range []string{http.MethodPut, http.MethodDelete} {
 			response := f.write(t, method, path+"/123", "", "", authorization)
 			assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
@@ -170,7 +171,7 @@ func TestChatListsAreIndependentAndIdempotent(t *testing.T) {
 	operators := detailPath + "/operators"
 	const maxPeer = 4503599627370495
 	peer := "/" + strconv.FormatInt(maxPeer, 10)
-	const empty = `{"entries":[],"next":null}`
+	const empty = `{"entries":[],"next":null,"total":0}`
 	const ok = `{"ok":true}`
 
 	assertResponse(t, f.get(t, blacklist, authorization, "en"), http.StatusOK, empty)
@@ -187,10 +188,13 @@ func TestChatListsAreIndependentAndIdempotent(t *testing.T) {
 	}
 	assertResponse(t, f.get(t, operators, authorization, "en"), http.StatusOK, empty)
 	assertResponse(t, f.get(t, blacklist, authorization, "en"), http.StatusOK,
-		fmt.Sprintf(`{"entries":[{"id":%d,"added_at":123}],"next":null}`, maxPeer))
+		fmt.Sprintf(`{"entries":[{"id":%d,"added_at":123}],"next":null,"total":1}`, maxPeer))
 	assertResponse(t, f.write(t, http.MethodDelete, blacklist+peer, "", "", authorization), http.StatusOK, ok)
 	if lists.Blacklisted(fixtureChatID, maxPeer) {
 		t.Error("deleted blacklist entry is still present")
+	}
+	if want := [][2]int64{{fixtureChatID, maxPeer}, {fixtureChatID, maxPeer}}; !slices.Equal(f.declined, want) {
+		t.Errorf("declined applications = %v, want one request per blacklist addition", f.declined)
 	}
 	if calls := f.telegramCalls.Load(); calls != 6 {
 		t.Errorf("Telegram calls = %d, want one live ownership check per write and none for reads", calls)
@@ -239,7 +243,7 @@ func TestChatListPaginationAndCapacity(t *testing.T) {
 			assertChatListPage(t, response, 951, 1000, addedAt, "null")
 			for _, after := range []string{"1000", "9223372036854775807"} {
 				response := f.get(t, path+"?after="+after, authorization, "en")
-				assertResponse(t, response, http.StatusOK, `{"entries":[],"next":null}`)
+				assertResponse(t, response, http.StatusOK, `{"entries":[],"next":null,"total":1000}`)
 			}
 		})
 	}
@@ -309,6 +313,8 @@ type listPageOverride struct {
 func (l listPageOverride) Page(ctx context.Context, kind peerlist.Kind, chatID, after int64) ([]peerlist.Entry, int64, bool, error) {
 	return l.page(ctx, kind, chatID, after)
 }
+
+func (listPageOverride) Count(peerlist.Kind, int64) int { return 0 }
 
 type listTransactionHook struct {
 	*store.Store

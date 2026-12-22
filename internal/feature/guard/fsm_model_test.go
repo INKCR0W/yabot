@@ -43,6 +43,7 @@ type modelRecord struct {
 	method     string
 	timer      eventKind
 	shown      bool
+	settled    bool
 	reply      replyKind
 	status     int
 	report     reportKind
@@ -121,6 +122,10 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 	switch {
 	case view.State == StateClosed:
 		rec.invalid()
+	case rec.input.policy.Blacklisted && (e.Kind == eventCheckResult && view.State == StateVerifying ||
+		e.Kind == eventExpire && view.State == StatePresented ||
+		e.Kind == eventP0Result && view.State == StatePresenting && e.SendResult.Dropped != sender.Shutdown):
+		rec.declineBlacklisted(view)
 	case e.Kind == eventChatRemoved:
 		rec.close(ResultChatClosed)
 	case e.Kind == eventAbandon:
@@ -129,6 +134,10 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 		rec.metric = modelMetric("yabot_guard_abandoned_total", "", slog.LevelError)
 	case e.Kind == eventRecover:
 		rec.recover(view)
+	case e.Kind == eventBlacklisted:
+		if view.State != StateDeciding {
+			rec.declineBlacklisted(view)
+		}
 	case view.State == StatePresenting && e.Kind == eventP0Result:
 		rec.ambiguous = e.SendResult.Dropped != sender.Shutdown && e.SendResult.Ambiguous
 		rec.botResult(view)
@@ -170,6 +179,10 @@ func (r *modelRecord) api(view Session) {
 		return
 	}
 	if view.State == StateClosed || view.State == StateDeciding {
+		return
+	}
+	if r.input.policy.Blacklisted {
+		r.declineBlacklisted(view)
 		return
 	}
 	if view.State == StatePresented && !r.input.at.Before(view.Deadline) {
@@ -247,6 +260,12 @@ func (r *modelRecord) timeout(view Session, shown bool) {
 	}
 }
 
+func (r *modelRecord) declineBlacklisted(view Session) {
+	r.present = view.State == StatePresenting
+	r.decide(DecisionDecline, ReasonBlacklisted)
+	r.settled = view.Inflight
+}
+
 func (r *modelRecord) invalid() {
 	r.metric = modelMetric("yabot_guard_ignored_event_total", "", slog.LevelInfo)
 }
@@ -257,6 +276,8 @@ func (r *modelRecord) recover(view Session) {
 	switch {
 	case r.input.event.ChatRemoved:
 		r.close(ResultChatClosed)
+	case r.input.policy.Blacklisted && view.State != StateDeciding:
+		r.declineBlacklisted(view)
 	case view.State == StatePresenting:
 		r.ambiguous = true
 		if afterWindow {
@@ -570,6 +591,11 @@ func modelEffects(before, after Session, rec modelRecord) []effect {
 	if rec.latency && rec.reply != replyReport {
 		effects = append(effects, latency)
 	}
+	if rec.settled {
+		effects = append(effects, effect{Reply: &replyEffect{
+			Kind: replyCheck, Status: http.StatusOK, Seq: before.Seq, Result: "declined",
+		}})
+	}
 	if rec.reply != 0 && rec.result == "" {
 		effects = append(effects, effect{Reply: modelReply(before, after, rec)})
 	}
@@ -709,7 +735,7 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 		events = append(events, eventAnswerResult, eventAnswerResult, eventFallbackResult, eventMemberResult, eventCooldownNoticeResult, eventResend)
 	}
 	if rng.IntN(9) == 0 {
-		events = append(events, eventChatRemoved, eventAbandon)
+		events = append(events, eventChatRemoved, eventAbandon, eventBlacklisted)
 	}
 	kind := events[rng.IntN(len(events))]
 	event := event{Kind: kind, QueryID: state.QueryID, Seq: state.Seq, Attempt: int(state.Attempts) + 1, For: state.Deadline}
@@ -745,7 +771,8 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 	}
 	choices := []Decision{DecisionQueue, DecisionDecline}
 	policy := policy{
-		Timeout: time.Duration(1+rng.IntN(9)) * time.Second, MaxAttempts: 1 + rng.IntN(5),
+		Blacklisted: rng.IntN(4) == 0,
+		Timeout:     time.Duration(1+rng.IntN(9)) * time.Second, MaxAttempts: 1 + rng.IntN(5),
 		OnFail: choices[rng.IntN(2)], OnTimeout: choices[rng.IntN(2)], OnClientFail: choices[rng.IntN(2)],
 	}
 	at := modelRandomTime(rng, state, previous)
@@ -814,6 +841,11 @@ func modelCheckInvariants(t *testing.T, before, after Session, input modelInput,
 	}
 	if input.event.Kind == eventExpire && before.State != StatePresented && before != after {
 		t.Fatalf("expiry timer changed a session in %s: %+v", before.State, after)
+	}
+	if input.policy.Blacklisted && before.State != StateDeciding && before.State != after.State &&
+		input.event.Kind != eventChatRemoved && input.event.Kind != eventAbandon && !input.event.ChatRemoved &&
+		(after.State != StateDeciding || after.Decision != DecisionDecline || after.Reason != ReasonBlacklisted) {
+		t.Fatalf("event %+v moved a blacklisted applicant from %s to %+v", input.event, before.State, after)
 	}
 	if !before.Deadline.IsZero() && before.Deadline != after.Deadline {
 		t.Fatalf("deadline changed from %v to %v", before.Deadline, after.Deadline)

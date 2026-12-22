@@ -19,8 +19,6 @@ const statusVerifying = "verifying"
 const (
 	activeApplicationsSQL = `SELECT user_id, recv_at, mode FROM guard_sessions
 WHERE chat_id = ? ORDER BY recv_at DESC, user_id DESC`
-	closedApplicationsSQL = `SELECT id, user_id, result, reason, recv_at, mode, client_error FROM guard_history
-WHERE chat_id = ? AND (recv_at, id) < (?, ?) ORDER BY recv_at DESC, id DESC LIMIT ?`
 	nextHistoryChatSQL = `SELECT chat_id, recv_at FROM guard_history
 WHERE chat_id > ? ORDER BY chat_id, recv_at LIMIT 1`
 	expireHistorySQL = `DELETE FROM guard_history WHERE id IN (
@@ -28,8 +26,22 @@ WHERE chat_id > ? ORDER BY chat_id, recv_at LIMIT 1`
 )`
 )
 
+func closedApplicationsSQL(filter contract.ApplicationFilter) string {
+	var condition string
+	switch filter {
+	case contract.ApprovedApplications:
+		condition = ` AND result = 'approved'`
+	case contract.DeclinedApplications:
+		condition = ` AND result = 'declined'`
+	case contract.OtherApplications:
+		condition = ` AND result NOT IN ('approved', 'declined')`
+	}
+	return `SELECT id, user_id, result, reason, recv_at, mode, client_error FROM guard_history
+WHERE chat_id = ? AND (recv_at, id) < (?, ?)` + condition + ` ORDER BY recv_at DESC, id DESC LIMIT ?`
+}
+
 // Applications reads committed rows only.
-func (g *Guard) Applications(ctx context.Context, chatID int64, before string, limit int) ([]contract.Application, string, error) {
+func (g *Guard) Applications(ctx context.Context, chatID int64, filter contract.ApplicationFilter, before string, limit int) ([]contract.Application, string, error) {
 	at, id := int64(math.MaxInt64), int64(math.MaxInt64)
 	if before != "" {
 		var ok bool
@@ -45,7 +57,7 @@ func (g *Guard) Applications(ctx context.Context, chatID int64, before string, l
 	defer func() { _ = tx.Rollback() }()
 
 	var entries []contract.Application
-	if before == "" {
+	if before == "" && (filter == "" || filter == contract.OtherApplications) {
 		err := readRows(ctx, tx, "guard applications", activeApplicationsSQL, scanActiveApplication, func(a contract.Application) error {
 			entries = append(entries, a)
 			return nil
@@ -57,7 +69,7 @@ func (g *Guard) Applications(ctx context.Context, chatID int64, before string, l
 
 	var last historyCursor
 	closed := 0
-	err = readRows(ctx, tx, "guard history", closedApplicationsSQL, scanClosedApplication, func(row closedApplication) error {
+	err = readRows(ctx, tx, "guard history", closedApplicationsSQL(filter), scanClosedApplication, func(row closedApplication) error {
 		if closed++; closed > limit {
 			return nil
 		}
