@@ -1,6 +1,7 @@
 package chats
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -1105,5 +1106,50 @@ func TestRuntimeProbeReportsAdministratorsWhoMayBan(t *testing.T) {
 	joinDeliveryChat(h, id, 3, models.ChatTypeSupergroup, true)
 	if !h.snapshot(id).State.isPresent() || got.valid() {
 		t.Errorf("report from before the bot left is valid in state %s after it came back", h.snapshot(id).State)
+	}
+}
+
+func TestRuntimeAdministratorChangeStartsProbe(t *testing.T) {
+	t.Parallel()
+	const id, unknownID int64 = -100723, -100724
+	const banning, limited, member, owner = `{"status":"administrator","user":{"id":9},"can_restrict_members":true}`,
+		`{"status":"administrator","user":{"id":9},"can_restrict_members":false}`,
+		`{"status":"member","user":{"id":9}}`, `{"status":"creator","user":{"id":9}}`
+	h := newRuntimeHarness(t, runtimeOptions{beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	for i, tc := range []struct {
+		name, before, after string
+		chatID              int64
+		probes              bool
+		kind                string
+	}{
+		{"promoted", member, banning, id, true, ""},
+		{"may ban now", limited, banning, id, true, ""},
+		{"demoted", banning, member, id, true, ""},
+		{"left as administrator", banning, `{"status":"left","user":{"id":9}}`, id, true, ""},
+		{"ownership transferred", owner, banning, id, true, ""},
+		{"new owner without the right before", limited, owner, id, true, ""},
+		{"joined", `{"status":"left","user":{"id":9}}`, member, id, false, ""},
+		{"other rights changed", banning, `{"status":"administrator","user":{"id":9},"can_restrict_members":true,"can_pin_messages":true}`, id, false, ""},
+		{"promoted without the right", member, limited, id, false, ""},
+		{"promoted in a basic group", member, banning, id, true, "group"},
+		{"promoted in a channel", member, banning, id, false, "channel"},
+		{"banned", member, `{"status":"kicked","user":{"id":9}}`, id, false, ""},
+		{"unknown group", member, banning, unknownID, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var update models.Update
+			raw := fmt.Sprintf(`{"update_id":%d,"chat_member":{"chat":{"id":%d,"type":%q},"from":{"id":8},"date":1,"old_chat_member":%s,"new_chat_member":%s}}`,
+				i+10, tc.chatID, cmp.Or(tc.kind, "supergroup"), tc.before, tc.after)
+			if err := json.Unmarshal([]byte(raw), &update); err != nil {
+				t.Fatal(err)
+			}
+			h.router.Accept(&update, h.now())
+			h.barrier(tc.chatID)
+			if tc.probes {
+				h.nextRequest("getChat").Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+			}
+			h.settleEffects(tc.chatID)
+			h.assertNoRequest()
+		})
 	}
 }

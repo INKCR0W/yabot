@@ -52,6 +52,13 @@ func (c *Chats) handleMemberUpdate(ctx context.Context, sh *dispatch.Shard, u *m
 	})
 }
 
+// handleAdminChange reads the administrators again instead of applying the change, which may be out of order.
+func (c *Chats) handleAdminChange(ctx context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
+	c.enqueueExternal(ctx, sh, keyOf(u.ChatMember.Chat.ID), &eventWork{
+		event: ProbeTriggered{Trigger: ProbeAccess}, reply: func(error) {},
+	})
+}
+
 // SetOwner publishes a verified claim after commit. Claiming as the current owner
 // advances the owner revision without a database write. A stale token returns ErrBusy.
 func (c *Chats) SetOwner(ctx context.Context, chatID, userID int64, token ClaimToken) error {

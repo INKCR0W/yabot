@@ -536,7 +536,7 @@ func TestRuntimePreloadAndMemberOrder(t *testing.T) {
 			h.seedActive(startID+i, 10)
 		}
 	}})
-	if got := h.router.AllowedUpdates(); !slices.Equal(got, []string{"my_chat_member"}) {
+	if got := h.router.AllowedUpdates(); !slices.Equal(got, []string{"my_chat_member", "chat_member"}) {
 		t.Fatalf("allowed updates = %v", got)
 	}
 	startVersion := h.chats.Version()

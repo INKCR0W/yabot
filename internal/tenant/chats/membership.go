@@ -77,6 +77,21 @@ func MemberUpdateOf(update *models.Update) (MemberUpdate, bool) {
 	}, true
 }
 
+// changesAdmins reports whether someone became or stopped being the owner or an administrator who may ban.
+func changesAdmins(update *models.Update) bool {
+	change := update.ChatMember
+	if change == nil || change.Chat.Type != models.ChatTypeGroup && change.Chat.Type != models.ChatTypeSupergroup {
+		return false
+	}
+	before, after := &change.OldChatMember, &change.NewChatMember
+	return mayBan(before) != mayBan(after) ||
+		(before.Type == models.ChatMemberTypeOwner) != (after.Type == models.ChatMemberTypeOwner)
+}
+
+func mayBan(member *models.ChatMember) bool {
+	return member.Administrator != nil && member.Administrator.CanRestrictMembers
+}
+
 func (m Membership) state() (ChatState, RemovedReason) {
 	switch m.Status {
 	case models.ChatMemberTypeAdministrator:

@@ -9,7 +9,7 @@ export const policy = {
     ],
     scope: {
       heading: "服务范围",
-      body: "YaBot 是 Telegram 群管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 加入的频道，“群主”包括频道创建者。YaBot 不为频道提供管理功能，也不会因频道向其创建者发送提示或公告。频道创建者将 YaBot 移出频道后，频道数据按移出群的规则删除。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息，只处理发给它的命令，不保存其他消息内容。",
+      body: "YaBot 是 Telegram 群管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 加入的频道，“群主”包括频道创建者。YaBot 不为频道提供管理功能，也不会因频道向其创建者发送提示或公告。频道创建者将 YaBot 移出频道后，频道数据按移出群的规则删除。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息，只处理发给它的命令，不保存其他消息内容。YaBot 也会收到群成员变化的通知（包括成员的进出和身份变化），只用来发现管理员或群主的变动，不保存通知内容。",
     },
     verification: {
       heading: "Cloudflare Turnstile 人机验证",
@@ -47,7 +47,7 @@ export const policy = {
         },
         {
           heading: "管理权限",
-          body: "默认只有群主可以在 Mini App 里管理群。群主可以授权有封禁权限的管理员，或把个别群成员加入管理白名单。获授权的人可以查看申请记录、申请人详情和黑名单，封禁用户，以及修改黑名单，不能修改设置或删除本群数据。此人每次查看记录、封禁或修改名单时，YaBot 都会向 Telegram 核对其当前的身份。首页列出的群名和运行状态不经此核对。群主授权管理员期间，YaBot 保存有封禁权限的管理员的 Telegram 用户 ID 和记录时间，用于列出其可以管理的群。名单在 YaBot 定期向 Telegram 核对时更新。群主取消授权后，名单立即失效，并在下一次核对时删除。",
+          body: "默认只有群主可以在 Mini App 里管理群。群主可以授权有封禁权限的管理员，或把个别群成员加入管理白名单。获授权的人可以查看申请记录、申请人详情和黑名单，封禁用户，以及修改黑名单，不能修改设置或删除本群数据。此人每次查看记录、封禁或修改名单时，YaBot 都会向 Telegram 核对其当前的身份。首页列出的群名和运行状态不经此核对。群主授权管理员期间，YaBot 保存有封禁权限的管理员的 Telegram 用户 ID 和记录时间，用于列出其可以管理的群。名单在管理员变动时，以及 YaBot 定期向 Telegram 核对时更新。群主取消授权后，名单立即失效，并在下一次核对时删除。",
         },
         {
           heading: "黑名单、命令白名单与管理白名单",
@@ -113,7 +113,7 @@ export const policy = {
     ],
     scope: {
       heading: "Scope",
-      body: "YaBot manages Telegram groups, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels that YaBot has joined, and “group owner” includes channel creators. YaBot provides no management features for channels and sends their creators no notices or announcements about them. After a channel creator removes YaBot, the channel's data is deleted under the same rules as for a group. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages, processes only commands addressed to it, and does not retain the contents of other messages.",
+      body: "YaBot manages Telegram groups, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels that YaBot has joined, and “group owner” includes channel creators. YaBot provides no management features for channels and sends their creators no notices or announcements about them. After a channel creator removes YaBot, the channel's data is deleted under the same rules as for a group. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages, processes only commands addressed to it, and does not retain the contents of other messages. YaBot also receives notices of membership changes, such as people joining, leaving, or changing role. It uses them only to detect changes of admins or the owner and does not store the notices.",
     },
     verification: {
       heading: "Cloudflare Turnstile verification",
@@ -151,7 +151,7 @@ export const policy = {
         },
         {
           heading: "Access",
-          body: "By default, only the group owner can manage a group in the Mini App. The owner can also authorize admins with permission to ban, or add individual group members to the access allowlist. Authorized people can view join request records, applicant details, and the blacklist, ban users, and edit the blacklist. They can’t change settings or delete the group’s data. YaBot checks the person’s current status with Telegram every time they view records, ban someone, or edit the list. The group names and statuses listed on the home page are not part of this check. While the owner authorizes admins, YaBot stores the Telegram user IDs of admins with permission to ban and the time they were recorded, so it can list the groups they can manage. The list is updated when YaBot periodically checks the group with Telegram. If the owner withdraws the authorization, the list stops having any effect at once and is deleted at the next check.",
+          body: "By default, only the group owner can manage a group in the Mini App. The owner can also authorize admins with permission to ban, or add individual group members to the access allowlist. Authorized people can view join request records, applicant details, and the blacklist, ban users, and edit the blacklist. They can’t change settings or delete the group’s data. YaBot checks the person’s current status with Telegram every time they view records, ban someone, or edit the list. The group names and statuses listed on the home page are not part of this check. While the owner authorizes admins, YaBot stores the Telegram user IDs of admins with permission to ban and the time they were recorded, so it can list the groups they can manage. The list is updated when admins change and when YaBot periodically checks the group with Telegram. If the owner withdraws the authorization, the list stops having any effect at once and is deleted at the next check.",
         },
         {
           heading: "Blacklists, command allowlists, and access allowlists",

@@ -32,6 +32,7 @@ const (
 	ErrMembershipChanged chatError = "chats: bot membership changed"
 
 	memberRoute = "my_chat_member"
+	adminRoute  = "chat_member"
 )
 
 type chatError string
@@ -193,6 +194,12 @@ func New(d Deps) (*Chats, error) {
 		},
 		Key:    func(u *models.Update) dispatch.Key { return keyOf(u.MyChatMember.Chat.ID) },
 		Handle: c.handleMemberUpdate,
+	})
+	// Telegram sends every membership change of every group; Match drops the ones that change no administrator.
+	d.Router.Register(dispatch.Route{
+		Name: adminRoute, Kinds: dispatch.KindChatMember.Mask(), Match: changesAdmins,
+		Key:    func(u *models.Update) dispatch.Key { return keyOf(u.ChatMember.Chat.ID) },
+		Handle: c.handleAdminChange,
 	})
 	d.Janitor.Register("chats_probe", 5*time.Second, c.periodicProbe)
 	d.Janitor.Register("chats_idle", time.Hour, c.idleSweep)
