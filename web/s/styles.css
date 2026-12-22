@@ -670,37 +670,39 @@ button.settings-cell:active {
 }
 
 .app-filter {
-  display: flex;
-  gap: 0.5rem;
-  margin-inline: 0.75rem;
-  padding: 0.5rem 0 0.25rem;
-  overflow-x: auto;
-  scrollbar-width: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0.75rem 0.75rem 0;
+  padding: 0.1875rem;
+  border-radius: 0.75rem;
+  background: var(--c-sep);
+  background: color-mix(in srgb, var(--c-hint) 20%, transparent);
 }
 
 .app-filter button {
   position: relative;
-  flex: none;
-  min-height: 2.25rem;
-  padding: 0 0.875rem;
+  min-height: 2.375rem;
+  padding: 0;
   border: 0;
-  border-radius: 1.125rem;
-  background: var(--c-card);
+  border-radius: 0.5625rem;
+  background: none;
   color: var(--c-text);
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-/* Extends the touch target to 44px without making the chip taller. */
+/* The bar's padding belongs to the touch target too. */
 .app-filter button::after {
   position: absolute;
-  inset: -0.25rem 0;
+  inset: -0.1875rem 0;
   content: "";
 }
 
 .app-filter button[aria-pressed="true"] {
-  background: var(--c-btn);
-  color: var(--c-btn-text);
+  background: var(--c-card);
+  box-shadow: 0 0.0625rem 0.1875rem rgb(0 0 0 / 12%);
+  font-weight: 600;
 }
 
 .settings-bar.stats-placeholder {
