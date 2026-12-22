@@ -218,9 +218,13 @@ it("opens the claim page when adding is refused", async () => {
   expect(stack.value.map(({ page }) => page.kind)).toEqual(["home", "claim"]);
 });
 
-it("asks for the admins only on the access allowlist", () => {
-  render(h(ListsPage, { chatID: 1, list: "blacklist" }));
-  expect(requests.map(({ request }) => request)).toEqual(["GET /blacklist"]);
+it.each([
+  ["blacklist", ["GET /blacklist"]],
+  ["operators", ["GET /operators", "GET /admins"]],
+  ["managers", ["GET /managers", "GET /admins"]],
+] as const)("asks for the admins only on allowlists: %s", (kind, expected) => {
+  render(h(ListsPage, { chatID: 1, list: kind }));
+  expect(requests.map(({ request }) => request).sort()).toEqual([...expected].sort());
 });
 
 it("searches the loaded admins", async () => {

@@ -42,7 +42,7 @@ export function ListsPage({ chatID, list }: { chatID: number; list: ListKind }) 
       namesPath={chatPath(chatID, "/names")}
       title={text[list]}
       chatID={chatID}
-      adminsPath={list === "managers" ? chatPath(chatID, "/admins") : undefined}
+      adminsPath={list === "blacklist" ? undefined : chatPath(chatID, "/admins")}
     />
   );
 }
