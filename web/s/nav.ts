@@ -3,7 +3,7 @@ import type { LanguageChoice } from "./language";
 import type { FormState } from "./patch";
 import type { RenderedSpec } from "./schema/types";
 
-export type ListKind = "blacklist" | "operators";
+export type ListKind = "blacklist" | "operators" | "managers";
 
 export type Page =
   | { kind: "home" }
@@ -12,7 +12,7 @@ export type Page =
   | { kind: "feature"; chatID: number; spec: RenderedSpec; form: Signal<FormState> }
   | { kind: "copySettings"; chatID: number }
   | { kind: "lists"; chatID: number; list: ListKind }
-  | { kind: "applications"; chatID: number }
+  | { kind: "applications"; chatID: number; canEditSettings: boolean }
   | { kind: "claim"; chatID: number }
   | { kind: "purged" }
   | { kind: "myData" }

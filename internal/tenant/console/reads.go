@@ -32,7 +32,16 @@ type chatDetails struct {
 	BlockedTotal  int64           `json:"blocked_total"`
 	BlockedToday  int64           `json:"blocked_today"`
 	Verifying     int             `json:"verifying"`
+	Role          role            `json:"role"`
+	RetentionDays int             `json:"retention_days"`
 }
+
+type role string
+
+const (
+	roleOwner   role = "owner"
+	roleManager role = "manager"
+)
 
 type summary struct {
 	Feature string   `json:"feature"`
@@ -43,21 +52,29 @@ type summary struct {
 func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 	identity, _ := api.IdentityFrom(r.Context())
 	refs := c.deps.Authz.ChatsOf(identity.UserID)
-	entries := make([]chatListEntry, 0, len(refs))
-	ids := make([]int64, 0, len(refs))
-	for _, ref := range refs {
-		ids = append(ids, ref.ID)
-		entries = append(entries, chatListEntry{
-			ID: ref.ID, Title: ref.Title, Type: ref.Type, State: ref.State, GuardAssigned: ref.GuardAssigned,
-		})
+	ids := make([]int64, len(refs))
+	for i, ref := range refs {
+		ids[i] = ref.ID
 	}
 	isMaintainer := c.deps.Maintainer(identity.UserID)
 	c.deps.API.WriteJSON(w, http.StatusOK, struct {
 		Chats      []chatListEntry `json:"chats"`
+		Shared     []chatListEntry `json:"shared"`
 		Maintainer bool            `json:"maintainer"`
 		Language   string          `json:"language"`
 		Stats      *contract.Stats `json:"stats,omitempty"`
-	}{Chats: entries, Maintainer: isMaintainer, Language: c.deps.Prefs.Language(identity.UserID), Stats: c.listStats(r, ids)})
+	}{
+		Chats: listEntries(refs), Shared: listEntries(c.deps.Authz.SharedWith(identity.UserID)),
+		Maintainer: isMaintainer, Language: c.deps.Prefs.Language(identity.UserID), Stats: c.listStats(r, ids),
+	})
+}
+
+func listEntries(refs []authz.ChatRef) []chatListEntry {
+	entries := make([]chatListEntry, len(refs))
+	for i, ref := range refs {
+		entries[i] = chatListEntry{ID: ref.ID, Title: ref.Title, Type: ref.Type, State: ref.State, GuardAssigned: ref.GuardAssigned}
+	}
+	return entries
 }
 
 func (c *Console) listStats(r *http.Request, ids []int64) *contract.Stats {
@@ -74,27 +91,23 @@ func (c *Console) listStats(r *http.Request, ids []int64) *contract.Stats {
 	return &stats
 }
 
-type viewResponse func(chats.ChatSnapshot) any
+type viewResponse func(authz.Grant) any
 
-type viewReader func(*http.Request, int64) (viewResponse, error)
+type viewReader func(*http.Request, int64, authz.Grant) (viewResponse, error)
 
-func (c *Console) withView(read viewReader) http.HandlerFunc {
-	return c.serveView(read, false)
+func (c *Console) withView(op authz.Op, read viewReader) http.HandlerFunc {
+	return c.serveView(op, read, false)
 }
 
-// withRefreshedView asks chats to recheck facts that Telegram does not push before answering.
-func (c *Console) withRefreshedView(read viewReader) http.HandlerFunc {
-	return c.serveView(read, true)
-}
-
-func (c *Console) serveView(read viewReader, refresh bool) http.HandlerFunc {
+// With refresh set, chats rechecks facts that Telegram does not push before the answer.
+func (c *Console) serveView(op authz.Op, read viewReader, refresh bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
 			c.writeError(w, r, 0, errBadRequest, nil)
 			return
 		}
-		response, err := c.loadView(r, chatID, read, refresh)
+		response, err := c.loadView(r, chatID, op, read, refresh)
 		if err != nil {
 			c.writeAuthzError(w, r, chatID, err)
 			return
@@ -103,17 +116,16 @@ func (c *Console) serveView(read viewReader, refresh bool) http.HandlerFunc {
 	}
 }
 
-func (c *Console) loadView(r *http.Request, chatID int64, read viewReader, refresh bool) (any, error) {
-	const group = ""
+func (c *Console) loadView(r *http.Request, chatID int64, op authz.Op, read viewReader, refresh bool) (any, error) {
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
-	if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View); err != nil {
+	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", op)
+	if err != nil {
 		return nil, err
 	}
-	buildResponse, readErr := read(r, chatID)
+	buildResponse, readErr := read(r, chatID, grant)
 	// Recheck even after a failed read so that a caller who lost access learns nothing from the outcome.
-	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View)
-	if err != nil {
+	if grant, err = c.deps.Authz.Recheck(ctx, identity.UserID, chatID, op, grant.Basis); err != nil {
 		return nil, err
 	}
 	if readErr != nil {
@@ -122,33 +134,39 @@ func (c *Console) loadView(r *http.Request, chatID int64, read viewReader, refre
 	if refresh {
 		c.deps.Chats.RefreshForView(ctx, chatID)
 		// The Probe may have changed the owner or state, so authorize the refreshed snapshot.
-		if grant, err = c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.View); err != nil {
+		if grant, err = c.deps.Authz.Recheck(ctx, identity.UserID, chatID, op, grant.Basis); err != nil {
 			return nil, err
 		}
 	}
-	return buildResponse(grant.Chat), nil
+	return buildResponse(grant), nil
 }
 
-func (c *Console) chatDetail(r *http.Request, chatID int64) (viewResponse, error) {
+func (c *Console) chatDetail(r *http.Request, chatID int64, grant authz.Grant) (viewResponse, error) {
 	total, today, err := c.deps.Stats.Blocked(r.Context(), chatID)
 	if err != nil {
 		return nil, err
 	}
 	verifying := c.deps.Stats.Verifying(chatID)
 	lang := api.RequestLanguage(r)
-	summaries := make([]summary, 0, len(c.deps.Summarizers))
-	for _, summarizer := range c.deps.Summarizers {
+	userRole, summarizers := roleOwner, c.deps.Summarizers
+	if grant.Manager() {
+		userRole, summarizers = roleManager, nil
+	}
+	summaries := make([]summary, 0, len(summarizers))
+	for _, summarizer := range summarizers {
 		value, present := summarizer.Summary(r.Context(), chatID, lang)
 		if present {
 			lines := append(make([]string, 0, len(value.Lines)), value.Lines...)
 			summaries = append(summaries, summary{Feature: value.Feature, Title: value.Title, Lines: lines})
 		}
 	}
-	return func(chat chats.ChatSnapshot) any {
+	retentionDays := c.deps.Applications.RetentionDays(chatID)
+	return func(grant authz.Grant) any {
+		chat := grant.Chat
 		return chatDetails{
 			ID: chat.ChatID, Title: chat.Title, State: chat.State, BotRights: botRights(chat.BotRights),
 			GuardAssigned: chat.GuardAssigned, Summaries: summaries,
-			BlockedTotal: total, BlockedToday: today, Verifying: verifying,
+			BlockedTotal: total, BlockedToday: today, Verifying: verifying, Role: userRole, RetentionDays: retentionDays,
 		}
 	}, nil
 }
@@ -165,7 +183,7 @@ func botRights(rights chats.BotRights) map[string]bool {
 	}
 }
 
-func (c *Console) chatSettings(r *http.Request, chatID int64) (viewResponse, error) {
+func (c *Console) chatSettings(r *http.Request, chatID int64, _ authz.Grant) (viewResponse, error) {
 	schema := c.deps.Settings.Render(chatID, api.RequestLanguage(r))
-	return func(chats.ChatSnapshot) any { return schema }, nil
+	return func(authz.Grant) any { return schema }, nil
 }

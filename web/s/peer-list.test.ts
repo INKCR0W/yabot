@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addablePeerID, formatPeerRow, needsName, parsePeerRef, peerTitle, removalMessage } from "./peer-list";
+import { addablePeerID, filterAdmins, formatPeerRow, needsName, parsePeerRef, peerTitle, removalMessage } from "./peer-list";
 import type { PeerListEntry } from "./peer-list";
 
 describe("parsePeerRef", () => {
@@ -55,6 +55,21 @@ describe("peerTitle", () => {
     [{ id: 23, name: "", username: "ada" }, "23"],
   ])("formats %o", (peer, expected) => {
     expect(peerTitle(peer)).toBe(expected);
+  });
+});
+
+describe("filterAdmins", () => {
+  const admins = [{ id: 7120045531, name: "Lin", username: "" }, { id: 7120045537, name: "陈小鱼", username: "Example_Fish" }];
+  it.each([
+    ["", [7120045531, 7120045537]],
+    [" lIN ", [7120045531]],
+    ["小鱼", [7120045537]],
+    ["example_f", [7120045537]],
+    ["@example", [7120045537]],
+    ["5537", [7120045537]],
+    ["nobody", []],
+  ])("finds %j", (query, ids) => {
+    expect(filterAdmins(admins, query).map(({ id }) => id)).toEqual(ids);
   });
 });
 

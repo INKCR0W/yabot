@@ -18,7 +18,7 @@ import { LoadError, PageTitle } from "./common";
 
 const firstPageRows = 8;
 
-export function ApplicationsPage({ chatID }: { chatID: number }) {
+export function ApplicationsPage({ chatID, canEditSettings }: { chatID: number; canEditSettings: boolean }) {
   const text = settingsText();
   const origin = useContext(EntryContext);
   const navigate = useNavigate();
@@ -70,13 +70,13 @@ export function ApplicationsPage({ chatID }: { chatID: number }) {
             </button>
           ))}
         </div>
-        <ApplicationList key={filter} pager={pager} names={names} filtered={filter !== "all"} onOpen={(entry, row) => {
+        <ApplicationList canEditSettings={canEditSettings} key={filter} pager={pager} names={names} filtered={filter !== "all"} onOpen={(entry, row) => {
           opener.current = row;
           setOpened(entry);
         }} />
       </div>
       {opened && (
-        <ApplicantSheet key={`${opened.id}-${opened.requested_at}`} chatID={chatID} entry={opened}
+        <ApplicantSheet key={`${opened.id}-${opened.requested_at}`} chatID={chatID} canEditSettings={canEditSettings} entry={opened}
           listName={names.names.value.get(opened.id)?.name} onClose={closeDetail} onChanged={() => void currentPager.current?.load(null)} />
       )}
     </>
@@ -84,13 +84,14 @@ export function ApplicationsPage({ chatID }: { chatID: number }) {
 }
 
 type ApplicationListProps = {
+  canEditSettings: boolean;
   pager: Pager<ApplicationPage, string>;
   names: Names;
   filtered: boolean;
   onOpen: (entry: Application, row: HTMLElement) => void;
 };
 
-function ApplicationList({ pager, names, filtered, onOpen }: ApplicationListProps) {
+function ApplicationList({ canEditSettings, pager, names, filtered, onOpen }: ApplicationListProps) {
   const text = settingsText();
   const lang = language();
   const skeletonShown = useRef(false);
@@ -116,7 +117,7 @@ function ApplicationList({ pager, names, filtered, onOpen }: ApplicationListProp
         {days.map((day, index) => {
           const last = index === days.length - 1;
           return (
-            <Section key={day.label} header={day.label} footer={last ? text.applicationsFooter(current.retention_days) : undefined}>
+            <Section key={day.label} header={day.label} footer={last ? text.applicationsFooter(current.retention_days, canEditSettings) : undefined}>
               {day.entries.map(entry => {
                 const status = statusLabel(entry.status, lang);
                 return (

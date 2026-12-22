@@ -26,6 +26,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/access"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/console"
@@ -154,18 +155,22 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if err != nil {
 		return nil, err
 	}
+	managers, err := access.New(access.Deps{Lists: lists, Erasure: gate, Log: log})
+	if err != nil {
+		return nil, err
+	}
 	lateGuard := &guardPurger{}
 	view, err := chats.New(chats.Deps{
 		Store: db, Dispatcher: d, Router: router, Sender: outbound, Notifier: notifier, Banned: lists.Banned,
 		Janitor: jobs, Purgers: []contract.ChatPurger{registry, lateGuard, lists}, Catalog: catalog,
-		UserLanguage: preferences.Language, Erasure: gate, Log: log, Metrics: set,
+		UserLanguage: preferences.Language, ObserveAdmins: managers.ObserveAdmins, Erasure: gate, Log: log, Metrics: set,
 		BotID: a.me.ID, BotUsername: a.me.Username, AcceptNewChats: cfg.Tenant.AcceptNewChats,
 		RemovedRetention: cfg.Retention.RemovedChat.Std(), IdleLeaveAfter: cfg.Tenant.IdleLeaveAfter.Std(),
 	})
 	if err != nil {
 		return nil, err
 	}
-	access, err := authz.New(authz.Deps{Chats: view, Reporter: view, Sender: outbound, Log: log, Metrics: set})
+	authorizer, err := authz.New(authz.Deps{Chats: view, Managers: managers, Reporter: view, Sender: outbound, Log: log, Metrics: set})
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +245,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	lateGuard.guard = joins
 	bans, err := moderation.New(moderation.Deps{
-		Authz: access, Lists: lists, DeclinePending: joins.DeclineBlacklisted, Chats: view, Sender: outbound,
+		Authz: authorizer, Lists: lists, DeclinePending: joins.DeclineBlacklisted, Chats: view, Sender: outbound,
 	})
 	if err != nil {
 		return nil, err
@@ -249,7 +254,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	summarizers := []contract.Summarizer{joins}
 	if cfg.Telegram.Commands {
 		groupCommands, err := commands.New(commands.Deps{
-			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access, Lists: lists, Moderation: bans,
+			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: authorizer, Lists: lists, Moderation: bans,
 			Settings: registry, Catalog: catalog, UserLanguage: preferences.Language, BotID: a.me.ID,
 			BotUsername: a.me.Username, PublicBaseURL: h.PublicBaseURL, Log: log, Metrics: set,
 		})
@@ -258,12 +263,16 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		}
 		summarizers = append(summarizers, groupCommands)
 	}
+	if err := managers.RegisterSettings(registry, catalog); err != nil {
+		return nil, err
+	}
+	summarizers = append(summarizers, managers)
 
 	owners, err := console.New(console.Deps{
-		API: miniApp, Authz: access, Chats: view, Settings: registry, Lists: lists, Moderation: bans, Sender: outbound, Erasure: gate,
+		API: miniApp, Authz: authorizer, Chats: view, Settings: registry, Lists: lists, Moderation: bans, Sender: outbound, Erasure: gate,
 		Prefs: preferences, Summarizers: summarizers, Applications: joins, Stats: joins,
 		// Guard runs first because its call time sets the cutoff for deleting applications.
-		UserErasers: []contract.UserEraser{joins, view, registry, preferences},
+		UserErasers: []contract.UserEraser{joins, view, registry, preferences, lists},
 		Maintainer:  maintainers.IsMaintainer,
 		Log:         log, Metrics: set,
 	})

@@ -3,6 +3,7 @@ import { useEffect } from "preact/hooks";
 import { tg } from "../../shared/tg";
 import { Cell, FullPage, Section } from "../components";
 import { ChatListCell } from "../components/chat-list-cell";
+import type { ChatEntry } from "../components/chat-list-cell";
 import { ListSkeleton } from "../components/loading";
 import { GroupIcon } from "../icons";
 import { choiceLabel } from "../language";
@@ -64,6 +65,21 @@ function StatsCard({ days }: { days: DailyStats[] }) {
   );
 }
 
+export function ChatSection({ header, chats }: { header: string; chats: ChatEntry[] }) {
+  const navigate = useNavigate();
+  return (
+    <Section header={header}>
+      {chats.map(chat => (
+        <ChatListCell
+          key={chat.id}
+          chat={chat}
+          onClick={() => navigate({ type: "push", page: { kind: "chat", chatID: chat.id } })}
+        />
+      ))}
+    </Section>
+  );
+}
+
 export function HomePage() {
   const text = settingsText();
   const { load, reload, refresh } = useLoad(loadMyChats, "home");
@@ -79,23 +95,13 @@ export function HomePage() {
     return <LoadError message={state.message} onRetry={reload} />;
   }
 
-  const { chats, maintainer, language = "", stats } = state.data;
+  const { chats, shared, maintainer, language = "", stats } = state.data;
   return (
     <>
       {stats && <StatsCard days={stats.days} />}
-      {chats.length === 0
-        ? <FullPage icon={<GroupIcon />} title={text.emptyTitle} message={text.emptyHint} />
-        : (
-          <Section header={text.myChats}>
-            {chats.map(chat => (
-              <ChatListCell
-                key={chat.id}
-                chat={chat}
-                onClick={() => navigate({ type: "push", page: { kind: "chat", chatID: chat.id } })}
-              />
-            ))}
-          </Section>
-        )}
+      {chats.length === 0 && shared.length === 0 && <FullPage icon={<GroupIcon />} title={text.emptyTitle} message={text.emptyHint} />}
+      {chats.length > 0 && <ChatSection header={text.myChats} chats={chats} />}
+      {shared.length > 0 && <ChatSection header={text.sharedChats} chats={shared} />}
       <Section header={text.other}>
         <Cell
           title={text.language}

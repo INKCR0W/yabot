@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
@@ -25,7 +25,7 @@ type applicationPage struct {
 	RetentionDays int                `json:"retention_days"`
 }
 
-func (c *Console) readApplications(r *http.Request, chatID int64) (viewResponse, error) {
+func (c *Console) readApplications(r *http.Request, chatID int64, _ authz.Grant) (viewResponse, error) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return nil, errBadRequest
@@ -45,5 +45,5 @@ func (c *Console) readApplications(r *http.Request, chatID int64) (viewResponse,
 	for _, entry := range entries {
 		page.Entries = append(page.Entries, toApplicationEntry(entry))
 	}
-	return func(chats.ChatSnapshot) any { return page }, nil
+	return func(authz.Grant) any { return page }, nil
 }

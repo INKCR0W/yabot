@@ -15,6 +15,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/tenant/access"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
@@ -40,7 +41,9 @@ type Deps struct {
 	}
 	Authz interface {
 		Authorize(context.Context, int64, int64, string, authz.Op) (authz.Grant, error)
+		Recheck(ctx context.Context, userID, chatID int64, op authz.Op, basis access.Basis) (authz.Grant, error)
 		ChatsOf(userID int64) []authz.ChatRef
+		SharedWith(userID int64) []authz.ChatRef
 		ConfirmOwner(ctx context.Context, userID, chatID int64) (creator, anonymous bool, err error)
 	}
 	Chats interface {
@@ -51,6 +54,8 @@ type Deps struct {
 		SetOwner(ctx context.Context, chatID, userID int64, token chats.ClaimToken) error
 		// RefreshForView waits a bounded time for a fresh Probe and reports nothing.
 		RefreshForView(ctx context.Context, chatID int64)
+		// RefreshAdmins does the same without a rate limit.
+		RefreshAdmins(ctx context.Context, chatID int64)
 	}
 	Settings interface {
 		Render(chatID int64, lang string) settings.Schema
@@ -130,24 +135,32 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/me/chats", Handler: http.HandlerFunc(c.listChats)},
 		{Method: http.MethodPut, Path: "/me/language", Handler: http.HandlerFunc(c.setLanguage)},
 		{Method: http.MethodPost, Path: "/chats/{id}/claim", Handler: http.HandlerFunc(c.claimChat)},
-		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.withRefreshedView(c.chatDetail)},
-		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(c.chatSettings)},
+		{Method: http.MethodGet, Path: "/chats/{id}", Handler: c.serveView(authz.Read, c.chatDetail, true)},
+		{Method: http.MethodGet, Path: "/chats/{id}/settings", Handler: c.withView(authz.View, c.chatSettings)},
 		{Method: http.MethodPut, Path: "/chats/{id}/settings/{feature}", Handler: http.HandlerFunc(c.patchSettings)},
 		{Method: http.MethodPost, Path: "/chats/{id}/settings/copy", Handler: http.HandlerFunc(c.copySettings)},
 		{Method: http.MethodPost, Path: "/chats/{id}/applicants/{user_id}/ban", Handler: http.HandlerFunc(c.banUser)},
 		{Method: http.MethodPost, Path: "/chats/{id}/purge", Handler: http.HandlerFunc(c.purgeChat)},
 		{Method: http.MethodPost, Path: "/me/delete", Handler: http.HandlerFunc(c.deleteUser)},
-		{Method: http.MethodGet, Path: "/chats/{id}/peers/{user_id}", Handler: c.withView(c.previewPeer)},
-		{Method: http.MethodGet, Path: "/chats/{id}/applications", Handler: c.withView(c.readApplications)},
-		{Method: http.MethodGet, Path: "/chats/{id}/names", Handler: c.withView(c.readNames)},
-		{Method: http.MethodGet, Path: "/chats/{id}/applicants/{user_id}", Handler: c.withView(c.readApplicant)},
-		{Method: http.MethodGet, Path: "/chats/{id}/members", Handler: c.withView(c.readMembers)},
+		{Method: http.MethodGet, Path: "/chats/{id}/peers/{user_id}", Handler: c.withView(authz.Read, c.previewPeer)},
+		{Method: http.MethodGet, Path: "/chats/{id}/applications", Handler: c.withView(authz.Read, c.readApplications)},
+		{Method: http.MethodGet, Path: "/chats/{id}/names", Handler: c.withView(authz.Read, c.readNames)},
+		{Method: http.MethodGet, Path: "/chats/{id}/applicants/{user_id}", Handler: c.withView(authz.Read, c.readApplicant)},
+		{Method: http.MethodGet, Path: "/chats/{id}/members", Handler: c.withView(authz.Read, c.readMembers)},
+		{Method: http.MethodGet, Path: "/chats/{id}/admins", Handler: c.withView(authz.View, c.readAdmins)},
 	}
-	for _, kind := range [...]peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
-		path := "/chats/{id}/" + string(kind)
-		edit := c.editList(kind)
+	for _, list := range [...]struct {
+		kind       peerlist.Kind
+		read, edit authz.Op
+	}{
+		{peerlist.Blacklist, authz.Read, authz.Moderate},
+		{peerlist.Operators, authz.View, authz.Edit},
+		{peerlist.Managers, authz.View, authz.Edit},
+	} {
+		path := "/chats/{id}/" + string(list.kind)
+		edit := c.editList(list.kind, list.edit)
 		routes = append(routes,
-			api.Route{Method: http.MethodGet, Path: path, Handler: c.withView(c.readList(kind))},
+			api.Route{Method: http.MethodGet, Path: path, Handler: c.withView(list.read, c.readList(list.kind))},
 			api.Route{Method: http.MethodPut, Path: path + "/{user_id}", Handler: edit},
 			api.Route{Method: http.MethodDelete, Path: path + "/{user_id}", Handler: edit},
 		)

@@ -383,6 +383,11 @@ button.settings-cell:active {
   opacity: 1;
 }
 
+/* Lets the longest placeholder fit a 320 px screen. */
+.settings-peer-search::placeholder {
+  font-size: 0.9375rem;
+}
+
 .settings-peer-input-row [aria-invalid="true"] {
   border-color: var(--c-danger);
 }
@@ -410,6 +415,10 @@ button.settings-cell:active {
 .settings-peer-row .settings-cell-value {
   display: flex;
   align-self: stretch;
+}
+
+.settings-peer-added {
+  align-self: center;
 }
 
 .settings-peer-more {

@@ -59,7 +59,7 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 		if !canLeaveForPurge(s.next.Record.State, s.next.Record.PurgeRequested) {
 			return
 		}
-	case ProbeViewed:
+	case ProbeViewed, ProbeAccess:
 		if !s.next.Record.State.isPresent() {
 			return
 		}
@@ -70,7 +70,7 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 
 	probe := &s.next.Probe
 	if probe.InFlight.Trigger != "" {
-		if trigger == ProbeTransition {
+		if trigger == ProbeTransition || trigger == ProbeAccess {
 			probe.Pending = true
 			if actions.Onboarding {
 				probe.PendingActions.Onboarding = true
@@ -89,7 +89,7 @@ func (s *step) triggerProbe(trigger ProbeTrigger, actions FollowUp) {
 	if trigger == ProbeViewed {
 		interval = ViewedProbeInterval
 	}
-	if trigger != ProbeTransition && within(s.now, probe.LastStarted, interval) {
+	if trigger != ProbeTransition && trigger != ProbeAccess && within(s.now, probe.LastStarted, interval) {
 		s.effects = append(s.effects, Metric{Kind: ProbeLimited, Trigger: trigger})
 		if actions.Idle {
 			probe.IdlePending = true

@@ -13,7 +13,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
@@ -56,7 +56,7 @@ type applicantDetail struct {
 
 // readApplicant answers only for users with an application in this chat, so the endpoint cannot be used to read
 // the profile of an arbitrary user. A valid ID without one gets 404 without a Telegram call.
-func (c *Console) readApplicant(r *http.Request, chatID int64) (viewResponse, error) {
+func (c *Console) readApplicant(r *http.Request, chatID int64, _ authz.Grant) (viewResponse, error) {
 	userID, err := strconv.ParseInt(r.PathValue("user_id"), 10, 64)
 	if err != nil || userID <= 0 || userID > peerlist.MaxPeerID {
 		return nil, errBadRequest
@@ -77,7 +77,7 @@ func (c *Console) readApplicant(r *http.Request, chatID int64) (viewResponse, er
 	c.reportMigration(chatID, []peerlist.NameResult{{Result: memberResult}})
 	detail.Profile = buildProfile(member, info)
 	detail.Blacklisted = c.deps.Lists.Listed(peerlist.Blacklist, chatID, userID)
-	return func(chats.ChatSnapshot) any { return detail }, nil
+	return func(authz.Grant) any { return detail }, nil
 }
 
 // lookupApplicant runs getChatMember in the chat and getChat for the user concurrently as Interactive requests

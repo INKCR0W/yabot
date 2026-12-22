@@ -548,6 +548,11 @@ func TestCopyReplacesTheWholeValueOnce(t *testing.T) {
 	if got := countRows(t, s, `SELECT count(*) FROM settings_audit WHERE chat_id = 2`); got != 2 {
 		t.Errorf("target audit rows = %d, want the first save and one copy", got)
 	}
+	r.features["sample"].NotCopied = true
+	if err := r.Copy(t.Context(), 3, 2, actor, alwaysValid); err != nil || h.Get(2) != want {
+		t.Errorf("copy of a feature that is not copied = %v with %+v, want no change", err, h.Get(2))
+	}
+	r.features["sample"].NotCopied = false
 	// Copying defaults over a customized chat resets it.
 	if err := r.Copy(t.Context(), 3, 2, actor, alwaysValid); err != nil {
 		t.Fatal(err)

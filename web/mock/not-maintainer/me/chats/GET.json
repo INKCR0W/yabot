@@ -2,6 +2,7 @@
   "status": 200,
   "body": {
     "chats": [],
+    "shared": [],
     "maintainer": true,
     "language": ""
   }

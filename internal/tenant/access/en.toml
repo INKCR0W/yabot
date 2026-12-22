@@ -1,0 +1,6 @@
+[settings]
+title = "Access"
+who = "Who can manage this group"
+who_help = "Others can only view join requests and applicant details, ban people and take them off the blacklist. They can't change settings or allowlists, or delete data."
+owner = "Group owner only"
+admins = "Group owner and admins with permission to ban"

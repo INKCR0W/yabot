@@ -115,6 +115,7 @@ function ProfileRows({ profile }: { profile: ApplicantProfile }) {
 
 type ApplicantSheetProps = {
   chatID: number;
+  canEditSettings: boolean;
   entry: Application;
   // The name the list already shows, used when the profile has no name.
   listName?: string;
@@ -124,7 +125,7 @@ type ApplicantSheetProps = {
   onChanged: () => void;
 };
 
-export function ApplicantSheet({ chatID, entry, listName, onClose, onChanged }: ApplicantSheetProps) {
+export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClose, onChanged }: ApplicantSheetProps) {
   const text = settingsText();
   const lang = language();
   const now = new Date();
@@ -358,7 +359,7 @@ export function ApplicantSheet({ chatID, entry, listName, onClose, onChanged }: 
           </SheetSection>
         )}
         {data && (
-          <SheetSection header={text.applicantHistory(data.applications.length)} footer={text.applicationsFooter(data.retention_days)}>
+          <SheetSection header={text.applicantHistory(data.applications.length)} footer={text.applicationsFooter(data.retention_days, canEditSettings)}>
             {data.applications.map((application, index) => {
               const note = reasonText(application, lang);
               return (

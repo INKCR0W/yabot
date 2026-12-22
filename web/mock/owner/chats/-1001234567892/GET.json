@@ -17,6 +17,8 @@
     "blocked_total": 0,
     "blocked_today": 0,
     "verifying": 0,
+    "role": "owner",
+    "retention_days": 30,
     "summaries": [
       {
         "feature": "guard",
@@ -30,6 +32,13 @@
         "title": "群管理命令",
         "lines": [
           "群主和有封禁权限的管理员"
+        ]
+      },
+      {
+        "feature": "access",
+        "title": "管理权限",
+        "lines": [
+          "仅群主"
         ]
       }
     ]

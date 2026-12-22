@@ -7,6 +7,8 @@
     "guard_assigned": false,
     "blocked_total": 152069,
     "blocked_today": 12844,
+    "role": "owner",
+    "retention_days": 30,
     "summaries": [
       { "feature": "guard", "title": "入群验证", "lines": ["Turnstile", "限时 5 分钟"] }
     ]

@@ -13,14 +13,20 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/tenant/access"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 )
 
 type Op uint8
 
 const (
+	// View and Edit are for the owner only. Edit confirms the ownership with Telegram.
 	View Op = iota + 1
 	Edit
+	// Read and Moderate are open to managers too, whose standing in the group is confirmed with Telegram every time.
+	// For the owner they are the same as View and Edit.
+	Read
+	Moderate
 )
 
 const (
@@ -34,11 +40,16 @@ type authzError string
 func (e authzError) Error() string { return string(e) }
 
 // Grant.Public is true only for an Edit confirmed with is_anonymous=false.
-// Grant.Chat is the snapshot used for the authorization decision.
+// Grant.Basis is None for the owner.
+// Grant.Chat is the snapshot used for the authorization decision, taken before the Telegram check.
 type Grant struct {
 	Public bool
+	Basis  access.Basis
 	Chat   chats.ChatSnapshot
 }
+
+// Manager reports whether the user is someone other than the owner.
+func (g Grant) Manager() bool { return g.Basis != access.None }
 
 type ChatRef = chats.ChatRef
 
@@ -46,6 +57,11 @@ type Deps struct {
 	Chats interface {
 		State(chatID int64) (chats.ChatSnapshot, bool)
 		OwnedBy(userID int64) []ChatRef
+	}
+	// Managers holds who the owners let manage their groups. Without it only owners pass.
+	Managers interface {
+		Basis(chatID, userID int64) access.Basis
+		ChatsOf(userID int64) []int64
 	}
 	// Reporter methods must be non-blocking.
 	Reporter interface {
@@ -80,29 +96,84 @@ func New(deps Deps) (*Authz, error) {
 func (z *Authz) Authorize(ctx context.Context, userID, chatID int64, group string, op Op) (grant Grant, err error) {
 	defer func() { z.observeDecision(ctx, userID, chatID, op, err) }()
 
-	snapshot, exists := z.deps.Chats.State(chatID)
-	if !exists || snapshot.Type == models.ChatTypeChannel || snapshot.OwnerID == 0 || snapshot.OwnerID != userID {
-		return Grant{}, ErrForbidden
+	grant, err = z.known(userID, chatID, op)
+	if err != nil {
+		return Grant{}, err
 	}
-	switch snapshot.State {
-	case chats.Onboarding:
-		return Grant{}, ErrBotNotAdmin
-	case chats.Active, chats.Degraded:
-	default:
-		return Grant{}, ErrForbidden
-	}
-	switch op {
-	case View:
-		return Grant{Chat: snapshot}, nil
-	case Edit:
-		public, err := z.authorizeEdit(ctx, userID, chatID)
-		if err != nil {
+	switch {
+	case grant.Manager():
+		if err := z.confirmManager(ctx, userID, chatID, grant.Basis); err != nil {
 			return Grant{}, err
 		}
-		return Grant{Public: public, Chat: snapshot}, nil
-	default:
+	case op == Edit || op == Moderate:
+		if grant.Public, err = z.authorizeEdit(ctx, userID, chatID); err != nil {
+			return Grant{}, err
+		}
+	}
+	return grant, nil
+}
+
+// Recheck repeats the part of Authorize that needs no Telegram call, for use after a grant. Only the basis of that
+// grant counts, because Telegram confirmed no other.
+func (z *Authz) Recheck(ctx context.Context, userID, chatID int64, op Op, basis access.Basis) (Grant, error) {
+	grant, err := z.known(userID, chatID, op)
+	if err == nil && grant.Basis != basis {
+		grant, err = Grant{}, ErrForbidden
+	}
+	z.observeDecision(ctx, userID, chatID, op, err)
+	return grant, err
+}
+
+func (z *Authz) known(userID, chatID int64, op Op) (Grant, error) {
+	snapshot, exists := z.deps.Chats.State(chatID)
+	if !exists || snapshot.Type == models.ChatTypeChannel || userID == 0 || op < View || op > Moderate {
 		return Grant{}, ErrForbidden
 	}
+	usable := snapshot.State == chats.Active || snapshot.State == chats.Degraded
+	if snapshot.OwnerID == userID {
+		switch {
+		case usable:
+			return Grant{Chat: snapshot}, nil
+		case snapshot.State == chats.Onboarding:
+			return Grant{}, ErrBotNotAdmin
+		}
+		return Grant{}, ErrForbidden
+	}
+	if usable && z.deps.Managers != nil && (op == Read || op == Moderate) {
+		if basis := z.deps.Managers.Basis(chatID, userID); basis != access.None {
+			return Grant{Basis: basis, Chat: snapshot}, nil
+		}
+	}
+	return Grant{}, ErrForbidden
+}
+
+func (z *Authz) confirmManager(ctx context.Context, userID, chatID int64, basis access.Basis) error {
+	member, err := z.Member(ctx, userID, chatID)
+	switch {
+	case err != nil:
+		return err
+	case basis == access.Listed && member.Present, basis == access.Admin && member.CanBan:
+		return nil
+	default:
+		return ErrForbidden
+	}
+}
+
+// SharedWith lists the usable groups of other owners that the user may manage, by ascending ID.
+func (z *Authz) SharedWith(userID int64) []ChatRef {
+	refs := []ChatRef{}
+	if z.deps.Managers == nil {
+		return refs
+	}
+	for _, chatID := range z.deps.Managers.ChatsOf(userID) {
+		if grant, err := z.known(userID, chatID, Read); err == nil && grant.Manager() {
+			chat := grant.Chat
+			refs = append(refs, ChatRef{
+				ID: chatID, Title: chat.Title, Type: chat.Type, State: chat.State, GuardAssigned: chat.GuardAssigned, OwnerID: chat.OwnerID,
+			})
+		}
+	}
+	return refs
 }
 
 func (z *Authz) ChatsOf(userID int64) []ChatRef {
@@ -146,6 +217,10 @@ func (z *Authz) observeDecision(ctx context.Context, userID, chatID int64, op Op
 		operation = "view"
 	case Edit:
 		operation = "edit"
+	case Read:
+		operation = "read"
+	case Moderate:
+		operation = "moderate"
 	}
 	var outcome string
 	switch err {

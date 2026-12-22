@@ -24,8 +24,23 @@ const schema = `CREATE TABLE peer_lists (
     PRIMARY KEY (chat_id, list, peer_id)
 ) WITHOUT ROWID;`
 
+const managerListsSQL = `CREATE TABLE peer_lists_new (
+    list TEXT NOT NULL CHECK (list IN ('blacklist', 'operators', 'managers', 'admins')),
+    chat_id INTEGER NOT NULL,
+    peer_id INTEGER NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, list, peer_id)
+) WITHOUT ROWID;
+INSERT INTO peer_lists_new (list, chat_id, peer_id, added_at) SELECT list, chat_id, peer_id, added_at FROM peer_lists;
+DROP TABLE peer_lists;
+ALTER TABLE peer_lists_new RENAME TO peer_lists;
+CREATE INDEX peer_lists_admins ON peer_lists (peer_id) WHERE list = 'admins';`
+
 func Migrations() []store.Migration {
-	return []store.Migration{{Component: componentName, Version: 1, SQL: schema}}
+	return []store.Migration{
+		{Component: componentName, Version: 1, SQL: schema},
+		{Component: componentName, Version: 2, SQL: managerListsSQL},
+	}
 }
 
 func loadMembership(ctx context.Context, db *sql.DB) (_ membership, err error) {
@@ -132,4 +147,35 @@ func deleteChatPeers(tx *sql.Tx, chatID int64) (deleted []listPeer, err error) {
 		deleted = append(deleted, peer)
 	}
 	return deleted, rows.Err()
+}
+
+func replacePeers(tx *sql.Tx, key listKey, peers map[int64]struct{}, now func() time.Time) error {
+	if _, err := tx.Exec(`DELETE FROM peer_lists WHERE chat_id = ? AND list = ?`, key.chatID, key.kind); err != nil {
+		return err
+	}
+	for peerID := range peers {
+		if _, err := tx.Exec(`INSERT INTO peer_lists (chat_id, list, peer_id, added_at) VALUES (?, ?, ?, ?)`,
+			key.chatID, key.kind, peerID, now().Unix()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteAdmin(tx *sql.Tx, userID int64) (chatIDs []int64, err error) {
+	rows, err := tx.Query(`DELETE FROM peer_lists WHERE (chat_id, list, peer_id) IN (
+		SELECT chat_id, list, peer_id FROM peer_lists WHERE list = 'admins' AND peer_id = ? LIMIT ?
+	) RETURNING chat_id`, userID, purgeBatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var chatID int64
+		if err := rows.Scan(&chatID); err != nil {
+			return nil, err
+		}
+		chatIDs = append(chatIDs, chatID)
+	}
+	return chatIDs, rows.Err()
 }

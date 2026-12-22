@@ -7,7 +7,6 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
 
@@ -23,7 +22,7 @@ type peerListPage struct {
 }
 
 func (c *Console) readList(kind peerlist.Kind) viewReader {
-	return func(r *http.Request, chatID int64) (viewResponse, error) {
+	return func(r *http.Request, chatID int64, _ authz.Grant) (viewResponse, error) {
 		after, err := parseListAfter(r.URL.RawQuery)
 		if err != nil {
 			return nil, err
@@ -39,11 +38,11 @@ func (c *Console) readList(kind peerlist.Kind) viewReader {
 		if more {
 			page.Next = &next
 		}
-		return func(chats.ChatSnapshot) any { return page }, nil
+		return func(authz.Grant) any { return page }, nil
 	}
 }
 
-func (c *Console) previewPeer(r *http.Request, chatID int64) (viewResponse, error) {
+func (c *Console) previewPeer(r *http.Request, chatID int64, _ authz.Grant) (viewResponse, error) {
 	userID, err := strconv.ParseInt(r.PathValue("user_id"), 10, 64)
 	if err != nil || userID <= 0 || userID > peerlist.MaxPeerID {
 		return nil, errBadRequest
@@ -54,7 +53,7 @@ func (c *Console) previewPeer(r *http.Request, chatID int64) (viewResponse, erro
 		return nil, err
 	}
 	preview := peerlist.NamedPeer{ID: userID, Name: found.Name, Username: found.Username}
-	return func(chats.ChatSnapshot) any { return preview }, nil
+	return func(authz.Grant) any { return preview }, nil
 }
 
 func parseListAfter(rawQuery string) (int64, error) {
@@ -72,7 +71,7 @@ func parseListAfter(rawQuery string) (int64, error) {
 	return after, nil
 }
 
-func (c *Console) editList(kind peerlist.Kind) http.HandlerFunc {
+func (c *Console) editList(kind peerlist.Kind, op authz.Op) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
@@ -86,11 +85,12 @@ func (c *Console) editList(kind peerlist.Kind) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := api.IdentityFrom(ctx)
-		valid := c.editValidity(chatID, identity.UserID)
-		if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", authz.Edit); err != nil {
+		grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", op)
+		if err != nil {
 			c.writeAuthzError(w, r, chatID, err)
 			return
 		}
+		valid := c.validity(ctx, chatID, identity.UserID, op, grant)
 		switch {
 		case r.Method == http.MethodPut && kind == peerlist.Blacklist:
 			err = c.deps.Moderation.Block(ctx, chatID, peerID, valid)

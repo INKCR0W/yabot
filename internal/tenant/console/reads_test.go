@@ -32,6 +32,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/access"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
@@ -95,13 +96,13 @@ func TestReadResponses(t *testing.T) {
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
 			{"id":-8,"title":"News group","type":"supergroup","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
-		],"maintainer":false,"language":"","stats":` + weeklyJSON + `}`, ownerID},
-		{"no owned chats", listPath, `{"chats":[],"maintainer":false,"language":""}`, otherUserID},
+		],"shared":[],"maintainer":false,"language":"","stats":` + weeklyJSON + `}`, ownerID},
+		{"no owned chats", listPath, `{"chats":[],"shared":[],"maintainer":false,"language":""}`, otherUserID},
 		{"chat information and summaries", detailPath, `{
 			"id":-1001234567890,"title":"Main room","state":"active","guard_assigned":true,
 			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
 				"pin_messages":false,"promote_members":false,"change_info":true},
-			"blocked_total":15,"blocked_today":3,"verifying":2,
+			"blocked_total":15,"blocked_today":3,"verifying":2,"role":"owner","retention_days":0,
 			"summaries":[{"feature":"guard","title":"Summary guard","lines":["Enabled","Ready"]},
 				{"feature":"extra","title":"Summary extra","lines":[]}]
 		}`, ownerID},
@@ -160,44 +161,17 @@ func TestListChatsReportsMaintainer(t *testing.T) {
 		id   int64
 		want string
 	}{
-		{"maintainer", otherUserID, `{"chats":[],"maintainer":true,"language":""}`},
+		{"maintainer", otherUserID, `{"chats":[],"shared":[],"maintainer":true,"language":""}`},
 		{"maintainer with owned chats", ownerID, `{"chats":[
 			{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
 			{"id":-8,"title":"News group","type":"supergroup","state":"degraded","guard_assigned":false},
 			{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
-		],"maintainer":true,"language":"","stats":` + weeklyJSON + `}`},
-		{"ordinary user", otherUserID + 1, `{"chats":[],"maintainer":false,"language":""}`},
+		],"shared":[],"maintainer":true,"language":"","stats":` + weeklyJSON + `}`},
+		{"ordinary user", otherUserID + 1, `{"chats":[],"shared":[],"maintainer":false,"language":""}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			authorization := signedAuthorization(tc.id, "en", f.now)
 			assertResponse(t, f.get(t, listPath, authorization, "en"), http.StatusOK, tc.want)
-		})
-	}
-}
-
-func TestAdministratorWithViewGrantCanReadChat(t *testing.T) {
-	f := newReadFixture(t, func(d *Deps) {
-		snapshot := d.Chats.(fixtureChats)[0]
-		snapshot.Title = "Authorized room"
-		d.Authz = administratorViews{Authz: d.Authz.(*authz.Authz), chat: snapshot}
-	})
-	authorization := signedAuthorization(otherUserID, "en", f.now)
-	for _, test := range []struct{ name, path, response string }{
-		{"details", detailPath, `{
-			"id":-1001234567890,"title":"Authorized room","state":"active","guard_assigned":true,
-			"bot_rights":{"manage_chat":true,"delete_messages":false,"restrict_members":true,"invite_users":true,
-				"pin_messages":false,"promote_members":false,"change_info":true},"summaries":[],"blocked_total":15,"blocked_today":3,"verifying":2
-		}`},
-		{"settings", settingsURL, `{"schema_version":1,"specs":[{
-			"feature":"guard","title":"Verification","groups":[{"id":"general","title":"General"}],
-			"fields":[{"key":"enabled","type":"bool","label":"Enabled","help":"Enable verification.","group":"general","default":true},
-				{"key":"mode","type":"enum","label":"Mode","group":"general","default":"strict",
-					"options":[{"value":"strict","label":"Strict"}],"visible_if":{"all":[{"field":"enabled","eq":true}]}}],
-			"values":{"enabled":true,"mode":"strict"},"etag":"\"0\""
-		}]}`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			assertResponse(t, f.get(t, test.path, authorization, "en"), http.StatusOK, test.response)
 		})
 	}
 }
@@ -237,7 +211,7 @@ func TestDetailReauthorizesAfterSummary(t *testing.T) {
 			assertResponse(t, response, http.StatusForbidden, errorJSON(test.code, test.message))
 			f.assertBusinessLogs(t, "authorization denied")
 			for _, name := range []string{
-				fmt.Sprintf(`yabot_authz_decisions_total{op="view",outcome=%q}`, test.code),
+				fmt.Sprintf(`yabot_authz_decisions_total{op="read",outcome=%q}`, test.code),
 				fmt.Sprintf(`yabot_console_errors_total{code=%q,level="info"}`, test.code),
 			} {
 				if got := f.metrics.GetOrCreateCounter(name).Get(); got != 1 {
@@ -368,7 +342,7 @@ func TestDetailUsesFinalAuthorizationSnapshot(t *testing.T) {
 				"id":-1001234567890,"title":"Renamed room","state":"active","guard_assigned":true,
 				"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":true,
 					"pin_messages":false,"promote_members":false,"change_info":false},
-				"summaries":[],"blocked_total":15,"blocked_today":3,"verifying":2
+				"summaries":[],"blocked_total":15,"blocked_today":3,"verifying":2,"role":"owner","retention_days":0
 			}`)
 		})
 	}
@@ -505,7 +479,7 @@ func TestEmptyDetailSummaries(t *testing.T) {
 	assertResponse(t, f.get(t, "/api/v1/chats/-8", authorization, "en"), 200, `{
 		"id":-8,"title":"News group","state":"degraded","guard_assigned":false,
 		"bot_rights":{"manage_chat":false,"delete_messages":true,"restrict_members":false,"invite_users":false,
-			"pin_messages":true,"promote_members":true,"change_info":false},"summaries":[],"blocked_total":0,"blocked_today":0,"verifying":0
+			"pin_messages":true,"promote_members":true,"change_info":false},"summaries":[],"blocked_total":0,"blocked_today":0,"verifying":0,"role":"owner","retention_days":0
 	}`)
 }
 
@@ -770,6 +744,8 @@ func (fixtureChats) SetOwner(context.Context, int64, int64, chats.ClaimToken) er
 
 func (fixtureChats) RefreshForView(context.Context, int64) {}
 
+func (fixtureChats) RefreshAdmins(context.Context, int64) {}
+
 type viewedChats struct {
 	fixtureChats
 	viewed []int64
@@ -812,29 +788,17 @@ func (r rejectedViews) Authorize(context.Context, int64, int64, string, authz.Op
 	return authz.Grant{}, r.err
 }
 
-type administratorViews struct {
-	*authz.Authz
-	chat chats.ChatSnapshot
-}
-
-func (a administratorViews) Authorize(ctx context.Context, userID, chatID int64, group string, op authz.Op) (authz.Grant, error) {
-	if op == authz.View && userID == otherUserID && chatID == a.chat.ChatID {
-		return authz.Grant{Chat: a.chat}, nil
-	}
-	return a.Authz.Authorize(ctx, userID, chatID, group, op)
-}
-
 type stagedViews struct {
 	*authz.Authz
 	beforeAuthorize func()
 	afterAuthorize  func()
 }
 
-func (s stagedViews) Authorize(ctx context.Context, userID, chatID int64, group string, op authz.Op) (authz.Grant, error) {
+func (s stagedViews) Recheck(ctx context.Context, userID, chatID int64, op authz.Op, basis access.Basis) (authz.Grant, error) {
 	if s.beforeAuthorize != nil {
 		s.beforeAuthorize()
 	}
-	grant, err := s.Authz.Authorize(ctx, userID, chatID, group, op)
+	grant, err := s.Authz.Recheck(ctx, userID, chatID, op, basis)
 	if s.afterAuthorize != nil {
 		s.afterAuthorize()
 	}

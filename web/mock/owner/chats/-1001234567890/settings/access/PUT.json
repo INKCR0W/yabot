@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "body": {
+    "etag": "\"3b8d21f0a6c94e15\"",
+    "values": {
+      "who": "admins"
+    }
+  }
+}

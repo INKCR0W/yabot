@@ -31,11 +31,11 @@ export const policy = {
         },
         {
           heading: "已结束的申请记录",
-          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因（验证组件无法运行时，还包括其错误代码）及验证方式，供群主查看并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。群主打开某位申请人的详情时，YaBot 会向 Telegram 实时查询此人在 Telegram 上的资料（名字、用户名、简介、生日、个人频道、Star 评级、客户端语言、是否为 Premium 用户、在本群的状态，以及根据头像推断的数据中心），只展示给该群主；申请人头像由群主的设备直接从 Telegram 加载。此外按天累计每个群的申请处理数量，不含用户身份，不随申请记录过期，随群数据清除。",
+          body: "保存群和申请人的 ID、申请标识的摘要、更新 ID、时间、结果、原因（验证组件无法运行时，还包括其错误代码）及验证方式，供群主和获授权管理本群的人（见“管理权限”）查看，并支持申请处理。群主可选 1、3、7、14 或 30 天，默认 30 天。自收到和关闭申请的时间都超过该期限后，记录进入定期清理。申请名单上的名字和用户名按需向 Telegram 查询。群主或获授权的人打开某位申请人的详情时，YaBot 会向 Telegram 实时查询此人在 Telegram 上的资料（名字、用户名、简介、生日、个人频道、Star 评级、客户端语言、是否为 Premium 用户、在本群的状态，以及根据头像推断的数据中心），只展示给打开详情的人；申请人头像由其设备直接从 Telegram 加载。此外按天累计每个群的申请处理数量，不含用户身份，不随申请记录过期，随群数据清除。",
         },
         {
           heading: "私信验证",
-          body: "申请进入私信验证时，YaBot 会尝试通过 Telegram 私信发送仅适用于本次申请的验证链接。链接绑定申请人的 Telegram 账号和验证会话。链接票据本身不写入 YaBot 数据库。发私信用的私聊 ID 随活跃会话删除，不进入已结束的申请记录。群主看到的记录会标注“私信验证”。申请人在冷却期内再次申请时，YaBot 也会尝试私信告知多久后可以重新申请，每次冷却最多一次。已发送的私信保留在 Telegram，YaBot 不会编辑或删除它。",
+          body: "申请进入私信验证时，YaBot 会尝试通过 Telegram 私信发送仅适用于本次申请的验证链接。链接绑定申请人的 Telegram 账号和验证会话。链接票据本身不写入 YaBot 数据库。发私信用的私聊 ID 随活跃会话删除，不进入已结束的申请记录。群里查看记录的人会看到“私信验证”标注。申请人在冷却期内再次申请时，YaBot 也会尝试私信告知多久后可以重新申请，每次冷却最多一次。已发送的私信保留在 Telegram，YaBot 不会编辑或删除它。",
         },
         {
           heading: "群信息",
@@ -46,8 +46,12 @@ export const policy = {
           body: "群设置保存设置值、更新者 ID（有记录时）和更新时间，供机器人按群运行。设置保留到修改或随群数据清除。设置修改记录保存变更内容、时间和操作者 ID（有记录时），用于查阅设置变更，默认保留 90 天，每个群最多保留最近 500 条。",
         },
         {
-          heading: "黑名单与命令白名单",
-          body: "群名单属于群配置，用户条目只存 Telegram 用户 ID 和添加时间，用于拦截被列入黑名单的申请或核对命令权限。条目保留到被移除或该群数据被清除。运营者管理的全局黑名单也可以包含被封禁的群 ID，全局条目保留到被移除。",
+          heading: "管理权限",
+          body: "默认只有群主可以在 Mini App 里管理群。群主可以授权有封禁权限的管理员，或把个别群成员加入管理白名单。获授权的人可以查看申请记录、申请人详情和黑名单，封禁用户，以及修改黑名单，不能修改设置或删除本群数据。此人每次查看记录、封禁或修改名单时，YaBot 都会向 Telegram 核对其当前的身份。首页列出的群名和运行状态不经此核对。群主授权管理员期间，YaBot 保存有封禁权限的管理员的 Telegram 用户 ID 和记录时间，用于列出其可以管理的群。名单在 YaBot 定期向 Telegram 核对时更新。群主取消授权后，名单立即失效，并在下一次核对时删除。",
+        },
+        {
+          heading: "黑名单、命令白名单与管理白名单",
+          body: "群名单属于群配置，用户条目只存 Telegram 用户 ID 和添加时间，用于拦截被列入黑名单的申请，或核对命令权限和管理权限。条目保留到被移除或该群数据被清除。运营者管理的全局黑名单也可以包含被封禁的群 ID，全局条目保留到被移除。",
         },
         { heading: "个人语言偏好", body: "主动选择中文或 English 时，保存 Telegram 用户 ID 和所选语言，以便使用该语言显示界面及发送适用的消息。选择“跟随 Telegram”或删除个人数据时清除偏好。" },
         {
@@ -74,11 +78,11 @@ export const policy = {
           { strong: "删除个人数据。" },
           " 在 Telegram 打开与 YaBot 的私聊，点击 ",
           { strong: "Settings" },
-          "，进入“我的数据”，选择“删除我的数据”并确认。YaBot 删除你已有的入群验证会话、申请记录和个人语言偏好，匿名化设置审计中的操作者身份，并清空群设置中的更新者 ID 和群信息中的群主 ID。验证会取消，尚未提交审批决定的申请留给群管理员处理。已提交的决定仍可能由 Telegram 执行。若你提交的群删除请求仍在等待 YaBot 退群，该请求也会撤销。新的入群申请可以产生新的记录。个人删除不影响黑名单、命令白名单或实例配置中的维护者 ID。",
+          "，进入“我的数据”，选择“删除我的数据”并确认。YaBot 删除你已有的入群验证会话、申请记录和个人语言偏好，匿名化设置审计中的操作者身份，清空群设置中的更新者 ID 和群信息中的群主 ID，并把你从保存的管理员名单中移除。验证会取消，尚未提交审批决定的申请留给群管理员处理。已提交的决定仍可能由 Telegram 执行。若你提交的群删除请求仍在等待 YaBot 退群，该请求也会撤销。新的入群申请可以产生新的记录。个人删除不影响黑名单、命令白名单、管理白名单或实例配置中的维护者 ID。",
         ],
         [
           { strong: "重新记录群主身份。" },
-          " 只要你仍是 YaBot 所在群的群主，YaBot 在删除后向 Telegram 重新核对或确认你的群主身份时，会再次保存你的群主 ID。",
+          " 只要你仍是 YaBot 所在群的群主，YaBot 在删除后向 Telegram 重新核对或确认你的群主身份时，会再次保存你的群主 ID。如果你仍是有封禁权限的管理员，且群主授权了管理员，下一次核对也会再次保存你的管理员 ID。",
         ],
         [
           { strong: "删除群数据。" },
@@ -131,11 +135,11 @@ export const policy = {
         },
         {
           heading: "Completed application records",
-          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason (including the error code if the verification component could not run), and verification method. This supports request processing and lets the group owner review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed. When the group owner opens an applicant’s details, YaBot looks up that person’s Telegram profile details (name, usernames, bio, birthday, personal channel, Star rating, client language, Premium status, standing in the group, and the data center inferred from the profile photo) and shows them only to that owner. The applicant’s profile photo is loaded by the owner’s device directly from Telegram. YaBot also keeps daily counts of how join requests ended in each group. These counts contain no user identity and do not expire with the records. They are cleared with the group’s data.",
+          body: "We store the group and applicant IDs, a hash of the request identifier, the update ID, timestamps, outcome, reason (including the error code if the verification component could not run), and verification method. This supports request processing and lets the group owner and people authorized to manage the group (see “Access”) review applications. The owner can choose 1, 3, 7, 14, or 30 days, with 30 days as the default. A record becomes eligible for routine cleanup once both its receipt and closure timestamps are older than that period. Display names and usernames are looked up from Telegram as needed. When the group owner or an authorized person opens an applicant’s details, YaBot looks up that person’s Telegram profile details (name, usernames, bio, birthday, personal channel, Star rating, client language, Premium status, standing in the group, and the data center inferred from the profile photo) and shows them only to the person who opened them. The applicant’s profile photo is loaded by that person’s device directly from Telegram. YaBot also keeps daily counts of how join requests ended in each group. These counts contain no user identity and do not expire with the records. They are cleared with the group’s data.",
         },
         {
           heading: "Private chat verification",
-          body: "When a join request proceeds to verification by private message, YaBot attempts to send a verification link that applies only to that request. The link is tied to the applicant’s Telegram account and verification session. YaBot does not store the link ticket itself in its database. The private chat ID used to send the message is removed with the active session and is excluded from the completed application record. The record shown to the group owner is marked “Private chat.” If an applicant requests again during a cooldown, YaBot also attempts to send them a message saying how long to wait, at most once per cooldown. Sent messages remain on Telegram, and YaBot does not edit or delete them.",
+          body: "When a join request proceeds to verification by private message, YaBot attempts to send a verification link that applies only to that request. The link is tied to the applicant’s Telegram account and verification session. YaBot does not store the link ticket itself in its database. The private chat ID used to send the message is removed with the active session and is excluded from the completed application record. People who can review the group’s records see it marked “Private chat.” If an applicant requests again during a cooldown, YaBot also attempts to send them a message saying how long to wait, at most once per cooldown. Sent messages remain on Telegram, and YaBot does not edit or delete them.",
         },
         {
           heading: "Group information",
@@ -146,8 +150,12 @@ export const policy = {
           body: "Group settings record the selected values, the ID of the person who last updated them when available, and the update time so YaBot can apply each group’s choices. Settings are kept until changed or cleared with the group’s data. The settings audit records the changes, the time, and the actor’s ID when available so changes can be reviewed. Audit entries are kept for 90 days by default. The audit log is limited to the 500 most recent entries per group.",
         },
         {
-          heading: "Blacklists and command allowlists",
-          body: "Group lists are part of group configuration. User entries contain only a Telegram user ID and the time it was added. YaBot uses them to block listed applicants or check command permissions. Entries are kept until removed or the group’s data is cleared. The operator’s global blacklist can also hold banned group IDs. Global entries are kept until removed.",
+          heading: "Access",
+          body: "By default, only the group owner can manage a group in the Mini App. The owner can also authorize admins with permission to ban, or add individual group members to the access allowlist. Authorized people can view join request records, applicant details, and the blacklist, ban users, and edit the blacklist. They can’t change settings or delete the group’s data. YaBot checks the person’s current status with Telegram every time they view records, ban someone, or edit the list. The group names and statuses listed on the home page are not part of this check. While the owner authorizes admins, YaBot stores the Telegram user IDs of admins with permission to ban and the time they were recorded, so it can list the groups they can manage. The list is updated when YaBot periodically checks the group with Telegram. If the owner withdraws the authorization, the list stops having any effect at once and is deleted at the next check.",
+        },
+        {
+          heading: "Blacklists, command allowlists, and access allowlists",
+          body: "Group lists are part of group configuration. User entries contain only a Telegram user ID and the time it was added. YaBot uses them to block listed applicants or check permission to use commands or manage the group. Entries are kept until removed or the group’s data is cleared. The operator’s global blacklist can also hold banned group IDs. Global entries are kept until removed.",
         },
         {
           heading: "Personal language preference",
@@ -183,11 +191,11 @@ export const policy = {
           { strong: "Delete your personal data." },
           " Open a private chat with YaBot in Telegram and tap ",
           { strong: "Settings" },
-          ". Open “My data,” select “Delete my data,” and confirm. YaBot deletes your existing verification sessions, application records, and personal language preference, anonymizes your identity in settings audit entries, and clears your updater ID from group settings and your owner ID from group information. YaBot cancels verification and leaves join requests for group administrators to handle if no decision has been submitted. Telegram may still act on decisions already submitted. If YaBot has yet to leave a group in response to a deletion request you submitted, personal deletion also cancels that request. New applications can create new records. Personal deletion leaves blacklists, command allowlists, and maintainer IDs in the instance configuration in place.",
+          ". Open “My data,” select “Delete my data,” and confirm. YaBot deletes your existing verification sessions, application records, and personal language preference, anonymizes your identity in settings audit entries, clears your updater ID from group settings and your owner ID from group information, and removes you from stored lists of admins. YaBot cancels verification and leaves join requests for group administrators to handle if no decision has been submitted. Telegram may still act on decisions already submitted. If YaBot has yet to leave a group in response to a deletion request you submitted, personal deletion also cancels that request. New applications can create new records. Personal deletion leaves blacklists, command allowlists, access allowlists, and maintainer IDs in the instance configuration in place.",
         ],
         [
           { strong: "When your owner identity is saved again." },
-          " If you still own a group that YaBot is in, YaBot will store your owner ID again when it next checks or confirms your owner status with Telegram after deletion.",
+          " If you still own a group that YaBot is in, YaBot will store your owner ID again when it next checks or confirms your owner status with Telegram after deletion. If you are still an admin with permission to ban in a group whose owner authorizes admins, the next check will also store your admin ID again.",
         ],
         [
           { strong: "Delete group data." },

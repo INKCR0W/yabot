@@ -552,3 +552,66 @@ func (h hookedStore) Write(op store.Op, done func(error)) error {
 	}
 	return err
 }
+
+func TestUpgradeKeepsExistingLists(t *testing.T) {
+	dir := storetest.TempDir(t)
+	open := func(migrations []store.Migration) *store.Store {
+		s, err := store.Open(t.Context(), store.Deps{
+			Dir: dir, CacheKiB: 8000, WriteQueue: 8, CheckpointInterval: time.Hour, BackupKeep: 1,
+			Metrics: metrics.NewSet(), Health: obs.NewHealth(), Fatal: func(name string, err error) { t.Errorf("%s: %v", name, err) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Migrate(t.Context(), migrations); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	old := open(peerlist.Migrations()[:1])
+	seedPeers(t, old, peerlist.Blacklist, peerlist.Global, 2)
+	seedPeers(t, old, peerlist.Blacklist, -5, 3)
+	seedPeers(t, old, peerlist.Operators, -5, 1)
+	stopStore(t, old)
+
+	s := open(peerlist.Migrations())
+	t.Cleanup(func() { stopStore(t, s) })
+	lists := startLists(t, s, nil)
+	if global, chat, operators := lists.Count(peerlist.Blacklist, peerlist.Global), lists.Count(peerlist.Blacklist, -5), lists.Count(peerlist.Operators, -5); global != 2 || chat != 3 || operators != 1 {
+		t.Errorf("lists after the upgrade = %d global, %d blacklist, %d operators; want 2, 3, 1", global, chat, operators)
+	}
+	if entries := readAll(t, lists, peerlist.Blacklist, -5); entries[0].AddedAt.Unix() != 123 {
+		t.Errorf("added at %v, want the stored time", entries[0].AddedAt)
+	}
+	addPeer(t, lists, peerlist.Managers, -5, 9)
+	if got := lists.ChatsListing(peerlist.Managers, 9); !slices.Equal(got, []int64{-5}) {
+		t.Errorf("chats listing 9 = %v, want [-5]", got)
+	}
+}
+
+func TestDeleteUserLeavesOtherAdminsAndLists(t *testing.T) {
+	const chatCount = 501 // More than one batch.
+	s := openStore(t, storetest.TempDir(t))
+	execSQL(t, s, `WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < ?)
+		INSERT INTO peer_lists (list, chat_id, peer_id, added_at) SELECT 'admins', -id, 7, 1 FROM ids`, chatCount)
+	lists := startLists(t, s, nil)
+	addPeer(t, lists, peerlist.Admins, -1, 8)
+	addPeer(t, lists, peerlist.Managers, -1, 7)
+	if err := lists.DeleteUser(t.Context(), 7); err != nil {
+		t.Fatal(err)
+	}
+	if got := lists.ChatsListing(peerlist.Admins, 7); len(got) != 0 {
+		t.Errorf("%d chats still list the user as an administrator", len(got))
+	}
+	for _, entry := range []struct {
+		kind peerlist.Kind
+		id   int64
+	}{{peerlist.Admins, 8}, {peerlist.Managers, 7}} {
+		if got := readAll(t, lists, entry.kind, -1); len(got) != 1 || got[0].PeerID != entry.id {
+			t.Errorf("%s = %v, want only %d", entry.kind, got, entry.id)
+		}
+	}
+}

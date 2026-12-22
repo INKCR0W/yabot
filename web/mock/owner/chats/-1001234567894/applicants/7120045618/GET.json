@@ -1,0 +1,21 @@
+{
+  "status": 200,
+  "body": {
+    "id": 7120045618,
+    "retention_days": 30,
+    "applications": [
+      {
+        "id": 7120045618,
+        "status": "declined",
+        "reason": "timeout",
+        "mode": "query",
+        "requested_at": 1796709480000
+      }
+    ],
+    "profile": {
+      "first_name": "Milo",
+      "status": "left"
+    },
+    "blacklisted": false
+  }
+}

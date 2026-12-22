@@ -4,7 +4,7 @@ import type { ChatEntry } from "./components/chat-list-cell";
 import { copyTargets, starting, startMyChats } from "./my-chats";
 import { expired } from "./store";
 
-const chats = { chats: [], maintainer: false };
+const chats = { chats: [], shared: [], maintainer: false };
 
 beforeEach(() => vi.stubGlobal("navigator", { language: "zh-CN" }));
 afterEach(() => {

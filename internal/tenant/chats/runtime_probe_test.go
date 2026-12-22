@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 )
@@ -898,6 +900,16 @@ func TestRuntimeRefreshForViewRateLimit(t *testing.T) {
 	h.assertNoRequest()
 	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="rate_limited"}`, 1)
 
+	// Letting administrators in must read them at once.
+	refreshed := make(chan struct{}, 1)
+	go func() {
+		h.chats.RefreshAdmins(t.Context(), id)
+		refreshed <- struct{}{}
+	}()
+	h.nextRequest("getChat").Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+	runtimeReceive(t, refreshed)
+	h.advance(5*time.Second - time.Nanosecond)
+
 	// Page checks still count against the limit shared by the other triggers.
 	h.chats.ReportOwnerStale(id)
 	h.tick()
@@ -941,6 +953,29 @@ func TestRuntimeRefreshForViewJoinsProbeInFlight(t *testing.T) {
 	h.assertNoRequest()
 	h.assertCounter(`yabot_chats_probe_total{trigger="viewed",outcome="ok"}`, 0)
 	h.assertCounter(`yabot_chats_probe_total{trigger="report_unknown",outcome="ok"}`, 1)
+}
+
+func TestRuntimeRefreshAdminsFollowsProbeInFlight(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100722
+	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
+	request := h.startReportedProbe(id)
+	refreshed := make(chan struct{}, 1)
+	go func() {
+		h.chats.RefreshAdmins(t.Context(), id)
+		refreshed <- struct{}{}
+	}()
+	for deadline := time.Now().Add(5 * time.Second); h.probeWaiters(id) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("RefreshAdmins did not wait for the running Probe")
+		}
+	}
+	request.Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+	runtimeReceive(t, refreshed)
+	// The running Probe may have read the administrators before the owner let them in.
+	h.nextRequest("getChat").Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+	h.settleEffects(id)
+	h.assertNoRequest()
 }
 
 func TestRuntimeRefreshForViewGivesUpOnStuckProbe(t *testing.T) {
@@ -1023,5 +1058,52 @@ func TestRuntimeRefreshForViewIgnoresAbsentChats(t *testing.T) {
 	h.assertNoRequest()
 	for _, outcome := range []string{"rate_limited", "in_flight"} {
 		h.assertCounter(fmt.Sprintf(`yabot_chats_probe_total{trigger="viewed",outcome=%q}`, outcome), 0)
+	}
+}
+
+func TestRuntimeProbeReportsAdministratorsWhoMayBan(t *testing.T) {
+	t.Parallel()
+	const id = -10079
+	type report struct {
+		chatID int64
+		admins []int64
+		mark   erasure.Mark
+		valid  func() bool
+	}
+	reports := make(chan report, 1)
+	h := newRuntimeHarness(t, runtimeOptions{
+		beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+		configure: func(d *runtimeDeps) {
+			d.ObserveAdmins = func(chatID int64, admins []int64, mark erasure.Mark, valid func() bool) {
+				reports <- report{chatID, admins, mark, valid}
+			}
+		},
+	})
+	h.inspectProbeRequest(h.startReportedProbe(id), id, `{"id":-10079,"type":"supergroup","title":"Observed title"}`)
+	h.inspectProbeRequest(h.nextRequest("getChatMember"), id, runtimeProbeAdmin)
+	admins := h.nextRequest("getChatAdministrators")
+	h.erasure.Begin(21)()
+	h.inspectProbeRequest(admins, id, `[
+		{"status":"administrator","user":{"id":21},"can_restrict_members":true},
+		{"status":"creator","user":{"id":555}},
+		{"status":"administrator","user":{"id":22},"can_restrict_members":false},
+		{"status":"administrator","user":{"id":23,"is_bot":true},"can_restrict_members":true},
+		{"status":"administrator","user":{"id":24},"can_restrict_members":true}]`)
+	h.settleEffects(id)
+	got := <-reports
+	if got.chatID != id || !slices.Equal(got.admins, []int64{21, 24}) || !got.valid() {
+		t.Fatalf("report = chat %d, administrators %v, valid %t; want the two people who may ban", got.chatID, got.admins, got.valid())
+	}
+	if h.erasure.Clean(21, got.mark) {
+		t.Error("the mark does not show an erasure that ran while the report was requested")
+	}
+	h.apply(runtimeUpdate(id, 2, h.now().Unix(), models.ChatMemberTypeAdministrator, models.ChatMemberTypeLeft, false))
+	h.settleEffects(id)
+	if h.snapshot(id).State != Removed || got.valid() {
+		t.Errorf("report stays valid in state %s after the bot left", h.snapshot(id).State)
+	}
+	joinDeliveryChat(h, id, 3, models.ChatTypeSupergroup, true)
+	if !h.snapshot(id).State.isPresent() || got.valid() {
+		t.Errorf("report from before the bot left is valid in state %s after it came back", h.snapshot(id).State)
 	}
 }

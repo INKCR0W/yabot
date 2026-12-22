@@ -99,7 +99,7 @@ const base = "/api/v1/chats/1";
 
 beforeEach(() => {
   requests = [];
-  resetStack([{ kind: "home" }, { kind: "applications", chatID: 1 }]);
+  resetStack([{ kind: "home" }, { kind: "applications", chatID: 1, canEditSettings: true }]);
   vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} });
   vi.stubGlobal("fetch", vi.fn((path: string, { method }: RequestInit) => new Promise(resolve => requests.push({
     method: method!, path, answer: (status, body) => resolve(Response.json(body, { status })),
@@ -113,13 +113,14 @@ afterEach(() => {
 
 const entry = (id: number, status = "approved"): Application => ({ id, status, reason: "", requested_at: 1796709900000 + id });
 
-function renderPage() {
+function renderPage(canEditSettings = true) {
   hooks.next = 0;
-  const page = ApplicationsPage({ chatID: 1 });
+  const page = ApplicationsPage({ chatID: 1, canEditSettings });
   const list = findAll(page, vnode => "pager" in vnode.props)[0]!;
   const rows = (list.type as (props: unknown) => unknown)(list.props);
   return {
     chip: (label: string) => findAll(page, vnode => vnode.type === "button" && vnode.props.children === label)[0]!,
+    footer: findAll(rows, vnode => "footer" in vnode.props).at(-1)?.props.footer,
     ids: findAll(rows, vnode => vnode.type === NameTitle).map(vnode => vnode.props.id),
     emptyTitle: findAll(rows, vnode => vnode.type === FullPage)[0]?.props.title,
   };
@@ -144,6 +145,15 @@ it("shows only the chosen filter's records when an earlier filter answers late",
   requests[0]!.answer(200, { entries: [entry(1)], next: "", retention_days: 30 });
   await settled();
   expect(renderPage().ids).toEqual([3]);
+});
+
+it("mentions the retention setting only to those who can change it", async () => {
+  renderPage();
+  requests[0]!.answer(200, { entries: [entry(1)], next: "", retention_days: 30 });
+  await settled();
+  expect(renderPage(true).footer).toBe(text.applicationsFooter(30, true));
+  expect(renderPage(false).footer).toBe(text.applicationsFooter(30, false));
+  expect(text.applicationsFooter(30, true)).not.toBe(text.applicationsFooter(30, false));
 });
 
 it("ignores a late refusal of an earlier filter", async () => {
@@ -174,7 +184,7 @@ const onChanged = vi.fn();
 
 function renderSheet() {
   hooks.next = 0;
-  const sheet = ApplicantSheet({ chatID: 1, entry: entry(7), listName: "Dana", onClose: () => {}, onChanged });
+  const sheet = ApplicantSheet({ chatID: 1, canEditSettings: true, entry: entry(7), listName: "Dana", onClose: () => {}, onChanged });
   const action = findAll(sheet, vnode => vnode.props.class === "ad-action")[0];
   const notice = findAll(sheet, vnode => vnode.props.class === "settings-section-footer" && "role" in vnode.props)[0];
   return {

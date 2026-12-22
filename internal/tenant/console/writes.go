@@ -12,6 +12,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/INKCR0W/yabot/internal/tenant/access"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/moderation"
@@ -50,7 +51,6 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
-	valid := c.editValidity(chatID, identity.UserID)
 	mark := c.deps.Erasure.Mark()
 	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, group, authz.Edit)
 	if err != nil {
@@ -58,7 +58,8 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public, Erasure: mark}
-	result, err := c.deps.Settings.Patch(ctx, feature, chatID, actor, patch, ifMatch, valid)
+	result, err := c.deps.Settings.Patch(ctx, feature, chatID, actor, patch, ifMatch,
+		c.validity(ctx, chatID, identity.UserID, authz.Edit, grant))
 	if err != nil {
 		var fields map[string]settings.LocalizedFieldResult
 		if errors.Is(err, settings.ErrInvalid) {
@@ -66,6 +67,9 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		c.writeError(w, r, chatID, err, fields)
 		return
+	}
+	if feature == access.Feature {
+		c.deps.Chats.RefreshAdmins(ctx, chatID) // Otherwise administrators wait for the next Probe.
 	}
 	c.deps.API.WriteJSON(w, http.StatusOK, result)
 }
@@ -90,20 +94,21 @@ func (c *Console) copySettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity, _ := api.IdentityFrom(ctx)
-	sourceValid := c.editValidity(fromChat, identity.UserID)
-	if _, err := c.deps.Authz.Authorize(ctx, identity.UserID, fromChat, "", authz.View); err != nil {
+	source, err := c.deps.Authz.Authorize(ctx, identity.UserID, fromChat, "", authz.View)
+	if err != nil {
 		c.writeAuthzError(w, r, fromChat, err)
 		return
 	}
-	targetValid := c.editValidity(request.To, identity.UserID)
-	// The source may change hands during the live check of the target.
-	valid := func() bool { return sourceValid() && targetValid() }
 	mark := c.deps.Erasure.Mark()
 	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, request.To, "", authz.Edit)
 	if err != nil {
 		c.writeAuthzError(w, r, request.To, err)
 		return
 	}
+	sourceValid := c.validity(ctx, fromChat, identity.UserID, authz.View, source)
+	targetValid := c.validity(ctx, request.To, identity.UserID, authz.Edit, grant)
+	// The source may have changed hands during the live check of the target.
+	valid := func() bool { return sourceValid() && targetValid() }
 	actor := settings.Actor{UserID: identity.UserID, Public: grant.Public, Erasure: mark}
 	if err := c.deps.Settings.Copy(ctx, fromChat, request.To, actor, valid); err != nil {
 		c.writeError(w, r, request.To, err, nil)
@@ -126,13 +131,13 @@ func (c *Console) banUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	identity, _ := api.IdentityFrom(ctx)
-	valid := c.editValidity(chatID, identity.UserID)
-	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", authz.Edit)
+	grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", authz.Moderate)
 	if err != nil {
 		c.writeAuthzError(w, r, chatID, err)
 		return
 	}
-	outcome, err := c.deps.Moderation.Ban(ctx, chatID, grant.Chat.Type, userID, valid)
+	outcome, err := c.deps.Moderation.Ban(ctx, chatID, grant.Chat.Type, userID,
+		c.validity(ctx, chatID, identity.UserID, authz.Moderate, grant))
 	if err != nil {
 		c.writeError(w, r, chatID, err, nil)
 		return
@@ -142,13 +147,11 @@ func (c *Console) banUser(w http.ResponseWriter, r *http.Request) {
 	}{outcome})
 }
 
-// Take the membership epoch before live authorization so a rejoin invalidates an in-flight edit.
-func (c *Console) editValidity(chatID, userID int64) func() bool {
-	before, exists := c.deps.Chats.State(chatID)
+// validity reports whether what Authorize saw still holds, including that the bot did not leave since.
+func (c *Console) validity(ctx context.Context, chatID, userID int64, op authz.Op, grant authz.Grant) func() bool {
 	return func() bool {
-		current, ok := c.deps.Chats.State(chatID)
-		return exists && ok && current.MemberEpoch == before.MemberEpoch && current.OwnerID == userID &&
-			(current.State == chats.Active || current.State == chats.Degraded)
+		current, err := c.deps.Authz.Recheck(ctx, userID, chatID, op, grant.Basis)
+		return err == nil && current.Chat.MemberEpoch == grant.Chat.MemberEpoch
 	}
 }
 

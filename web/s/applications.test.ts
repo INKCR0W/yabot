@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  appendPage, applicationsQuery, applicationSubtitle, dayLabel, groupByDay, historyDays, modeText, reasonText, statusLabel,
+  appendPage, applicationsQuery, applicationSubtitle, dayLabel, groupByDay, modeText, reasonText, statusLabel,
 } from "./applications";
 import type { Application, ApplicationPage } from "./applications";
-import type { RenderedSpec } from "./schema/types";
 
 const now = new Date(2026, 11, 8, 15, 0);
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
@@ -138,24 +137,6 @@ describe("pages", () => {
       next: "",
       retention_days: 14,
     });
-  });
-});
-
-describe("retention from the settings", () => {
-  const guard = (values: Record<string, unknown>): RenderedSpec =>
-    ({ feature: "guard", title: "", groups: [], fields: [], values, etag: "" });
-
-  it.each([
-    ["an enum string", { history_days: "7" }, 7],
-    ["a missing value", {}, undefined],
-    ["zero", { history_days: "0" }, undefined],
-    ["text", { history_days: "week" }, undefined],
-  ])("reads %s", (_name, values, days) => {
-    expect(historyDays({ schema_version: 1, specs: [guard(values)] })).toBe(days);
-  });
-
-  it("ignores other features", () => {
-    expect(historyDays({ schema_version: 1, specs: [{ ...guard({ history_days: "7" }), feature: "general" }] })).toBeUndefined();
   });
 });
 

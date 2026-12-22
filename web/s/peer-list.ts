@@ -39,6 +39,13 @@ export function peerTitle({ id, name, username }: Peer): string {
   return username ? `${name} · @${username}` : name;
 }
 
+// Matches part of the name, the @username or the ID.
+export function filterAdmins(admins: readonly Peer[], query: string): Peer[] {
+  const wanted = query.trim().toLowerCase();
+  return admins.filter(({ id, name, username }) =>
+    [name, username && `@${username}`, String(id)].some(value => value.toLowerCase().includes(wanted)));
+}
+
 type RowCopy = {
   addedOn: (date: string) => string;
   peerGroup: string;

@@ -63,12 +63,15 @@ func (r *Registry) Patch(ctx context.Context, feature string, chatID int64, acto
 	return PatchResult{ETag: next.etag, Values: spec.values(value), Fields: fields}, nil
 }
 
-// Copy gives toChat the settings in effect in fromChat, one feature after another; equal ones are left alone. After an
+// Copy gives toChat the settings in effect in fromChat, one feature after another; NotCopied and equal ones are left alone. After an
 // error the features already copied stay copied, and copying again finishes the rest. valid runs inside each write transaction.
 func (r *Registry) Copy(ctx context.Context, fromChat, toChat int64, actor Actor, valid func() bool) error {
 	r.requireFrozen()
 	source, target := r.readSnapshot(fromChat), r.readSnapshot(toChat)
 	for _, spec := range r.specs {
+		if spec.NotCopied {
+			continue
+		}
 		_, submitted, err := r.commitValue(ctx, spec, toChat, actor, target.current(spec, toChat), source.current(spec, fromChat).value, valid)
 		if err != nil {
 			if !submitted {

@@ -2,7 +2,6 @@ import { signal, useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
-import { historyDays } from "../applications";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
 import { initialForm } from "../patch";
@@ -21,23 +20,26 @@ type ChatDetail = {
   blocked_total: number;
   blocked_today: number;
   verifying: number;
+  role: "owner" | "manager";
+  retention_days: number;
   summaries: Summary[];
 };
-type Loaded = { detail: ChatDetail; settings: SettingsResponse };
+// settings is missing for a manager, who may not read them.
+type Loaded = { detail: ChatDetail; settings?: SettingsResponse };
 
 function Badge({ ok, children }: { ok: boolean; children: string }) {
   return <span class="settings-badge" data-tone={ok ? "ok" : "warn"}>{children}</span>;
 }
 
-// A 403 on either request wins over a temporary failure of the other, and lost access wins over other 403s.
+// The settings answer 403 to every manager, so only the detail tells whether the user lost access.
 export function combineChat(detail: APIResult<ChatDetail>, settings: APIResult<SettingsResponse>): APIResult<Loaded> {
-  if (detail.ok && settings.ok) {
-    return { ok: true, status: 200, data: { detail: detail.data, settings: settings.data } };
+  if (!detail.ok) {
+    return detail;
   }
-  const failures = [detail, settings].flatMap(result => result.ok ? [] : [result]);
-  return failures.find(failure => errorKind(failure) === "forbidden")
-    ?? failures.find(failure => failure.status === 403)
-    ?? failures[0]!;
+  if (detail.data.role === "manager") {
+    return { ok: true, status: 200, data: { detail: detail.data } };
+  }
+  return settings.ok ? { ok: true, status: 200, data: { detail: detail.data, settings: settings.data } } : settings;
 }
 
 const checkingDelayMs = 500;
@@ -135,7 +137,6 @@ export function ChatPage({ chatID }: { chatID: number }) {
 
   const { detail, settings } = state.data;
   const rightsOK = detail.state === "active";
-  const days = historyDays(settings);
   return (
     <>
       <Section>
@@ -153,7 +154,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
           <div><dt>{text.blockedToday}</dt><dd>{formatCount(detail.blocked_today)}</dd></div>
         </dl>
       </Section>
-      <Section header={text.settings}>
+      {settings && <Section header={text.settings}>
         {settings.specs.map(spec => {
           const lines = detail.summaries.find(summary => summary.feature === spec.feature)?.lines ?? [];
           return (
@@ -167,22 +168,22 @@ export function ChatPage({ chatID }: { chatID: number }) {
           );
         })}
         <Cell title={text.copySettings} chevron onClick={() => navigate({ type: "push", page: { kind: "copySettings", chatID } })} />
-      </Section>
+      </Section>}
       <Section header={text.recordsAndBlacklist}>
-        <Cell title={text.applications} subtitle={applicationsSubtitle(text, detail.verifying, days)} chevron
-          onClick={() => navigate({ type: "push", page: { kind: "applications", chatID } })} />
+        <Cell title={text.applications} subtitle={applicationsSubtitle(text, detail)} chevron
+          onClick={() => navigate({ type: "push", page: { kind: "applications", chatID, canEditSettings: detail.role === "owner" } })} />
         <Cell title={text.blacklist} chevron
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "blacklist" } })} />
       </Section>
-      <Section>
+      {settings && <Section>
         <Cell title={text.purgeChat} tone="danger" disabled={purging.value} onClick={() => void purge(detail.title)} />
         {purgeError.value && <p class="settings-field-error" role="alert">{purgeError.value}</p>}
-      </Section>
+      </Section>}
     </>
   );
 }
 
-function applicationsSubtitle(text: ReturnType<typeof settingsText>, verifying: number, days: number | undefined): string | undefined {
-  const parts = [verifying > 0 ? text.verifying(verifying) : undefined, days === undefined ? undefined : text.keptDays(days)];
-  return parts.filter(Boolean).join(" · ") || undefined;
+function applicationsSubtitle(text: ReturnType<typeof settingsText>, { verifying, retention_days }: ChatDetail): string {
+  const kept = text.keptDays(retention_days);
+  return verifying > 0 ? `${text.verifying(verifying)} · ${kept}` : kept;
 }

@@ -1,0 +1,9 @@
+{
+  "status": 403,
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "只有群主可以认领。"
+    }
+  }
+}

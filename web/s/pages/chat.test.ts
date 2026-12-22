@@ -1,16 +1,20 @@
 import type { VNode } from "preact";
 import { afterEach, expect, it, vi } from "vitest";
 import { tg } from "../../shared/tg";
-import { Cell } from "../components";
+import { Cell, FullPage } from "../components";
+import { resetStack, stack } from "../store";
 import { settingsText } from "../text";
 import { ChatPage, combineChat } from "./chat";
 import { LoadError } from "./common";
+import { ChatSection, HomePage } from "./home";
 
 // Renders a page by calling it, keeping memoized values and signals between calls in hook order; effects run once, as on mount.
 const hooks = vi.hoisted(() => {
   const state = {
     slots: [] as unknown[],
     next: 0,
+    // The stack entry the page belongs to.
+    origin: 0,
     slot<T>(create: () => T): T {
       const index = state.next++;
       if (!(index in state.slots)) {
@@ -26,7 +30,7 @@ vi.mock("preact/hooks", async original => ({
   useMemo: (create: () => unknown) => hooks.slot(create),
   useRef: (current: unknown) => hooks.slot(() => ({ current })),
   useEffect: (effect: () => unknown) => void hooks.slot(effect),
-  useContext: () => 0,
+  useContext: () => hooks.origin,
 }));
 vi.mock("@preact/signals", async original => {
   const signals = await original<typeof import("@preact/signals")>();
@@ -53,11 +57,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   hooks.slots = [];
+  hooks.origin = 0;
 });
 
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 const detail = {
   id: 1, title: "Group", state: "active" as const, guard_assigned: true, summaries: [],
   blocked_total: 1204, blocked_today: 8, verifying: 0,
+  role: "owner" as const, retention_days: 30,
 };
 const settings = { schema_version: 1, specs: [] };
 const forbidden = { ok: false, status: 403, code: "forbidden", message: "Access denied." } as const;
@@ -70,23 +77,19 @@ it("joins the detail and the settings", () => {
     .toEqual({ ok: true, status: 200, data: { detail, settings } });
 });
 
-it.each([
-  ["busy detail", busy, forbidden],
-  ["detail on no network", network, forbidden],
-  ["busy settings", forbidden, busy],
-] as const)("reports lost access over %s", (_name, detailResult, settingsResult) => {
-  expect(combineChat(detailResult, settingsResult)).toBe(forbidden);
+it("gives a manager the detail without the settings", () => {
+  const data = { ...detail, role: "manager" as const };
+  for (const result of [forbidden, busy]) {
+    expect(combineChat({ ok: true, status: 200, data }, result)).toEqual({ ok: true, status: 200, data: { detail: data } });
+  }
 });
 
 it.each([
-  ["busy detail", busy, notAdmin],
-  ["busy settings", notAdmin, busy],
-] as const)("reports any 403 over %s", (_name, detailResult, settingsResult) => {
-  expect(combineChat(detailResult, settingsResult)).toBe(notAdmin);
-});
-
-it("reports lost access over another 403", () => {
-  expect(combineChat(notAdmin, forbidden)).toBe(forbidden);
+  ["lost access", forbidden],
+  ["a missing bot permission", notAdmin],
+  ["a busy server, although the settings are refused", busy],
+])("reports the detail failure on %s", (_name, failure) => {
+  expect(combineChat(failure, forbidden)).toBe(failure);
 });
 
 it("reports the detail failure first when neither is forbidden", () => {
@@ -180,20 +183,66 @@ it.each([
   expect(shownTitle()).toBe("Renamed");
 });
 
-it("shows the applicants in verification on the join requests entry", async () => {
+it("shows the applicants in verification and the retention on the join requests entry", async () => {
   const applications = () => findAll(renderChat(1), Cell).find(cell => cell.props.title === settingsText().applications);
   const text = settingsText();
-  const kept = { schema_version: 1, specs: [{ feature: "guard", title: "Guard", groups: [], fields: [], values: { history_days: "30" }, etag: "\"e1\"" }] };
-  for (const [verifying, days, subtitle] of [
-    [2, settings, text.verifying(2)],
-    [2, kept, `${text.verifying(2)} · ${text.keptDays(30)}`],
-    [0, kept, text.keptDays(30)],
-    [0, settings, undefined],
-  ] as const) {
+  for (const [verifying, subtitle] of [[2, `${text.verifying(2)} · ${text.keptDays(30)}`], [0, text.keptDays(30)]] as const) {
     hooks.slots = [];
     vi.stubGlobal("fetch", vi.fn(async (path: string) =>
-      Response.json(path.endsWith("/settings") ? days : path.endsWith("/members") ? { count: 0 } : { ...detail, verifying })));
+      Response.json(path.endsWith("/settings") ? settings : path.endsWith("/members") ? { count: 0 } : { ...detail, verifying })));
     await vi.waitFor(() => expect(applications()).toBeDefined());
     expect(applications()!.props.subtitle).toBe(subtitle);
   }
+});
+
+function respondAs(detailResponse: () => Response) {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/members")) {
+      return Response.json({ count: 40 });
+    }
+    return path.endsWith("/settings") ? Response.json({ error: forbidden }, { status: 403 }) : detailResponse();
+  }));
+}
+
+it("shows a manager only the card and the records", async () => {
+  const text = settingsText();
+  respondAs(() => Response.json({ ...detail, role: "manager" }));
+  await vi.waitFor(() =>
+    expect(findAll(renderChat(1), Cell).map(cell => cell.props.title)).toEqual([text.applications, text.blacklist]));
+  expect(counts()).toEqual(["40", "1,204", "8"]);
+  resetStack([{ kind: "home" }, { kind: "chat", chatID: 1 }]);
+  hooks.origin = stack.value[1]!.id;
+  hooks.slots = [];
+  renderChat(1);
+  await vi.waitFor(() => expect(findAll(renderChat(1), Cell)).toHaveLength(2));
+  (findAll(renderChat(1), Cell)[0]!.props.onClick as () => void)();
+  expect(stack.value[2]!.page).toEqual({ kind: "applications", chatID: 1, canEditSettings: false });
+});
+
+it("opens the claim page once a manager lost access", async () => {
+  resetStack([{ kind: "home" }, { kind: "chat", chatID: 1 }]);
+  hooks.origin = stack.value[1]!.id;
+  respondAs(() => Response.json({ error: forbidden }, { status: 403 }));
+  renderChat(1);
+  await vi.waitFor(() => expect(stack.value.map(({ page }) => page.kind)).toEqual(["home", "claim"]));
+});
+
+const group = (id: number) => ({ id, title: `Group ${id}`, type: "supergroup", state: "active", guard_assigned: true });
+
+it.each([
+  ["both kinds of groups", [group(1)], [group(2)], [settingsText().myChats, settingsText().sharedChats]],
+  ["only shared groups", [], [group(2)], [settingsText().sharedChats]],
+  ["only own groups", [group(1)], [], [settingsText().myChats]],
+  ["no groups", [], [], []],
+])("lists %s on the home page", async (_name, chats, shared, headers) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ chats, shared, maintainer: false, language: "" })));
+  const render = () => {
+    hooks.next = 0;
+    return HomePage();
+  };
+  render();
+  await settled();
+  const page = render();
+  expect(findAll(page, ChatSection).map(section => section.props.header)).toEqual(headers);
+  expect(findAll(page, FullPage)).toHaveLength(headers.length === 0 ? 1 : 0);
 });

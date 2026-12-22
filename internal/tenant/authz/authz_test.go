@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/access"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 )
@@ -302,5 +305,56 @@ func assertCounter(t *testing.T, set *metrics.Set, name string, want uint64) {
 	t.Helper()
 	if got := set.GetOrCreateCounter(name).Get(); got != want {
 		t.Errorf("%s = %d, want %d", name, got, want)
+	}
+}
+
+type fixedManagers map[int64]access.Basis
+
+func (m fixedManagers) Basis(chat, user int64) access.Basis {
+	if user != userID+1 {
+		return access.None
+	}
+	return m[chat]
+}
+
+func (m fixedManagers) ChatsOf(int64) []int64 { return slices.Sorted(maps.Keys(m)) }
+
+func TestManagersNeedAUsableGroup(t *testing.T) {
+	states := map[int64]chats.ChatSnapshot{
+		-1: {State: chats.Active, OwnerID: userID},
+		-2: {State: chats.Degraded, OwnerID: 0},
+		-3: {State: chats.Onboarding, OwnerID: userID},
+		-4: {State: chats.Removed, OwnerID: userID},
+		-5: {State: chats.Active, OwnerID: userID, Type: models.ChatTypeChannel},
+		-6: {State: chats.Active, OwnerID: userID + 1},
+	}
+	managers := fixedManagers{-1: access.Listed, -2: access.Admin, -3: access.Listed, -4: access.Listed, -5: access.Admin, -6: access.Listed}
+	z := newAuthz(t, authz.Deps{
+		Chats: chatSnapshots(states), Managers: managers, Reporter: reporterFunc(func(int64) {}),
+		Sender: senderFunc(func(r sender.Request) error {
+			t.Errorf("unexpected %s", r.Method)
+			return sender.ErrBusy
+		}),
+	})
+	for chat := range states {
+		for _, op := range []authz.Op{authz.View, authz.Edit, authz.Read, authz.Moderate} {
+			basis := managers[chat]
+			if chat == -6 {
+				basis = access.None
+			}
+			grant, err := z.Recheck(t.Context(), userID+1, chat, op, basis)
+			isOwner := chat == -6
+			manages := (chat == -1 || chat == -2) && (op == authz.Read || op == authz.Moderate)
+			if (err == nil) != (isOwner || manages) || grant.Manager() != manages {
+				t.Errorf("Recheck(%d, %v) = manager %t, %v", chat, op, grant.Manager(), err)
+			}
+		}
+	}
+	var shared []int64
+	for _, ref := range z.SharedWith(userID + 1) {
+		shared = append(shared, ref.ID)
+	}
+	if want := []int64{-2, -1}; !slices.Equal(shared, want) {
+		t.Errorf("shared groups = %v, want %v without the user's own", shared, want)
 	}
 }

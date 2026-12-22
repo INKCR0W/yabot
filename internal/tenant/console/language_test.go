@@ -59,14 +59,14 @@ func TestPersonalLanguagePreferenceLifecycle(t *testing.T) {
 		assertResponse(t, f.get(t, listPath, authorization, "zh"), 200, want)
 	}
 	put(`{"language":"en"}`, `{"language":"en"}`)
-	chats(otherUserID, `{"chats":[],"maintainer":false,"language":"en"}`)
-	chats(otherUserID+1, `{"chats":[],"maintainer":false,"language":""}`)
+	chats(otherUserID, `{"chats":[],"shared":[],"maintainer":false,"language":"en"}`)
+	chats(otherUserID+1, `{"chats":[],"shared":[],"maintainer":false,"language":""}`)
 	put(`{"language":""}`, `{"language":""}`)
-	chats(otherUserID, `{"chats":[],"maintainer":false,"language":""}`)
+	chats(otherUserID, `{"chats":[],"shared":[],"maintainer":false,"language":""}`)
 	put(`{"language":"zh"}`, `{"language":"zh"}`)
 	assertResponse(t, serveUserDataWrite(t, f, http.MethodPost, "/api/v1/me/delete", `{"confirm":true}`, otherUserID),
 		200, `{"ok":true}`)
-	chats(otherUserID, `{"chats":[],"maintainer":false,"language":""}`)
+	chats(otherUserID, `{"chats":[],"shared":[],"maintainer":false,"language":""}`)
 }
 
 func serveUserDataWrite(t *testing.T, f *consoleFixture, method, path, body string, userID int64) *httptest.ResponseRecorder {

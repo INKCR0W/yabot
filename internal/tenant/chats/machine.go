@@ -123,6 +123,7 @@ const (
 	ProbePurge          ProbeTrigger = "purge"
 	ProbeIdle           ProbeTrigger = "idle"
 	ProbeViewed         ProbeTrigger = "viewed"
+	ProbeAccess         ProbeTrigger = "access"
 )
 
 type FollowUp struct {

@@ -97,6 +97,7 @@ func (p *probeDelivery) getMember() {
 
 func (p *probeDelivery) getAdmins() {
 	var creatorID int64
+	var bans []int64
 	p.chats.enqueueTelegram(sender.Request{
 		Class: sender.Background, ChatID: p.key.A, Method: "getChatAdministrators",
 		Do: func(ctx context.Context, b *bot.Bot) error {
@@ -107,20 +108,31 @@ func (p *probeDelivery) getAdmins() {
 			if admins == nil {
 				return errors.New("getChatAdministrators returned no administrator list")
 			}
+			creatorID, bans = 0, nil // The sender may call Do again.
 			for _, admin := range admins {
 				if admin.Type != models.ChatMemberTypeOwner {
+					if a := admin.Administrator; a != nil && a.CanRestrictMembers && !a.User.IsBot {
+						bans = append(bans, a.User.ID)
+					}
 					continue
 				}
 				if admin.Owner == nil || admin.Owner.User == nil || admin.Owner.User.ID == 0 {
 					return errors.New("getChatAdministrators returned a creator without a user ID")
 				}
-				creatorID = admin.Owner.User.ID
-				break
+				if creatorID == 0 {
+					creatorID = admin.Owner.User.ID
+				}
 			}
 			return nil
 		},
 	}, func(result sender.Result) {
 		p.result.Admins = ProbeAdmins{Result: result, CreatorID: creatorID}
+		if probeOK(result) && p.chats.observeAdmins != nil {
+			p.chats.observeAdmins(p.key.A, bans, p.result.Request.Erasure, func() bool {
+				chat, ok := p.chats.State(p.key.A)
+				return ok && chat.State.isPresent() && chat.MemberEpoch == p.result.Request.MemberEpoch
+			})
+		}
 		p.complete()
 	}, func(result sender.Result) {
 		p.result.Admins = ProbeAdmins{Result: result}

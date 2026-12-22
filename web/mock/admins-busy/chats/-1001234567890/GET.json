@@ -1,0 +1,39 @@
+{
+  "status": 200,
+  "body": {
+    "id": -1001234567890,
+    "title": "Go 语言中文交流",
+    "state": "active",
+    "bot_rights": {
+      "manage_chat": true,
+      "delete_messages": false,
+      "restrict_members": true,
+      "invite_users": true,
+      "pin_messages": false,
+      "promote_members": false,
+      "change_info": false
+    },
+    "guard_assigned": true,
+    "blocked_total": 69,
+    "blocked_today": 8,
+    "verifying": 0,
+    "role": "owner",
+    "retention_days": 30,
+    "summaries": [
+      {
+        "feature": "guard",
+        "title": "入群验证",
+        "lines": [
+          "已开启"
+        ]
+      },
+      {
+        "feature": "commands",
+        "title": "群管理命令",
+        "lines": [
+          "群主和有封禁权限的管理员"
+        ]
+      }
+    ]
+  }
+}

@@ -12,15 +12,19 @@ import { call, chatPath, saving, useLoad, useNavigate, useUnsavedChanges } from 
 import { settingsText } from "../text";
 import { PageTitle } from "./common";
 
-function AllowlistSection({ chatID }: { chatID: number }) {
+type Allowlist = "operators" | "managers";
+
+const allowlists: Partial<Record<string, Allowlist>> = { commands: "operators", access: "managers" };
+
+function AllowlistSection({ chatID, list }: { chatID: number; list: Allowlist }) {
   const text = settingsText();
   const navigate = useNavigate();
-  const { load } = useLoad(() => call<{ total: number }>("GET", chatPath(chatID, "/operators")), chatID);
+  const { load } = useLoad(() => call<{ total: number }>("GET", chatPath(chatID, `/${list}`)), chatID);
   const state = load.value;
   return (
-    <Section>
-      <Cell title={text.operators} value={state.status === "ready" ? text.peopleCount(state.data.total) : undefined} chevron
-        disabled={saving.value} onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "operators" } })} />
+    <Section footer={list === "managers" ? text.managersFooter : undefined}>
+      <Cell title={text[list]} value={state.status === "ready" ? text.peopleCount(state.data.total) : undefined} chevron
+        disabled={saving.value} onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list } })} />
     </Section>
   );
 }
@@ -67,6 +71,7 @@ export function FeaturePage({ chatID, spec, form }: { chatID: number; spec: Rend
     }
   }
 
+  const allowlist = allowlists[spec.feature];
   useMainButton(changed.value ? { text: text.save, onClick: save, progress: saving.value } : undefined);
 
   return (
@@ -87,7 +92,7 @@ export function FeaturePage({ chatID, spec, form }: { chatID: number; spec: Rend
           }
         }}
       />
-      {spec.feature === "commands" && <AllowlistSection chatID={chatID} />}
+      {allowlist && <AllowlistSection chatID={chatID} list={allowlist} />}
     </>
   );
 }

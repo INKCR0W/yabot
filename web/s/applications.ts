@@ -1,5 +1,4 @@
 import type { Language } from "../shared/lang";
-import type { SettingsResponse } from "./schema/types";
 
 export type Application = {
   id: number;
@@ -217,14 +216,4 @@ export function groupByDay(entries: readonly Application[], now: Date, lang: Lan
 
 export function appendPage(current: ApplicationPage, page: ApplicationPage): ApplicationPage {
   return { ...page, entries: [...current.entries, ...page.entries] };
-}
-
-// The saved retention of the join request settings, when the settings carry it.
-export function historyDays(settings: SettingsResponse): number | undefined {
-  const value = settings.specs.find(spec => spec.feature === "guard")?.values.history_days;
-  if (typeof value !== "string" || !/^\d+$/.test(value)) {
-    return undefined;
-  }
-  const days = Number(value);
-  return Number.isSafeInteger(days) && days > 0 ? days : undefined;
 }

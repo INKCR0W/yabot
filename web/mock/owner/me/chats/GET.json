@@ -31,6 +31,15 @@
         "guard_assigned": true
       }
     ],
+    "shared": [
+      {
+        "id": -1001234567894,
+        "title": "猫咪交流群",
+        "type": "supergroup",
+        "state": "active",
+        "guard_assigned": true
+      }
+    ],
     "maintainer": true,
     "language": "",
     "stats": {

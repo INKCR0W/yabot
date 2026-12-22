@@ -7,6 +7,8 @@ import { call } from "./store";
 
 export type MyChats = {
   chats: ChatEntry[];
+  // Groups of other owners that the user may manage.
+  shared: ChatEntry[];
   maintainer: boolean;
   language?: LanguageChoice;
   stats?: { days: DailyStats[] };

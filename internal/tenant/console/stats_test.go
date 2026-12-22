@@ -67,9 +67,9 @@ func TestStatsReadFailureAndScope(t *testing.T) {
 		{"id":-1001234567890,"title":"Main room","type":"supergroup","state":"active","guard_assigned":true},
 		{"id":-8,"title":"News group","type":"supergroup","state":"degraded","guard_assigned":false},
 		{"id":-7,"title":"A new room","type":"group","state":"onboarding","guard_assigned":false}
-	],"maintainer":false,"language":""}`)
+	],"shared":[],"maintainer":false,"language":""}`)
 	f.assertBusinessLogs(t, "console request failed")
-	assertResponse(t, f.get(t, listPath, signedAuthorization(otherUserID, "en", f.now), "en"), http.StatusOK, `{"chats":[],"maintainer":false,"language":""}`)
+	assertResponse(t, f.get(t, listPath, signedAuthorization(otherUserID, "en", f.now), "en"), http.StatusOK, `{"chats":[],"shared":[],"maintainer":false,"language":""}`)
 	if calls != 1 {
 		t.Errorf("weekly reads = %d, want 1", calls)
 	}

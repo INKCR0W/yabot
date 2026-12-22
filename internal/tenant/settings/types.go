@@ -68,6 +68,7 @@ type Spec struct {
 	Title     i18n.Key
 	Groups    []GroupMeta
 	Fields    []Field
+	NotCopied bool // Registry.Copy leaves the feature alone.
 	// Validate receives a private *T and reports errors by schema field key. Calls may overlap.
 	Validate func(v any) []FieldError
 	Migrate  func(from int, raw json.RawMessage) (json.RawMessage, error)

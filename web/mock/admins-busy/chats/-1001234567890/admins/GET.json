@@ -1,0 +1,34 @@
+[
+  {
+    "status": 503,
+    "body": {
+      "error": {
+        "code": "busy",
+        "message": "服务器繁忙，请稍后重试。"
+      }
+    }
+  },
+  {
+    "status": 200,
+    "delay": 600,
+    "body": {
+      "admins": [
+        {
+          "id": 7120045531,
+          "name": "小林",
+          "username": ""
+        },
+        {
+          "id": 7120045534,
+          "name": "陈小鱼",
+          "username": ""
+        },
+        {
+          "id": 7120045537,
+          "name": "老周",
+          "username": ""
+        }
+      ]
+    }
+  }
+]

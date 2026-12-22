@@ -72,6 +72,8 @@ func TestAssembledUserErasure(t *testing.T) {
 		{"SELECT count(*) FROM settings_audit WHERE actor IS NULL", 1},
 		{"SELECT count(*) FROM user_prefs", 0},
 		{"SELECT count(*) FROM peer_lists WHERE chat_id=-102 AND list='blacklist' AND peer_id=42", 1},
+		{"SELECT count(*) FROM peer_lists WHERE list='managers' AND peer_id=42", 1},
+		{"SELECT count(*) FROM peer_lists WHERE list='admins'", 0},
 	} {
 		var got int
 		if err := db.Read().QueryRowContext(ctx, tc.query).Scan(&got); err != nil {
@@ -201,7 +203,7 @@ func seedErasureData(tx *sql.Tx) error {
         INSERT INTO settings_audit(chat_id,feature,actor,diff,created_at) VALUES(-101,'commands',42,'{}',1);
         INSERT INTO user_prefs(user_id,language) VALUES(42,'en');
         -- Another chat's blacklist: this chat's would decline the recovered application.
-        INSERT INTO peer_lists(list,chat_id,peer_id,added_at) VALUES('blacklist',-102,42,1);
+        INSERT INTO peer_lists(list,chat_id,peer_id,added_at) VALUES('blacklist',-102,42,1),('managers',-102,42,1),('admins',-102,42,1);
         INSERT INTO guard_sessions(chat_id,user_id,query_id,state,attempts,opened,req_date,update_id,
             recv_at,present_by,deadline,decision,reason,p0_ambiguous,seq,mode,user_chat_id)
             VALUES(-101,42,'pm_test','presented',0,0,2,2,2000,3000,(unixepoch()+300)*1000,'','',0,1,'private',42);

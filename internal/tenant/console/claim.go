@@ -68,7 +68,7 @@ func (c *Console) claimChat(w http.ResponseWriter, r *http.Request) {
 		c.rejectClaim(w, r, chatID, "set_owner_failed", err)
 		return
 	}
-	response, err := c.loadView(r, chatID, c.chatDetail, false)
+	response, err := c.loadView(r, chatID, authz.View, c.chatDetail, false)
 	if err != nil {
 		if errors.Is(err, authz.ErrBotNotAdmin) {
 			c.countClaim("bot_not_admin")

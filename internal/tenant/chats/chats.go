@@ -73,15 +73,18 @@ type Catalog interface {
 }
 
 type Deps struct {
-	Store            Store
-	Dispatcher       Dispatcher
-	Router           Router
-	Sender           Sender
-	Notifier         Notifier
-	Banned           func(chatID int64) bool // Required and safe to call concurrently.
-	Janitor          Janitor
-	Purgers          []contract.ChatPurger
-	Catalog          Catalog
+	Store      Store
+	Dispatcher Dispatcher
+	Router     Router
+	Sender     Sender
+	Notifier   Notifier
+	Banned     func(chatID int64) bool // Required and safe to call concurrently.
+	Janitor    Janitor
+	Purgers    []contract.ChatPurger
+	Catalog    Catalog
+	// ObserveAdmins gets the administrators with permission to ban, without the owner and bots, from each Probe that
+	// read them. It runs on sender goroutines and must not block. valid reports whether the bot stayed in the chat.
+	ObserveAdmins    func(chatID int64, admins []int64, mark erasure.Mark, valid func() bool)
 	UserLanguage     func(userID int64) string // Returns an empty string when the user has no preference.
 	Erasure          *erasure.Gate
 	Log              *slog.Logger
@@ -99,24 +102,25 @@ type Deps struct {
 type Chats struct {
 	view
 	maintenance
-	store        Store
-	dispatch     Dispatcher
-	sender       Sender
-	notifier     Notifier
-	banned       func(int64) bool
-	purgers      []contract.ChatPurger
-	catalog      Catalog
-	userLanguage func(int64) string
-	erasure      *erasure.Gate
-	log          *slog.Logger
-	metrics      *metrics.Set
-	now          func() time.Time
-	botID        int64
-	botUsername  string
-	policy       Policy
-	shards       sync.Map
-	ready        atomic.Bool
-	reports      reportQueue
+	store         Store
+	dispatch      Dispatcher
+	sender        Sender
+	notifier      Notifier
+	banned        func(int64) bool
+	purgers       []contract.ChatPurger
+	catalog       Catalog
+	userLanguage  func(int64) string
+	observeAdmins func(int64, []int64, erasure.Mark, func() bool)
+	erasure       *erasure.Gate
+	log           *slog.Logger
+	metrics       *metrics.Set
+	now           func() time.Time
+	botID         int64
+	botUsername   string
+	policy        Policy
+	shards        sync.Map
+	ready         atomic.Bool
+	reports       reportQueue
 }
 
 var (
@@ -169,7 +173,7 @@ func New(d Deps) (*Chats, error) {
 	}
 	c := &Chats{
 		store: d.Store, dispatch: d.Dispatcher, sender: d.Sender, notifier: d.Notifier, catalog: d.Catalog, erasure: d.Erasure,
-		banned: d.Banned, userLanguage: d.UserLanguage,
+		banned: d.Banned, userLanguage: d.UserLanguage, observeAdmins: d.ObserveAdmins,
 		purgers: append([]contract.ChatPurger(nil), d.Purgers...),
 		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername,
 		policy:  Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},

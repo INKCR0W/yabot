@@ -252,6 +252,40 @@
           "access": "admins"
         },
         "etag": "\"0\""
+      },
+      {
+        "feature": "access",
+        "title": "管理权限",
+        "groups": [
+          {
+            "id": "access",
+            "title": "管理权限"
+          }
+        ],
+        "fields": [
+          {
+            "key": "who",
+            "type": "enum",
+            "label": "谁可以管理本群",
+            "help": "除群主外，其他人只能查看申请记录和申请人资料、封禁和移出黑名单，不能修改设置和白名单，也不能删除数据。",
+            "group": "access",
+            "default": "owner",
+            "options": [
+              {
+                "value": "owner",
+                "label": "仅群主"
+              },
+              {
+                "value": "admins",
+                "label": "群主和有封禁权限的管理员"
+              }
+            ]
+          }
+        ],
+        "values": {
+          "who": "owner"
+        },
+        "etag": "\"0\""
       }
     ]
   }

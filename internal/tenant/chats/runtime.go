@@ -88,17 +88,26 @@ func (c *Chats) SetOwner(ctx context.Context, chatID, userID int64, token ClaimT
 // viewWait bounds how long opening the chat page waits for a Probe.
 const viewWait = 2 * time.Second
 
-// RefreshForView starts or joins a Probe when the owner opens the chat page and
+// RefreshForView starts or joins a Probe when someone opens the chat page and
 // waits for it, so facts Telegram does not push, such as guard_bot, are current.
 // It returns early when rate limited, busy, canceled or after viewWait.
 func (c *Chats) RefreshForView(ctx context.Context, chatID int64) {
+	c.refresh(ctx, chatID, ProbeViewed)
+}
+
+// RefreshAdmins is RefreshForView without the rate limit, for when the access settings were just saved.
+func (c *Chats) RefreshAdmins(ctx context.Context, chatID int64) {
+	c.refresh(ctx, chatID, ProbeAccess)
+}
+
+func (c *Chats) refresh(ctx context.Context, chatID int64, trigger ProbeTrigger) {
 	ctx, cancel := context.WithTimeout(ctx, viewWait)
 	defer cancel()
 	k := keyOf(chatID)
 	started := make(chan (<-chan struct{}), 1)
 	err := c.dispatch.Submit(k, func(runCtx context.Context, sh *dispatch.Shard) {
 		c.enqueueExternal(runCtx, sh, k, &eventWork{
-			event: ProbeTriggered{Trigger: ProbeViewed},
+			event: ProbeTriggered{Trigger: trigger},
 			reply: func(err error) {
 				var done <-chan struct{}
 				// Only a nil answer comes from the shard after the event ran.
