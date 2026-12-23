@@ -2,7 +2,7 @@ import type { VNode } from "preact";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tg } from "../../shared/tg";
 import type { ApplicantDetail } from "../applicant";
-import type { Application } from "../applications";
+import type { Application, ApplicationFilter } from "../applications";
 import { FullPage } from "../components";
 import { NameTitle } from "../components/loading";
 import { resetStack, stack } from "../store";
@@ -113,9 +113,9 @@ afterEach(() => {
 
 const entry = (id: number, status = "approved"): Application => ({ id, status, reason: "", requested_at: 1796709900000 + id });
 
-function renderPage(canEditSettings = true) {
+function renderPage(canEditSettings = true, initialFilter?: ApplicationFilter) {
   hooks.next = 0;
-  const page = ApplicationsPage({ chatID: 1, canEditSettings });
+  const page = ApplicationsPage({ chatID: 1, canEditSettings, initialFilter });
   const list = findAll(page, vnode => "pager" in vnode.props)[0]!;
   const rows = (list.type as (props: unknown) => unknown)(list.props);
   return {
@@ -145,6 +145,12 @@ it("shows only the chosen filter's records when an earlier filter answers late",
   requests[0]!.answer(200, { entries: [entry(1)], next: "", retention_days: 30 });
   await settled();
   expect(renderPage().ids).toEqual([3]);
+});
+
+it("opens on the missed requests from a notice link", () => {
+  const { chip } = renderPage(false, "missed");
+  expect(chip(text.applicationFilters.missed).props["aria-pressed"]).toBe(true);
+  expect(requests.map(({ path }) => path)).toEqual([`${base}/applications?status=missed`]);
 });
 
 it("mentions the retention setting only to those who can change it", async () => {

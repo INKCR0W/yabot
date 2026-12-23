@@ -15,9 +15,9 @@ export type Application = {
 // next is empty when there are no more entries.
 export type ApplicationPage = { entries: Application[]; next: string; retention_days: number };
 
-export type ApplicationFilter = "all" | "approved" | "declined" | "other";
+export type ApplicationFilter = "all" | "approved" | "declined" | "missed" | "other";
 
-export const applicationFilters: readonly ApplicationFilter[] = ["all", "approved", "declined", "other"];
+export const applicationFilters: readonly ApplicationFilter[] = ["all", "approved", "declined", "missed", "other"];
 
 // The query string of one page; before is null for the first page.
 export function applicationsQuery(filter: ApplicationFilter, before: string | null): string {
@@ -93,7 +93,7 @@ const copy = {
       approved: "Approved",
       declined: "Declined",
       queued: "Sent to admins",
-      missed: "Not handled",
+      missed: "Missed",
       superseded: "Superseded",
       expired: "Expired",
       withdrawn: "Withdrawn",

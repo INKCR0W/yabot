@@ -18,11 +18,13 @@ import { LoadError, PageTitle } from "./common";
 
 const firstPageRows = 8;
 
-export function ApplicationsPage({ chatID, canEditSettings }: { chatID: number; canEditSettings: boolean }) {
+type ApplicationsPageProps = { chatID: number; canEditSettings: boolean; initialFilter: ApplicationFilter | undefined };
+
+export function ApplicationsPage({ chatID, canEditSettings, initialFilter = "all" }: ApplicationsPageProps) {
   const text = settingsText();
   const origin = useContext(EntryContext);
   const navigate = useNavigate();
-  const [filter, setFilter] = useState<ApplicationFilter>("all");
+  const [filter, setFilter] = useState<ApplicationFilter>(initialFilter);
   const [opened, setOpened] = useState<Application>();
   // The row that opened the sheet; it gets focus back when the sheet closes.
   const opener = useRef<HTMLElement | null>(null);

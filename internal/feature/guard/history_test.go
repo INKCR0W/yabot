@@ -127,16 +127,17 @@ func TestApplicationsFilterByOutcome(t *testing.T) {
 	now := r.clock.Now()
 	at := func(minutes int) time.Time { return now.Add(-time.Duration(minutes) * time.Minute) }
 	writeGuardOp(t, db, newSessionWrites(db).upsertOp(historySession(apiChat, 1, at(1), "")))
-	for i, result := range []Result{ResultApproved, ResultDeclined, ResultQueued, ResultApproved, ResultDeclined, ResultChatClosed, ResultWithdrawn} {
+	for i, result := range []Result{ResultApproved, ResultDeclined, ResultQueued, ResultApproved, ResultDeclined, ResultChatClosed, ResultWithdrawn, ResultMissed} {
 		seedHistory(t, db, apiChat, int64(10+i), result, "", at(10+i), now)
 	}
 	for _, tc := range []struct {
 		filter contract.ApplicationFilter
 		want   []int64
 	}{
-		{"", []int64{1, 10, 11, 12, 13, 14, 15, 16}},
+		{"", []int64{1, 10, 11, 12, 13, 14, 15, 16, 17}},
 		{contract.ApprovedApplications, []int64{10, 13}},
 		{contract.DeclinedApplications, []int64{11, 14}},
+		{contract.MissedApplications, []int64{17}},
 		{contract.OtherApplications, []int64{1, 12, 15, 16}},
 	} {
 		var got []int64
@@ -203,6 +204,7 @@ func TestHistoryQueriesUseChatIndex(t *testing.T) {
 		{closedApplicationsSQL(""), []any{apiChat, 1, 1, 51}},
 		{closedApplicationsSQL(contract.ApprovedApplications), []any{apiChat, 1, 1, 51}},
 		{closedApplicationsSQL(contract.DeclinedApplications), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(contract.MissedApplications), []any{apiChat, 1, 1, 51}},
 		{closedApplicationsSQL(contract.OtherApplications), []any{apiChat, 1, 1, 51}},
 		{nextHistoryChatSQL, []any{apiChat}},
 		{expireHistorySQL, []any{apiChat, 1, 1, 100}},

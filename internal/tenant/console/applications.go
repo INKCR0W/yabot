@@ -32,7 +32,7 @@ func (c *Console) readApplications(r *http.Request, chatID int64, _ authz.Grant)
 	}
 	filter := contract.ApplicationFilter(query.Get("status"))
 	switch filter {
-	case "", contract.ApprovedApplications, contract.DeclinedApplications, contract.OtherApplications:
+	case "", contract.ApprovedApplications, contract.DeclinedApplications, contract.MissedApplications, contract.OtherApplications:
 	default:
 		return nil, errBadRequest
 	}

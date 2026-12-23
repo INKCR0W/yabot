@@ -59,7 +59,8 @@ type ApplicationFilter string
 const (
 	ApprovedApplications ApplicationFilter = "approved"
 	DeclinedApplications ApplicationFilter = "declined"
-	OtherApplications    ApplicationFilter = "other" // Neither approved nor declined, active ones included.
+	MissedApplications   ApplicationFilter = "missed"
+	OtherApplications    ApplicationFilter = "other" // None of the above, active ones included.
 )
 
 type ApplicationLog interface {

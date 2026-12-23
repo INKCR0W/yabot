@@ -471,6 +471,7 @@ func TestRuntimeRaidUsesLiveSettingsAndWeightsChat(t *testing.T) {
 		if err := r.accept(chat, i, i, "raid-query").Wait(runtimeWait); err != nil {
 			t.Fatal(err)
 		}
+		r.write().done(nil) // The missed record: the active limit is reached.
 		if i < 11 {
 			assertFlowEmpty(t, weights)
 		}

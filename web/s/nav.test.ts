@@ -37,8 +37,11 @@ it.each([
 });
 
 it.each([
-  ["c-1001234567890", -1001234567890],
-  ["c42", 42],
+  ["c-1001234567890", { chatID: -1001234567890, missed: false }],
+  ["c42", { chatID: 42, missed: false }],
+  ["m-1001234567890", { chatID: -1001234567890, missed: true }],
+  ["m", undefined],
+  ["cm-100", undefined],
   ["c0", undefined],
   ["c", undefined],
   ["x-100", undefined],
@@ -46,7 +49,7 @@ it.each([
   ["c99999999999999999999", undefined],
   [undefined, undefined],
 ])("parses start_param %j", (value, expected) => {
-  expect(parseStartParam(value)).toBe(expected);
+  expect(parseStartParam(value)).toEqual(expected);
 });
 
 it.each([
@@ -54,6 +57,7 @@ it.each([
   ["/s/privacy/", undefined, [{ kind: "privacy" }]],
   ["/s/", undefined, [home.page]],
   ["/s/", "c-100", [home.page, chat.page]],
+  ["/s/", "m-100", [home.page, chat.page, { kind: "applications", chatID: -100, canEditSettings: false, filter: "missed" }]],
   ["/s/", "bogus", [home.page]],
 ] satisfies [string, string | undefined, Page[]][])("starts %s with start_param %j", (path, startParam, expected) => {
   expect(initialPages(path, startParam)).toEqual(expected);

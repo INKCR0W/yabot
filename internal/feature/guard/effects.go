@@ -2,7 +2,9 @@ package guard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
@@ -38,10 +40,41 @@ func (g *Guard) executeEffects(sh *dispatch.Shard, k dispatch.Key, work *eventWo
 			}
 		case e.Notice != nil:
 			g.sendNotice(k.A, e.Notice.Kind, nil)
+		case e.RecordMissed:
+			g.recordMissed(sh, source)
 		}
 	}
 	if log != nil {
 		g.log(source, "guard event", log.Level, append([]any{"metric", log.Name, "reason", log.Reason}, log.Attrs...)...)
+	}
+}
+
+// recordMissed gives up when the shard or the store is busy: a record must not delay new applications.
+func (g *Guard) recordMissed(sh *dispatch.Shard, s Session) {
+	if _, ok := g.guardedChat(s.Chat); !ok {
+		return
+	}
+	lost := func() { g.metrics.count("yabot_guard_missed_unrecorded_total") }
+	at := g.deps.Now()
+	// After an outage it may have arrived hours late; the owner needs the time shown in Telegram.
+	s.RecvAt = time.Unix(s.ReqDate, 0)
+	ticket, ok := sh.AdmitDeferrable()
+	if !ok {
+		lost()
+		return
+	}
+	err := g.deps.Store.Write(func(tx *sql.Tx) error {
+		return g.writes.insertHistory(tx, s, ResultMissed, at)
+	}, func(err error) {
+		ticket.Complete(func(context.Context, *dispatch.Shard) {
+			if err != nil {
+				lost()
+			}
+		})
+	})
+	if err != nil {
+		ticket.Cancel()
+		lost()
 	}
 }
 

@@ -223,9 +223,9 @@ func missedApplication(chatID int64, mode Mode, chat chats.ChatState, reason str
 		observe("missed", reason, slog.LevelInfo),
 	}
 	effects = appendUnknownChatReport(effects, chat, chatID)
-	// Ignoring requests during a raid is the owner's own choice, so it is not reported.
+	// Ignoring requests during a raid is the owner's own choice, so it is neither recorded nor reported.
 	if reason != "raid" && reason != "chat_limit" {
-		effects = append(effects, effect{Notice: &noticeEffect{Kind: missedNotice(mode)}})
+		effects = append(effects, effect{RecordMissed: true}, effect{Notice: &noticeEffect{Kind: missedNotice(mode)}})
 	}
 	return applicationResult{outcome: applicationMissed, effects: effects}
 }

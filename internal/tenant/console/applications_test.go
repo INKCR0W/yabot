@@ -110,6 +110,24 @@ func TestApplicationsReturnLocalRowsWithoutNames(t *testing.T) {
 	}
 }
 
+func TestApplicationsAcceptEachFilter(t *testing.T) {
+	for _, want := range []contract.ApplicationFilter{contract.ApprovedApplications, contract.DeclinedApplications,
+		contract.MissedApplications, contract.OtherApplications} {
+		var got contract.ApplicationFilter
+		f := newReadFixture(t, func(d *Deps) {
+			d.Applications = fixtureApplications{days: 7, read: func(_ context.Context, _ int64, filter contract.ApplicationFilter, _ string, _ int) ([]contract.Application, string, error) {
+				got = filter
+				return nil, "", nil
+			}}
+		})
+		response := f.get(t, detailPath+"/applications?status="+string(want), signedAuthorization(ownerID, "en", f.now), "en")
+		assertResponse(t, response, http.StatusOK, `{"entries":[],"next":"","retention_days":7}`)
+		if got != want {
+			t.Errorf("filter = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestApplicationsEmptyPage(t *testing.T) {
 	f := newReadFixture(t, func(d *Deps) { d.Applications = fixtureApplications{days: 30} })
 	response := f.get(t, detailPath+"/applications", signedAuthorization(ownerID, "en", f.now), "en")

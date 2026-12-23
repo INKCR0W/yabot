@@ -64,6 +64,8 @@ type effect struct {
 	Report     *reportEffect
 	Metric     *metricEffect
 	Notice     *noticeEffect
+	// RecordMissed adds an application missed without a session to the history.
+	RecordMissed bool
 }
 
 type noticeEffect struct{ Kind string }

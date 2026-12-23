@@ -19,14 +19,17 @@ const (
 	noticeRaidSummary = "raid_summary"
 )
 
-func (g *Guard) sendNotice(chatID int64, kind string, args i18n.Args) {
+// guardedChat returns the chat if its owner is told about applications: an active group with verification on.
+// Channel owners get no notices; a channel is kept only for the status channel name and idle cleanup.
+func (g *Guard) guardedChat(chatID int64) (chats.ChatSnapshot, bool) {
 	chat, ok := g.deps.Chats.State(chatID)
-	// Channel owners get no notices; a channel is kept only for the status channel name and idle cleanup.
-	if !ok || chat.State != chats.Active || chat.Type == models.ChatTypeChannel {
-		return
-	}
-	cfg := g.settings.Get(chatID)
-	if !cfg.Enabled {
+	ok = ok && chat.State == chats.Active && chat.Type != models.ChatTypeChannel && g.settings.Get(chatID).Enabled
+	return chat, ok
+}
+
+func (g *Guard) sendNotice(chatID int64, kind string, args i18n.Args) {
+	chat, ok := g.guardedChat(chatID)
+	if !ok {
 		return
 	}
 	key := "guard.notices." + kind
@@ -37,16 +40,23 @@ func (g *Guard) sendNotice(chatID int64, kind string, args i18n.Args) {
 	case noticeMissed:
 		cooldown = time.Hour
 	case noticeRaidStarted:
-		key += "_" + cfg.RaidPolicy
+		key += "_" + g.settings.Get(chatID).RaidPolicy
 	}
 	if args == nil {
 		args = i18n.Args{}
 	}
 	args["title"] = chat.Title
 	lang := i18n.Resolve(g.deps.UserLanguage(chat.OwnerID))
+	var buttons [][]models.InlineKeyboardButton
+	if kind == noticeMissed || kind == noticeBypassed {
+		buttons = [][]models.InlineKeyboardButton{{{
+			Text: g.deps.Catalog.T(lang, "guard.notices.view_missed", nil),
+			URL:  "https://t.me/" + g.deps.BotUsername + "?startapp=m" + strconv.FormatInt(chatID, 10),
+		}}}
+	}
 	g.deps.Notifier.Send(notify.Notice{
 		ChatID: chatID, OwnerID: chat.OwnerID,
-		Kind: kind, Cooldown: cooldown, Text: g.deps.Catalog.HTML(lang, key, args),
+		Kind: kind, Cooldown: cooldown, Text: g.deps.Catalog.HTML(lang, key, args), Buttons: buttons,
 	})
 }
 

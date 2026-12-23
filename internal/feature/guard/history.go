@@ -33,8 +33,10 @@ func closedApplicationsSQL(filter contract.ApplicationFilter) string {
 		condition = ` AND result = 'approved'`
 	case contract.DeclinedApplications:
 		condition = ` AND result = 'declined'`
+	case contract.MissedApplications:
+		condition = ` AND result = 'missed'`
 	case contract.OtherApplications:
-		condition = ` AND result NOT IN ('approved', 'declined')`
+		condition = ` AND result NOT IN ('approved', 'declined', 'missed')`
 	}
 	return `SELECT id, user_id, result, reason, recv_at, mode, client_error FROM guard_history
 WHERE chat_id = ? AND (recv_at, id) < (?, ?)` + condition + ` ORDER BY recv_at DESC, id DESC LIMIT ?`

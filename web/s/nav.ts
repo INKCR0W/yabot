@@ -1,4 +1,5 @@
 import type { Signal } from "@preact/signals";
+import type { ApplicationFilter } from "./applications";
 import type { LanguageChoice } from "./language";
 import type { FormState } from "./patch";
 import type { RenderedSpec } from "./schema/types";
@@ -12,7 +13,7 @@ export type Page =
   | { kind: "feature"; chatID: number; spec: RenderedSpec; form: Signal<FormState> }
   | { kind: "copySettings"; chatID: number }
   | { kind: "lists"; chatID: number; list: ListKind }
-  | { kind: "applications"; chatID: number; canEditSettings: boolean }
+  | { kind: "applications"; chatID: number; canEditSettings: boolean; filter?: ApplicationFilter }
   | { kind: "claim"; chatID: number }
   | { kind: "purged" }
   | { kind: "myData" }
@@ -72,19 +73,29 @@ export function backDecision({ saving, dirty }: { saving: boolean; dirty: boolea
   return dirty ? "confirm" : "pop";
 }
 
-export function parseStartParam(value: string | undefined): number | undefined {
-  const match = /^c(-?\d+)$/.exec(value ?? "");
+// "c<chat ID>" opens the group; "m<chat ID>" opens its missed join requests.
+export function parseStartParam(value: string | undefined): { chatID: number; missed: boolean } | undefined {
+  const match = /^([cm])(-?\d+)$/.exec(value ?? "");
   if (!match) {
     return undefined;
   }
-  const chatID = Number(match[1]);
-  return Number.isSafeInteger(chatID) && chatID !== 0 ? chatID : undefined;
+  const chatID = Number(match[2]);
+  return Number.isSafeInteger(chatID) && chatID !== 0 ? { chatID, missed: match[1] === "m" } : undefined;
 }
 
 export function initialPages(pathname: string, startParam: string | undefined): Page[] {
   if (/\/privacy\/?$/.test(pathname)) {
     return [{ kind: "privacy" }];
   }
-  const chatID = parseStartParam(startParam);
-  return chatID === undefined ? [{ kind: "home" }] : [{ kind: "home" }, { kind: "chat", chatID }];
+  const start = parseStartParam(startParam);
+  if (!start) {
+    return [{ kind: "home" }];
+  }
+  const { chatID, missed } = start;
+  const pages: Page[] = [{ kind: "home" }, { kind: "chat", chatID }];
+  if (missed) {
+    // The viewer's role is unknown here, so the hint about changing settings is left out.
+    pages.push({ kind: "applications", chatID, canEditSettings: false, filter: "missed" });
+  }
+  return pages;
 }

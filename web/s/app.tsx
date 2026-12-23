@@ -38,7 +38,7 @@ function PageView({ page }: { page: Page }) {
     case "lists":
       return <ListsPage chatID={page.chatID} list={page.list} />;
     case "applications":
-      return <ApplicationsPage chatID={page.chatID} canEditSettings={page.canEditSettings} />;
+      return <ApplicationsPage chatID={page.chatID} canEditSettings={page.canEditSettings} initialFilter={page.filter} />;
     case "claim":
       return <ClaimPage chatID={page.chatID} />;
     case "purged":

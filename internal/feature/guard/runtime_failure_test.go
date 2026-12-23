@@ -133,6 +133,9 @@ func TestRuntimeApplicationOverloadAdvancesWatermark(t *testing.T) {
 			}
 			assertApplicationsAck(t, r.accept(chat, user, 12, "overloaded"))
 			r.flush(k)
+			if tc.missReason == "write_busy" {
+				r.write().done(nil) // The missed record, once the store has room again.
+			}
 			assertNoRuntimeEffects(t, r)
 			if count := r.metrics.GetOrCreateCounter(metricLabel("yabot_guard_missed_total", "reason", tc.missReason)).Get(); count != 1 {
 				t.Fatalf("misses = %d, want one", count)
@@ -211,10 +214,10 @@ func TestRuntimeQuotaIsSharedByShardsAndReturnedOnClose(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		total, perChat int
-		writes         int
+		writes, missed int
 	}{
-		{"global", 1, 2, 1},
-		{"per_chat", 2, 1, 2},
+		{"global", 1, 2, 1, 1},
+		{"per_chat", 2, 1, 2, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entered := make(chan struct{}, 2)
@@ -245,7 +248,7 @@ func TestRuntimeQuotaIsSharedByShardsAndReturnedOnClose(t *testing.T) {
 			takeRuntime(t, entered)
 			takeRuntime(t, entered)
 			close(gate)
-			for range tc.writes {
+			for range tc.writes + tc.missed {
 				r.write().done(nil)
 			}
 			assertApplicationsAck(t, old, other)

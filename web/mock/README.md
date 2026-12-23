@@ -11,7 +11,7 @@ Verify page scenarios (`/v/?mock=<name>`): `v-approved`, `v-processing`, `v-retr
 
 In dev, `/v/` and `/s/` run inside a simulated Telegram frame (header with Back, bottom MainButton), so no fake launch
 parameters are needed. Add `theme=dark`, `lang=en`, `start=c<chat_id>` (`/s/` only: open a chat directly, e.g.
-`start=c-1001234567890`) or `tg=0` (plain browser, e.g. for `/s/privacy`).
+`start=c-1001234567890`; `m` instead of `c` opens its missed join requests) or `tg=0` (plain browser, e.g. for `/s/privacy`).
 
 Settings app scenarios (error scenarios hold one chat and only the routes needed to reach the error):
 

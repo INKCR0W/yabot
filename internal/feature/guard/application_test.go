@@ -189,6 +189,10 @@ func TestApplicationDecisionPriority(t *testing.T) {
 				}
 			}
 			requireApplicationNotice(t, got.effects, wantNotice)
+			recorded := slices.ContainsFunc(got.effects, func(e effect) bool { return e.RecordMissed })
+			if want := wantNotice == "guard_missed"; recorded != want {
+				t.Fatalf("missed application recorded = %t, want %t", recorded, want)
+			}
 			if req.active != nil && *req.active != activeBefore {
 				t.Fatalf("decision mutated the active session: %+v, was %+v", req.active, activeBefore)
 			}
@@ -459,7 +463,7 @@ func TestApplicationOverloadPreservesOldSession(t *testing.T) {
 			if tc.report {
 				want = append(want, effect{Report: &reportEffect{Kind: reportUnknown, Chat: req.chat}})
 			}
-			want = append(want, effect{Notice: &noticeEffect{Kind: "guard_missed"}})
+			want = append(want, effect{RecordMissed: true}, effect{Notice: &noticeEffect{Kind: "guard_missed"}})
 			if !reflect.DeepEqual(got.effects, want) {
 				t.Fatalf("unexpected busy effects: %+v", got.effects)
 			}

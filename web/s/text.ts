@@ -62,7 +62,7 @@ const text = {
     keptDays: (days: number) => `保存 ${days} 天`,
     verifying: (count: number) => `正在验证 ${count} 人`,
     applicationsFooter: (days: number, canEdit: boolean) => `记录保存 ${days} 天${canEdit ? "，可在“入群验证”设置里修改" : ""}。`,
-    applicationFilters: { all: "全部", approved: "已通过", declined: "已拒绝", other: "其他" },
+    applicationFilters: { all: "全部", approved: "已通过", declined: "已拒绝", missed: "未处理", other: "其他" },
     noMatchingApplications: "没有符合条件的记录",
     noApplications: "暂无申请记录",
     noApplicationsHint: (days: number) => `有人申请入群后，会在这里显示。记录保存 ${days} 天。`,
@@ -244,7 +244,7 @@ const text = {
     verifying: (count: number) => `${count} being verified`,
     applicationsFooter: (days: number, canEdit: boolean) =>
       `Records are kept for ${days === 1 ? "1 day" : `${days} days`}.${canEdit ? " You can change this in the Join request verification settings." : ""}`,
-    applicationFilters: { all: "All", approved: "Approved", declined: "Declined", other: "Other" },
+    applicationFilters: { all: "All", approved: "Approved", declined: "Declined", missed: "Missed", other: "Other" },
     noMatchingApplications: "No matching records",
     noApplications: "No join requests yet",
     noApplicationsHint: (days: number) =>

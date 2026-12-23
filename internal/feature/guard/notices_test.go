@@ -44,16 +44,16 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 	}{
 		{"active_group_defaults_to_english", chats.Active, models.ChatTypeSupergroup, 41, "", false, false, []string{
 			"Review the chat settings", "could not verify the applicants in a private chat either",
-			"Please check the pending join requests", "verifying new requests as usual",
+			"See which ones they are", "verifying new requests as usual",
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
 		{"active_group_uses_owner_language", chats.Active, models.ChatTypeSupergroup, 41, "zh-CN", false, false, []string{
-			"请在群设置中查看并完成指派", "私信申请人也没有成功", "请查看入群申请列表", "照常验证新申请",
+			"请在群设置中查看并完成指派", "私信申请人也没有成功", "请查看是哪些申请", "照常验证新申请",
 			"统计 11 分钟：申请 21 条，通过 4 条，拒绝 2 条，转人工 3 条",
 		}},
 		{"assigned_group_keeps_each_kind", chats.Active, models.ChatTypeSupergroup, 41, "", false, true, []string{
 			"Review the chat settings", "could not verify the applicants in a private chat either",
-			"Please check the pending join requests", "verifying new requests as usual",
+			"See which ones they are", "verifying new requests as usual",
 			"Over 11 min: 21 applications, 4 approved, 2 declined, 3 sent for manual review",
 		}},
 		{"active_group_unknown_owner", chats.Active, models.ChatTypeSupergroup, 0, "", false, false, nil},
@@ -104,8 +104,19 @@ func TestGuardNoticesUseCurrentChatStateAndOwnerLanguage(t *testing.T) {
 			}
 			for i, n := range sent {
 				if n.ChatID != chatID || n.OwnerID != tc.owner ||
-					n.Kind != kinds[i] || n.Cooldown != cooldowns[i] || len(n.Buttons) != 0 {
+					n.Kind != kinds[i] || n.Cooldown != cooldowns[i] {
 					t.Errorf("unexpected %s notice: %+v", kinds[i], n)
+				}
+				var link string
+				if len(n.Buttons) == 1 && len(n.Buttons[0]) == 1 && n.Buttons[0][0].Text != "" {
+					link = n.Buttons[0][0].URL
+				}
+				wantLink := ""
+				if kinds[i] == "guard_missed" || kinds[i] == "guard_bypassed" {
+					wantLink = "https://t.me/guard_example_bot?startapp=m-100122"
+				}
+				if link != wantLink || (wantLink == "") != (len(n.Buttons) == 0) {
+					t.Errorf("%s notice buttons = %+v, want a link to %q", kinds[i], n.Buttons, wantLink)
 				}
 				if !strings.Contains(n.Text, "<b>&lt;ops&gt; &amp; team</b>") {
 					t.Errorf("notice text does not contain the escaped title: %q", n.Text)

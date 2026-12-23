@@ -80,6 +80,7 @@ type Deps struct {
 	Metrics       *metrics.Set
 	Blacklisted   func(chatID, userID int64) bool
 	PublicBaseURL string
+	BotUsername   string
 	// HMACKey signs private verification links; it must be 32 bytes.
 	HMACKey          []byte
 	PresentBudget    time.Duration
@@ -107,7 +108,8 @@ type Guard struct {
 func New(d Deps) (*Guard, error) {
 	if d.API == nil || d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
 		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
-		d.Notifier == nil || d.UserLanguage == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" {
+		d.Notifier == nil || d.UserLanguage == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" ||
+		d.BotUsername == "" {
 		return nil, errors.New("guard: missing required dependency")
 	}
 	if d.StatsLocation == nil {

@@ -80,9 +80,10 @@ func (p *privateRuntime) startRequest(endpoint string, user int64, body string) 
 	return out
 }
 
+// history returns the record written last.
 func (p *privateRuntime) history(t *testing.T) (result Result, reason Reason, mode string) {
 	t.Helper()
-	err := p.db.Read().QueryRowContext(t.Context(), `SELECT result, reason, mode FROM guard_history`).Scan(&result, &reason, &mode)
+	err := p.db.Read().QueryRowContext(t.Context(), `SELECT result, reason, mode FROM guard_history ORDER BY id DESC LIMIT 1`).Scan(&result, &reason, &mode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +119,10 @@ func (p *privateRuntime) applyMissed(t *testing.T, update int64) {
 	assertApplicationsAck(t, p.apply(apiUser, update, privateWindow, ""))
 	if n := takeRuntime(t, p.notices); n.Kind != noticeBypassed {
 		t.Fatalf("notice = %+v, want the bypassed notice", n)
+	}
+	p.db.awaitCommit(t)
+	if result, _, mode := p.history(t); result != ResultMissed || mode != "private" {
+		t.Fatalf("history = %s %s, want the missed application", result, mode)
 	}
 }
 
@@ -571,11 +576,7 @@ func TestPrivateDecisionLeavesALaterApplicationAlone(t *testing.T) {
 	deadline := p.clock.Now().Add(5 * time.Minute)
 
 	// The later request arrives too late to message the applicant and stays with the administrators.
-	later := p.apply(apiUser, 2, privateWindow, "")
-	assertApplicationsAck(t, later)
-	if n := takeRuntime(t, p.notices); n.Kind != noticeBypassed {
-		t.Fatalf("notice = %+v, want the bypassed notice", n)
-	}
+	p.applyMissed(t, 2)
 	advanceFlowTimer(t, p.runtimeHarness, deadline)
 	p.db.awaitCommit(t)
 	p.db.awaitCommit(t)

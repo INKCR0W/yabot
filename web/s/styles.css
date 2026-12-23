@@ -680,7 +680,7 @@ button.settings-cell:active {
 
 .app-filter {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   margin: 0.75rem 0.75rem 0;
   padding: 0.1875rem;
   border-radius: 0.75rem;
@@ -699,6 +699,13 @@ button.settings-cell:active {
   font-size: 0.875rem;
   overflow-wrap: anywhere;
   cursor: pointer;
+}
+
+/* Keeps the longest English label on one line. */
+@media (max-width: 389px) {
+  .app-filter button {
+    font-size: 0.75rem;
+  }
 }
 
 /* The bar's padding belongs to the touch target too. */

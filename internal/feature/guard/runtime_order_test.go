@@ -29,6 +29,7 @@ func TestRuntimeApplicationMissesPresentByWhileWaitingInMailbox(t *testing.T) {
 	r.advance(8*time.Second + time.Millisecond)
 	commitFlowWrite(t, db, presented)
 	r.flush(k)
+	commitFlowWrite(t, db, r.write())
 	assertNoRuntimeEffects(t, r)
 	assertApplicationsAck(t, second)
 
@@ -41,8 +42,8 @@ func TestRuntimeApplicationMissesPresentByWhileWaitingInMailbox(t *testing.T) {
 	if got := readGuardSessions(t, db); len(got) != 1 || got[0].QueryID != "first" || got[0].State != StatePresented {
 		t.Fatalf("sessions after the missed application = %+v, want the first application still presented", got)
 	}
-	if got := readGuardRecentHistory(t, db, receivedAt.Add(-time.Second)); len(got) != 0 {
-		t.Fatalf("history after the missed application = %+v, want none", got)
+	if got := readGuardRecentHistory(t, db, receivedAt.Add(-time.Second)); len(got) != 1 || got[0].Result != ResultMissed || got[0].Order.ID != 3 {
+		t.Fatalf("history after the missed application = %+v, want its record only", got)
 	}
 
 	// The replay is still within the Telegram window, so the watermark must reject it.

@@ -189,7 +189,7 @@ func newRuntime(t *testing.T, configure func(*Deps, *dispatch.Deps)) *runtimeHar
 		UserLanguage: func(int64) string { return "" }, Catalog: i18n.New(i18n.Deps{}), Verifiers: &verifiers,
 		Now: r.clock.Now, Skew: telegram.NewTimeSkew(nil, nil), StatsLocation: time.UTC,
 		Janitor: janitor.New(janitor.Deps{}),
-		Metrics: r.metrics, PublicBaseURL: "https://guard.example/", HMACKey: make([]byte, 32), PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
+		Metrics: r.metrics, PublicBaseURL: "https://guard.example/", BotUsername: "guard_example_bot", HMACKey: make([]byte, 32), PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second,
 		MaxActivePerChat: 100, MaxActiveTotal: 100, RaidWeight: .25}
 	dispatchDeps := dispatch.Deps{Shards: 1, Inbox: 64, TicketsPerShard: 16, MailboxPerEntity: 4, Now: r.clock.Now, Metrics: r.metrics}
 	catalog := d.Catalog.(*i18n.Catalog)
