@@ -164,8 +164,8 @@ func TestManagerSeesTheGroupWithoutItsSettings(t *testing.T) {
 	if err := json.Unmarshal(f.get(t, detailPath, authorization, "en").Body.Bytes(), &detail); err != nil {
 		t.Fatal(err)
 	}
-	if detail.Role != roleManager || len(detail.Summaries) != 0 || detail.RetentionDays != 30 {
-		t.Errorf("detail = %+v, want the manager role, the retention and no summaries", detail)
+	if detail.Role != roleManager || len(detail.Summaries) != 0 {
+		t.Errorf("detail = %+v, want the manager role and no summaries", detail)
 	}
 }
 

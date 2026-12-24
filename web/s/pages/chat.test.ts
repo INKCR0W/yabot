@@ -1,7 +1,7 @@
 import type { VNode } from "preact";
 import { afterEach, expect, it, vi } from "vitest";
 import { tg } from "../../shared/tg";
-import { Cell, FullPage } from "../components";
+import { Cell, FullPage, Section } from "../components";
 import { resetStack, stack } from "../store";
 import { settingsText } from "../text";
 import { ChatPage, combineChat } from "./chat";
@@ -64,7 +64,7 @@ const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 const detail = {
   id: 1, title: "Group", state: "active" as const, guard_assigned: true, summaries: [],
   blocked_total: 1204, blocked_today: 8, verifying: 0,
-  role: "owner" as const, retention_days: 30,
+  role: "owner" as const,
 };
 const settings = { schema_version: 1, specs: [] };
 const forbidden = { ok: false, status: 403, code: "forbidden", message: "Access denied." } as const;
@@ -183,16 +183,31 @@ it.each([
   expect(shownTitle()).toBe("Renamed");
 });
 
-it("shows the applicants in verification and the retention on the join requests entry", async () => {
+it("shows the applicants in verification on the join requests entry", async () => {
   const applications = () => findAll(renderChat(1), Cell).find(cell => cell.props.title === settingsText().applications);
   const text = settingsText();
-  for (const [verifying, subtitle] of [[2, `${text.verifying(2)} · ${text.keptDays(30)}`], [0, text.keptDays(30)]] as const) {
+  for (const [verifying, subtitle] of [[2, text.verifying(2)], [0, undefined]] as const) {
     hooks.slots = [];
     vi.stubGlobal("fetch", vi.fn(async (path: string) =>
       Response.json(path.endsWith("/settings") ? settings : path.endsWith("/members") ? { count: 0 } : { ...detail, verifying })));
     await vi.waitFor(() => expect(applications()).toBeDefined());
     expect(applications()!.props.subtitle).toBe(subtitle);
   }
+});
+
+it("groups the entries by what they do", async () => {
+  const text = settingsText();
+  const spec = (feature: string) => ({ feature, title: feature, groups: [], fields: [], values: {}, etag: "\"e1\"" });
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(path.endsWith("/members") ? { count: 0 }
+    : path.endsWith("/settings") ? { schema_version: 1, specs: [spec("guard"), spec("commands"), spec("access")] } : detail)));
+  const sections = () => findAll(renderChat(1), Section).slice(1)
+    .map(section => [section.props.header, findAll(section, Cell).map(cell => cell.props.title)]);
+  await vi.waitFor(() => expect(sections()).toEqual([
+    [text.groupManagement, ["guard", "commands"]],
+    [text.recordsAndLists, [text.applications, text.blacklist]],
+    [text.groupSettings, ["access", text.copySettings]],
+    [undefined, [text.purgeChat]],
+  ]));
 });
 
 function respondAs(detailResponse: () => Response) {

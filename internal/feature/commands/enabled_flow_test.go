@@ -230,12 +230,12 @@ func TestSummaryShowsAccessOrOff(t *testing.T) {
 			}
 		}
 		assertSummary(i18n.En, "Moderation commands", "Group owner and admins with permission to ban")
-		assertSummary(i18n.ZhHans, "群管理命令", "群主和有封禁权限的管理员")
+		assertSummary(i18n.ZhHans, "管理命令", "群主和有封禁权限的管理员")
 		f.setAccess("owner")
 		assertSummary(i18n.En, "Moderation commands", "Group owner only")
-		assertSummary(i18n.ZhHans, "群管理命令", "仅群主")
+		assertSummary(i18n.ZhHans, "管理命令", "仅群主")
 		f.setSetting("enabled", "false")
 		assertSummary(i18n.En, "Moderation commands", "Off")
-		assertSummary(i18n.ZhHans, "群管理命令", "已关闭")
+		assertSummary(i18n.ZhHans, "管理命令", "已关闭")
 	})
 }

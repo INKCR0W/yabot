@@ -5,7 +5,7 @@ import { tg } from "../../shared/tg";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
 import { initialForm } from "../patch";
-import type { SettingsResponse } from "../schema/types";
+import type { RenderedSpec, SettingsResponse } from "../schema/types";
 import { formatCount } from "../stats";
 import { call, chatPath, useDelay, useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
@@ -21,7 +21,6 @@ type ChatDetail = {
   blocked_today: number;
   verifying: number;
   role: "owner" | "manager";
-  retention_days: number;
   summaries: Summary[];
 };
 // settings is missing for a manager, who may not read them.
@@ -43,6 +42,8 @@ export function combineChat(detail: APIResult<ChatDetail>, settings: APIResult<S
 }
 
 const checkingDelayMs = 500;
+// Shown with the group itself, not with what the bot does in it.
+const accessFeature = "access";
 
 // The detail request waits for Telegram to confirm the group, so a slow load says why.
 function ChatLoading() {
@@ -137,6 +138,21 @@ export function ChatPage({ chatID }: { chatID: number }) {
 
   const { detail, settings } = state.data;
   const rightsOK = detail.state === "active";
+  const access = settings?.specs.find(spec => spec.feature === accessFeature);
+
+  function settingsCell(spec: RenderedSpec) {
+    const lines = detail.summaries.find(summary => summary.feature === spec.feature)?.lines ?? [];
+    return (
+      <Cell
+        key={spec.feature}
+        title={spec.title}
+        subtitle={lines.length > 0 ? lines.join(" · ") : undefined}
+        chevron
+        onClick={() => navigate({ type: "push", page: { kind: "feature", chatID, spec, form: signal(initialForm(spec)) } })}
+      />
+    );
+  }
+
   return (
     <>
       <Section>
@@ -154,36 +170,23 @@ export function ChatPage({ chatID }: { chatID: number }) {
           <div><dt>{text.blockedToday}</dt><dd>{formatCount(detail.blocked_today)}</dd></div>
         </dl>
       </Section>
-      {settings && <Section header={text.settings}>
-        {settings.specs.map(spec => {
-          const lines = detail.summaries.find(summary => summary.feature === spec.feature)?.lines ?? [];
-          return (
-            <Cell
-              key={spec.feature}
-              title={spec.title}
-              subtitle={lines.length > 0 ? lines.join(" · ") : undefined}
-              chevron
-              onClick={() => navigate({ type: "push", page: { kind: "feature", chatID, spec, form: signal(initialForm(spec)) } })}
-            />
-          );
-        })}
-        <Cell title={text.copySettings} chevron onClick={() => navigate({ type: "push", page: { kind: "copySettings", chatID } })} />
+      {settings && <Section header={text.groupManagement}>
+        {settings.specs.filter(spec => spec.feature !== accessFeature).map(settingsCell)}
       </Section>}
-      <Section header={text.recordsAndBlacklist}>
-        <Cell title={text.applications} subtitle={applicationsSubtitle(text, detail)} chevron
+      <Section header={text.recordsAndLists}>
+        <Cell title={text.applications} subtitle={detail.verifying > 0 ? text.verifying(detail.verifying) : undefined} chevron
           onClick={() => navigate({ type: "push", page: { kind: "applications", chatID, canEditSettings: detail.role === "owner" } })} />
         <Cell title={text.blacklist} chevron
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "blacklist" } })} />
       </Section>
+      {settings && <Section header={text.groupSettings}>
+        {access && settingsCell(access)}
+        <Cell title={text.copySettings} chevron onClick={() => navigate({ type: "push", page: { kind: "copySettings", chatID } })} />
+      </Section>}
       {settings && <Section>
         <Cell title={text.purgeChat} tone="danger" disabled={purging.value} onClick={() => void purge(detail.title)} />
         {purgeError.value && <p class="settings-field-error" role="alert">{purgeError.value}</p>}
       </Section>}
     </>
   );
-}
-
-function applicationsSubtitle(text: ReturnType<typeof settingsText>, { verifying, retention_days }: ChatDetail): string {
-  const kept = text.keptDays(retention_days);
-  return verifying > 0 ? `${text.verifying(verifying)} · ${kept}` : kept;
 }

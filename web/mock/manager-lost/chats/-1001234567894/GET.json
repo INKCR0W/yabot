@@ -10,7 +10,6 @@
       "blocked_today": 12,
       "verifying": 1,
       "role": "manager",
-      "retention_days": 30,
       "summaries": []
     }
   },

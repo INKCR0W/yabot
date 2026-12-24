@@ -177,7 +177,7 @@
       },
       {
         "feature": "commands",
-        "title": "群管理命令",
+        "title": "管理命令",
         "groups": [
           {
             "id": "permissions",
@@ -188,7 +188,7 @@
           {
             "key": "enabled",
             "type": "bool",
-            "label": "启用群管理命令",
+            "label": "启用管理命令",
             "help": "关闭后，群里的 /ban、/unban 命令和这些命令消息上的按钮不会有任何反应。",
             "group": "permissions",
             "default": true

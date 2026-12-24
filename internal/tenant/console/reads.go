@@ -33,7 +33,6 @@ type chatDetails struct {
 	BlockedToday  int64           `json:"blocked_today"`
 	Verifying     int             `json:"verifying"`
 	Role          role            `json:"role"`
-	RetentionDays int             `json:"retention_days"`
 }
 
 type role string
@@ -160,13 +159,12 @@ func (c *Console) chatDetail(r *http.Request, chatID int64, grant authz.Grant) (
 			summaries = append(summaries, summary{Feature: value.Feature, Title: value.Title, Lines: lines})
 		}
 	}
-	retentionDays := c.deps.Applications.RetentionDays(chatID)
 	return func(grant authz.Grant) any {
 		chat := grant.Chat
 		return chatDetails{
 			ID: chat.ChatID, Title: chat.Title, State: chat.State, BotRights: botRights(chat.BotRights),
 			GuardAssigned: chat.GuardAssigned, Summaries: summaries,
-			BlockedTotal: total, BlockedToday: today, Verifying: verifying, Role: userRole, RetentionDays: retentionDays,
+			BlockedTotal: total, BlockedToday: today, Verifying: verifying, Role: userRole,
 		}
 	}, nil
 }

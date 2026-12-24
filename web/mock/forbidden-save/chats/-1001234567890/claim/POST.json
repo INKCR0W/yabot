@@ -25,7 +25,7 @@
       },
       {
         "feature": "commands",
-        "title": "群管理命令",
+        "title": "管理命令",
         "lines": [
           "群主和有封禁权限的管理员"
         ]
