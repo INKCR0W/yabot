@@ -159,7 +159,7 @@ func (l *Lists) Add(ctx context.Context, kind Kind, chatID, peerID int64, valid 
 			return ErrStale
 		}
 		var err error
-		inserted, err = insertPeer(tx, key, peerID, l.now)
+		inserted, err = insertPeer(tx, key, peerID, l.full(key), l.now)
 		return err
 	}, func() {
 		if inserted {
@@ -168,6 +168,19 @@ func (l *Lists) Add(ctx context.Context, kind Kind, chatID, peerID int64, valid 
 			l.mu.Unlock()
 		}
 	})
+}
+
+// full counts the entries in memory because counting a long list in the database would hold up every other write.
+// Additions committed together may exceed the limit by a few.
+func (l *Lists) full(key listKey) bool {
+	switch {
+	case key.chatID == Global:
+		return false
+	case key.kind == Blacklist:
+		return l.Count(key.kind, key.chatID) >= blacklistLimit
+	default:
+		return l.Count(key.kind, key.chatID) >= chatListLimit
+	}
 }
 
 // Remove uses the same validity check as Add and reports whether an entry was deleted.

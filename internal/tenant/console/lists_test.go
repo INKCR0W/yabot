@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -202,9 +203,8 @@ func TestChatListsAreIndependentAndIdempotent(t *testing.T) {
 }
 
 func TestChatListPaginationAndCapacity(t *testing.T) {
-	for _, kind := range []peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
+	for kind, size := range map[peerlist.Kind]int64{peerlist.Blacklist: 100_000, peerlist.Operators: 1000} {
 		t.Run(string(kind), func(t *testing.T) {
-			const size = 1000
 			const addedAt = 123
 			db := openConsoleTestStore(t, peerlist.Migrations())
 			if err := db.WriteWait(t.Context(), func(tx *sql.Tx) error {
@@ -219,12 +219,12 @@ func TestChatListPaginationAndCapacity(t *testing.T) {
 			f := newReadFixture(t, func(d *Deps) { d.Lists = lists })
 			path := detailPath + "/" + string(kind)
 			authorization := signedAuthorization(ownerID, "en", f.now)
-			assertResponse(t, f.write(t, http.MethodPut, path+"/1000", "", "", authorization), http.StatusOK, `{"ok":true}`)
+			assertResponse(t, f.write(t, http.MethodPut, fmt.Sprintf("%s/%d", path, size), "", "", authorization), http.StatusOK, `{"ok":true}`)
 			for _, tc := range []struct{ lang, message string }{
 				{"en", "This chat's list is full."},
 				{"zh-Hans", "本群名单已满。"},
 			} {
-				response := f.write(t, http.MethodPut, path+"/1001", "", "", signedAuthorization(ownerID, tc.lang, f.now))
+				response := f.write(t, http.MethodPut, fmt.Sprintf("%s/%d", path, size+1), "", "", signedAuthorization(ownerID, tc.lang, f.now))
 				assertResponse(t, response, http.StatusConflict, errorJSON("limit_reached", tc.message))
 			}
 			const metric = `yabot_console_errors_total{code="limit_reached",level="info"}`
@@ -239,11 +239,11 @@ func TestChatListPaginationAndCapacity(t *testing.T) {
 
 			response := f.get(t, path, authorization, "en")
 			assertChatListPage(t, response, 1, 50, addedAt, "50")
-			response = f.get(t, path+"?after=950", authorization, "en")
-			assertChatListPage(t, response, 951, 1000, addedAt, "null")
-			for _, after := range []string{"1000", "9223372036854775807"} {
-				response := f.get(t, path+"?after="+after, authorization, "en")
-				assertResponse(t, response, http.StatusOK, `{"entries":[],"next":null,"total":1000}`)
+			response = f.get(t, fmt.Sprintf("%s?after=%d", path, size-50), authorization, "en")
+			assertChatListPage(t, response, size-49, size, addedAt, "null")
+			for _, after := range []int64{size, math.MaxInt64} {
+				response := f.get(t, fmt.Sprintf("%s?after=%d", path, after), authorization, "en")
+				assertResponse(t, response, http.StatusOK, fmt.Sprintf(`{"entries":[],"next":null,"total":%d}`, size))
 			}
 		})
 	}

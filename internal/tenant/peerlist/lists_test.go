@@ -178,13 +178,14 @@ func TestMembershipSurvivesRestart(t *testing.T) {
 func TestListCapacityAndIdempotency(t *testing.T) {
 	const chat = int64(-100)
 	s := openStore(t, storetest.TempDir(t))
-	for _, kind := range []peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
-		seedPeers(t, s, kind, chat, 999)
+	limits := map[peerlist.Kind]int64{peerlist.Blacklist: 100_000, peerlist.Operators: 1000}
+	for kind, limit := range limits {
+		seedPeers(t, s, kind, chat, int(limit)-1)
 	}
-	seedPeers(t, s, peerlist.Blacklist, peerlist.Global, 1000)
+	seedPeers(t, s, peerlist.Blacklist, peerlist.Global, 100_000)
 	now := time.Unix(200, 999)
 	lists := startLists(t, s, func() time.Time { return now })
-	for _, kind := range []peerlist.Kind{peerlist.Blacklist, peerlist.Operators} {
+	for kind, limit := range limits {
 		t.Run(string(kind), func(t *testing.T) {
 			ctx := t.Context()
 			contains := lists.Blacklisted
@@ -192,37 +193,37 @@ func TestListCapacityAndIdempotency(t *testing.T) {
 				contains = lists.Operator
 			}
 			addedAt := now.Unix()
-			addPeer(t, lists, kind, chat, 1000)
+			addPeer(t, lists, kind, chat, limit)
 			now = now.Add(time.Hour)
-			addPeer(t, lists, kind, chat, 1000)
-			if err := lists.Add(ctx, kind, chat, 1001, nil); !errors.Is(err, peerlist.ErrFull) {
+			addPeer(t, lists, kind, chat, limit)
+			if err := lists.Add(ctx, kind, chat, limit+1, nil); !errors.Is(err, peerlist.ErrFull) {
 				t.Fatalf("Add to full list = %v, want ErrFull", err)
 			}
-			entries, _, more := readPage(t, lists, kind, chat, 999)
-			if len(entries) != 1 || entries[0].PeerID != 1000 || !entries[0].AddedAt.Equal(time.Unix(addedAt, 0)) || more {
-				t.Fatalf("Page after rejected addition = %v, more=%t, want peer 1000 at %d", entries, more, addedAt)
+			entries, _, more := readPage(t, lists, kind, chat, limit-1)
+			if len(entries) != 1 || entries[0].PeerID != limit || !entries[0].AddedAt.Equal(time.Unix(addedAt, 0)) || more {
+				t.Fatalf("Page after rejected addition = %v, more=%t, want peer %d at %d", entries, more, limit, addedAt)
 			}
-			if contains(chat, 1001) {
+			if contains(chat, limit+1) {
 				t.Error("rejected peer is present in the cache")
 			}
 			if removed, err := lists.Remove(ctx, kind, chat, 1, nil); err != nil || !removed {
 				t.Fatalf("Remove = (%t, %v), want (true, nil)", removed, err)
 			}
-			addPeer(t, lists, kind, chat, 1001)
-			if !contains(chat, 1001) {
+			addPeer(t, lists, kind, chat, limit+1)
+			if !contains(chat, limit+1) {
 				t.Error("accepted peer is absent from the cache")
 			}
-			entries, _, more = readPage(t, lists, kind, chat, 1000)
-			if len(entries) != 1 || entries[0].PeerID != 1001 || more {
-				t.Fatalf("Page after freeing capacity = %v, more=%t, want peer 1001", entries, more)
+			entries, _, more = readPage(t, lists, kind, chat, limit)
+			if len(entries) != 1 || entries[0].PeerID != limit+1 || more {
+				t.Fatalf("Page after freeing capacity = %v, more=%t, want peer %d", entries, more, limit+1)
 			}
 		})
 	}
-	addPeer(t, lists, peerlist.Blacklist, peerlist.Global, 1001)
-	assertPeer(t, lists, -200, 1001, true, false)
-	entries, _, more := readPage(t, lists, peerlist.Blacklist, peerlist.Global, 1000)
-	if len(entries) != 1 || entries[0].PeerID != 1001 || more {
-		t.Errorf("global Page = %v, more=%t, want peer 1001", entries, more)
+	addPeer(t, lists, peerlist.Blacklist, peerlist.Global, 100_001)
+	assertPeer(t, lists, -200, 100_001, true, false)
+	entries, _, more := readPage(t, lists, peerlist.Blacklist, peerlist.Global, 100_000)
+	if len(entries) != 1 || entries[0].PeerID != 100_001 || more {
+		t.Errorf("global Page = %v, more=%t, want peer 100001", entries, more)
 	}
 }
 

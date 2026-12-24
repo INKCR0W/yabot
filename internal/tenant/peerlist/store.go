@@ -11,7 +11,8 @@ import (
 
 const (
 	componentName  = "peerlist"
-	chatListLimit  = 1000
+	blacklistLimit = 100_000 // About 3.5 MB on disk and 2.4 MB in memory.
+	chatListLimit  = 1000    // Every other list of a chat.
 	pageSize       = 50
 	purgeBatchSize = 500
 )
@@ -62,7 +63,7 @@ func loadMembership(ctx context.Context, db *sql.DB) (_ membership, err error) {
 	return loaded, rows.Err()
 }
 
-func insertPeer(tx *sql.Tx, key listKey, peerID int64, now func() time.Time) (bool, error) {
+func insertPeer(tx *sql.Tx, key listKey, peerID int64, isFull bool, now func() time.Time) (bool, error) {
 	var exists bool
 	err := tx.QueryRow(`SELECT EXISTS (
 		SELECT 1 FROM peer_lists WHERE chat_id = ? AND list = ? AND peer_id = ?
@@ -70,15 +71,8 @@ func insertPeer(tx *sql.Tx, key listKey, peerID int64, now func() time.Time) (bo
 	if err != nil || exists {
 		return false, err
 	}
-	if key.chatID != Global {
-		var count int
-		if err := tx.QueryRow(`SELECT count(*) FROM peer_lists WHERE chat_id = ? AND list = ?`,
-			key.chatID, key.kind).Scan(&count); err != nil {
-			return false, err
-		}
-		if count >= chatListLimit {
-			return false, ErrFull
-		}
+	if isFull {
+		return false, ErrFull
 	}
 	_, err = tx.Exec(`INSERT INTO peer_lists (chat_id, list, peer_id, added_at) VALUES (?, ?, ?, ?)`,
 		key.chatID, key.kind, peerID, now().Unix())
