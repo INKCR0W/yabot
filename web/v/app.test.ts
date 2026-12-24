@@ -885,8 +885,9 @@ it("reports instead of verifying when the page is not in Telegram", async () => 
 });
 
 describe("isInTelegram", () => {
+  const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
   const page = (extra: object) => {
-    const win = { external: {}, ...extra } as unknown as Window & { parent: unknown };
+    const win = { external: {}, navigator: { userAgent: "Mozilla/5.0 (Linux; Android 16; K) Chrome/143.0.0.0" }, ...extra } as unknown as Window & { parent: unknown };
     win.parent ??= win;
     return win;
   };
@@ -896,6 +897,9 @@ describe("isInTelegram", () => {
     ["a legacy client bridge", { external: { notify: () => {} } }],
     ["a web client frame", { parent: {} }],
     ["a web client frame in Safari", { parent: {}, external: undefined }],
+    ["a client bridge on Windows", { TelegramWebviewProxy: {}, navigator: { userAgent: `${windows} Edg/140.0.0.0` } }],
+    ["a legacy client bridge on Windows", { external: { notify: () => {} }, navigator: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.102 Safari/537.36 Edge/18.19045" } }],
+    ["a web client frame in Chrome on Windows", { parent: {}, navigator: { userAgent: windows } }],
   ])("accepts a page with %s", (_name, extra) => {
     expect(isInTelegram(page(extra))).toBe(true);
   });
@@ -903,6 +907,8 @@ describe("isInTelegram", () => {
   it.each([
     ["", {}],
     [" in Safari", { external: undefined }],
+    [" in Edge on Windows", { navigator: { userAgent: `${windows} Edg/140.0.0.0` } }],
+    [" with a fake bridge in Chrome on Windows", { TelegramWebviewProxy: {}, navigator: { userAgent: windows } }],
   ])("rejects a plain browser tab%s", (_name, extra) => {
     expect(isInTelegram(page(extra))).toBe(false);
   });
