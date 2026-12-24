@@ -7,7 +7,7 @@ const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, ho
 
 function record(changes: Partial<AdRecord> = {}): AdRecord {
   return {
-    id: 1, user_id: 7000000001, text: "Hello", kind: "ad", source: "model", message: "kept", member: "none", dismissed: false,
+    id: 1, user_id: 7000000001, text: "Hello", kind: "ad", source: "model", part: "text", message: "kept", member: "none", dismissed: false,
     sent_at: at(8, 13, 21), ...changes,
   };
 }

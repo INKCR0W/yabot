@@ -58,7 +58,7 @@ const values = () => Object.fromEntries(findAll(render(), Cell).map(({ title, va
   [title, typeof value === "object" ? (value as VNode<Props>).props.children : value]));
 
 const working = { available: true, model: "abc", review: true };
-const unsure = { ad: "unsure", ad_score: 0.412, adult: false, adult_score: 0.02 };
+const unsure = { ad: "unsure", ad_score: 0.412, part: "text", adult: false, adult_score: 0.02 };
 const text = settingsText();
 
 beforeEach(() => resetStack([{ kind: "classifier" }]));
@@ -81,7 +81,7 @@ it.each([
 
 it("tests a message and shows both judgments", async () => {
   const requests: unknown[] = [];
-  let answer = Response.json({ check: unsure, review: { ...unsure, ad: "yes", ad_score: 0.7, adult: true, adult_score: 0.8 }, review_failed: false, elapsed_ms: 1304 });
+  let answer = Response.json({ check: unsure, review: { ...unsure, ad: "yes", ad_score: 0.7, part: "name", adult: true, adult_score: 0.8 }, review_failed: false, elapsed_ms: 1304 });
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     if (!path.endsWith("/test")) {
       return Response.json(working);
@@ -101,6 +101,7 @@ it("tests a message and shows both judgments", async () => {
   expect(requests).toEqual([{ text: "see my page", name: "Mika", bio: "jobs", always_review: false }]);
   expect(values()).toMatchObject({
     [text.verdict]: text.verdicts.yes,
+    [text.adPart]: "Name",
     [text.localModel]: `${text.verdicts.unsure} · 0.41`,
     [text.afterReview]: `${text.verdicts.yes} · 0.70`,
     [text.adultContent]: `${text.yes} · 0.80`,
@@ -112,11 +113,12 @@ it("tests a message and shows both judgments", async () => {
   answer = Response.json({ check: unsure, review: null, review_failed: true, elapsed_ms: 20 });
   await button()!.onClick();
   expect(requests[1]).toMatchObject({ always_review: true });
-  expect(values()).toMatchObject({ [text.verdict]: text.verdicts.unsure, [text.afterReview]: text.reviewFailed });
+  expect(values()).toMatchObject({ [text.verdict]: text.verdicts.unsure, [text.adPart]: "Message", [text.afterReview]: text.reviewFailed });
 
   answer = Response.json({ check: { ...unsure, ad: "no" }, review: null, review_failed: false, elapsed_ms: 20 });
   await button()!.onClick();
   expect(values()).toMatchObject({ [text.verdict]: text.verdicts.no, [text.afterReview]: text.reviewUnused });
+  expect(values()).not.toHaveProperty(text.adPart);
 });
 
 it("waits for an AI review that takes the longest allowed time", async () => {

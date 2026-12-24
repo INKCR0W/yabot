@@ -20,6 +20,7 @@
         "text": "有需要的看我主页",
         "kind": "unsure",
         "source": "model",
+        "part": "text",
         "message": "kept",
         "member": "none",
         "dismissed": false,

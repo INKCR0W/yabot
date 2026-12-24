@@ -36,8 +36,8 @@ const (
 )
 
 type Classifier interface {
-	Check(ctx context.Context, text string) (classifier.Result, error)
-	Review(ctx context.Context, text, name, bio string, valid func() bool) (classifier.Result, error)
+	Check(ctx context.Context, m classifier.Message) (classifier.Result, error)
+	Review(ctx context.Context, m classifier.Message, valid func() bool) (classifier.Result, error)
 }
 
 type Deps struct {

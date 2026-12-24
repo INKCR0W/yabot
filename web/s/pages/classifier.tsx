@@ -2,6 +2,9 @@ import { useSignal } from "@preact/signals";
 import type { Signal } from "@preact/signals";
 import { useId } from "preact/hooks";
 import { Banner, Cell, Section, Skeleton, Switch, TextArea, TextInput } from "../components";
+import { language } from "../../shared/lang";
+import { adPartText } from "../ads";
+import type { AdPart } from "../ads";
 import { useMainButton } from "../main-button";
 import { call } from "../store";
 import { settingsText } from "../text";
@@ -10,7 +13,8 @@ import { MaintainerLoadError, useMaintainerLoad } from "./maintainer";
 
 type Status = { available: boolean; model: string; review: boolean };
 type Verdict = "yes" | "no" | "unsure";
-type Judgment = { ad: Verdict; ad_score: number; adult: boolean; adult_score: number };
+type Judgment = { ad_score: number; adult: boolean; adult_score: number } &
+  ({ ad: "yes" | "unsure"; part: AdPart } | { ad: "no" });
 type TestResult = { check: Judgment; review: Judgment | null; review_failed: boolean; elapsed_ms: number };
 
 const classifierPath = "/api/v1/maintainer/classifier";
@@ -113,6 +117,7 @@ function TestResultSection({ result, hasReview }: { result: TestResult; hasRevie
     <div role="status">
       <Section header={text.testResult}>
         <Cell title={text.verdict} value={<span class="settings-badge" data-tone={tones[final.ad]}>{text.verdicts[final.ad]}</span>} />
+        {final.ad !== "no" && <Cell title={text.adPart} value={adPartText(final.part, language())} />}
         <Cell title={text.localModel} value={judged(text.verdicts[check.ad], check.ad_score)} />
         <Cell title={text.afterReview} value={review
           ? judged(text.verdicts[review.ad], review.ad_score)

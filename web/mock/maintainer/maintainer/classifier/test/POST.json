@@ -5,14 +5,16 @@
     "body": {
       "check": {
         "ad": "unsure",
-        "ad_score": 0.41,
+        "ad_score": 0.93,
+        "part": "name",
         "adult": false,
         "adult_score": 0.02,
         "model": "0123456789ab"
       },
       "review": {
         "ad": "yes",
-        "ad_score": 0.68,
+        "ad_score": 0.84,
+        "part": "name",
         "adult": false,
         "adult_score": 0.02,
         "model": "0123456789ab"
@@ -27,6 +29,7 @@
       "check": {
         "ad": "no",
         "ad_score": 0.01,
+        "part": "",
         "adult": false,
         "adult_score": 0,
         "model": "0123456789ab"
@@ -42,6 +45,7 @@
       "check": {
         "ad": "unsure",
         "ad_score": 0.52,
+        "part": "bio",
         "adult": true,
         "adult_score": 0.81,
         "model": "0123456789ab"

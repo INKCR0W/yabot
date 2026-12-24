@@ -1,6 +1,7 @@
 package ads
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -123,7 +124,7 @@ func (c *checkpoint) wait(ctx context.Context) error {
 	}
 }
 
-// fakeClassifier answers by the words in the text.
+// fakeClassifier answers by the words in the text, or else in the name and bio.
 type fakeClassifier struct {
 	checks    checkpoint
 	slots     checkpoint // Before a review is sent.
@@ -132,10 +133,12 @@ type fakeClassifier struct {
 	checked   []string
 	reviewed  []string
 	review    classifier.Verdict
+	part      classifier.Part // Of reviews, instead of the text.
 	reviewErr error
 }
 
-func (c *fakeClassifier) Check(ctx context.Context, text string) (classifier.Result, error) {
+func (c *fakeClassifier) Check(ctx context.Context, m classifier.Message) (classifier.Result, error) {
+	text := m.Text
 	c.mu.Lock()
 	c.checked = append(c.checked, text)
 	c.mu.Unlock()
@@ -149,14 +152,18 @@ func (c *fakeClassifier) Check(ctx context.Context, text string) (classifier.Res
 	case strings.Contains(text, "broken"):
 		return classifier.Result{}, fmt.Errorf("classifier /v1/check: status 500")
 	case strings.Contains(text, "buy"):
-		result.Ad = classifier.Yes
+		result.Ad, result.Part = classifier.Yes, classifier.Text
 	case strings.Contains(text, "maybe"):
-		result.Ad = classifier.Unsure
+		result.Ad, result.Part = classifier.Unsure, classifier.Text
+	case strings.Contains(m.Name, "maybe"):
+		result.Ad, result.Part = classifier.Unsure, classifier.Name
+	case strings.Contains(m.Bio, "maybe"):
+		result.Ad, result.Part = classifier.Unsure, classifier.Bio
 	}
 	return result, nil
 }
 
-func (c *fakeClassifier) Review(ctx context.Context, text, name, bio string, valid func() bool) (classifier.Result, error) {
+func (c *fakeClassifier) Review(ctx context.Context, m classifier.Message, valid func() bool) (classifier.Result, error) {
 	if err := c.slots.wait(ctx); err != nil {
 		return classifier.Result{}, err
 	}
@@ -164,7 +171,7 @@ func (c *fakeClassifier) Review(ctx context.Context, text, name, bio string, val
 		return classifier.Result{}, classifier.ErrStale
 	}
 	c.mu.Lock()
-	c.reviewed = append(c.reviewed, text+"|"+name+"|"+bio)
+	c.reviewed = append(c.reviewed, m.Text+"|"+m.Name+"|"+m.Bio)
 	c.mu.Unlock()
 	if err := c.reviews.wait(ctx); err != nil {
 		return classifier.Result{}, err
@@ -172,7 +179,7 @@ func (c *fakeClassifier) Review(ctx context.Context, text, name, bio string, val
 	if c.reviewErr != nil {
 		return classifier.Result{}, c.reviewErr
 	}
-	return classifier.Result{Ad: c.review, Model: "test"}, nil
+	return classifier.Result{Ad: c.review, Part: cmp.Or(c.part, classifier.Text), Model: "test"}, nil
 }
 
 func (c *fakeClassifier) texts() []string {
@@ -236,17 +243,24 @@ func (m *fakeMembers) fail(err error) {
 type fakeTelegram struct {
 	t       *testing.T
 	bot     *bot.Bot
-	lookups checkpoint
+	lookups checkpoint // Of bios.
+	deletes checkpoint
 	fail    bool
+	bio     string // Of the newcomer, instead of "see my channel".
 
 	mu          sync.Mutex
+	bios        int      // Lookups so far.
 	deleted     []string // Chat and message IDs of deleteMessage calls.
 	deleteReply string   // Answers deleteMessage instead of success.
 	onDelete    func()
 }
 
 func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
-	body := `{"ok":true,"result":{"id":7001,"type":"private","bio":"see my channel"}}`
+	bio := "see my channel"
+	if s.bio != "" && r.FormValue("chat_id") == fmt.Sprint(newcomer) {
+		bio = s.bio
+	}
+	body := fmt.Sprintf(`{"ok":true,"result":{"id":7001,"type":"private","bio":%q}}`, bio)
 	if s.fail {
 		body = `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`
 	}
@@ -260,7 +274,7 @@ func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
 		if body = s.deleteReply; body == "" {
 			body = `{"ok":true,"result":true}`
 		}
-	} else if id := r.FormValue("chat_id"); id != fmt.Sprint(newcomer) && id != fmt.Sprint(regular) {
+	} else if id := r.FormValue("chat_id"); id == "" || strings.HasPrefix(id, "-") {
 		s.t.Errorf("request for chat %q, want the sender", id)
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -270,6 +284,9 @@ func (s *fakeTelegram) Enqueue(r sender.Request) error {
 	// Without a chat of its own, a 429 could pause requests for every group.
 	if r.Method == "getChat" && (r.ChatID <= 0 || r.Class != sender.Background || !r.NoRetry) {
 		s.t.Errorf("getChat for %d with class %v and NoRetry %v", r.ChatID, r.Class, r.NoRetry)
+	}
+	if left := time.Until(r.Deadline); r.Method == "getChat" && (left <= 0 || left > 5*time.Second) {
+		s.t.Errorf("getChat expires in %v, want 5 seconds", left)
 	}
 	if r.Method != "getChat" {
 		if r.Method != "deleteMessage" || r.ChatID >= 0 || r.Class != sender.Interactive || r.NoRetry {
@@ -281,7 +298,14 @@ func (s *fakeTelegram) Enqueue(r sender.Request) error {
 		}
 	}
 	go func() {
-		_ = s.lookups.wait(context.Background())
+		if r.Method == "getChat" {
+			s.mu.Lock()
+			s.bios++
+			s.mu.Unlock()
+			_ = s.lookups.wait(context.Background())
+		} else {
+			_ = s.deletes.wait(context.Background())
+		}
 		err := r.Do(context.Background(), s.bot)
 		r.Done(sender.Result{Outcome: telegram.Classify(err), Err: err})
 	}()
@@ -348,6 +372,26 @@ func (j fakeJanitor) Register(name string, every time.Duration, run func(context
 
 func newFixture(t *testing.T) *fixture { return newFixtureIn(t, storetest.TempDir(t), true) }
 
+func openStore(t *testing.T, dir string, log *slog.Logger, ads []store.Migration) *store.Store {
+	t.Helper()
+	db, err := store.Open(t.Context(), store.Deps{
+		Dir: dir, CacheKiB: 1024, WriteQueue: 512, CheckpointInterval: time.Hour, BackupKeep: 1, Log: log, Metrics: metrics.NewSet(),
+		Health: noHealth{}, Fatal: func(component string, err error) { t.Errorf("%s: %v", component, err) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Stop(context.Background()); err != nil {
+			t.Errorf("stop store: %v", err)
+		}
+	})
+	if err := errors.Join(db.Migrate(t.Context(), ads, settings.Migrations()), db.Start(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
 func newFixtureIn(t *testing.T, dir string, hasClassifier bool) *fixture {
 	t.Helper()
 	f := &fixture{
@@ -368,11 +412,7 @@ func newFixtureIn(t *testing.T, dir string, hasClassifier bool) *fixture {
 	var err error
 	f.telegram.bot, err = bot.New("1:token", bot.WithSkipGetMe(), bot.WithHTTPClient(time.Second, &http.Client{Transport: f.telegram}))
 	check(err)
-	f.db, err = store.Open(t.Context(), store.Deps{
-		Dir: dir, CacheKiB: 1024, WriteQueue: 512, CheckpointInterval: time.Hour, BackupKeep: 1, Log: log, Metrics: metrics.NewSet(),
-		Health: noHealth{}, Fatal: func(component string, err error) { t.Errorf("%s: %v", component, err) },
-	})
-	check(err)
+	f.db = openStore(t, dir, log, Migrations())
 	stop := func(c interface{ Stop(context.Context) error }) func() {
 		return func() {
 			if err := c.Stop(context.Background()); err != nil {
@@ -380,9 +420,6 @@ func newFixtureIn(t *testing.T, dir string, hasClassifier bool) *fixture {
 			}
 		}
 	}
-	t.Cleanup(stop(f.db))
-	check(f.db.Migrate(t.Context(), Migrations(), settings.Migrations()))
-	check(f.db.Start(t.Context()))
 	f.dispatcher, err = dispatch.New(dispatch.Deps{Shards: 4, Inbox: 64, TicketsPerShard: 512, MailboxPerEntity: 16, Log: log, Metrics: f.metrics})
 	check(err)
 	f.router = dispatch.NewRouter(f.dispatcher, dispatch.RouterDeps{Log: log, Metrics: f.metrics})

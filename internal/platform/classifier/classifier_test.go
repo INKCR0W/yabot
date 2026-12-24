@@ -31,17 +31,17 @@ func TestRequestsAndAnswers(t *testing.T) {
 			_, _ = io.WriteString(w, `{"model":"abc","review":true}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"ad":"unsure","ad_score":0.4,"adult":true,"adult_score":0.7,"model":"abc"}`)
+		_, _ = io.WriteString(w, `{"ad":"unsure","ad_score":0.4,"part":"name","adult":true,"adult_score":0.7,"model":"abc"}`)
 	})
-	want := Result{Ad: Unsure, AdScore: 0.4, Adult: true, AdultScore: 0.7, Model: "abc"}
+	want := Result{Ad: Unsure, AdScore: 0.4, Part: Name, Adult: true, AdultScore: 0.7, Model: "abc"}
 
-	if result, err := client.Check(t.Context(), `say "hi"`); err != nil || result != want {
+	if result, err := client.Check(t.Context(), Message{Text: `say "hi"`, Name: "Mika", Bio: "my bio"}); err != nil || result != want {
 		t.Fatalf("Check = %+v, %v", result, err)
 	}
-	if want := (call{"POST", "/v1/check", "application/json", `{"text":"say \"hi\""}`}); got != want {
+	if want := (call{"POST", "/v1/check", "application/json", `{"text":"say \"hi\"","name":"Mika","bio":"my bio"}`}); got != want {
 		t.Errorf("check request = %+v, want %+v", got, want)
 	}
-	if result, err := client.Review(t.Context(), "text", "Mika", "bio", always); err != nil || result != want {
+	if result, err := client.Review(t.Context(), Message{"text", "Mika", "bio"}, always); err != nil || result != want {
 		t.Fatalf("Review = %+v, %v", result, err)
 	}
 	if want := (call{"POST", "/v1/review", "application/json", `{"text":"text","name":"Mika","bio":"bio"}`}); got != want {
@@ -55,6 +55,16 @@ func TestRequestsAndAnswers(t *testing.T) {
 	}
 }
 
+func TestAnswerNamesAPartUnlessThereIsNoAd(t *testing.T) {
+	for _, answer := range []Result{{Ad: No}, {Ad: Yes, Part: Text}, {Ad: Yes, Part: Name}, {Ad: Unsure, Part: Bio}} {
+		answer.Model = "abc"
+		client := serve(t, func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(answer) })
+		if result, err := client.Check(t.Context(), Message{Text: "text"}); err != nil || result != answer {
+			t.Errorf("Check = %+v, %v, want %+v", result, err, answer)
+		}
+	}
+}
+
 func TestBadAnswersAreErrorsWithoutContent(t *testing.T) {
 	const secret = "private words"
 	for name, handler := range map[string]http.HandlerFunc{
@@ -65,18 +75,27 @@ func TestBadAnswersAreErrorsWithoutContent(t *testing.T) {
 		},
 		"no model":   func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"ad":"no"}`) },
 		"no verdict": func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"model":"abc"}`) },
+		"no part": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"ad":"yes","ad_score":0.9,"model":"abc"}`)
+		},
+		"unsure without a part": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"ad":"unsure","ad_score":0.4,"model":"abc"}`)
+		},
+		"unknown part": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"ad":"yes","ad_score":0.9,"part":"photo","model":"abc"}`)
+		},
 		"score too high": func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, `{"ad":"yes","ad_score":1.5,"model":"abc"}`)
+			_, _ = io.WriteString(w, `{"ad":"yes","part":"text","ad_score":1.5,"model":"abc"}`)
 		},
 		"negative score": func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, `{"ad":"yes","adult_score":-0.1,"model":"abc"}`)
+			_, _ = io.WriteString(w, `{"ad":"yes","part":"text","adult_score":-0.1,"model":"abc"}`)
 		},
 		"too long": func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, `{"ad":"no","model":"`+strings.Repeat("a", maxResponseBytes)+`"}`)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			result, err := serve(t, handler).Check(t.Context(), secret)
+			result, err := serve(t, handler).Check(t.Context(), Message{Text: secret})
 			if err == nil || result != (Result{}) {
 				t.Fatalf("Check = %+v, %v; want an error", result, err)
 			}
@@ -96,7 +115,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 		}
 		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
 	})
-	if _, err := client.Check(t.Context(), "text"); err == nil {
+	if _, err := client.Check(t.Context(), Message{Text: "text"}); err == nil {
 		t.Error("Check followed a redirect")
 	}
 }
@@ -114,7 +133,7 @@ func TestReviewWithoutAIServiceIsNotAnOutage(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, body)
 		})
-		if _, err := client.Review(t.Context(), "text", "", "", always); err == nil || errors.Is(err, ErrReviewDisabled) != want {
+		if _, err := client.Review(t.Context(), Message{Text: "text"}, always); err == nil || errors.Is(err, ErrReviewDisabled) != want {
 			t.Errorf("answer %q: Review = %v, want ErrReviewDisabled: %t", body, err, want)
 		}
 	}
@@ -123,7 +142,7 @@ func TestReviewWithoutAIServiceIsNotAnOutage(t *testing.T) {
 func TestUnreachableServiceIsAnError(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	server.Close()
-	if _, err := New(server.URL).Check(t.Context(), "text"); err == nil {
+	if _, err := New(server.URL).Check(t.Context(), Message{Text: "text"}); err == nil {
 		t.Fatal("Check succeeded without a service")
 	}
 }
@@ -152,7 +171,7 @@ func TestConcurrentRequestsAreLimited(t *testing.T) {
 		done := make(chan error, calls)
 		for range 2 * maxChecks {
 			go func() {
-				_, err := client.Check(ctx, "text")
+				_, err := client.Check(ctx, Message{Text: "text"})
 				done <- err
 			}()
 		}
@@ -163,7 +182,7 @@ func TestConcurrentRequestsAreLimited(t *testing.T) {
 		// Reviews have their own limit and do not wait for checks.
 		for range 2 * maxReviews {
 			go func() {
-				_, err := client.Review(ctx, "text", "", "", always)
+				_, err := client.Review(ctx, Message{Text: "text"}, always)
 				done <- err
 			}()
 		}
@@ -190,13 +209,13 @@ func TestReviewIsNotSentOnceStale(t *testing.T) {
 		client := blocked(&started)
 		others, cancel := context.WithCancel(t.Context())
 		for range maxReviews {
-			go func() { _, _ = client.Review(others, "text", "", "", always) }()
+			go func() { _, _ = client.Review(others, Message{Text: "text"}, always) }()
 		}
 		synctest.Wait()
 		var isStale atomic.Bool
 		done := make(chan error, 1)
 		go func() {
-			_, err := client.Review(t.Context(), "text", "", "", func() bool { return !isStale.Load() })
+			_, err := client.Review(t.Context(), Message{Text: "text"}, func() bool { return !isStale.Load() })
 			done <- err
 		}()
 		synctest.Wait()
@@ -223,8 +242,8 @@ func TestRequestsTimeOut(t *testing.T) {
 			call func() error
 			want time.Duration
 		}{
-			"check":  {func() error { _, err := client.Check(t.Context(), "text"); return err }, checkTimeout},
-			"review": {func() error { _, err := client.Review(t.Context(), "text", "", "", always); return err }, reviewTimeout},
+			"check":  {func() error { _, err := client.Check(t.Context(), Message{Text: "text"}); return err }, checkTimeout},
+			"review": {func() error { _, err := client.Review(t.Context(), Message{Text: "text"}, always); return err }, reviewTimeout},
 			"health": {func() error { _, err := client.Health(t.Context()); return err }, healthTimeout},
 		} {
 			start := time.Now()
@@ -237,8 +256,8 @@ func TestRequestsTimeOut(t *testing.T) {
 
 func TestResultFieldNames(t *testing.T) {
 	// The Mini App reads the same names.
-	raw, err := json.Marshal(Result{Ad: Yes, AdScore: 0.5, Adult: true, AdultScore: 0.25, Model: "m"})
-	if want := `{"ad":"yes","ad_score":0.5,"adult":true,"adult_score":0.25,"model":"m"}`; err != nil || string(raw) != want {
+	raw, err := json.Marshal(Result{Ad: Yes, AdScore: 0.5, Part: Bio, Adult: true, AdultScore: 0.25, Model: "m"})
+	if want := `{"ad":"yes","ad_score":0.5,"part":"bio","adult":true,"adult_score":0.25,"model":"m"}`; err != nil || string(raw) != want {
 		t.Errorf("Result = %s, %v; want %s", raw, err, want)
 	}
 }

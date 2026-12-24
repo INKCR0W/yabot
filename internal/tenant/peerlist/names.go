@@ -22,7 +22,7 @@ const NameTimeout = 5 * time.Second
 // MaxNameIDs bounds the IDs of one name request.
 const MaxNameIDs = 20
 
-// PeerName must never be logged. A name looked up from Telegram is for display only and must not be stored.
+// PeerName must never be logged. A name looked up from Telegram must not be stored.
 type PeerName struct {
 	Name     string
 	Username string
@@ -183,6 +183,27 @@ func lookupNames(ctx context.Context, q queue, class sender.Class, lookups []Nam
 		}
 	}
 	return results
+}
+
+// LookupUser returns what Telegram tells about a user, or nil if it does not answer within NameTimeout.
+func LookupUser(ctx context.Context, q queue, class sender.Class, userID int64) *models.ChatFullInfo {
+	ctx, cancel := context.WithTimeout(ctx, NameTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	var info *models.ChatFullInfo
+	result := sender.CallContext(ctx, q, sender.Request{
+		// The user, not the group, is what a 429 pauses.
+		Class: class, ChatID: userID, Method: "getChat", Deadline: deadline, NoRetry: true,
+		Do: func(ctx context.Context, b *bot.Bot) error {
+			var err error
+			info, err = b.GetChat(ctx, &bot.GetChatParams{ChatID: userID})
+			return telegram.SafeError(err, b.Token())
+		},
+	})
+	if result.Outcome.Class != telegram.OK {
+		return nil
+	}
+	return info
 }
 
 // ParseNameIDs reads the ids query parameter: 1 to MaxNameIDs distinct peer user IDs separated by commas.

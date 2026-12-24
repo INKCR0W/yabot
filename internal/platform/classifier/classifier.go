@@ -1,4 +1,5 @@
-// Package classifier asks the message classifier service whether a message is an advertisement or adult content.
+// Package classifier asks the message classifier service whether a message or its sender advertises, and whether the
+// message is adult content.
 package classifier
 
 import (
@@ -40,10 +41,27 @@ const (
 	Unsure Verdict = "unsure"
 )
 
+// Part is what an answer is about: the message, or the sender's name or bio.
+type Part string
+
+const (
+	Text Part = "text"
+	Name Part = "name"
+	Bio  Part = "bio"
+)
+
+// Message is what gets judged. Name and Bio belong to the sender and may be empty.
+type Message struct {
+	Text string `json:"text"`
+	Name string `json:"name"`
+	Bio  string `json:"bio"`
+}
+
 // Result is an answer of the service. The scores are between 0 and 1; only the service knows its thresholds.
 type Result struct {
 	Ad         Verdict `json:"ad"`
 	AdScore    float64 `json:"ad_score"`
+	Part       Part    `json:"part"` // Unspecified if Ad is No.
 	Adult      bool    `json:"adult"`
 	AdultScore float64 `json:"adult_score"`
 	Model      string  `json:"model"`
@@ -75,21 +93,15 @@ func New(serviceURL string) *Client {
 	}
 }
 
-// Check judges the text with the local model.
-func (c *Client) Check(ctx context.Context, text string) (Result, error) {
-	return c.classify(ctx, c.checks, checkTimeout, always, "/v1/check", struct {
-		Text string `json:"text"`
-	}{text})
+// Check asks the local model.
+func (c *Client) Check(ctx context.Context, m Message) (Result, error) {
+	return c.classify(ctx, c.checks, checkTimeout, always, "/v1/check", m)
 }
 
-// Review also asks the AI service, which sees the sender's name and bio. It returns ErrReviewDisabled without one.
+// Review also asks the AI service. It returns ErrReviewDisabled without one.
 // valid runs after the wait for a free slot, right before the message is sent.
-func (c *Client) Review(ctx context.Context, text, name, bio string, valid func() bool) (Result, error) {
-	return c.classify(ctx, c.reviews, reviewTimeout, valid, "/v1/review", struct {
-		Text string `json:"text"`
-		Name string `json:"name"`
-		Bio  string `json:"bio"`
-	}{text, name, bio})
+func (c *Client) Review(ctx context.Context, m Message, valid func() bool) (Result, error) {
+	return c.classify(ctx, c.reviews, reviewTimeout, valid, "/v1/review", m)
 }
 
 func (c *Client) Health(ctx context.Context) (Health, error) {
@@ -107,7 +119,7 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 
 func always() bool { return true }
 
-func (c *Client) classify(ctx context.Context, slots chan struct{}, timeout time.Duration, valid func() bool, path string, input any) (
+func (c *Client) classify(ctx context.Context, slots chan struct{}, timeout time.Duration, valid func() bool, path string, m Message) (
 	Result, error) {
 	select {
 	case slots <- struct{}{}:
@@ -115,7 +127,7 @@ func (c *Client) classify(ctx context.Context, slots chan struct{}, timeout time
 	case <-ctx.Done():
 		return Result{}, fmt.Errorf("classifier %s: wait for a slot: %w", path, ctx.Err())
 	}
-	body, err := json.Marshal(input)
+	body, err := json.Marshal(m)
 	if err != nil {
 		return Result{}, fmt.Errorf("classifier %s: encode request: %w", path, err)
 	}
@@ -135,7 +147,8 @@ func (c *Client) classify(ctx context.Context, slots chan struct{}, timeout time
 }
 
 func (r Result) valid() bool {
-	return r.Model != "" && (r.Ad == Yes || r.Ad == No || r.Ad == Unsure) && isScore(r.AdScore) && isScore(r.AdultScore)
+	hasPart := r.Part == Text || r.Part == Name || r.Part == Bio
+	return r.Model != "" && (r.Ad == No || (r.Ad == Yes || r.Ad == Unsure) && hasPart) && isScore(r.AdScore) && isScore(r.AdultScore)
 }
 
 func isScore(value float64) bool { return value >= 0 && value <= 1 }

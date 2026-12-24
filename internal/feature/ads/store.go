@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/INKCR0W/yabot/internal/platform/classifier"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
@@ -13,8 +14,14 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
+//go:embed part.sql
+var partSQL string
+
 func Migrations() []store.Migration {
-	return []store.Migration{{Component: feature, Version: 1, SQL: schemaSQL}}
+	return []store.Migration{
+		{Component: feature, Version: 1, SQL: schemaSQL},
+		{Component: feature, Version: 2, SQL: partSQL},
+	}
 }
 
 const (
@@ -42,6 +49,7 @@ const (
 type record struct {
 	message
 	kind   kind
+	part   classifier.Part
 	source source
 	handled
 }
@@ -58,10 +66,10 @@ func insertRecord(r record, valid func() bool) store.Op {
 			return nil
 		}
 		if _, err := tx.Exec(`INSERT INTO ad_records
-			(chat_id, user_id, message_id, sent_at, name, username, text, kind, source, message_state, member_state)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
+			(chat_id, user_id, message_id, sent_at, name, username, text, kind, part, source, message_state, member_state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
 			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.name, r.username, truncate(r.text, maxRecordRunes),
-			string(r.kind), string(r.source), string(r.handled.message), string(r.handled.member)); err != nil {
+			string(r.kind), string(r.part), string(r.source), string(r.handled.message), string(r.handled.member)); err != nil {
 			return fmt.Errorf("insert ad record: %w", err)
 		}
 		if _, err := tx.Exec(`DELETE FROM ad_records WHERE chat_id = ?1 AND (sent_at, id) <= (

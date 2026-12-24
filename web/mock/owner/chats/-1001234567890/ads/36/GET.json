@@ -8,6 +8,7 @@
       "text": "低价换汇，秒到账",
       "kind": "ad",
       "source": "model",
+      "part": "text",
       "message": "deleted",
       "member": "none",
       "dismissed": false,

@@ -21,6 +21,7 @@ type adEntry struct {
 	Username  string `json:"username,omitempty"`
 	Text      string `json:"text"`
 	Kind      string `json:"kind"`
+	Part      string `json:"part"`
 	Source    string `json:"source"`
 	Message   string `json:"message"`
 	Member    string `json:"member"`
@@ -161,7 +162,7 @@ func (c *Console) handleAd(action contract.AdAction) http.HandlerFunc {
 
 func toAdEntry(r contract.AdRecord) adEntry {
 	return adEntry{
-		ID: r.ID, UserID: r.UserID, Name: r.Name, Username: r.Username, Text: r.Text, Kind: r.Kind, Source: r.Source,
+		ID: r.ID, UserID: r.UserID, Name: r.Name, Username: r.Username, Text: r.Text, Kind: r.Kind, Part: r.Part, Source: r.Source,
 		Message: r.Message, Member: r.Member, Dismissed: r.IsDismissed, SentAt: r.SentAt.UnixMilli(),
 	}
 }

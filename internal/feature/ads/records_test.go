@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/INKCR0W/yabot/internal/platform/classifier"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
@@ -47,7 +48,7 @@ func (f *fixture) list(chatID int64, query contract.AdQuery) (pages []string) {
 
 func listed(chatID int64, id int, sentAt time.Time, found kind, userID int64, name, username string) record {
 	r := insertFor(chatID, id, sentAt)
-	r.text, r.kind, r.userID, r.name, r.username = fmt.Sprint(id), found, userID, name, username
+	r.text, r.kind, r.part, r.userID, r.name, r.username = fmt.Sprint(id), found, classifier.Name, userID, name, username
 	return r
 }
 
@@ -91,7 +92,7 @@ func TestOneRecord(t *testing.T) {
 		t.Fatalf("AdRecords = %v, %v", records, err)
 	}
 	want := contract.AdRecord{ID: records[0].ID, UserID: newcomer, MessageID: 1, Name: "Mika Lind", Username: "mika_example", Text: "1", SentAt: start.UTC(),
-		Kind: "unsure", Source: "model", Message: "kept", Member: "none"}
+		Kind: "unsure", Part: "name", Source: "model", Message: "kept", Member: "none"}
 	if records[0] != want {
 		t.Errorf("listed record = %+v, want %+v", records[0], want)
 	}

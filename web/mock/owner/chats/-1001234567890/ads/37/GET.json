@@ -5,10 +5,11 @@
     "record": {
       "id": 37,
       "user_id": 7000000002,
-      "name": "Lee Sample",
-      "text": "代开各类票据，诚信合作",
+      "name": "小鹿引流（主页有方法）",
+      "text": "大家好",
       "kind": "ad",
-      "source": "model",
+      "source": "review",
+      "part": "name",
       "message": "deleted",
       "member": "banned",
       "dismissed": false,
@@ -20,8 +21,7 @@
     },
     "others": [],
     "profile": {
-      "first_name": "Lee",
-      "last_name": "Sample",
+      "first_name": "小鹿引流（主页有方法）",
       "status": "kicked"
     },
     "blacklisted": true

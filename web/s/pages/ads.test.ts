@@ -3,7 +3,7 @@ import { h } from "preact";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { language } from "../../shared/lang";
 import { tg } from "../../shared/tg";
-import { adActionText, adKindText, adSourceText } from "../ads";
+import { adActionText, adKindText, adPartText, adSourceText } from "../ads";
 import type { AdRecord } from "../ads";
 import { avatarURL } from "../applicant";
 import { clockText, dayTimeText } from "../records";
@@ -134,11 +134,11 @@ const busy = { error: { code: "busy", message: "The server is busy." } };
 const sentAt = 1796707260000;
 
 const ad: AdRecord = {
-  id: 12, user_id: 7000000001, name: "Mika Example", username: "invented", text: "Easy money\nJust ask me", kind: "ad", source: "review",
+  id: 12, user_id: 7000000001, name: "Mika Example", username: "invented", text: "Easy money\nJust ask me", kind: "ad", source: "review", part: "text",
   message: "kept", member: "none", dismissed: false, sent_at: sentAt,
 };
 const nameless: AdRecord = {
-  id: 11, user_id: 7000000002, text: "Look at my page", kind: "unsure", source: "model", message: "kept", member: "none", dismissed: false,
+  id: 11, user_id: 7000000002, text: "Look at my page", kind: "unsure", source: "model", part: "text", message: "kept", member: "none", dismissed: false,
   sent_at: sentAt - 60_000,
 };
 const listOf = (entries: AdRecord[], next = "") => ({ entries, next, retention_days: 7 });
@@ -221,6 +221,7 @@ const messageSection = (record: AdRecord) => [text.message, [record.text]];
 const verdictSection = (record: AdRecord) => [
   text.adVerdict,
   [text.adKind, adKindText(record.kind, lang)],
+  [text.adPart, adPartText(record.part, lang)],
   [text.adSource, adSourceText(record.source, lang)],
   [text.sentAt, dayTimeText(record.sent_at, new Date(), lang)],
   [text.adAction, adActionText(record, lang)],
@@ -347,6 +348,13 @@ it("hides the last handler after an action until the refresh names the new one",
   }, 3000);
   await answer("GET /ads/12", 200, { ...detail, record, handler: { id: 7000000008, name: "Ada Lane" } });
   expect(page().sheet!.sections[1]).toEqual([...verdictSection(record), [text.handledBy, "Ada Lane"]]);
+});
+
+it("says that the name of the sender was the ad", async () => {
+  await openRecord(ad);
+  page();
+  await answer("GET /ads/12", 200, { record: { ...ad, part: "name" }, handler: null, others: [], profile: null, blacklisted: false });
+  expect(page().sheet!.sections[1]).toContainEqual(["Found in", "Name"]);
 });
 
 it("lists the other records of the sender last", async () => {

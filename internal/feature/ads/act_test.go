@@ -150,7 +150,7 @@ func TestDeletingTheirDataDoesNotSaveTheSender(t *testing.T) {
 func TestStopEndsDeletions(t *testing.T) {
 	f := newFixture(t)
 	f.configure(group, `{"on_ad":"delete"}`)
-	gate, arrived := f.telegram.lookups.close()
+	gate, arrived := f.telegram.deletes.close()
 	defer close(gate)
 	f.say(group, newcomer, "buy")
 	<-arrived

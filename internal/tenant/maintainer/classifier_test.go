@@ -22,13 +22,13 @@ type classifierFixture struct {
 	deadlines                 []time.Time
 }
 
-func (c *classifierFixture) Check(ctx context.Context, text string) (classifier.Result, error) {
-	c.called(ctx, "check "+text)
+func (c *classifierFixture) Check(ctx context.Context, m classifier.Message) (classifier.Result, error) {
+	c.called(ctx, "check "+m.Text+"/"+m.Name+"/"+m.Bio)
 	return c.check, c.checkErr
 }
 
-func (c *classifierFixture) Review(ctx context.Context, text, name, bio string, _ func() bool) (classifier.Result, error) {
-	c.called(ctx, "review "+text+"/"+name+"/"+bio)
+func (c *classifierFixture) Review(ctx context.Context, m classifier.Message, _ func() bool) (classifier.Result, error) {
+	c.called(ctx, "review "+m.Text+"/"+m.Name+"/"+m.Bio)
 	return c.review, c.reviewErr
 }
 
@@ -75,8 +75,8 @@ func TestClassifierTestReviewsUnsureMessages(t *testing.T) {
 	const text = "secret words"
 	sure := classifier.Result{Ad: classifier.No, AdScore: 0.01, Model: "abc"}
 	unsure := classifier.Result{Ad: classifier.Unsure, AdScore: 0.4, Model: "abc"}
-	reviewed := classifier.Result{Ad: classifier.Yes, AdScore: 0.7, Model: "abc"}
-	const checkCall, reviewCall = "check " + text, "review " + text + "/Mika/my bio"
+	reviewed := classifier.Result{Ad: classifier.Yes, AdScore: 0.7, Part: classifier.Name, Model: "abc"}
+	const checkCall, reviewCall = "check " + text + "/Mika/my bio", "review " + text + "/Mika/my bio"
 	for name, test := range map[string]struct {
 		fixture classifierFixture
 		always  bool

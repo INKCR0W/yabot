@@ -8,22 +8,20 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/classifier"
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
 
 const (
 	// maxInFlight stays far below the dispatch tickets, so a slow service cannot hold up join requests.
 	maxInFlight   = 256
 	checkTimeout  = time.Minute
-	bioTimeout    = 5 * time.Second
 	recordTimeout = 2 * time.Second
 )
 
@@ -125,7 +123,8 @@ func (a *Ads) end() {
 func (a *Ads) check(j job, cfg adSettings) int {
 	ctx, cancel := context.WithTimeout(a.ctx, checkTimeout)
 	defer cancel()
-	result, err := a.deps.Classifier.Check(ctx, j.text)
+	m := classifier.Message{Text: j.text, Name: j.name, Bio: a.bio(ctx, j.userID)}
+	result, err := a.deps.Classifier.Check(ctx, m)
 	if err != nil {
 		a.failed(ctx, "check", err)
 		return 0
@@ -144,7 +143,7 @@ func (a *Ads) check(j job, cfg adSettings) int {
 			return passed
 		}
 		if result.Ad == classifier.Unsure && cfg.Review {
-			reviewed, err := a.deps.Classifier.Review(ctx, j.text, j.name, a.bio(ctx, j.userID), func() bool {
+			reviewed, err := a.deps.Classifier.Review(ctx, m, func() bool {
 				// The sender may have deleted their data, or the owner may have turned reviews off, during the wait.
 				now := a.settings.Get(j.chatID)
 				return now.Enabled && now.Review && a.isCurrent(j)
@@ -162,7 +161,11 @@ func (a *Ads) check(j job, cfg adSettings) int {
 	a.countOutcome("check", string(found))
 	if found != normal {
 		done := a.act(j, found)
-		a.record(j, found, by, done)
+		part := classifier.Text
+		if found != adult {
+			part = result.Part
+		}
+		a.record(j, found, part, by, done)
 	}
 	if found == normal || found == unsure {
 		return 1
@@ -183,33 +186,21 @@ func kindOf(result classifier.Result, cfg adSettings) kind {
 	}
 }
 
-// bio is empty when the lookup fails, which leaves the review with the message and the name.
+// bio is empty when the lookup fails, which leaves the message and the name to check.
 func (a *Ads) bio(ctx context.Context, userID int64) string {
-	ctx, cancel := context.WithTimeout(ctx, bioTimeout)
-	defer cancel()
-	deadline, _ := ctx.Deadline()
-	var info *models.ChatFullInfo
-	result := sender.CallContext(ctx, a.deps.Sender, sender.Request{
-		// The user, not the group, is what a 429 pauses.
-		Class: sender.Background, ChatID: userID, Method: "getChat", Deadline: deadline, NoRetry: true,
-		Do: func(ctx context.Context, b *bot.Bot) error {
-			var err error
-			info, err = b.GetChat(ctx, &bot.GetChatParams{ChatID: userID})
-			return telegram.SafeError(err, b.Token())
-		},
-	})
-	if result.Outcome.Class != telegram.OK || info == nil {
+	info := peerlist.LookupUser(ctx, a.deps.Sender, sender.Background, userID)
+	if info == nil {
 		return ""
 	}
 	return info.Bio
 }
 
-func (a *Ads) record(j job, found kind, by source, done handled) {
+func (a *Ads) record(j job, found kind, part classifier.Part, by source, done handled) {
 	// What was found is recorded even if the program is stopping.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), recordTimeout)
 	defer cancel()
 	err := a.deps.Store.WriteWait(ctx, insertRecord(record{
-		message: j.message, kind: found, source: by, handled: done,
+		message: j.message, kind: found, part: part, source: by, handled: done,
 	}, func() bool { return a.isCurrent(j) }))
 	if err != nil {
 		a.countWriteError("records")

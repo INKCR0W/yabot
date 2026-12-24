@@ -1,5 +1,5 @@
 import { language } from "../../shared/lang";
-import { adActions, adActionText, adBadge, adKindText, adPreview, adSourceText } from "../ads";
+import { adActions, adActionText, adBadge, adKindText, adPartText, adPreview, adSourceText } from "../ads";
 import type { AdAction, AdDetail, AdRecord } from "../ads";
 import { banFailed, fullName } from "../applicant";
 import type { BanOutcome } from "../applicant";
@@ -80,6 +80,7 @@ export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
 
       <SheetSection header={text.adVerdict}>
         <Row label={text.adKind}>{adKindText(record.kind, lang)}</Row>
+        <Row label={text.adPart}>{adPartText(record.part, lang)}</Row>
         <Row label={text.adSource}>{adSourceText(record.source, lang)}</Row>
         <Row label={text.sentAt}>{dayTimeText(record.sent_at, now, lang)}</Row>
         <Row label={text.adAction}>{adActionText(record, lang)}</Row>

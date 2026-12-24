@@ -1,10 +1,12 @@
 package ads
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/classifier"
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
@@ -482,7 +485,7 @@ func TestStopCancelsChecksAndKeepsFindings(t *testing.T) {
 	// A verdict that arrived just before the stop is still recorded.
 	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe"})
 	chat, _ := f.chats.State(group)
-	f.ads.record(job{message: message{chatID: group, userID: newcomer, id: 1, text: "buy", sentAt: start}, epoch: chat.MemberEpoch, mark: f.gate.Mark()}, ad, byModel, handled{messageKept, memberUntouched})
+	f.ads.record(job{message: message{chatID: group, userID: newcomer, id: 1, text: "buy", sentAt: start}, epoch: chat.MemberEpoch, mark: f.gate.Mark()}, ad, classifier.Text, byModel, handled{messageKept, memberUntouched})
 	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe", "7001 ad model kept none buy"})
 }
 
@@ -492,6 +495,81 @@ func TestGivingUpTheWaitIsNoFailureOfTheService(t *testing.T) {
 	defer cancel()
 	f.ads.failed(ctx, "review", ctx.Err())
 	requireEqual(t, "reports", f.reports, nil)
+}
+
+func TestSendersAreJudgedWithTheirMessages(t *testing.T) {
+	const bioReviewed, nameReviewed = "hello|Mika|maybe not", "hello|maybe Mika|maybe not"
+	for name, test := range map[string]struct {
+		text, firstName, configure string
+		review                     classifier.Verdict
+		part                       classifier.Part // Of the review.
+		reviewErr                  error
+		want                       []string
+		reviewed                   []string
+	}{
+		"bio is ad":      {text: "hello", review: classifier.Yes, part: classifier.Bio, want: []string{"ad bio review deleted"}, reviewed: []string{bioReviewed}},
+		"review differs": {text: "hello", review: classifier.Yes, part: classifier.Name, want: []string{"ad name review deleted"}, reviewed: []string{bioReviewed}},
+		"harmless":       {text: "hello", review: classifier.No, reviewed: []string{bioReviewed}},
+		"no review":      {text: "hello", configure: `{"review":false}`, want: []string{"unsure bio model kept"}},
+		"name, no review": {text: "hello", firstName: "maybe Mika", configure: `{"review":false}`,
+			want: []string{"unsure name model kept"}},
+		"name, review fails": {text: "hello", firstName: "maybe Mika", reviewErr: errors.New("status 502"),
+			want: []string{"unsure name model kept"}, reviewed: []string{nameReviewed}},
+		"message is ad": {text: "buy", want: []string{"ad text model deleted"}},
+		"adult content": {text: "nsfw", configure: `{"on_adult":"record","review":false}`, want: []string{"adult text model kept"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.telegram.bio = "maybe not"
+			f.classifier.review, f.classifier.reviewErr, f.classifier.part = test.review, test.reviewErr, test.part
+			f.configure(group, `{"on_ad":"delete"}`)
+			if test.configure != "" {
+				f.configure(group, test.configure)
+			}
+			f.nextID++
+			f.accept(&models.Update{Message: &models.Message{
+				ID: f.nextID, Chat: models.Chat{ID: group, Type: models.ChatTypeSupergroup}, Date: int(f.clock.Now().Unix()),
+				From: &models.User{ID: newcomer, FirstName: cmp.Or(test.firstName, "Mika")}, Text: test.text,
+			}})
+			f.settle()
+			requireEqual(t, "records", f.rows(`SELECT kind || ' ' || part || ' ' || source || ' ' || message_state FROM ad_records`), test.want)
+			requireEqual(t, "reviewed", f.classifier.reviewed, test.reviewed)
+			if f.telegram.bios != 1 {
+				t.Errorf("%d bio lookups, want one", f.telegram.bios)
+			}
+			if log := f.log.String(); strings.Contains(log, "maybe") {
+				t.Errorf("log contains the name or the bio: %s", log)
+			}
+		})
+	}
+}
+
+func TestUpgradeKeepsRecords(t *testing.T) {
+	dir := storetest.TempDir(t)
+	log := slog.New(slog.DiscardHandler)
+	insert := `INSERT INTO ad_records (chat_id, user_id, message_id, sent_at, name, username, text, kind, source, message_state, member_state%s)
+		VALUES (1, 2, %d, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none'%s)`
+	exec := func(db *store.Store, query string) error {
+		return db.WriteWait(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(query)
+			return err
+		})
+	}
+	old := openStore(t, dir, log, Migrations()[:1])
+	if err := exec(old, fmt.Sprintf(insert, "", 1, "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	db := openStore(t, dir, log, Migrations())
+	var part string
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT part FROM ad_records`).Scan(&part); err != nil || part != "text" {
+		t.Errorf("part of an old record = %q, %v, want text", part, err)
+	}
+	if err := exec(db, fmt.Sprintf(insert, ", part", 2, ", 'photo'")); err == nil {
+		t.Error("an unknown part was stored")
+	}
 }
 
 func TestNothingIsStoredAfterDeletion(t *testing.T) {
@@ -674,7 +752,7 @@ func TestDeletionInBatches(t *testing.T) {
 
 func insertFor(chatID int64, id int, sentAt time.Time) record {
 	return record{message: message{chatID: chatID, userID: newcomer, id: id, sentAt: sentAt, text: "buy"},
-		kind: ad, source: byModel, handled: handled{messageKept, memberUntouched}}
+		kind: ad, part: classifier.Text, source: byModel, handled: handled{messageKept, memberUntouched}}
 }
 
 func TestRecordsAreBounded(t *testing.T) {

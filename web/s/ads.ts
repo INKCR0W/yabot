@@ -3,6 +3,8 @@ import type { UserProfile } from "./applicant";
 import { clockText, groupRecordsByDay, recordsQuery } from "./records";
 import type { Badge, RecordDay } from "./records";
 
+export type AdPart = "text" | "name" | "bio";
+
 export type AdRecord = {
   id: number;
   user_id: number;
@@ -13,6 +15,8 @@ export type AdRecord = {
   kind: "ad" | "adult" | "unsure";
   // Whether the model decided alone or an AI service reviewed the message.
   source: "model" | "review";
+  // What the result is about: the message, or the sender's name or bio.
+  part: AdPart;
   message: "kept" | "deleted" | "failed";
   member: "none" | "banned" | "failed";
   // Marked as not an ad by an admin.
@@ -69,6 +73,7 @@ const copy = {
   zh: {
     kinds: { ad: "广告", adult: "成人内容", unsure: "拿不准" },
     sources: { model: "模型直接判断", review: "AI 复核" },
+    parts: { text: "消息", name: "名字", bio: "简介" },
     badges: { dismissed: "不是广告", banned: "已封禁", banFailed: "封禁失败", deleted: "已删除", deleteFailed: "删除失败", kept: "只记录" },
     // By what happened to the message, then to the sender.
     actions: {
@@ -81,6 +86,7 @@ const copy = {
   en: {
     kinds: { ad: "Ad", adult: "Adult content", unsure: "Unsure" },
     sources: { model: "Model only", review: "AI review" },
+    parts: { text: "Message", name: "Name", bio: "Bio" },
     badges: { dismissed: "Not an ad", banned: "Banned", banFailed: "Couldn't ban", deleted: "Deleted", deleteFailed: "Couldn't delete", kept: "Recorded only" },
     actions: {
       kept: { none: "Recorded only", banned: "Banned", failed: "Couldn't ban" },
@@ -99,6 +105,10 @@ export function adKindText(kind: AdRecord["kind"], lang: Language): string {
 
 export function adSourceText(source: AdRecord["source"], lang: Language): string {
   return copy[lang].sources[source];
+}
+
+export function adPartText(part: AdPart, lang: Language): string {
+  return copy[lang].parts[part];
 }
 
 export function adActionText({ message, member, dismissed }: Pick<AdRecord, "message" | "member" | "dismissed">, lang: Language): string {
