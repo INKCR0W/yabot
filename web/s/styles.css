@@ -1192,7 +1192,8 @@ button.settings-cell:active {
   padding: 0.375rem 1rem;
 }
 
-.person-row + .person-row::before {
+.person-row + .person-row::before,
+.person-action + .person-action::before {
   position: absolute;
   inset: 0 0 auto 1rem;
   border-top: 0.03125rem solid var(--c-sep);
@@ -1250,6 +1251,7 @@ button.settings-cell:active {
 }
 
 .person-action {
+  position: relative;
   display: block;
   width: 100%;
   min-height: max(44px, 2.75rem);

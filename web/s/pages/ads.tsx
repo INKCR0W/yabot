@@ -29,7 +29,7 @@ export function AdsPage({ chatID }: { chatID: number }) {
         emptyTitle: text.noAdRecords,
         emptyHint: text.noAdRecordsHint,
       }}
-      sheet={(opened, close) => <AdSheet key={opened.id} chatID={chatID} entry={opened} onClose={close} />}
+      sheet={(opened, close, reload) => <AdSheet key={opened.id} chatID={chatID} entry={opened} onClose={close} onChanged={reload} />}
     />
   );
 }

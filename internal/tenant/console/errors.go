@@ -60,11 +60,11 @@ func classifyError(err error) errorResponse {
 		return errorResponse{http.StatusForbidden, api.CodeForbidden, slog.LevelInfo}
 	case errors.Is(err, authz.ErrBotNotAdmin):
 		return errorResponse{http.StatusForbidden, api.CodeBotNotAdmin, slog.LevelInfo}
-	case errors.Is(err, settings.ErrConflict), errors.Is(err, chats.ErrMembershipChanged):
+	case errors.Is(err, settings.ErrConflict), errors.Is(err, chats.ErrMembershipChanged), errors.Is(err, contract.ErrAdTooOld):
 		return errorResponse{http.StatusConflict, api.CodeConflict, slog.LevelInfo}
 	case errors.Is(err, peerlist.ErrFull):
 		return errorResponse{http.StatusConflict, api.CodeLimitReached, slog.LevelInfo}
-	case errors.Is(err, settings.ErrUnknownFeature), errors.Is(err, errPeerNotFound):
+	case errors.Is(err, settings.ErrUnknownFeature), errors.Is(err, errPeerNotFound), errors.Is(err, contract.ErrNoAdRecord):
 		return errorResponse{http.StatusNotFound, api.CodeNotFound, slog.LevelInfo}
 	case errors.Is(err, settings.ErrInvalid), errors.Is(err, prefs.ErrInvalidLanguage):
 		return errorResponse{http.StatusUnprocessableEntity, api.CodeInvalid, slog.LevelInfo}

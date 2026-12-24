@@ -34,7 +34,11 @@ func (a *Ads) advance(sh *dispatch.Shard, k dispatch.Key, by int) {
 		senders[k] = uint8(n)
 		return
 	}
-	senders[k] = passed
+	a.pass(sh, k)
+}
+
+func (a *Ads) pass(sh *dispatch.Shard, k dispatch.Key) {
+	a.shards.Get(sh)[k] = passed
 	a.write(savePassed(k))
 }
 

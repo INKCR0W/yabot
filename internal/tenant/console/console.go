@@ -156,7 +156,10 @@ func (c *Console) Routes() []api.Route {
 	if c.deps.Ads != nil {
 		routes = append(routes,
 			api.Route{Method: http.MethodGet, Path: "/chats/{id}/ads", Handler: c.withView(authz.Read, c.readAds)},
-			api.Route{Method: http.MethodGet, Path: "/chats/{id}/ads/{ad_id}", Handler: c.withView(authz.Read, c.readAd)})
+			api.Route{Method: http.MethodGet, Path: "/chats/{id}/ads/{ad_id}", Handler: c.withView(authz.Read, c.readAd)},
+			api.Route{Method: http.MethodPost, Path: "/chats/{id}/ads/{ad_id}/delete", Handler: c.handleAd(contract.DeleteAd)},
+			api.Route{Method: http.MethodPost, Path: "/chats/{id}/ads/{ad_id}/ban", Handler: c.handleAd(contract.BanAdSender)},
+			api.Route{Method: http.MethodPost, Path: "/chats/{id}/ads/{ad_id}/dismiss", Handler: c.handleAd(contract.DismissAd)})
 	}
 	for _, list := range [...]struct {
 		kind       peerlist.Kind

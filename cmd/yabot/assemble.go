@@ -162,12 +162,16 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if err != nil {
 		return nil, err
 	}
+	var classify maintainer.Classifier
+	if cfg.Ads.ServiceURL != "" {
+		classify = classifier.New(cfg.Ads.ServiceURL)
+	}
 	lateGuard, lateAds := &latePurger{}, &latePurger{}
 	view, err := chats.New(chats.Deps{
 		Store: db, Dispatcher: d, Router: router, Sender: outbound, Notifier: notifier, Banned: lists.Banned,
 		Janitor: jobs, Purgers: []contract.ChatPurger{registry, lateGuard, lateAds, lists}, Catalog: catalog,
 		UserLanguage: preferences.Language, ObserveAdmins: managers.ObserveAdmins, Erasure: gate, Log: log, Metrics: set,
-		BotID: a.me.ID, BotUsername: a.me.Username, AcceptNewChats: cfg.Tenant.AcceptNewChats,
+		BotID: a.me.ID, BotUsername: a.me.Username, AsksToDelete: classify != nil, AcceptNewChats: cfg.Tenant.AcceptNewChats,
 		RemovedRetention: cfg.Retention.RemovedChat.Std(), IdleLeaveAfter: cfg.Tenant.IdleLeaveAfter.Std(),
 	})
 	if err != nil {
@@ -220,10 +224,6 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 			Switch: a.switcher.switchTo,
 		}
 	}
-	var classify maintainer.Classifier
-	if cfg.Ads.ServiceURL != "" {
-		classify = classifier.New(cfg.Ads.ServiceURL)
-	}
 	maintainers, err := maintainer.New(maintainer.Deps{
 		Maintainers: cfg.Maintainer.UserIDs, Store: db, Chats: view, Lists: lists, Settings: registry,
 		Sender: outbound, Catalog: catalog, UserLanguage: preferences.Language, API: miniApp, Log: log, Metrics: set,
@@ -251,20 +251,21 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		return nil, err
 	}
 	lateGuard.ChatPurger = joins
-	adChecks, err := ads.New(ads.Deps{
-		Classifier: classify, Dispatcher: d, Router: router, Store: db, Sender: outbound, Chats: view, Members: authorizer,
-		Settings: registry, Catalog: catalog, Janitor: jobs, Erasure: gate, StatsLocation: statsLocation, Log: log, Metrics: set,
-	})
-	if err != nil {
-		return nil, err
-	}
-	lateAds.ChatPurger = adChecks
 	bans, err := moderation.New(moderation.Deps{
 		Authz: authorizer, Lists: lists, DeclinePending: joins.DeclineBlacklisted, Chats: view, Sender: outbound,
 	})
 	if err != nil {
 		return nil, err
 	}
+	adChecks, err := ads.New(ads.Deps{
+		Classifier: classify, Dispatcher: d, Router: router, Store: db, Sender: outbound, Chats: view, Members: authorizer,
+		Moderation: bans, Lists: lists, Settings: registry, Catalog: catalog, Janitor: jobs, Erasure: gate, StatsLocation: statsLocation,
+		Log: log, Metrics: set,
+	})
+	if err != nil {
+		return nil, err
+	}
+	lateAds.ChatPurger = adChecks
 
 	summarizers := []contract.Summarizer{joins, adChecks}
 	if cfg.Telegram.Commands {
@@ -326,7 +327,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		admin, db, d, tasks, outbound,
 		lists, registry, preferences, view, maintainers, joins, adChecks,
 		jobs, server, readiness, poller,
-		newBotSetup(a.client.Bot, catalog, cfg.Telegram.Commands, h.PublicBaseURL, log),
+		newBotSetup(a.client.Bot, catalog, cfg.Telegram.Commands, classify != nil, h.PublicBaseURL, log),
 	}, nil
 }
 

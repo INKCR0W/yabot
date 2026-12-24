@@ -84,6 +84,17 @@ vi.mock("preact/hooks", async original => {
   };
 });
 
+vi.mock("@preact/signals", async original => {
+  const signals = await original<typeof import("@preact/signals")>();
+  return {
+    ...signals,
+    useSignal: (value: unknown) => {
+      const slot = hooks.slot();
+      return slot.value ??= signals.signal(value);
+    },
+  };
+});
+
 type Element = { type: string; props: Record<string, unknown>; children: Rendered[] };
 type Rendered = Element | string;
 
@@ -146,6 +157,7 @@ afterEach(() => {
   hooks.finish();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 async function answer(request: string, status: number, body: unknown) {
@@ -186,6 +198,8 @@ function page() {
       loading: inSheet.some(node => node.props["aria-label"] === text.loading),
       retry: button(inSheet, text.retry),
       id: inSheet.find(node => String(node.props["aria-label"]).startsWith(`${text.copyUserID}: `))?.props["aria-label"],
+      actions: byClass(inSheet, "person-action"),
+      footer: byClass(inSheet, "settings-section-footer").map(({ props, children }) => [props.role, children.map(textOf).join("")]),
       close: inSheet.find(node => node.props["aria-label"] === text.close),
     },
   };
@@ -335,6 +349,143 @@ it("loads a photo only by the current username, which may differ from the one in
   expect(page().sheet).toMatchObject({ usernames: ["@invented"], avatar: undefined });
   await answer("GET /ads/12", 200, { record: ad, profile: { first_name: "Mika", usernames: ["renamed"] }, blacklisted: false });
   expect(page().sheet).toMatchObject({ usernames: ["@renamed"], avatar: avatarURL("renamed") });
+});
+
+it.each([
+  ["an ad that was only recorded", {}, [text.deleteAndBan, text.deleteOnly, text.notAnAd], text.notAnAdHint],
+  ["a message that is too old to delete", { sent_at: sentAt - 48 * 3_600_000 }, [text.ban, text.notAnAd], text.notAnAdHint],
+  ["a deleted message", { message: "deleted" }, [text.ban, text.notAnAd], text.deletedForGood],
+  ["a sender who was banned", { message: "deleted", member: "banned" }, [text.notAnAdUnban], text.deletedForGood, true],
+  ["a ban without the deletion", { message: "failed", member: "banned" }, [text.deleteMessage, text.notAnAdUnban], undefined, true],
+  ["a ban that failed", { message: "deleted", member: "failed" }, [text.ban, text.notAnAdUnban], text.deletedForGood, true],
+  ["a sender who was banned elsewhere", {}, [text.deleteMessage, text.notAnAdUnban], undefined, true],
+  ["a sender who was unbanned elsewhere", { message: "deleted", member: "banned" }, [text.ban, text.notAnAd], text.deletedForGood],
+  ["a mistake", { dismissed: true }, [text.deleteAndBan, text.deleteOnly], undefined],
+] as const)("offers what can still be done about %s", async (_name, change, labels, hint, blacklisted: boolean = false) => {
+  vi.setSystemTime(sentAt);
+  const record: AdRecord = { ...ad, ...change };
+  await openRecord(record);
+  expect(page().sheet!.actions).toEqual([]);
+  await answer("GET /ads/12", 200, { record, profile: null, blacklisted });
+  expect(page().sheet!.actions.map(textOf)).toEqual(labels);
+  expect(page().sheet!.footer).toEqual(hint ? [[undefined, hint]] : []);
+});
+
+it.each([
+  [0, "ban", { message: "deleted", member: "banned" }, "removed", ["status", text.banOutcomes.removed], [text.notAnAdUnban]],
+  [0, "ban", { message: "failed", member: "banned" }, "removed", ["alert", text.messageNotDeleted], [text.deleteMessage, text.notAnAdUnban]],
+  [0, "ban", { message: "deleted", member: "failed" }, "no_permission", ["alert", text.banOutcomes.no_permission], [text.ban, text.notAnAdUnban]],
+  [1, "delete", { message: "deleted" }, undefined, ["status", text.messageDeleted], [text.ban, text.notAnAd]],
+  [1, "delete", { message: "failed" }, undefined, ["alert", text.messageNotDeleted], [text.deleteAndBan, text.deleteOnly, text.notAnAd]],
+  [2, "dismiss", { dismissed: true }, undefined, ["status", text.adDismissed], [text.deleteAndBan, text.deleteOnly]],
+] as const)("carries out button %i, %s, and reloads the list on close", async (button, action, change, outcome, notice, buttons) => {
+  vi.setSystemTime(sentAt);
+  const popup = vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  await openRecord(ad);
+  page();
+  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: false });
+  press(page().sheet!.actions[button]);
+  await settled();
+  expect(popup.mock.calls).toEqual(action === "dismiss" ? [] : [[{
+    ...(action === "ban"
+      ? { title: text.banTitle("Mika Example"), message: text.adBanMessage, confirmText: text.ban }
+      : { title: text.deleteMessageTitle, message: text.deleteMessageMessage, confirmText: text.delete }),
+    cancelText: text.cancel,
+    destructive: true,
+  }]]);
+  expect(page().sheet!.actions.every(({ props }) => props.disabled)).toBe(true);
+  const record: AdRecord = { ...ad, ...change };
+  await answer(`POST /ads/12/${action}`, 200, { record, outcome });
+  const { sheet } = page();
+  expect(sheet!.footer).toEqual([notice]);
+  expect(sheet!.actions.map(textOf)).toEqual(buttons);
+  expect(sheet!.sections[1]).toEqual(verdictSection(record));
+  expect(requests).toEqual([]);
+  press(sheet!.close);
+  page();
+  expect(requests.map(({ request }) => request)).toEqual(["GET /ads"]);
+});
+
+it("changes nothing when an admin declines, or when the sender became one", async () => {
+  vi.setSystemTime(sentAt);
+  const popup = vi.spyOn(tg, "showPopup").mockResolvedValue(false);
+  await openRecord(ad);
+  page();
+  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: false });
+  press(page().sheet!.actions[0]);
+  await settled();
+  expect(requests).toEqual([]);
+  popup.mockResolvedValue(true);
+  press(page().sheet!.actions[0]);
+  await settled();
+  await answer("POST /ads/12/ban", 200, { record: ad, outcome: "target_admin" });
+  expect(page().sheet!.footer).toEqual([["alert", text.banOutcomes.target_admin]]);
+  press(page().sheet!.close);
+  page();
+  expect(requests).toEqual([]);
+});
+
+it("does not report a message that was too old to delete", async () => {
+  const old: AdRecord = { ...ad, message: "failed", sent_at: sentAt - 48 * 3_600_000 };
+  vi.setSystemTime(sentAt);
+  vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  await openRecord(old);
+  page();
+  await answer("GET /ads/12", 200, { record: old, profile: null, blacklisted: false });
+  press(page().sheet!.actions[0]);
+  await settled();
+  await answer("POST /ads/12/ban", 200, { record: { ...old, member: "banned" }, outcome: "removed" });
+  expect(page().sheet!.footer).toEqual([["status", text.banOutcomes.removed]]);
+});
+
+it("still offers to unban after a deletion", async () => {
+  vi.setSystemTime(sentAt);
+  vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  await openRecord(ad);
+  page();
+  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: true });
+  press(page().sheet!.actions[0]);
+  await settled();
+  await answer("POST /ads/12/delete", 200, { record: { ...ad, message: "deleted" } });
+  expect(page().sheet!.actions.map(textOf)).toEqual([text.notAnAdUnban]);
+});
+
+it("offers to unban until the ad is dismissed", async () => {
+  vi.setSystemTime(sentAt);
+  await openRecord(ad);
+  page();
+  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: true });
+  press(page().sheet!.actions[1]);
+  await settled();
+  await answer("POST /ads/12/dismiss", 200, { record: { ...ad, dismissed: true } });
+  expect(page().sheet!.footer).toEqual([["status", text.adDismissedUnbanned]]);
+  expect(page().sheet!.actions.map(textOf)).toEqual([text.deleteAndBan, text.deleteOnly]);
+});
+
+it("does nothing once the record is closed behind the popup", async () => {
+  vi.setSystemTime(sentAt);
+  let confirm = (_confirmed: boolean) => {};
+  vi.spyOn(tg, "showPopup").mockReturnValue(new Promise(resolve => { confirm = resolve; }));
+  await openRecord(ad);
+  page();
+  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: false });
+  press(page().sheet!.actions[0]);
+  press(page().sheet!.close);
+  page();
+  confirm(true);
+  await settled();
+  expect(requests).toEqual([]);
+});
+
+it("opens the claim page when access was lost before an action", async () => {
+  vi.setSystemTime(sentAt);
+  await openRecord(ad);
+  page();
+  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: false });
+  press(page().sheet!.actions[2]);
+  await settled();
+  await answer("POST /ads/12/dismiss", 403, { error: { code: "forbidden", message: "Access denied." } });
+  expect(stack.value.at(-1)!.page.kind).toBe("claim");
 });
 
 it("offers no retry for a record that is gone", async () => {

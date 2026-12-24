@@ -228,6 +228,7 @@
             "key": "enabled",
             "type": "bool",
             "label": "启用广告拦截",
+            "help": "删除消息需要 bot 有删除消息的权限。",
             "group": "scope",
             "default": false
           },
@@ -240,6 +241,28 @@
             "default": 3,
             "min": 1,
             "max": 20
+          },
+          {
+            "key": "on_ad",
+            "type": "enum",
+            "label": "发现广告时",
+            "help": "建议先只记录几天，在广告记录里确认没有误判，再改成删除。",
+            "group": "handling",
+            "default": "record",
+            "options": [
+              {
+                "value": "record",
+                "label": "只记录"
+              },
+              {
+                "value": "delete",
+                "label": "删除消息"
+              },
+              {
+                "value": "ban",
+                "label": "删除并封禁"
+              }
+            ]
           },
           {
             "key": "on_adult",
@@ -255,6 +278,10 @@
               {
                 "value": "record",
                 "label": "只记录"
+              },
+              {
+                "value": "delete",
+                "label": "删除消息"
               }
             ]
           },
@@ -270,6 +297,7 @@
         "values": {
           "enabled": true,
           "messages": 3,
+          "on_ad": "record",
           "on_adult": "record",
           "review": true
         },

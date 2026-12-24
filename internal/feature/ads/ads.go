@@ -23,6 +23,8 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -51,6 +53,12 @@ type Deps struct {
 	}
 	Members interface {
 		Member(ctx context.Context, userID, chatID int64) (authz.Member, error)
+	}
+	Moderation interface {
+		Ban(ctx context.Context, chatID int64, chatType models.ChatType, userID int64, valid func() bool) (moderation.Outcome, error)
+	}
+	Lists interface {
+		Remove(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error)
 	}
 	Settings *settings.Registry
 	Catalog  interface {
@@ -84,7 +92,8 @@ type Ads struct {
 // New must run before settings are frozen and before the dispatcher, the router and the janitor start.
 func New(d Deps) (*Ads, error) {
 	if d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Chats == nil || d.Members == nil ||
-		d.Settings == nil || d.Catalog == nil || d.Janitor == nil || d.Erasure == nil || d.StatsLocation == nil {
+		d.Moderation == nil || d.Lists == nil || d.Settings == nil || d.Catalog == nil || d.Janitor == nil || d.Erasure == nil ||
+		d.StatsLocation == nil {
 		return nil, errors.New("ads: missing required dependency")
 	}
 	if d.Now == nil {

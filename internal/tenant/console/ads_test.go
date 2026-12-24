@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,10 +18,33 @@ import (
 
 // fixtureAds has the records of the fixture chat only.
 type fixtureAds struct {
-	records []contract.AdRecord
-	next    string
-	err     error
-	queries *[]contract.AdQuery
+	records  []contract.AdRecord
+	next     string
+	err      error
+	queries  *[]contract.AdQuery
+	handled  *[]contract.AdAction
+	onHandle func(context.Context)
+}
+
+func (a fixtureAds) HandleAd(ctx context.Context, chatID, id int64, action contract.AdAction, valid func() bool) (contract.AdRecord, string, error) {
+	if a.onHandle != nil {
+		a.onHandle(ctx)
+	}
+	if a.handled != nil {
+		*a.handled = append(*a.handled, action)
+	}
+	record, found, _ := a.AdRecord(context.Background(), chatID, id)
+	switch {
+	case a.err != nil:
+		return record, "", a.err
+	case !found:
+		return record, "", contract.ErrNoAdRecord
+	case !valid():
+		return record, "", peerlist.ErrStale
+	case action == contract.BanAdSender:
+		return record, "removed", nil
+	}
+	return record, "", nil
 }
 
 func (a fixtureAds) AdRecords(_ context.Context, chatID int64, query contract.AdQuery) ([]contract.AdRecord, string, error) {
@@ -180,5 +204,96 @@ func TestAdDetail(t *testing.T) {
 		"first_name":"Ann","last_name":"Lee","usernames":["ann"],"is_premium":true,"language":"zh-hans","status":"restricted","until":1800003600000}}`)
 	if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "buy") {
 		t.Errorf("logs contain the record or the profile: %s", logs)
+	}
+}
+
+func TestHandleAd(t *testing.T) {
+	for action, outcome := range map[contract.AdAction]string{contract.DeleteAd: "", contract.BanAdSender: `,"outcome":"removed"`, contract.DismissAd: ""} {
+		t.Run(string(action), func(t *testing.T) {
+			var handled []contract.AdAction
+			f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, handled: &handled} })
+			path := adsPath + "/12/" + string(action)
+			for user, code := range map[int64]int{0: http.StatusUnauthorized, otherUserID: http.StatusForbidden} {
+				authorization := ""
+				if user != 0 {
+					authorization = signedAuthorization(user, "en", f.now)
+				}
+				if got := f.write(t, http.MethodPost, path, "", "", authorization).Code; got != code {
+					t.Errorf("status for user %d = %d, want %d", user, got, code)
+				}
+			}
+			if len(handled) != 0 {
+				t.Fatalf("handled %q for people without access", handled)
+			}
+			response := f.write(t, http.MethodPost, path, "", "", signedAuthorization(ownerID, "en", f.now))
+			assertResponse(t, response, http.StatusOK, `{"record":`+firstAdJSON+outcome+`}`)
+			if n := f.telegramCalls.Load(); n != 1 {
+				t.Errorf("ownership confirmed %d times, want once", n)
+			}
+			if len(handled) != 1 || handled[0] != action {
+				t.Errorf("handled = %q, want %q", handled, action)
+			}
+		})
+	}
+}
+
+func TestHandleAdStopsWhenTheChatChangesHands(t *testing.T) {
+	var view fixtureChats
+	f := newConsoleFixture(t, fixtureOptions{transport: func(r *http.Request) (*http.Response, error) {
+		if err := r.ParseMultipartForm(1024); err != nil {
+			return nil, err
+		}
+		for i := range view {
+			view[i].OwnerID = otherUserID
+		}
+		return claimMemberResponse(r, "creator")
+	}}, func(d *Deps) {
+		d.Ads = fixtureAds{records: sampleAds}
+		view = d.Chats.(fixtureChats)
+	})
+	response := f.write(t, http.MethodPost, adsPath+"/12/dismiss", "", "", signedAuthorization(ownerID, "en", f.now))
+	assertResponse(t, response, http.StatusForbidden, errorJSON("forbidden", "Access denied."))
+}
+
+func TestHandleAdContinuesAfterThePageCloses(t *testing.T) {
+	ctx, leave := context.WithCancel(t.Context())
+	f := newReadFixture(t, func(d *Deps) {
+		d.Ads = fixtureAds{records: sampleAds, onHandle: func(handling context.Context) {
+			leave()
+			if err := handling.Err(); err != nil {
+				t.Errorf("handling stopped with the request: %v", err)
+			}
+			if _, ok := handling.Deadline(); !ok {
+				t.Error("handling has no time limit")
+			}
+		}}
+	})
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, adsPath+"/12/ban", nil)
+	r.Header.Set("Authorization", signedAuthorization(ownerID, "en", f.now))
+	f.server.Handler().ServeHTTP(httptest.NewRecorder(), r)
+	if ctx.Err() == nil {
+		t.Error("nothing was handled")
+	}
+}
+
+func TestHandleAdErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		err      error
+		status   int
+		code     string
+	}{
+		{"no such record", "13", nil, http.StatusNotFound, "not_found"},
+		{"invalid ID", "x", nil, http.StatusBadRequest, "bad_request"},
+		{"too old", "12", contract.ErrAdTooOld, http.StatusConflict, "conflict"},
+		{"blacklist is full", "12", peerlist.ErrFull, http.StatusConflict, "limit_reached"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, err: tc.err} })
+			response := f.write(t, http.MethodPost, adsPath+"/"+tc.id+"/ban", "", "", signedAuthorization(ownerID, "en", f.now))
+			if response.Code != tc.status || !strings.Contains(response.Body.String(), `"`+tc.code+`"`) {
+				t.Errorf("response = %d %s, want %d %s", response.Code, response.Body, tc.status, tc.code)
+			}
+		})
 	}
 }

@@ -21,7 +21,7 @@ export type AdRecord = {
   sent_at: number;
 };
 
-export type AdDetail = { record: AdRecord; profile: UserProfile | null };
+export type AdDetail = { record: AdRecord; profile: UserProfile | null; blacklisted: boolean };
 
 export type AdFilter = "all" | AdRecord["kind"];
 
@@ -33,6 +33,28 @@ export function adsQuery(filter: AdFilter, search: string, before: string | null
 
 export function groupAdsByDay(records: readonly AdRecord[], now: Date, lang: Language): RecordDay<AdRecord>[] {
   return groupRecordsByDay(records, record => record.sent_at, now, lang);
+}
+
+export type AdAction = "ban" | "delete" | "dismiss";
+
+// Telegram lets bots delete messages for 48 hours.
+const deletableMs = 48 * 60 * 60 * 1000;
+
+// What can still be done about a record; banning also deletes the message if it can still be deleted. The blacklist
+// decides about the ban, because the sender may have been banned or unbanned elsewhere.
+export function adActions({ record, blacklisted }: Pick<AdDetail, "record" | "blacklisted">, now: Date): AdAction[] {
+  const { message, member, dismissed, sent_at: sentAt } = record;
+  const actions: AdAction[] = [];
+  if (!blacklisted || member === "failed") {
+    actions.push("ban");
+  }
+  if (message !== "deleted" && now.getTime() - sentAt < deletableMs) {
+    actions.push("delete");
+  }
+  if (!dismissed) {
+    actions.push("dismiss");
+  }
+  return actions;
 }
 
 const copy = {

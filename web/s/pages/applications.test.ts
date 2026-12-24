@@ -10,6 +10,7 @@ import { settingsText } from "../text";
 import { ApplicantSheet } from "./applicant";
 import { ApplicationsPage } from "./applications";
 import { RecordsPage } from "./records";
+import { SheetActions } from "./sheet-actions";
 
 // Renders a component by calling it, keeping hook state between calls; an effect runs again when its dependencies change.
 const hooks = vi.hoisted(() => {
@@ -251,7 +252,9 @@ const onChanged = vi.fn();
 
 function renderSheet() {
   hooks.next = 0;
-  const sheet = ApplicantSheet({ chatID: 1, canEditSettings: true, entry: entry(7), listName: "Dana", onClose: () => {}, onChanged });
+  const page = ApplicantSheet({ chatID: 1, canEditSettings: true, entry: entry(7), listName: "Dana", onClose: () => {}, onChanged });
+  const actions = findAll(page, vnode => vnode.type === SheetActions)[0];
+  const sheet = actions && SheetActions(actions.props as unknown as Parameters<typeof SheetActions>[0]);
   const action = findAll(sheet, vnode => vnode.props.class === "person-action")[0];
   const notice = findAll(sheet, vnode => vnode.props.class === "settings-section-footer" && "role" in vnode.props)[0];
   return {

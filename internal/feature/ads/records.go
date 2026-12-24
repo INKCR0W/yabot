@@ -13,7 +13,7 @@ import (
 
 var _ contract.AdLog = (*Ads)(nil)
 
-const recordColumns = `id, user_id, name, username, text, sent_at, kind, source, message_state, member_state, dismissed`
+const recordColumns = `id, message_id, user_id, name, username, text, sent_at, kind, source, message_state, member_state, dismissed`
 
 func (a *Ads) AdRecords(ctx context.Context, chatID int64, query contract.AdQuery) (records []contract.AdRecord, next string, err error) {
 	before, err := recordlist.ParseCursor(query.Before)
@@ -66,7 +66,7 @@ func (a *Ads) AdsToday(ctx context.Context, chatID int64) (count int64, err erro
 func scanRecord(row interface{ Scan(...any) error }) (contract.AdRecord, error) {
 	var r contract.AdRecord
 	var sentAt int64
-	if err := row.Scan(&r.ID, &r.UserID, &r.Name, &r.Username, &r.Text, &sentAt, &r.Kind, &r.Source, &r.Message, &r.Member, &r.IsDismissed); err != nil {
+	if err := row.Scan(&r.ID, &r.MessageID, &r.UserID, &r.Name, &r.Username, &r.Text, &sentAt, &r.Kind, &r.Source, &r.Message, &r.Member, &r.IsDismissed); err != nil {
 		return contract.AdRecord{}, fmt.Errorf("read ad record: %w", err)
 	}
 	r.SentAt = time.Unix(sentAt, 0).UTC()

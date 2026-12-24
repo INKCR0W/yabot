@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +31,8 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
 	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/moderation"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 )
 
@@ -55,6 +59,7 @@ type fixture struct {
 	chats      *fakeChats
 	members    *fakeMembers
 	telegram   *fakeTelegram
+	moderation *fakeModeration
 	janitor    fakeJanitor
 	clock      *clock
 	nextID     int
@@ -230,15 +235,30 @@ type fakeTelegram struct {
 	bot     *bot.Bot
 	lookups checkpoint
 	fail    bool
+
+	mu          sync.Mutex
+	deleted     []string // Chat and message IDs of deleteMessage calls.
+	deleteReply string   // Answers deleteMessage instead of success.
+	onDelete    func()
 }
 
 func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
-	if id := r.FormValue("chat_id"); id != fmt.Sprint(newcomer) && id != fmt.Sprint(regular) {
-		s.t.Errorf("request for chat %q, want the sender", id)
-	}
 	body := `{"ok":true,"result":{"id":7001,"type":"private","bio":"see my channel"}}`
 	if s.fail {
 		body = `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`
+	}
+	if strings.HasSuffix(r.URL.Path, "/deleteMessage") {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.onDelete != nil {
+			s.onDelete()
+		}
+		s.deleted = append(s.deleted, r.FormValue("chat_id")+" "+r.FormValue("message_id"))
+		if body = s.deleteReply; body == "" {
+			body = `{"ok":true,"result":true}`
+		}
+	} else if id := r.FormValue("chat_id"); id != fmt.Sprint(newcomer) && id != fmt.Sprint(regular) {
+		s.t.Errorf("request for chat %q, want the sender", id)
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
@@ -248,12 +268,68 @@ func (s *fakeTelegram) Enqueue(r sender.Request) error {
 	if r.Method == "getChat" && (r.ChatID <= 0 || r.Class != sender.Background || !r.NoRetry) {
 		s.t.Errorf("getChat for %d with class %v and NoRetry %v", r.ChatID, r.Class, r.NoRetry)
 	}
+	if r.Method != "getChat" {
+		if r.Method != "deleteMessage" || r.ChatID >= 0 || r.Class != sender.Interactive || r.NoRetry {
+			s.t.Errorf("%s for %d with class %v and NoRetry %v", r.Method, r.ChatID, r.Class, r.NoRetry)
+		}
+		// It may have to wait for the send rate.
+		if left := time.Until(r.Deadline); !r.Deadline.IsZero() && (left < 50*time.Second || left > time.Minute) {
+			s.t.Errorf("deleteMessage expires in %v, want a minute", left)
+		}
+	}
 	go func() {
 		_ = s.lookups.wait(context.Background())
 		err := r.Do(context.Background(), s.bot)
 		r.Done(sender.Result{Outcome: telegram.Classify(err), Err: err})
 	}()
 	return nil
+}
+
+// fakeModeration bans like the real one: only while valid holds, and with a blacklist entry unless it fails.
+type fakeModeration struct {
+	mu        sync.Mutex
+	blacklist map[string]bool // By chat and user ID.
+	outcome   moderation.Outcome
+	err       error
+	onBan     func() // Runs before valid is checked.
+}
+
+func (m *fakeModeration) Ban(_ context.Context, chatID int64, chatType models.ChatType, userID int64, valid func() bool) (moderation.Outcome, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.onBan != nil {
+		m.onBan()
+	}
+	switch {
+	case m.err != nil:
+		return "", m.err
+	case chatType != models.ChatTypeSupergroup:
+		return "", fmt.Errorf("chat type %q", chatType)
+	case !valid():
+		return "", peerlist.ErrStale
+	}
+	if m.outcome != moderation.TargetAdmin {
+		m.blacklist[fmt.Sprint(chatID, " ", userID)] = true
+	}
+	return m.outcome, nil
+}
+
+func (m *fakeModeration) Remove(_ context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if kind != peerlist.Blacklist || !valid() {
+		return false, peerlist.ErrStale
+	}
+	key := fmt.Sprint(chatID, " ", peerID)
+	found := m.blacklist[key]
+	delete(m.blacklist, key)
+	return found, nil
+}
+
+func (m *fakeModeration) blacklisted() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Sorted(maps.Keys(m.blacklist))
 }
 
 type fakeJanitor map[string]janitorJob
@@ -273,10 +349,11 @@ func newFixtureIn(t *testing.T, dir string, hasClassifier bool) *fixture {
 	t.Helper()
 	f := &fixture{
 		t: t, gate: erasure.New(), metrics: metrics.NewSet(), log: &strings.Builder{}, classifier: &fakeClassifier{review: classifier.Yes},
-		chats: &fakeChats{chats: map[int64]chats.ChatSnapshot{}}, members: &fakeMembers{known: map[int64]authz.Member{}}, telegram: &fakeTelegram{t: t}, janitor: fakeJanitor{}, clock: &clock{now: start}, etags: map[int64]string{},
+		chats: &fakeChats{chats: map[int64]chats.ChatSnapshot{}}, members: &fakeMembers{known: map[int64]authz.Member{}}, telegram: &fakeTelegram{t: t},
+		moderation: &fakeModeration{blacklist: map[string]bool{}, outcome: moderation.Removed}, janitor: fakeJanitor{}, clock: &clock{now: start}, etags: map[int64]string{},
 	}
 	for _, id := range []int64{group, otherGroup} {
-		f.chats.chats[id] = chats.ChatSnapshot{ChatID: id, State: chats.Active, MemberEpoch: 1}
+		f.chats.chats[id] = chats.ChatSnapshot{ChatID: id, Type: models.ChatTypeSupergroup, State: chats.Active, MemberEpoch: 1}
 	}
 	log := slog.New(slog.NewTextHandler(f.log, nil))
 	check := func(err error) {
@@ -312,7 +389,8 @@ func newFixtureIn(t *testing.T, dir string, hasClassifier bool) *fixture {
 		Metrics: metrics.NewSet(), Log: log})
 	check(err)
 	deps := Deps{
-		Dispatcher: f.dispatcher, Router: f.router, Store: f.db, Sender: f.telegram, Chats: f.chats, Members: f.members, Settings: f.settings,
+		Dispatcher: f.dispatcher, Router: f.router, Store: f.db, Sender: f.telegram, Chats: f.chats, Members: f.members,
+		Moderation: f.moderation, Lists: f.moderation, Settings: f.settings,
 		Catalog: catalog, Janitor: f.janitor, Erasure: f.gate, StatsLocation: time.FixedZone("test", 8*3600), Now: f.clock.Now, Log: log, Metrics: f.metrics,
 	}
 	if hasClassifier {

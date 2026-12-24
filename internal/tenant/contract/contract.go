@@ -126,13 +126,32 @@ type AdLog interface {
 	AdRecords(ctx context.Context, chatID int64, query AdQuery) (records []AdRecord, next string, err error)
 	// AdRecord returns false when the chat has no record with this ID.
 	AdRecord(ctx context.Context, chatID, id int64) (AdRecord, bool, error)
+	// HandleAd does the action and returns the updated record, or ErrNoAdRecord or ErrAdTooOld. For BanAdSender it also
+	// returns the moderation.Outcome. valid is checked as in peerlist's Add. ctx must have a deadline.
+	HandleAd(ctx context.Context, chatID, id int64, action AdAction, valid func() bool) (r AdRecord, banOutcome string, err error)
 	// AdsToday counts the records of messages sent on the current day in the configured time zone.
 	AdsToday(ctx context.Context, chatID int64) (int64, error)
 }
 
+// AdAction is what someone chose to do about a record.
+type AdAction string
+
+const (
+	DeleteAd    AdAction = "delete"
+	BanAdSender AdAction = "ban"     // Also deletes the message, if that is still possible.
+	DismissAd   AdAction = "dismiss" // The message was no advertisement: the sender is unblocked and passes the check.
+)
+
+var (
+	ErrNoAdRecord = errors.New("no such ad record")
+	// ErrAdTooOld means that Telegram no longer lets bots delete the message.
+	ErrAdTooOld = errors.New("message is too old to be deleted")
+)
+
 // AdRecord is a message that was not found to be normal.
 type AdRecord struct {
 	ID, UserID     int64
+	MessageID      int
 	Name, Username string // When the message was sent.
 	Text           string
 	SentAt         time.Time

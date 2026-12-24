@@ -46,7 +46,7 @@ func TestClassifyTelegramResponses(t *testing.T) {
 		{"message unchanged", 400, "Bad Request: message is not modified: reply markup is the same", nil, Outcome{Class: Done, Reason: MessageGone}},
 		{"message to edit missing", 400, "Bad Request: MESSAGE TO EDIT NOT FOUND", nil, Outcome{Class: Done, Reason: MessageGone}},
 		{"message to delete missing", 400, "Bad Request: message to delete not found in the chat", nil, Outcome{Class: Done, Reason: MessageGone}},
-		{"message cannot be deleted", 400, "Bad Request: message can't be deleted for everyone", nil, Outcome{Class: Done, Reason: MessageGone}},
+		{"message cannot be deleted", 400, "Bad Request: message can't be deleted for everyone", nil, Outcome{Class: Done, Reason: MessageUndeletable}},
 		{"request missing", 400, "Bad Request: HIDE_REQUESTER_MISSING", nil, Outcome{Class: Done, Reason: RequestMissing}},
 		{"already participant", 400, "Bad Request: USER_ALREADY_PARTICIPANT", nil, Outcome{Class: Done, Reason: AlreadyParticipant}},
 		{"invalid query code", 400, "Bad Request: QUERY_ID_INVALID", nil, Outcome{Class: Done, Reason: QueryExpired}},
@@ -126,6 +126,7 @@ func TestDoneReasonLabels(t *testing.T) {
 	}{
 		{UserMissing, "user_missing"},
 		{MessageGone, "message_gone"},
+		{MessageUndeletable, "message_undeletable"},
 	} {
 		if got := tc.reason.String(); got != tc.want {
 			t.Errorf("reason label = %q, want %q", got, tc.want)

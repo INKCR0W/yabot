@@ -1,10 +1,12 @@
 package console
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strconv"
 
+	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
@@ -76,13 +78,46 @@ func (c *Console) readAd(r *http.Request, chatID int64, _ authz.Grant) (viewResp
 		return nil, err
 	}
 	if !found {
-		return nil, errPeerNotFound
+		return nil, contract.ErrNoAdRecord
 	}
 	member, info, memberResult := lookupUser(r.Context(), c.deps.Sender, chatID, record.UserID)
 	c.reportMigration(chatID, []peerlist.NameResult{{Result: memberResult}})
 	detail := adDetail{Record: toAdEntry(record), Profile: buildProfile(member, info),
 		Blacklisted: c.deps.Lists.Listed(peerlist.Blacklist, chatID, record.UserID)}
 	return func(authz.Grant) any { return detail }, nil
+}
+
+func (c *Console) handleAd(action contract.AdAction) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// Closing the page must not stop this halfway: the record would say that a request already sent has failed.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), slowRequestTimeout)
+		defer cancel()
+		chatID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			c.writeError(w, r, 0, errBadRequest, nil)
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("ad_id"), 10, 64)
+		if err != nil {
+			c.writeError(w, r, chatID, errBadRequest, nil)
+			return
+		}
+		identity, _ := api.IdentityFrom(ctx)
+		grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", authz.Moderate)
+		if err != nil {
+			c.writeAuthzError(w, r, chatID, err)
+			return
+		}
+		record, outcome, err := c.deps.Ads.HandleAd(ctx, chatID, id, action, c.validity(ctx, chatID, identity.UserID, authz.Moderate, grant))
+		if err != nil {
+			c.writeError(w, r, chatID, err, nil)
+			return
+		}
+		c.deps.API.WriteJSON(w, http.StatusOK, struct {
+			Record  adEntry `json:"record"`
+			Outcome string  `json:"outcome,omitempty"`
+		}{toAdEntry(record), outcome})
+	}
 }
 
 func toAdEntry(r contract.AdRecord) adEntry {

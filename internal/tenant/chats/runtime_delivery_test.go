@@ -1145,6 +1145,22 @@ func successfulRuntimeLeaveBot(t *testing.T, calls *int) *bot.Bot {
 	return upstream
 }
 
+func TestRuntimeAsksForTheRightToDelete(t *testing.T) {
+	t.Parallel()
+	const chatID int64 = -100786
+	const url = "https://t.me/ExampleGuardBot?startgroup&admin=invite_users+restrict_members+delete_messages"
+	const phrase = "删除消息权限用于广告拦截"
+	h := newRuntimeHarness(t, runtimeOptions{configure: func(d *runtimeDeps) { d.AsksToDelete = true }})
+	h.apply(runtimeUpdate(chatID, 1, h.now().Unix(), models.ChatMemberTypeLeft, models.ChatMemberTypeMember, false))
+	h.finishRequest(h.nextRequest("getChat"), `{"id":-100786,"type":"supergroup","title":"Initial title"}`)
+	finishDeliveryMembership(h, models.ChatMemberTypeMember, false)
+	guide := captureDelivery(h, h.nextRequest("sendMessage"), sender.Result{Outcome: telegram.Outcome{Class: telegram.OK}})
+	assertDeliveryLinks(t, guide, "https://t.me/ExampleGuardBot?startapp=c-100786", url)
+	if !strings.Contains(guide.Text, phrase) {
+		t.Errorf("guide does not explain the right: %q", guide.Text)
+	}
+}
+
 func TestRuntimeOnboardingUsesKnownGuardAndCurrentInviteRights(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

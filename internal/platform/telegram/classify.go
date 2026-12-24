@@ -65,6 +65,8 @@ const (
 	BotBlocked
 	UserMissing
 	MessageGone
+	// MessageUndeletable means that the bot may not delete the message or that it is more than 48 hours old.
+	MessageUndeletable
 )
 
 func (r Reason) String() string {
@@ -85,6 +87,8 @@ func (r Reason) String() string {
 		return "user_missing"
 	case MessageGone:
 		return "message_gone"
+	case MessageUndeletable:
+		return "message_undeletable"
 	default:
 		return "unknown"
 	}
@@ -235,9 +239,10 @@ func classifyDescription(description string) Outcome {
 		return Outcome{Class: Forbidden}
 	case containsAny(description, "member not found", "user not found", "participant_id_invalid", "user_id_invalid"):
 		return Outcome{Class: Done, Reason: UserMissing}
-	case containsAny(description, "message is not modified", "message to edit not found",
-		"message to delete not found", "message can't be deleted"):
+	case containsAny(description, "message is not modified", "message to edit not found", "message to delete not found"):
 		return Outcome{Class: Done, Reason: MessageGone}
+	case strings.Contains(description, "message can't be deleted"):
+		return Outcome{Class: Done, Reason: MessageUndeletable}
 	default:
 		return Outcome{}
 	}

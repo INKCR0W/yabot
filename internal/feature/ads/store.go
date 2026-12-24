@@ -25,18 +25,30 @@ const (
 
 type messageState string
 
-const messageKept messageState = "kept"
+const (
+	messageKept       messageState = "kept"
+	messageDeleted    messageState = "deleted"
+	messageNotDeleted messageState = "failed"
+)
 
 type memberState string
 
-const memberUntouched memberState = "none"
+const (
+	memberUntouched memberState = "none"
+	memberBanned    memberState = "banned"
+	memberNotBanned memberState = "failed" // They could not be removed or blacklisted.
+)
 
 type record struct {
 	message
-	kind         kind
-	source       source
-	messageState messageState
-	memberState  memberState
+	kind   kind
+	source source
+	handled
+}
+
+type handled struct {
+	message messageState
+	member  memberState
 }
 
 // insertRecord skips a message that is already recorded, which happens when an update is delivered again after a crash.
@@ -49,7 +61,7 @@ func insertRecord(r record, valid func() bool) store.Op {
 			(chat_id, user_id, message_id, sent_at, name, username, text, kind, source, message_state, member_state)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
 			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.name, r.username, truncate(r.text, maxRecordRunes),
-			string(r.kind), string(r.source), string(r.messageState), string(r.memberState)); err != nil {
+			string(r.kind), string(r.source), string(r.handled.message), string(r.handled.member)); err != nil {
 			return fmt.Errorf("insert ad record: %w", err)
 		}
 		if _, err := tx.Exec(`DELETE FROM ad_records WHERE chat_id = ?1 AND (sent_at, id) <= (

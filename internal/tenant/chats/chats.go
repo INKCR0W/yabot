@@ -93,6 +93,7 @@ type Deps struct {
 	Now              func() time.Time
 	BotID            int64
 	BotUsername      string
+	AsksToDelete     bool // Also ask groups for the right to delete messages.
 	AcceptNewChats   bool
 	RemovedRetention time.Duration
 	IdleLeaveAfter   time.Duration
@@ -118,6 +119,7 @@ type Chats struct {
 	now           func() time.Time
 	botID         int64
 	botUsername   string
+	asksToDelete  bool
 	policy        Policy
 	shards        sync.Map
 	ready         atomic.Bool
@@ -176,7 +178,7 @@ func New(d Deps) (*Chats, error) {
 		store: d.Store, dispatch: d.Dispatcher, sender: d.Sender, notifier: d.Notifier, catalog: d.Catalog, erasure: d.Erasure,
 		banned: d.Banned, userLanguage: d.UserLanguage, observeAdmins: d.ObserveAdmins,
 		purgers: append([]contract.ChatPurger(nil), d.Purgers...),
-		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername,
+		log:     d.Log, metrics: d.Metrics, now: d.Now, botID: d.BotID, botUsername: d.BotUsername, asksToDelete: d.AsksToDelete,
 		policy:  Policy{AcceptNewChats: d.AcceptNewChats, RemovedRetention: removed, IdleLeaveAfter: idle},
 		reports: reportQueue{entries: make(map[reportKey]reportEntry)},
 	}

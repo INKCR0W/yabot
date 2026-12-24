@@ -263,7 +263,7 @@ func (c *Chats) onboardingParams(chatID int64, effect OnboardingMessage) bot.Sen
 		URL:  "https://t.me/" + c.botUsername + "?startapp=c" + strconv.FormatInt(chatID, 10),
 	}}}
 	if effect.NeedsInviteUsers {
-		parts = append(parts, c.catalog.HTML(lang, "chats.onboarding.missing_invite", nil))
+		parts = append(parts, c.rightsText(lang, "chats.onboarding.missing_invite", nil))
 		buttons = append(buttons, []models.InlineKeyboardButton{c.inviteButton(lang)})
 	} else {
 		parts = append(parts, c.catalog.HTML(lang, "chats.onboarding.has_invite", nil))
@@ -282,15 +282,27 @@ func (c *Chats) notifyPermissionLost(record Record) {
 	lang := i18n.Resolve(c.userLanguage(record.OwnerID))
 	c.notifier.Send(notify.Notice{
 		ChatID: record.ChatID, OwnerID: record.OwnerID, Kind: "permission_lost", Cooldown: cooldown,
-		Text:    c.catalog.HTML(lang, "chats.downgrade.group", i18n.Args{"title": record.Title}),
+		Text:    c.rightsText(lang, "chats.downgrade.group", i18n.Args{"title": record.Title}),
 		Buttons: [][]models.InlineKeyboardButton{{c.inviteButton(lang)}},
 	})
 }
 
+// rightsText is a text that asks for the rights in the link of inviteButton.
+func (c *Chats) rightsText(lang, key string, args i18n.Args) string {
+	text := c.catalog.HTML(lang, key, args)
+	if c.asksToDelete {
+		text += "\n\n" + c.catalog.HTML(lang, "chats.onboarding.delete_right", nil)
+	}
+	return text
+}
+
 func (c *Chats) inviteButton(lang string) models.InlineKeyboardButton {
+	rights := "invite_users+restrict_members"
+	if c.asksToDelete {
+		rights += "+delete_messages"
+	}
 	return models.InlineKeyboardButton{
-		Text: c.catalog.T(lang, "chats.buttons.grant_invite", nil),
-		URL:  "https://t.me/" + c.botUsername + "?startgroup&admin=invite_users+restrict_members",
+		Text: c.catalog.T(lang, "chats.buttons.grant_invite", nil), URL: "https://t.me/" + c.botUsername + "?startgroup&admin=" + rights,
 	}
 }
 

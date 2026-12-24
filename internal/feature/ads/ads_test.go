@@ -476,7 +476,7 @@ func TestStopCancelsChecksAndKeepsFindings(t *testing.T) {
 	// A verdict that arrived just before the stop is still recorded.
 	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe"})
 	chat, _ := f.chats.State(group)
-	f.ads.record(job{message: message{chatID: group, userID: newcomer, id: 1, text: "buy", sentAt: start}, epoch: chat.MemberEpoch, mark: f.gate.Mark()}, ad, byModel)
+	f.ads.record(job{message: message{chatID: group, userID: newcomer, id: 1, text: "buy", sentAt: start}, epoch: chat.MemberEpoch, mark: f.gate.Mark()}, ad, byModel, handled{messageKept, memberUntouched})
 	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe", "7001 ad model kept none buy"})
 }
 
@@ -658,7 +658,7 @@ func TestDeletionInBatches(t *testing.T) {
 
 func insertFor(chatID int64, id int, sentAt time.Time) record {
 	return record{message: message{chatID: chatID, userID: newcomer, id: id, sentAt: sentAt, text: "buy"},
-		kind: ad, source: byModel, messageState: messageKept, memberState: memberUntouched}
+		kind: ad, source: byModel, handled: handled{messageKept, memberUntouched}}
 }
 
 func TestRecordsAreBounded(t *testing.T) {

@@ -39,7 +39,7 @@ type botSetup struct {
 	done   chan struct{}
 }
 
-func newBotSetup(b *bot.Bot, catalog *i18n.Catalog, commandsEnabled bool, publicBaseURL string, log *slog.Logger) *botSetup {
+func newBotSetup(b *bot.Bot, catalog *i18n.Catalog, commandsEnabled, asksToDelete bool, publicBaseURL string, log *slog.Logger) *botSetup {
 	return &botSetup{log: log, steps: []setupStep{
 		{"sync command menu", func(ctx context.Context) error {
 			return commands.SyncMenu(ctx, b, catalog, commandsEnabled)
@@ -55,7 +55,7 @@ func newBotSetup(b *bot.Bot, catalog *i18n.Catalog, commandsEnabled bool, public
 		}},
 		{"set default administrator rights", func(ctx context.Context) error {
 			ok, err := b.SetMyDefaultAdministratorRights(ctx, &bot.SetMyDefaultAdministratorRightsParams{
-				Rights: &models.ChatAdministratorRights{CanInviteUsers: true, CanRestrictMembers: true},
+				Rights: &models.ChatAdministratorRights{CanInviteUsers: true, CanRestrictMembers: true, CanDeleteMessages: asksToDelete},
 			})
 			return confirmed(b.Token(), ok, err)
 		}},

@@ -1,20 +1,14 @@
-import { useSignal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
 import { language } from "../../shared/lang";
-import { tg } from "../../shared/tg";
 import { banFailed, blacklistAction, currentApplication, fullName } from "../applicant";
 import type { ApplicantDetail, BanOutcome } from "../applicant";
 import { modeText, reasonText, statusLabel } from "../applications";
 import type { Application } from "../applications";
-import { errorKind } from "../errors";
 import { fitPopupTitle } from "../popup";
 import { dayTimeText } from "../records";
-import { call, chatPath, useNavigate } from "../store";
+import { chatPath } from "../store";
 import { settingsText } from "../text";
 import { Bar, PersonSheet, ProfileSection, Row, SheetSection, useDetail } from "./person-sheet";
-
-// A ban declines a running verification in the background, which usually takes less than this.
-const refreshDelayMs = 1000;
+import { SheetActions, useSheetActions } from "./sheet-actions";
 
 function StatusBadge({ status }: { status: string }) {
   const label = statusLabel(status, language());
@@ -37,78 +31,9 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
   const text = settingsText();
   const lang = language();
   const now = new Date();
-  const { detail, setDetail, refresh, retry, abort } = useDetail<ApplicantDetail>(chatPath(chatID, `/applicants/${entry.id}`));
-  const [blacklistNotice, setBlacklistNotice] = useState<{ message: string; isFailure: boolean }>();
-  const navigate = useNavigate();
-  const acting = useSignal(false);
-  const changed = useRef(false);
-  const closed = useRef(false);
-  const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  useEffect(() => () => {
-    clearTimeout(refreshTimer.current);
-    closed.current = true;
-    if (changed.current) {
-      onChanged();
-    }
-  }, []);
-
-  async function changeBlacklist(action: "ban" | "remove") {
-    if (acting.value) {
-      return;
-    }
-    acting.value = true;
-    try {
-      if (action === "ban" && !(await tg.showPopup({
-        title: fitPopupTitle(text.banTitle, name || String(entry.id)),
-        message: text.banMessage,
-        confirmText: text.ban,
-        cancelText: text.cancel,
-        destructive: true,
-      }))) {
-        return;
-      }
-      if (closed.current) {
-        return;
-      }
-      setBlacklistNotice(undefined);
-      // A refresh still running would bring back the state before this change.
-      clearTimeout(refreshTimer.current);
-      abort();
-      const result = action === "ban"
-        ? await call<{ outcome: BanOutcome }>("POST", chatPath(chatID, `/applicants/${entry.id}/ban`))
-        : await call<{ outcome?: undefined }>("DELETE", chatPath(chatID, `/blacklist/${entry.id}`));
-      const written = result.ok && result.data.outcome !== "target_admin";
-      if (closed.current) {
-        if (written) {
-          onChanged();
-        }
-        return;
-      }
-      if (!result.ok) {
-        if (errorKind(result) === "forbidden") {
-          navigate({ type: "claim", chatID });
-        } else {
-          setBlacklistNotice({ message: result.code === "limit_reached" ? text.blacklistFull : result.message, isFailure: true });
-        }
-        return;
-      }
-      const { outcome } = result.data;
-      setBlacklistNotice(outcome === undefined
-        ? { message: text.unbanned, isFailure: false }
-        : { message: text.banOutcomes[outcome], isFailure: banFailed(outcome) });
-      if (written) {
-        changed.current = true;
-        setDetail(previous => previous.status === "ready"
-          ? { status: "ready", data: { ...previous.data, blacklisted: action === "ban" } }
-          : previous);
-        refreshTimer.current = setTimeout(refresh, refreshDelayMs);
-      }
-    } finally {
-      acting.value = false;
-    }
-  }
-
+  const details = useDetail<ApplicantDetail>(chatPath(chatID, `/applicants/${entry.id}`));
+  const { act, isActing, notice } = useSheetActions(chatID, details, onChanged);
+  const { detail } = details;
   const loading = detail.status === "loading";
   const data = detail.status === "ready" ? detail.data : undefined;
   const profile = data?.profile ?? undefined;
@@ -118,29 +43,33 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
   const shown = (current >= 0 && data?.applications[current]) || entry;
   const reason = reasonText(shown, lang);
 
+  const ban = () => act<{ outcome: BanOutcome }>({
+    popup: {
+      title: fitPopupTitle(text.banTitle, name || String(entry.id)), message: text.banMessage, confirmText: text.ban, cancelText: text.cancel,
+      destructive: true,
+    },
+    method: "POST",
+    path: `/applicants/${entry.id}/ban`,
+    done: ({ outcome }) => ({
+      notice: { message: text.banOutcomes[outcome], isFailure: banFailed(outcome) },
+      change: outcome === "target_admin" ? undefined : { blacklisted: true },
+    }),
+  });
+  const unban = () => act({
+    method: "DELETE",
+    path: `/blacklist/${entry.id}`,
+    done: () => ({ notice: { message: text.unbanned, isFailure: false }, change: { blacklisted: false } }),
+  });
+  const actions = action === "ban" ? [{ label: text.ban, danger: true, onClick: ban }]
+    : action === "remove" ? [{ label: text.unban, onClick: unban }]
+      : [];
+
   return (
     <PersonSheet label={text.applicantDetails} id={entry.id} name={name} usernames={profile?.usernames ?? []} profile={profile}
       loading={loading} onClose={onClose}>
-      <ProfileSection detail={detail} onRetry={retry} />
+      <ProfileSection detail={detail} onRetry={details.retry} />
 
-      {data && (action || blacklistNotice) && (
-        <div class="person-section">
-          {action && (
-            <div class="settings-section-card">
-              <button type="button" class="person-action" data-tone={action === "ban" ? "danger" : "link"} disabled={acting.value}
-                onClick={() => void changeBlacklist(action)}>
-                {action === "ban" ? text.ban : text.unban}
-              </button>
-            </div>
-          )}
-          {blacklistNotice && (
-            <p class="settings-section-footer" data-tone={blacklistNotice.isFailure ? "danger" : undefined}
-              role={blacklistNotice.isFailure ? "alert" : "status"}>
-              {blacklistNotice.message}
-            </p>
-          )}
-        </div>
-      )}
+      {data && <SheetActions actions={actions} disabled={isActing} notice={notice} />}
 
       <SheetSection header={text.thisRequest}>
         {(statusLabel(shown.status, lang) || reason) && (

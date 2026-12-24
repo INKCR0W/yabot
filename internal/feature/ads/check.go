@@ -159,7 +159,8 @@ func (a *Ads) check(j job, cfg adSettings) int {
 	found := kindOf(result, cfg)
 	a.countOutcome("check", string(found))
 	if found != normal {
-		a.record(j, found, by)
+		done := a.act(j, found)
+		a.record(j, found, by, done)
 	}
 	if found == normal || found == unsure {
 		return 1
@@ -171,7 +172,7 @@ func kindOf(result classifier.Result, cfg adSettings) kind {
 	switch {
 	case result.Ad == classifier.Yes:
 		return ad
-	case result.Adult && cfg.OnAdult != allowAdult:
+	case result.Adult && cfg.OnAdult != allow:
 		return adult
 	case result.Ad == classifier.Unsure:
 		return unsure
@@ -201,12 +202,12 @@ func (a *Ads) bio(ctx context.Context, userID int64) string {
 	return info.Bio
 }
 
-func (a *Ads) record(j job, found kind, by source) {
+func (a *Ads) record(j job, found kind, by source, done handled) {
 	// What was found is recorded even if the program is stopping.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), recordTimeout)
 	defer cancel()
 	err := a.deps.Store.WriteWait(ctx, insertRecord(record{
-		message: j.message, kind: found, source: by, messageState: messageKept, memberState: memberUntouched,
+		message: j.message, kind: found, source: by, handled: done,
 	}, func() bool { return a.isCurrent(j) }))
 	if err != nil {
 		a.countWriteError("records")
@@ -214,12 +215,16 @@ func (a *Ads) record(j job, found kind, by source) {
 	}
 }
 
-// isCurrent reports whether data about the message may still be stored: the bot has not left the group since it
-// arrived, and the sender has not deleted their data.
+// isCurrent reports whether data about the message may still be stored: the sender must not have deleted their data.
 func (a *Ads) isCurrent(j job) bool {
+	_, ok := a.chatOf(j)
+	return ok && a.deps.Erasure.Clean(j.userID, j.mark)
+}
+
+// chatOf returns false when the bot has left the group since the message arrived.
+func (a *Ads) chatOf(j job) (chats.ChatSnapshot, bool) {
 	chat, ok := a.deps.Chats.State(j.chatID)
-	return ok && (chat.State == chats.Active || chat.State == chats.Degraded) && chat.MemberEpoch == j.epoch &&
-		a.deps.Erasure.Clean(j.userID, j.mark)
+	return chat, ok && (chat.State == chats.Active || chat.State == chats.Degraded) && chat.MemberEpoch == j.epoch
 }
 
 // failed must not log the message or the sender.
