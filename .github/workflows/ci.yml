@@ -23,6 +23,9 @@ jobs:
         include:
           - suite: go
             runner: ubuntu-24.04
+          # The slowest package gets a runner of its own.
+          - suite: guard
+            runner: ubuntu-24.04
           # The committed gzip headers are generated on Windows.
           - suite: miniapp
             runner: windows-2025
@@ -34,20 +37,26 @@ jobs:
           persist-credentials: false
       - name: Go version of the published program
         id: go
-        if: matrix.suite == 'go'
+        if: matrix.suite != 'miniapp'
         shell: bash
         run: |
           version=$(grep -oP 'golang:\K[0-9.]+' deploy/Dockerfile)
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        if: matrix.suite == 'go'
+        if: matrix.suite != 'miniapp'
         with:
           go-version: ${{ steps.go.outputs.version }}
+          # Different files give the two suites separate caches.
+          cache-dependency-path: ${{ matrix.suite == 'go' && 'go.mod' || 'go.sum' }}
       - if: matrix.suite == 'go'
+        shell: bash
         run: |
           go vet ./...
-          go test -race ./...
+          packages=$(go list ./... | grep -v '/internal/feature/guard$')
+          go test -race $packages
           go build ./...
+      - if: matrix.suite == 'guard'
+        run: go test -race ./internal/feature/guard
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: matrix.suite == 'miniapp'
         with:
@@ -67,12 +76,13 @@ jobs:
             exit 1
           fi
 
-  docker:
-    needs: verify
+  # Runs alongside the checks; nothing leaves the workflow before they pass.
+  build:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.value }}
+      tags: ${{ steps.meta.outputs.tags }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -100,52 +110,69 @@ jobs:
             version="${release%.*}.$(( ${release##*.} + 1 ))-edge.$GITHUB_RUN_NUMBER"
           fi
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          # Untagged: with several tags the archive would hold several images and skopeo would refuse it.
+          outputs: type=oci,dest=build/image.tar
           provenance: false
-          tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ steps.version.outputs.value }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  release:
-    needs: docker
-    if: github.ref_type == 'branch' || !contains(github.ref_name, '-')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    env:
-      VERSION: ${{ needs.docker.outputs.version }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Extract the binaries
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
           target: binary
           platforms: linux/amd64,linux/arm64
-          outputs: type=local,dest=out
+          outputs: type=local,dest=build/binaries
           provenance: false
-          build-args: VERSION=${{ env.VERSION }}
-          cache-from: type=gha
+          build-args: VERSION=${{ steps.version.outputs.value }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: build
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [verify, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: build
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push image
+        shell: bash
+        env:
+          TAGS: ${{ needs.build.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            skopeo copy --all --preserve-digests oci-archive:build/image.tar "docker://$tag"
+          done <<< "$TAGS"
       - name: Sign release
+        if: github.ref_type == 'branch' || !contains(github.ref_name, '-')
         shell: bash
         env:
           YABOT_RELEASE_KEY: ${{ secrets.YABOT_RELEASE_KEY }}
-        run: bash deploy/sign-release.sh "$VERSION" out release
+        run: bash deploy/sign-release.sh "$VERSION" build/binaries release
       - name: Publish release
+        if: github.ref_type == 'branch' || !contains(github.ref_name, '-')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
