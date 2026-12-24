@@ -75,7 +75,7 @@ export function mockAPI(mockRoot: URL): Plugin {
             const segments = url.pathname.slice(prefix.length).split("/").map(decodeURIComponent);
             if (segments.every((segment) => /^[\w@-]+$/.test(segment)) && /^[A-Z]+$/.test(method)) {
               const route = segments.join("/");
-              const variant = ["status", "after", "before"].flatMap((name) => {
+              const variant = ["status", "search", "after", "before"].flatMap((name) => {
                 const value = url.searchParams.get(name);
                 return value !== null && /^-?[\w.]+$/.test(value) ? [`.${name}-${value}`] : [];
               }).join("");

@@ -23,7 +23,7 @@ func newMissedRuntime(t *testing.T, state chats.ChatState, tickets int) *runtime
 
 func (r *runtimeHarness) acceptLate(user, updateID int64) dispatch.Receipt {
 	return r.router.Accept(&models.Update{ID: updateID, ChatJoinRequest: &models.ChatJoinRequest{
-		Chat: models.Chat{ID: missedChat}, From: models.User{ID: user}, QueryID: "late", Date: int(r.clock.Now().Add(-time.Minute).Unix()),
+		Chat: models.Chat{ID: missedChat}, From: models.User{ID: user, FirstName: "Late", Username: "invented_late"}, QueryID: "late", Date: int(r.clock.Now().Add(-time.Minute).Unix()),
 	}}, r.clock.Now())
 }
 
@@ -56,8 +56,9 @@ func TestRuntimeRecordsApplicationThatArrivedTooLate(t *testing.T) {
 		t.Fatalf("daily queued = %d (%v), want one", queued, err)
 	}
 	r.g.deps.Store = db
-	entries, _, err := r.g.Applications(t.Context(), missedChat, contract.MissedApplications, "", 50)
-	if err != nil || len(entries) != 1 || entries[0].UserID != 100 || entries[0].Status != "missed" {
+	entries, _, err := r.g.Applications(t.Context(), missedChat, contract.ApplicationQuery{Filter: contract.MissedApplications, Limit: 50})
+	if err != nil || len(entries) != 1 || entries[0].UserID != 100 || entries[0].Status != "missed" ||
+		entries[0].Name != "Late" || entries[0].Username != "invented_late" {
 		t.Fatalf("missed applications = %+v (%v), want user 100", entries, err)
 	}
 }

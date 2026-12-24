@@ -678,6 +678,40 @@ button.settings-cell:active {
   white-space: nowrap;
 }
 
+.app-search {
+  position: relative;
+  margin: 0.75rem 0.75rem 0;
+}
+
+.app-search .settings-text-input {
+  padding-inline-end: 2.75rem;
+}
+
+.app-search .settings-text-input::placeholder {
+  color: var(--c-hint);
+  opacity: 1;
+}
+
+.app-search-clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-hint);
+  cursor: pointer;
+}
+
+.app-search-clear:focus-visible {
+  outline: 0.125rem solid var(--c-accent);
+  outline-offset: -0.25rem;
+  border-radius: 0.625rem;
+}
+
 .app-filter {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

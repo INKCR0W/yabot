@@ -55,7 +55,7 @@ function AdminRows({ state, listed, busy, error, onAdd, onRetry }: AdminRowsProp
   return (
     <>
       <div class="settings-cell settings-peer-input-row">
-        <input class="settings-text-input settings-peer-search" type="text" aria-label={text.searchAdmins} placeholder={text.searchAdmins}
+        <input class="settings-text-input settings-peer-search" type="text" aria-label={text.searchPeople} placeholder={text.searchPeople}
           value={query.value} onInput={(event) => { query.value = event.currentTarget.value; }} />
       </div>
       {matching.length === 0 && <Cell title={<span role="status">{text.noMatchingAdmins}</span>} />}

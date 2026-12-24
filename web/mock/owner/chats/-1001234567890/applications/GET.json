@@ -4,6 +4,7 @@
     "entries": [
       {
         "id": 6013245871,
+        "name": "张三",
         "status": "verifying",
         "reason": "",
         "mode": "query",
@@ -11,6 +12,7 @@
       },
       {
         "id": 5120448831,
+        "name": "李四",
         "status": "approved",
         "reason": "verified",
         "mode": "private",
@@ -25,6 +27,7 @@
       },
       {
         "id": 6630012874,
+        "name": "王五",
         "status": "declined",
         "reason": "verify_failed",
         "mode": "query",
@@ -32,6 +35,7 @@
       },
       {
         "id": 5904417765,
+        "name": "Alice",
         "status": "declined",
         "reason": "timeout",
         "mode": "private",
@@ -39,6 +43,7 @@
       },
       {
         "id": 6127700453,
+        "name": "Bob",
         "status": "queued",
         "reason": "disabled",
         "mode": "query",
@@ -46,6 +51,7 @@
       },
       {
         "id": 5338190246,
+        "name": "赵六",
         "status": "missed",
         "reason": "",
         "mode": "query",
@@ -53,6 +59,7 @@
       },
       {
         "id": 5338190246,
+        "name": "赵六",
         "status": "superseded",
         "reason": "",
         "mode": "query",
@@ -60,6 +67,7 @@
       },
       {
         "id": 6480021933,
+        "name": "钱八",
         "status": "expired",
         "reason": "",
         "mode": "query",
@@ -67,6 +75,7 @@
       },
       {
         "id": 6802211457,
+        "name": "孙九",
         "status": "withdrawn",
         "reason": "",
         "mode": "query",
@@ -74,6 +83,7 @@
       },
       {
         "id": 7010336521,
+        "name": "周十",
         "status": "failed",
         "reason": "bot_lost_rights",
         "mode": "query",
@@ -81,6 +91,7 @@
       },
       {
         "id": 5871204466,
+        "name": "吴一",
         "status": "declined",
         "reason": "attempts_exhausted",
         "mode": "query",

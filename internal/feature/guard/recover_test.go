@@ -104,6 +104,7 @@ func TestRecoverAfterRestartReplaysApprovalAndRestoresClosedRequests(t *testing.
 		unsent = recoverySession(now, -511, 1, 10)
 		closed = recoverySession(now, -512, 2, 20)
 		declined = recoverySession(now, -513, 3, 30)
+		unsent.Name, unsent.Username = "Dana Reyes", "invented_one"
 		for _, s := range []*Session{&unsent, &closed, &declined} {
 			s.State, s.Decision, s.Reason, s.DecidingSince = StateDeciding, DecisionApprove, ReasonVerified, now
 		}
@@ -159,6 +160,10 @@ func TestRecoverAfterRestartReplaysApprovalAndRestoresClosedRequests(t *testing.
 	}
 	if approvals != 1 || cooldowns != 1 {
 		t.Fatalf("history contains %d recovered approvals and %d cooldown declines", approvals, cooldowns)
+	}
+	entries, err := r.g.ApplicantHistory(t.Context(), unsent.Chat, unsent.User)
+	if err != nil || len(entries) != 1 || entries[0].Name != unsent.Name || entries[0].Username != unsent.Username {
+		t.Fatalf("recovered approval = %+v (%v), want the applicant's name and username", entries, err)
 	}
 	today := r.clock.Now().Unix() / 86400
 	checkDaily(t, db, dailyRow{declined.Chat, today, 0, 2, 0}, dailyRow{closed.Chat, today, 1, 0, 0},

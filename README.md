@@ -25,7 +25,7 @@ See the [deployment guide](deploy/README.md) for the full steps.
 
 Once deployed, the built-in privacy policy is served at `https://<your-domain>/s/privacy`. It describes what is stored, for how long, and how to delete it.
 
-YaBot stores only the data it needs to run. It does not keep group message content, does not write user IPs, names, usernames or profile photos to its database, and looks names up from Telegram when they are displayed.
+YaBot stores only the data it needs to run. It does not keep group message content, does not write user IPs or profile photos to its database. An applicant's name and username at the time of the request are saved with the join request record and deleted with it; other names are looked up from Telegram when they are displayed.
 
 ## Development
 

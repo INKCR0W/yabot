@@ -262,7 +262,7 @@ func fileDC(fileID string) int {
 
 func toApplicationEntry(entry contract.Application) applicationEntry {
 	return applicationEntry{
-		ID: entry.UserID, Status: entry.Status, Reason: entry.Reason, RequestedAt: entry.RequestedAt.UnixMilli(),
+		ID: entry.UserID, Name: entry.Name, Username: entry.Username, Status: entry.Status, Reason: entry.Reason, RequestedAt: entry.RequestedAt.UnixMilli(),
 		Mode: entry.Mode, ClientError: entry.ClientError,
 	}
 }

@@ -22,7 +22,7 @@ const NameTimeout = 5 * time.Second
 // MaxNameIDs bounds the IDs of one name request.
 const MaxNameIDs = 20
 
-// PeerName is looked up live for display only; it must never be stored or logged.
+// PeerName must never be logged. A name looked up from Telegram is for display only and must not be stored.
 type PeerName struct {
 	Name     string
 	Username string

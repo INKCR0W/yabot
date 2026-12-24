@@ -1,15 +1,19 @@
 package guard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/go-telegram/bot/models"
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/i18n"
@@ -87,7 +91,7 @@ func TestApplicationsPaging(t *testing.T) {
 
 	page := func(before string, limit int) ([]string, string) {
 		t.Helper()
-		entries, next, err := r.g.Applications(t.Context(), apiChat, "", before, limit)
+		entries, next, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Before: before, Limit: limit})
 		if err != nil {
 			t.Fatalf("Applications(%q, %d) = %v", before, limit, err)
 		}
@@ -142,7 +146,7 @@ func TestApplicationsFilterByOutcome(t *testing.T) {
 	} {
 		var got []int64
 		for before := ""; ; {
-			entries, next, err := r.g.Applications(t.Context(), apiChat, tc.filter, before, 1)
+			entries, next, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Filter: tc.filter, Before: before, Limit: 1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -159,14 +163,111 @@ func TestApplicationsFilterByOutcome(t *testing.T) {
 	}
 }
 
+func TestApplicationsSearch(t *testing.T) {
+	r, db := newHistoryRuntime(t)
+	now := r.clock.Now()
+	seed := func(user int64, name, username string, active bool) {
+		s := historySession(apiChat, user, now.Add(-time.Duration(user%100)*time.Minute), "")
+		s.Name, s.Username = name, username
+		if active {
+			writeGuardOp(t, db, newSessionWrites(db).upsertOp(s))
+			return
+		}
+		writeGuardOp(t, db, newSessionWrites(db).closeOp(s, ResultDeclined, now))
+	}
+	seed(7001, "Mika Example", "", true)
+	seed(7002, "小满", "mika_invented", false)
+	seed(7003, "100%_sure", "", false)
+	seed(7004, "", "", false) // Written before names were stored.
+	seed(7005, "7004 fan", "", false)
+	seed(7006, "at @mika", "", false)
+	for _, tc := range []struct {
+		search string
+		filter contract.ApplicationFilter
+		want   []int64
+	}{
+		{"mika", "", []int64{7001, 7002, 7006}},
+		{" MIKA ", "", []int64{7001, 7002, 7006}},
+		{"@mika", "", []int64{7002, 7006}},
+		{"mika", contract.DeclinedApplications, []int64{7002, 7006}},
+		{"mika", contract.OtherApplications, []int64{7001}},
+		{"满", "", []int64{7002}},
+		{"%", "", []int64{7003}},
+		{"7004", "", []int64{7004, 7005}},
+		{"+7004", "", nil},
+		{"700", "", []int64{7005}},
+		{"@", "", []int64{7006}},
+		{"nobody", "", nil},
+		{"  ", "", []int64{7001, 7002, 7003, 7004, 7005, 7006}},
+	} {
+		var got []int64
+		for before := ""; ; {
+			entries, next, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Filter: tc.filter, Search: tc.search, Before: before, Limit: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				got = append(got, entry.UserID)
+			}
+			if before = next; next == "" {
+				break
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("search %q with filter %q lists %v, want %v", tc.search, tc.filter, got, tc.want)
+		}
+	}
+}
+
+func TestApplicationKeepsTheNameItWasMadeWith(t *testing.T) {
+	var logs bytes.Buffer
+	r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+	apply := func(update int64, first, last, username string) {
+		receipt := r.router.Accept(&models.Update{ID: update, ChatJoinRequest: &models.ChatJoinRequest{
+			Chat: models.Chat{ID: apiChat}, From: models.User{ID: apiUser, FirstName: first, LastName: last, Username: username},
+			QueryID: fmt.Sprintf("name-%d", update), Date: int(r.clock.Now().Unix()),
+		}}, r.clock.Now())
+		assertApplicationsAck(t, receipt)
+		r.send().Done(runtimeShutdownResult())
+		r.flush(keyOf(apiChat, apiUser))
+	}
+	apply(1, "Dana", "Reyes", "invented_one")
+	apply(2, "Renamed", "", "")
+	entries, _, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Limit: 50})
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("applications = %+v (%v), want the active and the superseded one", entries, err)
+	}
+	history, err := r.g.ApplicantHistory(t.Context(), apiChat, apiUser)
+	if err != nil || !slices.Equal(history, entries) {
+		t.Fatalf("applicant history = %+v (%v), want %+v", history, err, entries)
+	}
+	if entries[0].Name != "Renamed" || entries[0].Username != "" || entries[1].Name != "Dana Reyes" || entries[1].Username != "invented_one" {
+		t.Fatalf("names = %+v, want each application's own", entries)
+	}
+	if got := readGuardSessions(t, db.Store); len(got) != 1 || got[0].Name != "Renamed" {
+		t.Fatalf("sessions = %+v, want the new name", got)
+	}
+	r.onShard(keyOf(apiChat, apiUser), func(*dispatch.Shard) {
+		r.g.observe(Session{Chat: apiChat, User: apiUser, Name: "Dana Reyes", Username: "invented_one"}, "test", slog.LevelInfo)
+		for _, private := range []string{"Dana", "Reyes", "invented_one", "Renamed"} {
+			if strings.Contains(logs.String(), private) {
+				t.Errorf("log contains %q: %s", private, logs.String())
+			}
+		}
+		if !strings.Contains(logs.String(), "guard event") {
+			t.Error("nothing was logged")
+		}
+	})
+}
+
 func TestApplicationsCursorErrors(t *testing.T) {
 	r, _ := newHistoryRuntime(t)
 	for _, before := range []string{"x", "1", "1.", ".1", "1.0", "-1.5", "01.5", "+1.5", "1.05", "1.5.6", "1.5 ", "1_000.5", "9223372036854775808.1"} {
-		if _, _, err := r.g.Applications(t.Context(), apiChat, "", before, 50); !errors.Is(err, contract.ErrInvalidCursor) {
+		if _, _, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Before: before, Limit: 50}); !errors.Is(err, contract.ErrInvalidCursor) {
 			t.Errorf("cursor %q returned %v, want ErrInvalidCursor", before, err)
 		}
 	}
-	if entries, next, err := r.g.Applications(t.Context(), apiChat, "", "0.1", 50); err != nil || len(entries) != 0 || next != "" {
+	if entries, next, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Before: "0.1", Limit: 50}); err != nil || len(entries) != 0 || next != "" {
 		t.Errorf("smallest cursor returned %v, %q, %v", entries, next, err)
 	}
 }
@@ -201,11 +302,11 @@ func TestHistoryQueriesUseChatIndex(t *testing.T) {
 		query string
 		args  []any
 	}{
-		{closedApplicationsSQL(""), []any{apiChat, 1, 1, 51}},
-		{closedApplicationsSQL(contract.ApprovedApplications), []any{apiChat, 1, 1, 51}},
-		{closedApplicationsSQL(contract.DeclinedApplications), []any{apiChat, 1, 1, 51}},
-		{closedApplicationsSQL(contract.MissedApplications), []any{apiChat, 1, 1, 51}},
-		{closedApplicationsSQL(contract.OtherApplications), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL("", ""), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(contract.ApprovedApplications, ""), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(contract.DeclinedApplications, ""), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(contract.MissedApplications, ""), []any{apiChat, 1, 1, 51}},
+		{closedApplicationsSQL(contract.OtherApplications, ""), []any{apiChat, 1, 1, 51}},
 		{nextHistoryChatSQL, []any{apiChat}},
 		{expireHistorySQL, []any{apiChat, 1, 1, 100}},
 		{purgeChatHistorySQL, []any{apiChat, 500}},
@@ -473,7 +574,7 @@ func TestApplicantsQueryUsesUserAndSessionKeys(t *testing.T) {
 
 func assertClientError(t *testing.T, r *runtimeHarness, chat int64, status, want string) {
 	t.Helper()
-	entries, _, err := r.g.Applications(t.Context(), chat, "", "", 50)
+	entries, _, err := r.g.Applications(t.Context(), chat, contract.ApplicationQuery{Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}

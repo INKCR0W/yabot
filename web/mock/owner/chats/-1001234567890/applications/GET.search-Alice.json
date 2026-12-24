@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "delay": 300,
+  "body": {
+    "entries": [
+      {
+        "id": 5904417765,
+        "name": "Alice",
+        "status": "declined",
+        "reason": "timeout",
+        "mode": "private",
+        "requested_at": 1796698920000
+      }
+    ],
+    "next": "",
+    "retention_days": 30
+  }
+}

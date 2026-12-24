@@ -119,6 +119,10 @@ function renderPage(canEditSettings = true, initialFilter?: ApplicationFilter) {
   const list = findAll(page, vnode => "pager" in vnode.props)[0]!;
   const rows = (list.type as (props: unknown) => unknown)(list.props);
   return {
+    search: findAll(page, vnode => vnode.type === "input")[0]!,
+    clear: findAll(page, vnode => vnode.props.class === "app-search-clear")[0],
+    titles: findAll(rows, vnode => "ellipsis" in vnode.props).map(vnode => vnode.props.title),
+    emptyHint: findAll(rows, vnode => vnode.type === FullPage)[0]?.props.message,
     chip: (label: string) => findAll(page, vnode => vnode.type === "button" && vnode.props.children === label)[0]!,
     footer: findAll(rows, vnode => "footer" in vnode.props).at(-1)?.props.footer,
     ids: findAll(rows, vnode => vnode.type === NameTitle).map(vnode => vnode.props.id),
@@ -171,6 +175,60 @@ it("ignores a late refusal of an earlier filter", async () => {
   expect(renderPage().ids).toEqual([3]);
   expect(stack.value).toHaveLength(2);
   expect(stack.value[1]).toMatchObject({ page: { kind: "applications" } });
+});
+
+function type(value: string) {
+  (renderPage().search.props.onInput as (event: unknown) => void)({ currentTarget: { value } });
+  renderPage();
+}
+
+it("searches within the chosen filter once typing pauses", async () => {
+  vi.useFakeTimers();
+  try {
+    renderPage();
+    choose(text.applicationFilters.declined);
+    requests = [];
+    type("mi");
+    await vi.advanceTimersByTimeAsync(300);
+    type(" mika ");
+    await vi.advanceTimersByTimeAsync(399);
+    renderPage();
+    expect(requests).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    renderPage();
+    expect(requests.map(({ path }) => path)).toEqual([`${base}/applications?status=declined&search=mika`]);
+    requests[0]!.answer(200, { entries: [], next: "", retention_days: 30 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renderPage()).toMatchObject({ emptyTitle: text.noMatchingApplications, emptyHint: text.searchHint });
+    (renderPage().clear!.props.onClick as () => void)();
+    expect(renderPage().clear).toBeUndefined();
+    expect(requests.map(({ path }) => path).at(-1)).toBe(`${base}/applications?status=declined`);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows the name saved with the request and looks up only the missing ones", async () => {
+  renderPage();
+  requests[0]!.answer(200, { entries: [
+    { ...entry(1), name: "Dana", username: "invented" }, { ...entry(2), name: "Lee" }, entry(3),
+  ], next: "", retention_days: 30 });
+  await settled();
+  const { titles, ids } = renderPage();
+  expect(titles.slice(0, 2)).toEqual(["Dana · @invented", "Lee"]);
+  expect(ids).toEqual([3]);
+});
+
+it("passes the saved name to the applicant's details", async () => {
+  renderPage();
+  requests[0]!.answer(200, { entries: [{ ...entry(1), name: "Dana" }], next: "", retention_days: 30 });
+  await settled();
+  hooks.next = 0;
+  const list = findAll(ApplicationsPage({ chatID: 1, canEditSettings: true, initialFilter: undefined }), vnode => "pager" in vnode.props)[0]!;
+  (list.props.onOpen as (opened: Application, row: unknown) => void)({ ...entry(1), name: "Dana" }, { focus: () => {} });
+  hooks.next = 0;
+  const page = ApplicationsPage({ chatID: 1, canEditSettings: true, initialFilter: undefined });
+  expect(findAll(page, vnode => vnode.type === ApplicantSheet)[0]!.props.listName).toBe("Dana");
 });
 
 it("tells an empty filter from having no records at all", async () => {

@@ -141,10 +141,11 @@ describe("pages", () => {
 });
 
 it.each([
-  ["all", null, ""],
-  ["all", "1796631600000.88", "?before=1796631600000.88"],
-  ["declined", null, "?status=declined"],
-  ["other", "1796631600000.88", "?status=other&before=1796631600000.88"],
-] as const)("asks for %s records before %s", (filter, before, expected) => {
-  expect(applicationsQuery(filter, before)).toBe(expected);
+  ["all", "", null, ""],
+  ["all", "", "1796631600000.88", "?before=1796631600000.88"],
+  ["declined", "", null, "?status=declined"],
+  ["all", "@小 满&", null, "?search=%40%E5%B0%8F+%E6%BB%A1%26"],
+  ["other", "mika", "1796631600000.88", "?status=other&search=mika&before=1796631600000.88"],
+] as const)("asks for %s records matching %j before %s", (filter, search, before, expected) => {
+  expect(applicationsQuery(filter, search, before)).toBe(expected);
 });

@@ -11,6 +11,7 @@ import (
 
 type application struct {
 	chat, user                   int64
+	name, username               string
 	queryID                      string
 	mode                         Mode
 	userChatID                   int64
@@ -167,7 +168,7 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	}
 
 	s := Session{
-		Chat: in.chat, User: in.user, QueryID: in.queryID, Mode: in.mode,
+		Chat: in.chat, User: in.user, Name: in.name, Username: in.username, QueryID: in.queryID, Mode: in.mode,
 		ReqDate: in.order.Date, UpdateID: in.order.ID, RecvAt: in.recvAt,
 		PresentBy: presentBy, State: StatePresenting, Seq: 1,
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/VictoriaMetrics/metrics"
 )
 
@@ -106,9 +107,9 @@ func TestSessionsRoundTripAndUpsert(t *testing.T) {
 	db := newGuardTestStore(t)
 	at := time.UnixMilli(1712345678123).UTC()
 	for _, s := range []Session{
-		{Chat: -10020, User: 17, QueryID: "presenting", State: StatePresenting, ReqDate: 1712345678,
+		{Chat: -10020, User: 17, Name: "Dana Reyes", Username: "invented_one", QueryID: "presenting", State: StatePresenting, ReqDate: 1712345678,
 			UpdateID: 1, RecvAt: time.UnixMilli(0).UTC(), PresentBy: at, P0Ambiguous: true, Seq: 1},
-		{Chat: -10020, User: 17, QueryID: "presented", State: StatePresented, Opened: true, ReqDate: 1712345679,
+		{Chat: -10020, User: 17, Name: "Renamed", Username: "invented_two", QueryID: "presented", State: StatePresented, Opened: true, ReqDate: 1712345679,
 			UpdateID: 2, RecvAt: at, PresentBy: at.Add(time.Second), Deadline: at.Add(time.Minute), Seq: 2},
 		{Chat: -10020, User: 17, QueryID: "verifying", State: StateVerifying, Attempts: 2, Inflight: true, Opened: true,
 			ReqDate: 1712345680, UpdateID: 3, RecvAt: at, PresentBy: at, Deadline: at.Add(time.Minute), Seq: math.MaxUint32},
@@ -206,7 +207,7 @@ recv_at, closed_at, mode) VALUES (?, 18, X'00', ?, ?, ?, ?, ?, ?, 'query')`, s.C
 		t.Fatalf("sessions after upgrade = %+v, want %+v", got, s)
 	}
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Store = db })
-	entries, _, err := r.g.Applications(t.Context(), apiChat, "", "", 50)
+	entries, _, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Limit: 50})
 	if err != nil || len(entries) != 2 || entries[1].Reason != string(ReasonClientFailed) || entries[1].ClientError != "" {
 		t.Fatalf("applications after upgrade = %+v, %v, want the old row without a client error", entries, err)
 	}

@@ -9,12 +9,14 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/go-telegram/bot/models"
 )
 
 func (g *Guard) handleApplication(_ context.Context, sh *dispatch.Shard, u *models.Update, recvAt time.Time, ack dispatch.Ack) {
 	req := u.ChatJoinRequest
-	s := Session{Chat: req.Chat.ID, User: req.From.ID, QueryID: req.QueryID,
+	applicant := peerlist.UserName(&req.From)
+	s := Session{Chat: req.Chat.ID, User: req.From.ID, Name: applicant.Name, Username: applicant.Username, QueryID: req.QueryID,
 		UpdateID: u.ID, ReqDate: int64(req.Date), RecvAt: recvAt}
 	if _, ok := dispatch.OrderOf(u); !ok || s.Chat == 0 || s.User <= 0 || s.UpdateID <= 0 || s.ReqDate <= 0 {
 		g.observe(s, "invalid_update", slog.LevelError)
@@ -53,7 +55,7 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 		}
 	}
 	s := w.source
-	in := application{chat: s.Chat, user: s.User, queryID: s.QueryID, mode: s.Mode, userChatID: w.userChatID,
+	in := application{chat: s.Chat, user: s.User, name: s.Name, username: s.Username, queryID: s.QueryID, mode: s.Mode, userChatID: w.userChatID,
 		order: s.Order(), recvAt: s.RecvAt, now: now, presentBudget: g.deps.PresentBudget, backlogCutoff: g.deps.BacklogCutoff,
 		viaLink: w.viaLink, primaryLink: w.primaryLink}
 	if s.QueryID != "" {

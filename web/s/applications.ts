@@ -2,6 +2,9 @@ import type { Language } from "../shared/lang";
 
 export type Application = {
   id: number;
+  // The name and username at the time of the request; missing in records older than their storage.
+  name?: string;
+  username?: string;
   status: string;
   reason: string;
   // What stopped the verification page. Shown only when reason is client_failed.
@@ -20,10 +23,13 @@ export type ApplicationFilter = "all" | "approved" | "declined" | "missed" | "ot
 export const applicationFilters: readonly ApplicationFilter[] = ["all", "approved", "declined", "missed", "other"];
 
 // The query string of one page; before is null for the first page.
-export function applicationsQuery(filter: ApplicationFilter, before: string | null): string {
+export function applicationsQuery(filter: ApplicationFilter, search: string, before: string | null): string {
   const query = new URLSearchParams();
   if (filter !== "all") {
     query.set("status", filter);
+  }
+  if (search) {
+    query.set("search", search);
   }
   if (before !== null) {
     query.set("before", before);

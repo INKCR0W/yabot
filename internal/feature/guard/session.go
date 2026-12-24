@@ -99,6 +99,8 @@ func (m *Mode) Scan(src any) error {
 
 type Session struct {
 	Chat, User    int64
+	Name          string // The applicant's name and username when they applied. Never logged.
+	Username      string
 	QueryID       string // Generated with privateQueryPrefix for private sessions.
 	Mode          Mode
 	UserChatID    int64 // Private chat with the applicant; only private sessions use it.

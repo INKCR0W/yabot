@@ -14,7 +14,7 @@ import (
 )
 
 type fixtureApplications struct {
-	read       func(ctx context.Context, chatID int64, filter contract.ApplicationFilter, before string, limit int) ([]contract.Application, string, error)
+	read       func(ctx context.Context, chatID int64, query contract.ApplicationQuery) ([]contract.Application, string, error)
 	applicants func(ctx context.Context, chatID int64, userIDs []int64) ([]int64, error)
 	history    func(ctx context.Context, chatID, userID int64) ([]contract.Application, error)
 	days       int
@@ -34,11 +34,11 @@ func (a fixtureApplications) Applicants(ctx context.Context, chatID int64, userI
 	return a.applicants(ctx, chatID, userIDs)
 }
 
-func (a fixtureApplications) Applications(ctx context.Context, chatID int64, filter contract.ApplicationFilter, before string, limit int) ([]contract.Application, string, error) {
+func (a fixtureApplications) Applications(ctx context.Context, chatID int64, query contract.ApplicationQuery) ([]contract.Application, string, error) {
 	if a.read == nil {
 		return nil, "", nil
 	}
-	return a.read(ctx, chatID, filter, before, limit)
+	return a.read(ctx, chatID, query)
 }
 
 func (a fixtureApplications) RetentionDays(chatID int64) int {
@@ -51,7 +51,7 @@ func (a fixtureApplications) RetentionDays(chatID int64) int {
 func TestApplicationsRouteAuthorization(t *testing.T) {
 	read := false
 	f := newReadFixture(t, func(d *Deps) {
-		d.Applications = fixtureApplications{read: func(context.Context, int64, contract.ApplicationFilter, string, int) ([]contract.Application, string, error) {
+		d.Applications = fixtureApplications{read: func(context.Context, int64, contract.ApplicationQuery) ([]contract.Application, string, error) {
 			read = true
 			return nil, "", nil
 		}}
@@ -81,29 +81,28 @@ func TestApplicationsRouteAuthorization(t *testing.T) {
 func TestApplicationsReturnLocalRowsWithoutNames(t *testing.T) {
 	requested := time.UnixMilli(1_700_000_000_123)
 	var gotChat int64
-	var gotFilter contract.ApplicationFilter
-	var gotBefore string
-	var gotLimit int
+	var got contract.ApplicationQuery
 	f := newReadFixture(t, func(d *Deps) {
-		d.Applications = fixtureApplications{days: 7, read: func(_ context.Context, chatID int64, filter contract.ApplicationFilter, before string, limit int) ([]contract.Application, string, error) {
-			gotChat, gotFilter, gotBefore, gotLimit = chatID, filter, before, limit
+		d.Applications = fixtureApplications{days: 7, read: func(_ context.Context, chatID int64, query contract.ApplicationQuery) ([]contract.Application, string, error) {
+			gotChat, got = chatID, query
 			return []contract.Application{
 				{UserID: 1, Status: "verifying", RequestedAt: requested, Mode: "private"},
-				{UserID: 2, Status: "failed", Reason: "chat_closed", RequestedAt: requested.Add(-time.Second), Mode: "query"},
+				{UserID: 2, Name: "Dana Reyes", Username: "invented", Status: "failed", Reason: "chat_closed", RequestedAt: requested.Add(-time.Second), Mode: "query"},
 				{UserID: 3, Status: "declined", Reason: "verify_failed", RequestedAt: requested.Add(-time.Minute), Mode: "query"},
 				{UserID: 4, Status: "queued", Reason: "client_failed", RequestedAt: requested.Add(-time.Hour), Mode: "query", ClientError: "600010"},
 			}, "1699999940123.9", nil
 		}}
 	})
-	response := f.get(t, detailPath+"/applications?status=other&before=1700000000999.12", signedAuthorization(ownerID, "en", f.now), "en")
+	response := f.get(t, detailPath+"/applications?status=other&before=1700000000999.12&search=%40Dana%26+x", signedAuthorization(ownerID, "en", f.now), "en")
 	assertResponse(t, response, http.StatusOK, `{"entries":[
 		{"id":1,"status":"verifying","reason":"","requested_at":1700000000123,"mode":"private"},
-		{"id":2,"status":"failed","reason":"chat_closed","requested_at":1699999999123,"mode":"query"},
+		{"id":2,"name":"Dana Reyes","username":"invented","status":"failed","reason":"chat_closed","requested_at":1699999999123,"mode":"query"},
 		{"id":3,"status":"declined","reason":"verify_failed","requested_at":1699999940123,"mode":"query"},
 		{"id":4,"status":"queued","reason":"client_failed","requested_at":1699996400123,"mode":"query","client_error":"600010"}
 	],"next":"1699999940123.9","retention_days":7}`)
-	if gotChat != fixtureChatID || gotFilter != contract.OtherApplications || gotBefore != "1700000000999.12" || gotLimit != 50 {
-		t.Errorf("Applications(%d, %q, %q, %d), want the fixture chat, the filter, the cursor and 50", gotChat, gotFilter, gotBefore, gotLimit)
+	want := contract.ApplicationQuery{Filter: contract.OtherApplications, Search: "@Dana& x", Before: "1700000000999.12", Limit: 50}
+	if gotChat != fixtureChatID || got != want {
+		t.Errorf("Applications(%d, %+v), want the fixture chat and %+v", gotChat, got, want)
 	}
 	if calls := f.enqueues.Load(); calls != 0 {
 		t.Errorf("application page sent %d Telegram requests, want none", calls)
@@ -115,8 +114,8 @@ func TestApplicationsAcceptEachFilter(t *testing.T) {
 		contract.MissedApplications, contract.OtherApplications} {
 		var got contract.ApplicationFilter
 		f := newReadFixture(t, func(d *Deps) {
-			d.Applications = fixtureApplications{days: 7, read: func(_ context.Context, _ int64, filter contract.ApplicationFilter, _ string, _ int) ([]contract.Application, string, error) {
-				got = filter
+			d.Applications = fixtureApplications{days: 7, read: func(_ context.Context, _ int64, query contract.ApplicationQuery) ([]contract.Application, string, error) {
+				got = query.Filter
 				return nil, "", nil
 			}}
 		})
@@ -126,6 +125,12 @@ func TestApplicationsAcceptEachFilter(t *testing.T) {
 			t.Errorf("filter = %q, want %q", got, want)
 		}
 	}
+}
+
+func TestApplicationsSearchLengthCountsCharacters(t *testing.T) {
+	f := newReadFixture(t, func(d *Deps) { d.Applications = fixtureApplications{days: 30} })
+	response := f.get(t, detailPath+"/applications?search="+strings.Repeat("%E6%BB%A1", 129), signedAuthorization(ownerID, "en", f.now), "en")
+	assertResponse(t, response, http.StatusOK, `{"entries":[],"next":"","retention_days":30}`)
 }
 
 func TestApplicationsEmptyPage(t *testing.T) {
@@ -144,13 +149,15 @@ func TestApplicationsErrors(t *testing.T) {
 	}{
 		{"invalid cursor", "?before=x", "INFO", contract.ErrInvalidCursor, http.StatusBadRequest, errorJSON("bad_request", "Invalid request.")},
 		{"unknown filter", "?status=queued", "INFO", nil, http.StatusBadRequest, errorJSON("bad_request", "Invalid request.")},
+		{"long search", "?search=" + strings.Repeat("a", 130), "INFO", nil, http.StatusBadRequest, errorJSON("bad_request", "Invalid request.")},
+		{"search not in UTF-8", "?search=%ff", "INFO", nil, http.StatusBadRequest, errorJSON("bad_request", "Invalid request.")},
 		{"invalid query", "?before=%zz", "INFO", nil, http.StatusBadRequest, errorJSON("bad_request", "Invalid request.")},
 		{"busy", "", "INFO", store.ErrBusy, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later.")},
 		{"unexpected", "", "ERROR", errors.New(privateText), http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later.")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newReadFixture(t, func(d *Deps) {
-				d.Applications = fixtureApplications{read: func(context.Context, int64, contract.ApplicationFilter, string, int) ([]contract.Application, string, error) {
+				d.Applications = fixtureApplications{read: func(context.Context, int64, contract.ApplicationQuery) ([]contract.Application, string, error) {
 					return nil, "", tc.err
 				}}
 			})

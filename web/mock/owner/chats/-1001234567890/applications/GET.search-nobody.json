@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "delay": 300,
+  "body": {
+    "entries": [],
+    "next": "",
+    "retention_days": 30
+  }
+}

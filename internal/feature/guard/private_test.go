@@ -22,6 +22,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/verifier"
 )
@@ -209,7 +210,7 @@ func TestPrivateVerificationApprovesThroughTheLinkedPage(t *testing.T) {
 		sessions[0].State != StatePresented {
 		t.Fatalf("stored sessions = %+v", sessions)
 	}
-	if entries, _, err := p.g.Applications(t.Context(), apiChat, "", "", 50); err != nil || len(entries) != 1 ||
+	if entries, _, err := p.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Limit: 50}); err != nil || len(entries) != 1 ||
 		entries[0].Status != statusVerifying || entries[0].Mode != "private" {
 		t.Fatalf("active applications = %+v, %v", entries, err)
 	}
@@ -234,7 +235,7 @@ func TestPrivateVerificationApprovesThroughTheLinkedPage(t *testing.T) {
 	if _, err := p.db.Read().ExecContext(t.Context(), `SELECT user_chat_id FROM guard_history`); err == nil {
 		t.Fatal("history keeps the applicant's private chat")
 	}
-	entries, _, err := p.g.Applications(t.Context(), apiChat, "", "", 50)
+	entries, _, err := p.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Limit: 50})
 	if err != nil || len(entries) != 1 || entries[0].Status != "approved" || entries[0].Mode != "private" {
 		t.Fatalf("applications = %+v, %v", entries, err)
 	}
@@ -816,7 +817,7 @@ func TestPrivateDecisionAfterReassignment(t *testing.T) {
 			}
 			assertGuardJSON(t, p.request("open", apiUser, ticketBody(ticket)), http.StatusOK,
 				openJSON(StateClosed, `"queued"`, privateTitle, 0, 0, 3, ""))
-			entries, _, err := p.g.Applications(t.Context(), apiChat, "", "", 50)
+			entries, _, err := p.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Limit: 50})
 			if err != nil || len(entries) != 1 || entries[0].Status != "queued" ||
 				entries[0].Reason != string(tc.reason) || entries[0].Mode != "private" {
 				t.Fatalf("applications after reassignment = %+v, %v", entries, err)

@@ -63,11 +63,20 @@ const (
 	OtherApplications    ApplicationFilter = "other" // None of the above, active ones included.
 )
 
+type ApplicationQuery struct {
+	Filter ApplicationFilter
+	// Search matches part of the name or username at the time of the request, ignoring ASCII case, or the whole
+	// user ID. A username may start with @. Blank selects all.
+	Search string
+	Before string
+	// Limit must be positive and bounds only the closed applications; the first page also holds every selected active one.
+	Limit int
+}
+
 type ApplicationLog interface {
-	// Applications returns active applications first (only when before is empty), then closed ones
+	// Applications returns active applications first (only when Before is empty), then closed ones
 	// newest first by receive time; next is empty when there are no more.
-	// limit must be positive and bounds only the closed ones; the first page also holds every active one the filter selects.
-	Applications(ctx context.Context, chatID int64, filter ApplicationFilter, before string, limit int) (entries []Application, next string, err error)
+	Applications(ctx context.Context, chatID int64, query ApplicationQuery) (entries []Application, next string, err error)
 	// RetentionDays is the chat's history retention setting.
 	RetentionDays(chatID int64) int
 	// Applicants returns, in no particular order, those of userIDs with an active application or a kept history
@@ -80,6 +89,8 @@ type ApplicationLog interface {
 
 type Application struct {
 	UserID int64
+	// Name and Username are those at the time of the request; both are empty in records older than their storage.
+	Name, Username string
 	// Status is verifying, approved, declined, queued, missed, superseded, expired, withdrawn or failed.
 	Status string
 	// Reason is the guard reason, or chat_closed, bot_lost_rights or error when Status is failed; it may be empty.

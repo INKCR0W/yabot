@@ -3,15 +3,22 @@ package console
 import (
 	"net/http"
 	"net/url"
+	"unicode/utf8"
 
 	"github.com/INKCR0W/yabot/internal/tenant/authz"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 )
 
-const applicationPageSize = 50
+const (
+	applicationPageSize = 50
+	// maxSearchRunes covers the longest full name.
+	maxSearchRunes = 129
+)
 
 type applicationEntry struct {
 	ID          int64  `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Username    string `json:"username,omitempty"`
 	Status      string `json:"status"`
 	Reason      string `json:"reason"`
 	RequestedAt int64  `json:"requested_at"`
@@ -36,7 +43,13 @@ func (c *Console) readApplications(r *http.Request, chatID int64, _ authz.Grant)
 	default:
 		return nil, errBadRequest
 	}
-	entries, next, err := c.deps.Applications.Applications(r.Context(), chatID, filter, query.Get("before"), applicationPageSize)
+	search := query.Get("search")
+	if !utf8.ValidString(search) || utf8.RuneCountInString(search) > maxSearchRunes {
+		return nil, errBadRequest
+	}
+	entries, next, err := c.deps.Applications.Applications(r.Context(), chatID, contract.ApplicationQuery{
+		Filter: filter, Search: search, Before: query.Get("before"), Limit: applicationPageSize,
+	})
 	if err != nil {
 		return nil, err
 	}
