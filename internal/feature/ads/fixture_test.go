@@ -1,0 +1,478 @@
+package ads
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/VictoriaMetrics/metrics"
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/INKCR0W/yabot/internal/platform/classifier"
+	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/INKCR0W/yabot/internal/platform/janitor"
+	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
+	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/authz"
+	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/INKCR0W/yabot/internal/tenant/settings"
+)
+
+const (
+	group      int64 = -100500
+	otherGroup int64 = -100600
+	newcomer   int64 = 7001
+	regular    int64 = 7002
+)
+
+var start = time.Unix(1_800_000_000, 0)
+
+type fixture struct {
+	t          *testing.T
+	ads        *Ads
+	db         *store.Store
+	settings   *settings.Registry
+	dispatcher *dispatch.Dispatcher
+	router     *dispatch.Router
+	gate       *erasure.Gate
+	metrics    *metrics.Set
+	log        *strings.Builder
+	classifier *fakeClassifier
+	chats      *fakeChats
+	members    *fakeMembers
+	telegram   *fakeTelegram
+	janitor    fakeJanitor
+	clock      *clock
+	nextID     int
+	etags      map[int64]string // Of the settings, by chat.
+}
+
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// checkpoint is where a fake can be made to wait.
+type checkpoint struct {
+	mu      sync.Mutex
+	gate    chan struct{}
+	arrived chan struct{}
+}
+
+func (c *checkpoint) close() (gate, arrived chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gate, c.arrived = make(chan struct{}), make(chan struct{}, 512)
+	return c.gate, c.arrived
+}
+
+// open lets later arrivals through. Those waiting go on when their gate closes.
+func (c *checkpoint) open() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gate = nil
+}
+
+func (c *checkpoint) wait(ctx context.Context) error {
+	c.mu.Lock()
+	gate, arrived := c.gate, c.arrived
+	c.mu.Unlock()
+	if gate == nil {
+		return nil
+	}
+	arrived <- struct{}{}
+	select {
+	case <-gate:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// fakeClassifier answers by the words in the text.
+type fakeClassifier struct {
+	checks    checkpoint
+	slots     checkpoint // Before a review is sent.
+	reviews   checkpoint
+	mu        sync.Mutex
+	checked   []string
+	reviewed  []string
+	review    classifier.Verdict
+	reviewErr error
+}
+
+func (c *fakeClassifier) Check(ctx context.Context, text string) (classifier.Result, error) {
+	c.mu.Lock()
+	c.checked = append(c.checked, text)
+	c.mu.Unlock()
+	if err := c.checks.wait(ctx); err != nil {
+		return classifier.Result{}, err
+	}
+	result := classifier.Result{Ad: classifier.No, Adult: strings.Contains(text, "nsfw"), Model: "test"}
+	switch {
+	case strings.Contains(text, "panic"):
+		panic(text)
+	case strings.Contains(text, "broken"):
+		return classifier.Result{}, fmt.Errorf("classifier /v1/check: status 500")
+	case strings.Contains(text, "buy"):
+		result.Ad = classifier.Yes
+	case strings.Contains(text, "maybe"):
+		result.Ad = classifier.Unsure
+	}
+	return result, nil
+}
+
+func (c *fakeClassifier) Review(ctx context.Context, text, name, bio string, valid func() bool) (classifier.Result, error) {
+	if err := c.slots.wait(ctx); err != nil {
+		return classifier.Result{}, err
+	}
+	if !valid() {
+		return classifier.Result{}, classifier.ErrStale
+	}
+	c.mu.Lock()
+	c.reviewed = append(c.reviewed, text+"|"+name+"|"+bio)
+	c.mu.Unlock()
+	if err := c.reviews.wait(ctx); err != nil {
+		return classifier.Result{}, err
+	}
+	if c.reviewErr != nil {
+		return classifier.Result{}, c.reviewErr
+	}
+	return classifier.Result{Ad: c.review, Model: "test"}, nil
+}
+
+func (c *fakeClassifier) texts() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string{}, c.checked...)
+}
+
+type fakeChats struct {
+	mu    sync.Mutex
+	chats map[int64]chats.ChatSnapshot
+}
+
+func (c *fakeChats) State(id int64) (chats.ChatSnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	chat, ok := c.chats[id]
+	return chat, ok
+}
+
+func (c *fakeChats) set(id int64, change func(*chats.ChatSnapshot)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	chat := c.chats[id]
+	change(&chat)
+	c.chats[id] = chat
+}
+
+// fakeMembers knows everyone as an ordinary member unless told otherwise.
+type fakeMembers struct {
+	mu    sync.Mutex
+	known map[int64]authz.Member
+	err   error
+}
+
+func (m *fakeMembers) Member(_ context.Context, userID, chatID int64) (authz.Member, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if chatID >= 0 {
+		return authz.Member{}, fmt.Errorf("member lookup in chat %d", chatID)
+	}
+	if member, ok := m.known[userID]; ok && m.err == nil {
+		return member, nil
+	}
+	return authz.Member{Present: true}, m.err
+}
+
+func (m *fakeMembers) set(userID int64, member authz.Member) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.known[userID] = member
+}
+
+func (m *fakeMembers) fail(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.err = err
+}
+
+// fakeTelegram answers getChat with a bio and runs requests on their own goroutine, like the sender.
+type fakeTelegram struct {
+	t       *testing.T
+	bot     *bot.Bot
+	lookups checkpoint
+	fail    bool
+}
+
+func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
+	if id := r.FormValue("chat_id"); id != fmt.Sprint(newcomer) && id != fmt.Sprint(regular) {
+		s.t.Errorf("request for chat %q, want the sender", id)
+	}
+	body := `{"ok":true,"result":{"id":7001,"type":"private","bio":"see my channel"}}`
+	if s.fail {
+		body = `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func (s *fakeTelegram) Enqueue(r sender.Request) error {
+	// Without a chat of its own, a 429 could pause requests for every group.
+	if r.Method == "getChat" && (r.ChatID <= 0 || r.Class != sender.Background || !r.NoRetry) {
+		s.t.Errorf("getChat for %d with class %v and NoRetry %v", r.ChatID, r.Class, r.NoRetry)
+	}
+	go func() {
+		_ = s.lookups.wait(context.Background())
+		err := r.Do(context.Background(), s.bot)
+		r.Done(sender.Result{Outcome: telegram.Classify(err), Err: err})
+	}()
+	return nil
+}
+
+type fakeJanitor map[string]janitorJob
+
+type janitorJob struct {
+	every time.Duration
+	run   func(context.Context) (int, error)
+}
+
+func (j fakeJanitor) Register(name string, every time.Duration, run func(context.Context) (int, error)) {
+	j[name] = janitorJob{every, run}
+}
+
+func newFixture(t *testing.T) *fixture { return newFixtureIn(t, storetest.TempDir(t), true) }
+
+func newFixtureIn(t *testing.T, dir string, hasClassifier bool) *fixture {
+	t.Helper()
+	f := &fixture{
+		t: t, gate: erasure.New(), metrics: metrics.NewSet(), log: &strings.Builder{}, classifier: &fakeClassifier{review: classifier.Yes},
+		chats: &fakeChats{chats: map[int64]chats.ChatSnapshot{}}, members: &fakeMembers{known: map[int64]authz.Member{}}, telegram: &fakeTelegram{t: t}, janitor: fakeJanitor{}, clock: &clock{now: start}, etags: map[int64]string{},
+	}
+	for _, id := range []int64{group, otherGroup} {
+		f.chats.chats[id] = chats.ChatSnapshot{ChatID: id, State: chats.Active, MemberEpoch: 1}
+	}
+	log := slog.New(slog.NewTextHandler(f.log, nil))
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var err error
+	f.telegram.bot, err = bot.New("1:token", bot.WithSkipGetMe(), bot.WithHTTPClient(time.Second, &http.Client{Transport: f.telegram}))
+	check(err)
+	f.db, err = store.Open(t.Context(), store.Deps{
+		Dir: dir, CacheKiB: 1024, WriteQueue: 512, CheckpointInterval: time.Hour, BackupKeep: 1, Log: log, Metrics: metrics.NewSet(),
+		Health: noHealth{}, Fatal: func(component string, err error) { t.Errorf("%s: %v", component, err) },
+	})
+	check(err)
+	stop := func(c interface{ Stop(context.Context) error }) func() {
+		return func() {
+			if err := c.Stop(context.Background()); err != nil {
+				t.Errorf("stop %T: %v", c, err)
+			}
+		}
+	}
+	t.Cleanup(stop(f.db))
+	check(f.db.Migrate(t.Context(), Migrations(), settings.Migrations()))
+	check(f.db.Start(t.Context()))
+	f.dispatcher, err = dispatch.New(dispatch.Deps{Shards: 4, Inbox: 64, TicketsPerShard: 512, MailboxPerEntity: 16, Log: log, Metrics: f.metrics})
+	check(err)
+	f.router = dispatch.NewRouter(f.dispatcher, dispatch.RouterDeps{Log: log, Metrics: f.metrics})
+	catalog := i18n.New(i18n.Deps{})
+	jobs := janitor.New(janitor.Deps{Log: log, Metrics: metrics.NewSet()})
+	f.settings, err = settings.New(settings.Deps{Store: f.db, Catalog: catalog, Janitor: jobs, Erasure: f.gate, AuditRetention: time.Hour,
+		Metrics: metrics.NewSet(), Log: log})
+	check(err)
+	deps := Deps{
+		Dispatcher: f.dispatcher, Router: f.router, Store: f.db, Sender: f.telegram, Chats: f.chats, Members: f.members, Settings: f.settings,
+		Catalog: catalog, Janitor: f.janitor, Erasure: f.gate, StatsLocation: time.FixedZone("test", 8*3600), Now: f.clock.Now, Log: log, Metrics: f.metrics,
+	}
+	if hasClassifier {
+		deps.Classifier = f.classifier
+	}
+	f.ads, err = New(deps)
+	check(err)
+	f.settings.Freeze()
+	check(f.settings.Start(t.Context()))
+	check(f.dispatcher.Start(t.Context()))
+	t.Cleanup(stop(f.dispatcher))
+	check(f.ads.Start(t.Context()))
+	t.Cleanup(stop(f.ads))
+	if hasClassifier && f.ads.settings.Get(group).Enabled {
+		f.etags[group] = `"1"`
+	} else if hasClassifier {
+		f.configure(group, `{"enabled":true}`)
+	}
+	return f
+}
+
+type noHealth struct{}
+
+func (noHealth) Register(string, func() error) {}
+
+func (f *fixture) configure(chatID int64, patch string) {
+	f.t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(patch), &fields); err != nil {
+		f.t.Fatal(err)
+	}
+	actor := settings.Actor{UserID: 1, Erasure: f.gate.Mark()}
+	etag, ok := f.etags[chatID]
+	if !ok {
+		etag = `"0"`
+	}
+	result, err := f.settings.Patch(f.t.Context(), feature, chatID, actor, fields, etag, func() bool { return true })
+	if err != nil {
+		f.t.Fatalf("configure %d with %s: %v", chatID, patch, err)
+	}
+	f.etags[chatID] = result.ETag
+}
+
+func user(id int64) *models.User {
+	return &models.User{ID: id, FirstName: "Mika", LastName: "Lind", Username: "mika_example"}
+}
+
+func member(id int64) models.ChatMember {
+	return models.ChatMember{Type: models.ChatMemberTypeMember, Member: &models.ChatMemberMember{User: user(id)}}
+}
+
+func outside(id int64) models.ChatMember {
+	return models.ChatMember{Type: models.ChatMemberTypeLeft, Left: &models.ChatMemberLeft{User: user(id)}}
+}
+
+func admin(id int64) models.ChatMember {
+	return models.ChatMember{Type: models.ChatMemberTypeAdministrator, Administrator: &models.ChatMemberAdministrator{User: *user(id)}}
+}
+
+func restricted(id int64, isMember bool) models.ChatMember {
+	return models.ChatMember{Type: models.ChatMemberTypeRestricted, Restricted: &models.ChatMemberRestricted{User: user(id), IsMember: isMember}}
+}
+
+func (f *fixture) accept(u *models.Update) {
+	f.nextID++
+	u.ID = int64(f.nextID)
+	f.router.Accept(u, f.clock.Now())
+}
+
+func (f *fixture) change(chatID int64, before, after models.ChatMember) {
+	f.accept(&models.Update{ChatMember: &models.ChatMemberUpdated{
+		Chat: models.Chat{ID: chatID, Type: models.ChatTypeSupergroup}, Date: int(f.clock.Now().Unix()), OldChatMember: before, NewChatMember: after,
+	}})
+}
+
+func (f *fixture) join(chatID, userID int64)  { f.change(chatID, outside(userID), member(userID)) }
+func (f *fixture) leave(chatID, userID int64) { f.change(chatID, member(userID), outside(userID)) }
+
+func (f *fixture) say(chatID, userID int64, text string) {
+	f.nextID++
+	f.accept(&models.Update{Message: &models.Message{
+		ID: f.nextID, Chat: models.Chat{ID: chatID, Type: models.ChatTypeSupergroup}, From: user(userID), Date: int(f.clock.Now().Unix()), Text: text,
+	}})
+}
+
+// barrier returns once every accepted update has reached its shard's handler.
+func (f *fixture) barrier() {
+	f.t.Helper()
+	if err := f.dispatcher.RunOnAll(context.Background(), func(_ context.Context, _ *dispatch.Shard, done func(error)) { done(nil) }); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// settle returns once every accepted update has been handled and every check has finished and been written.
+func (f *fixture) settle() {
+	f.t.Helper()
+	f.waitForChecks()
+	if err := f.db.WriteWait(context.Background(), func(*sql.Tx) error { return nil }); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) waitForChecks() {
+	f.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for idle := 0; idle < 2; {
+		f.barrier()
+		f.ads.mu.Lock()
+		running := f.ads.inFlight
+		f.ads.mu.Unlock()
+		if running == 0 {
+			idle++
+			continue
+		}
+		idle = 0
+		if time.Now().After(deadline) {
+			f.t.Fatalf("%d checks still running", running)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (f *fixture) sweepRecords() {
+	f.t.Helper()
+	job := f.janitor["ad_records"]
+	if job.every != time.Hour {
+		f.t.Fatalf("records are deleted every %v, want 1h", job.every)
+	}
+	for err := janitor.ErrBacklog; errors.Is(err, janitor.ErrBacklog); {
+		if _, err = job.run(f.t.Context()); err != nil && !errors.Is(err, janitor.ErrBacklog) {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+func (f *fixture) rows(query string, args ...any) []string {
+	f.t.Helper()
+	rows, err := f.db.Read().Query(query, args...)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	found := []string{}
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			f.t.Fatal(err)
+		}
+		found = append(found, value)
+	}
+	if err := rows.Err(); err != nil {
+		f.t.Fatal(err)
+	}
+	return found
+}
+
+func (f *fixture) records() []string {
+	f.t.Helper()
+	return f.rows(`SELECT user_id || ' ' || kind || ' ' || source || ' ' || message_state || ' ' || member_state || ' ' || text
+		FROM ad_records ORDER BY id`)
+}
+
+func (f *fixture) counter(name string) uint64 { return f.metrics.GetOrCreateCounter(name).Get() }

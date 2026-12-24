@@ -9,6 +9,7 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
+	"github.com/INKCR0W/yabot/internal/feature/ads"
 	"github.com/INKCR0W/yabot/internal/feature/commands"
 	"github.com/INKCR0W/yabot/internal/feature/guard"
 	"github.com/INKCR0W/yabot/internal/platform/app"
@@ -90,7 +91,7 @@ func assemble(ctx context.Context, a assembly) ([]app.Component, error) {
 func migrations() [][]store.Migration {
 	return [][]store.Migration{
 		peerlist.Migrations(), settings.Migrations(), chats.Migrations(),
-		guard.Migrations(), maintainer.Migrations(), ingress.Migrations(), prefs.Migrations(),
+		guard.Migrations(), ads.Migrations(), maintainer.Migrations(), ingress.Migrations(), prefs.Migrations(),
 	}
 }
 
@@ -161,10 +162,10 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if err != nil {
 		return nil, err
 	}
-	lateGuard := &guardPurger{}
+	lateGuard, lateAds := &latePurger{}, &latePurger{}
 	view, err := chats.New(chats.Deps{
 		Store: db, Dispatcher: d, Router: router, Sender: outbound, Notifier: notifier, Banned: lists.Banned,
-		Janitor: jobs, Purgers: []contract.ChatPurger{registry, lateGuard, lists}, Catalog: catalog,
+		Janitor: jobs, Purgers: []contract.ChatPurger{registry, lateGuard, lateAds, lists}, Catalog: catalog,
 		UserLanguage: preferences.Language, ObserveAdmins: managers.ObserveAdmins, Erasure: gate, Log: log, Metrics: set,
 		BotID: a.me.ID, BotUsername: a.me.Username, AcceptNewChats: cfg.Tenant.AcceptNewChats,
 		RemovedRetention: cfg.Retention.RemovedChat.Std(), IdleLeaveAfter: cfg.Tenant.IdleLeaveAfter.Std(),
@@ -249,7 +250,15 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	if err != nil {
 		return nil, err
 	}
-	lateGuard.guard = joins
+	lateGuard.ChatPurger = joins
+	adChecks, err := ads.New(ads.Deps{
+		Classifier: classify, Dispatcher: d, Router: router, Store: db, Sender: outbound, Chats: view, Members: authorizer,
+		Settings: registry, Catalog: catalog, Janitor: jobs, Erasure: gate, StatsLocation: statsLocation, Log: log, Metrics: set,
+	})
+	if err != nil {
+		return nil, err
+	}
+	lateAds.ChatPurger = adChecks
 	bans, err := moderation.New(moderation.Deps{
 		Authz: authorizer, Lists: lists, DeclinePending: joins.DeclineBlacklisted, Chats: view, Sender: outbound,
 	})
@@ -257,7 +266,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		return nil, err
 	}
 
-	summarizers := []contract.Summarizer{joins}
+	summarizers := []contract.Summarizer{joins, adChecks}
 	if cfg.Telegram.Commands {
 		groupCommands, err := commands.New(commands.Deps{
 			Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: authorizer, Lists: lists, Moderation: bans,
@@ -274,11 +283,15 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	summarizers = append(summarizers, managers)
 
+	var adLog contract.AdLog // Stays nil without a classifier service, which hides the records.
+	if classify != nil {
+		adLog = adChecks
+	}
 	owners, err := console.New(console.Deps{
 		API: miniApp, Authz: authorizer, Chats: view, Settings: registry, Lists: lists, Moderation: bans, Sender: outbound, Erasure: gate,
-		Prefs: preferences, Summarizers: summarizers, Applications: joins, Stats: joins,
+		Prefs: preferences, Summarizers: summarizers, Applications: joins, Ads: adLog, Stats: joins,
 		// Guard runs first because its call time sets the cutoff for deleting applications.
-		UserErasers: []contract.UserEraser{joins, view, registry, preferences, lists},
+		UserErasers: []contract.UserEraser{joins, adChecks, view, registry, preferences, lists},
 		Maintainer:  maintainers.IsMaintainer, HasClassifier: classify != nil,
 		Log: log, Metrics: set,
 	})
@@ -311,7 +324,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	return []app.Component{
 		admin, db, d, tasks, outbound,
-		lists, registry, preferences, view, maintainers, joins,
+		lists, registry, preferences, view, maintainers, joins, adChecks,
 		jobs, server, readiness, poller,
 		newBotSetup(a.client.Bot, catalog, cfg.Telegram.Commands, h.PublicBaseURL, log),
 	}, nil

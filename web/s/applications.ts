@@ -1,4 +1,6 @@
 import type { Language } from "../shared/lang";
+import { clockText, groupRecordsByDay, recordsQuery } from "./records";
+import type { Badge, RecordDay, RecordPage } from "./records";
 
 export type Application = {
   id: number;
@@ -15,35 +17,18 @@ export type Application = {
   requested_at: number;
 };
 
-// next is empty when there are no more entries.
-export type ApplicationPage = { entries: Application[]; next: string; retention_days: number };
+export type ApplicationPage = RecordPage<Application>;
 
 export type ApplicationFilter = "all" | "approved" | "declined" | "missed" | "other";
 
 export const applicationFilters: readonly ApplicationFilter[] = ["all", "approved", "declined", "missed", "other"];
 
-// The query string of one page; before is null for the first page.
 export function applicationsQuery(filter: ApplicationFilter, search: string, before: string | null): string {
-  const query = new URLSearchParams();
-  if (filter !== "all") {
-    query.set("status", filter);
-  }
-  if (search) {
-    query.set("search", search);
-  }
-  if (before !== null) {
-    query.set("before", before);
-  }
-  const encoded = query.toString();
-  return encoded && `?${encoded}`;
+  return recordsQuery("status", filter, search, before);
 }
-
-export type StatusTone = "live" | "ok" | "warn" | "muted";
 
 const copy = {
   zh: {
-    today: "今天",
-    yesterday: "昨天",
     privateChat: "私信验证",
     joinRequestPage: "申请页",
     statuses: {
@@ -92,8 +77,6 @@ const copy = {
     },
   },
   en: {
-    today: "Today",
-    yesterday: "Yesterday",
     privateChat: "Private chat",
     joinRequestPage: "Join request page",
     statuses: {
@@ -142,7 +125,7 @@ const copy = {
   },
 };
 
-const tones: Record<string, StatusTone | undefined> = {
+const tones: Record<string, Badge["tone"] | undefined> = {
   verifying: "live",
   approved: "ok",
   declined: "warn",
@@ -153,7 +136,7 @@ function lookup(table: Record<string, string>, key: string): string | undefined 
 }
 
 // An unknown status has no label, and its badge is left out.
-export function statusLabel(status: string, lang: Language): { text: string; tone: StatusTone } | undefined {
+export function statusLabel(status: string, lang: Language): Badge | undefined {
   const text = lookup(copy[lang].statuses, status);
   return text === undefined ? undefined : { text, tone: tones[status] ?? "muted" };
 }
@@ -176,54 +159,12 @@ export function modeText(mode: Application["mode"], lang: Language): string {
   return mode === "private" ? copy[lang].privateChat : copy[lang].joinRequestPage;
 }
 
-const pad = (value: number) => String(value).padStart(2, "0");
-
-export function clockText(time: number): string {
-  const date = new Date(time);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 // The row title is the applicant's name, looked up separately.
 export function applicationSubtitle(entry: Application, lang: Language): string {
   const parts = [clockText(entry.requested_at), entry.mode === "private" ? copy[lang].privateChat : undefined, reasonText(entry, lang)];
   return parts.filter(Boolean).join(" · ");
 }
 
-function dayKey(date: Date) {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
-
-export function dayLabel(time: number, now: Date, lang: Language): string {
-  const date = new Date(time);
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  if (dayKey(date) === dayKey(now)) {
-    return copy[lang].today;
-  }
-  if (dayKey(date) === dayKey(yesterday)) {
-    return copy[lang].yesterday;
-  }
-  return lang === "zh"
-    ? `${date.getMonth() + 1}月${date.getDate()}日`
-    : new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(date);
-}
-
-export type ApplicationDay = { label: string; entries: Application[] };
-
-// Groups by local day in the order the days first appear; entries keep the server's order within a day.
-export function groupByDay(entries: readonly Application[], now: Date, lang: Language): ApplicationDay[] {
-  const days = new Map<string, ApplicationDay>();
-  for (const entry of entries) {
-    const key = dayKey(new Date(entry.requested_at));
-    let day = days.get(key);
-    if (!day) {
-      day = { label: dayLabel(entry.requested_at, now, lang), entries: [] };
-      days.set(key, day);
-    }
-    day.entries.push(entry);
-  }
-  return [...days.values()];
-}
-
-export function appendPage(current: ApplicationPage, page: ApplicationPage): ApplicationPage {
-  return { ...page, entries: [...current.entries, ...page.entries] };
+export function groupByDay(entries: readonly Application[], now: Date, lang: Language): RecordDay<Application>[] {
+  return groupRecordsByDay(entries, entry => entry.requested_at, now, lang);
 }

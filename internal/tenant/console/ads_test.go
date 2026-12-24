@@ -1,0 +1,184 @@
+package console
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+)
+
+// fixtureAds has the records of the fixture chat only.
+type fixtureAds struct {
+	records []contract.AdRecord
+	next    string
+	err     error
+	queries *[]contract.AdQuery
+}
+
+func (a fixtureAds) AdRecords(_ context.Context, chatID int64, query contract.AdQuery) ([]contract.AdRecord, string, error) {
+	if a.queries != nil {
+		*a.queries = append(*a.queries, query)
+	}
+	if chatID != fixtureChatID {
+		return nil, "", a.err
+	}
+	return a.records, a.next, a.err
+}
+
+func (a fixtureAds) AdRecord(_ context.Context, chatID, id int64) (contract.AdRecord, bool, error) {
+	for _, record := range a.records {
+		if chatID == fixtureChatID && record.ID == id {
+			return record, true, a.err
+		}
+	}
+	return contract.AdRecord{}, false, a.err
+}
+
+func (a fixtureAds) AdsToday(context.Context, int64) (int64, error) {
+	return int64(len(a.records)), a.err
+}
+
+var sampleAds = []contract.AdRecord{
+	{ID: 12, UserID: 5, Name: "Ann Lee", Username: "ann", Text: "buy\nthis", SentAt: time.Unix(1_700_000_000, 0),
+		Kind: "ad", Source: "review", Message: "deleted", Member: "banned", IsDismissed: true},
+	{ID: 11, UserID: 6, Text: "maybe", SentAt: time.Unix(1_699_999_000, 0), Kind: "unsure", Source: "model", Message: "kept", Member: "none"},
+}
+
+const (
+	adsPath     = detailPath + "/ads"
+	firstAdJSON = `{"id":12,"user_id":5,"name":"Ann Lee","username":"ann","text":"buy\nthis","kind":"ad","source":"review",
+		"message":"deleted","member":"banned","dismissed":true,"sent_at":1700000000000}`
+)
+
+func TestAdRoutesNeedTheFeature(t *testing.T) {
+	f := newReadFixture(t, nil)
+	for _, path := range []string{adsPath, adsPath + "/12"} {
+		if response := f.get(t, path, signedAuthorization(ownerID, "en", f.now), "en"); response.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, response.Code)
+		}
+	}
+	if response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en"); strings.Contains(response.Body.String(), "ads_today") {
+		t.Errorf("chat detail counts ad records without the feature: %s", response.Body)
+	}
+}
+
+func TestAdRouteAuthorization(t *testing.T) {
+	var queries []contract.AdQuery
+	f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, queries: &queries} })
+	for _, suffix := range []string{"/ads", "/ads/12"} {
+		for _, tc := range []struct {
+			name, chatPath, code, message string
+			userID                        int64
+			status                        int
+		}{
+			{"anonymous", detailPath, "unauthorized", "Authentication failed.", 0, http.StatusUnauthorized},
+			{"non-owner", detailPath, "forbidden", "Access denied.", otherUserID, http.StatusForbidden},
+			{"bot not administrator", "/api/v1/chats/-7", "bot_not_admin", "The bot must be a chat administrator.", ownerID, http.StatusForbidden},
+		} {
+			t.Run(tc.name+suffix, func(t *testing.T) {
+				var authorization string
+				if tc.userID != 0 {
+					authorization = signedAuthorization(tc.userID, "en", f.now)
+				}
+				assertResponse(t, f.get(t, tc.chatPath+suffix, authorization, "en"), tc.status, errorJSON(tc.code, tc.message))
+			})
+		}
+	}
+	if len(queries) != 0 || f.telegramCalls.Load() != 0 {
+		t.Errorf("denied requests read %d lists or called Telegram %d times", len(queries), f.telegramCalls.Load())
+	}
+}
+
+func TestChatDetailCountsAdRecords(t *testing.T) {
+	for _, records := range [][]contract.AdRecord{nil, sampleAds} {
+		f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: records} })
+		response := f.get(t, detailPath, signedAuthorization(ownerID, "en", f.now), "en")
+		if want := fmt.Sprintf(`"ads_today":%d,`, len(records)); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), want) {
+			t.Errorf("chat detail = %d %s, want %s", response.Code, response.Body, want)
+		}
+	}
+}
+
+func TestAdList(t *testing.T) {
+	var queries []contract.AdQuery
+	f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, next: "1699999000.11", queries: &queries} })
+	response := f.get(t, adsPath+"?kind=ad&before=1700000999.12&search=%40Ann%26+x", signedAuthorization(ownerID, "en", f.now), "en")
+	assertResponse(t, response, http.StatusOK, `{"entries":[`+firstAdJSON+`,
+		{"id":11,"user_id":6,"text":"maybe","kind":"unsure","source":"model","message":"kept","member":"none","dismissed":false,"sent_at":1699999000000}
+	],"next":"1699999000.11","retention_days":7}`)
+	if want := (contract.AdQuery{Kind: "ad", Search: "@Ann& x", Before: "1700000999.12", Limit: 50}); len(queries) != 1 || queries[0] != want {
+		t.Errorf("queries = %+v, want %+v", queries, want)
+	}
+	for _, kind := range []string{"", "adult", "unsure"} {
+		if response := f.get(t, adsPath+"?kind="+kind, signedAuthorization(ownerID, "en", f.now), "en"); response.Code != http.StatusOK {
+			t.Errorf("kind %q = %d, want 200", kind, response.Code)
+		}
+	}
+	if calls := f.enqueues.Load(); calls != 0 {
+		t.Errorf("the list sent %d Telegram requests, want none", calls)
+	}
+}
+
+func TestAdListEmptyPage(t *testing.T) {
+	f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{} })
+	assertResponse(t, f.get(t, adsPath, signedAuthorization(ownerID, "en", f.now), "en"), http.StatusOK, `{"entries":[],"next":"","retention_days":7}`)
+}
+
+func TestAdErrors(t *testing.T) {
+	const privateText = "private database error"
+	badRequest, busy := errorJSON("bad_request", "Invalid request."), errorJSON("busy", "The server is busy. Try again later.")
+	for _, tc := range []struct {
+		name, path, level string
+		err               error
+		status            int
+		body              string
+	}{
+		{"invalid cursor", "?before=x", "INFO", contract.ErrInvalidCursor, http.StatusBadRequest, badRequest},
+		{"unknown kind", "?kind=normal", "INFO", nil, http.StatusBadRequest, badRequest},
+		{"long search", "?search=" + strings.Repeat("a", 130), "INFO", nil, http.StatusBadRequest, badRequest},
+		{"invalid query", "?before=%zz", "INFO", nil, http.StatusBadRequest, badRequest},
+		{"busy list", "", "INFO", store.ErrBusy, http.StatusServiceUnavailable, busy},
+		{"unexpected list", "", "ERROR", errors.New(privateText), http.StatusServiceUnavailable, busy},
+		{"unexpected detail", "/12", "ERROR", errors.New(privateText), http.StatusServiceUnavailable, busy},
+		{"no such record", "/13", "INFO", nil, http.StatusNotFound, errorJSON("not_found", "Not found.")},
+		{"invalid ID", "/x", "INFO", nil, http.StatusBadRequest, badRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, err: tc.err} })
+			assertResponse(t, f.get(t, adsPath+tc.path, signedAuthorization(ownerID, "en", f.now), "en"), tc.status, tc.body)
+			record := f.assertBusinessLogs(t, "console request failed")[0]
+			if got := string(record["level"]); got != strconv.Quote(tc.level) {
+				t.Errorf("log level = %s, want %s", got, tc.level)
+			}
+			if strings.Contains(f.logs.String(), privateText) || f.enqueues.Load() != 0 {
+				t.Errorf("log contains private error text, or %d Telegram requests were sent", f.enqueues.Load())
+			}
+		})
+	}
+}
+
+func TestAdDetail(t *testing.T) {
+	lists := startConsoleLists(t, openConsoleTestStore(t, peerlist.Migrations()), nil)
+	if err := lists.Add(t.Context(), peerlist.Blacklist, fixtureChatID, 5, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	f := newConsoleFixture(t, fixtureOptions{transport: applicantTransport(t, applicantMember, memberReply{http.StatusBadRequest,
+		`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`})}, func(d *Deps) {
+		d.Ads = fixtureAds{records: sampleAds}
+		d.Lists = lists
+	})
+	response := f.get(t, adsPath+"/12", signedAuthorization(ownerID, "en", f.now), "en")
+	assertResponse(t, response, http.StatusOK, `{"record":`+firstAdJSON+`,"blacklisted":true,"profile":{
+		"first_name":"Ann","last_name":"Lee","usernames":["ann"],"is_premium":true,"language":"zh-hans","status":"restricted","until":1800003600000}}`)
+	if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "buy") {
+		t.Errorf("logs contain the record or the profile: %s", logs)
+	}
+}

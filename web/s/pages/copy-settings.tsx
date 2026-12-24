@@ -13,7 +13,7 @@ import { LoadError, PageTitle } from "./common";
 
 type CopyResult = { copied: true } | { copied: false; message: string };
 
-export function CopySettingsPage({ chatID }: { chatID: number }) {
+export function CopySettingsPage({ chatID, titles }: { chatID: number; titles: string[] }) {
   const text = settingsText();
   const { load, reload } = useLoad(loadMyChats, chatID);
   const results = useSignal<ReadonlyMap<number, CopyResult>>(new Map());
@@ -60,7 +60,7 @@ export function CopySettingsPage({ chatID }: { chatID: number }) {
       {targets.length === 0
         ? <FullPage icon={<ListIcon />} title={text.noOtherGroups} message={text.noOtherGroupsHint} />
         : (
-          <Section header={text.copyTo} footer={text.copyFooter}>
+          <Section header={text.copyTo} footer={text.copyFooter(titles)}>
             {targets.map(target => {
               const result = results.value.get(target.id);
               return (

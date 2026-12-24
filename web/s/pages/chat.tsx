@@ -20,6 +20,8 @@ type ChatDetail = {
   blocked_total: number;
   blocked_today: number;
   verifying: number;
+  // Missing when the server does not check for ads.
+  ads_today?: number;
   role: "owner" | "manager";
   summaries: Summary[];
 };
@@ -139,6 +141,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
   const { detail, settings } = state.data;
   const rightsOK = detail.state === "active";
   const access = settings?.specs.find(spec => spec.feature === accessFeature);
+  const features = settings?.specs.filter(spec => spec.feature !== accessFeature) ?? [];
 
   function settingsCell(spec: RenderedSpec) {
     const lines = detail.summaries.find(summary => summary.feature === spec.feature)?.lines ?? [];
@@ -171,17 +174,22 @@ export function ChatPage({ chatID }: { chatID: number }) {
         </dl>
       </Section>
       {settings && <Section header={text.groupManagement}>
-        {settings.specs.filter(spec => spec.feature !== accessFeature).map(settingsCell)}
+        {features.map(settingsCell)}
       </Section>}
       <Section header={text.recordsAndLists}>
         <Cell title={text.applications} subtitle={detail.verifying > 0 ? text.verifying(detail.verifying) : undefined} chevron
           onClick={() => navigate({ type: "push", page: { kind: "applications", chatID, canEditSettings: detail.role === "owner" } })} />
+        {detail.ads_today !== undefined && (
+          <Cell title={text.adRecords} subtitle={detail.ads_today > 0 ? text.adsToday(detail.ads_today) : undefined} chevron
+            onClick={() => navigate({ type: "push", page: { kind: "ads", chatID } })} />
+        )}
         <Cell title={text.blacklist} chevron
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "blacklist" } })} />
       </Section>
       {settings && <Section header={text.groupSettings}>
         {access && settingsCell(access)}
-        <Cell title={text.copySettings} chevron onClick={() => navigate({ type: "push", page: { kind: "copySettings", chatID } })} />
+        <Cell title={text.copySettings} chevron
+          onClick={() => navigate({ type: "push", page: { kind: "copySettings", chatID, titles: features.map(spec => spec.title) } })} />
       </Section>}
       {settings && <Section>
         <Cell title={text.purgeChat} tone="danger" disabled={purging.value} onClick={() => void purge(detail.title)} />

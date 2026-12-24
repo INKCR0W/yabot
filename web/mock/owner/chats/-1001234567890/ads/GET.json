@@ -1,0 +1,116 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [
+      {
+        "id": 41,
+        "user_id": 7000000001,
+        "name": "Mika Example",
+        "text": "线上兼职日结，名额不多，私聊我",
+        "kind": "ad",
+        "source": "review",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796707260000
+      },
+      {
+        "id": 40,
+        "user_id": 7000000003,
+        "name": "小满",
+        "text": "有需要的看我主页",
+        "kind": "unsure",
+        "source": "model",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796704800000
+      },
+      {
+        "id": 39,
+        "user_id": 7000000004,
+        "name": "Dana Reyes",
+        "text": "招募线上文员，工作时间自由，在家就能做。\n\n要求：\n1. 年满十八岁\n2. 会用手机打字\n3. 每天能抽出两小时\n\n待遇日结，绝不拖欠，名额只剩最后三个，想做的尽快私聊我，备注“文员”。\n\n报名链接：https://example.com/join/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "kind": "ad",
+        "source": "model",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796692440000
+      },
+      {
+        "id": 38,
+        "user_id": 7000000005,
+        "name": "阿岚",
+        "text": "进群领取免费资料，先到先得",
+        "kind": "ad",
+        "source": "review",
+        "message": "kept",
+        "member": "none",
+        "dismissed": true,
+        "sent_at": 1796640000000
+      },
+      {
+        "id": 37,
+        "user_id": 7000000002,
+        "name": "Lee Sample",
+        "text": "代开各类票据，诚信合作",
+        "kind": "ad",
+        "source": "model",
+        "message": "deleted",
+        "member": "banned",
+        "dismissed": false,
+        "sent_at": 1796630700000
+      },
+      {
+        "id": 36,
+        "user_id": 7000000006,
+        "text": "低价换汇，秒到账",
+        "kind": "ad",
+        "source": "model",
+        "message": "deleted",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796629920000
+      },
+      {
+        "id": 35,
+        "user_id": 7000000007,
+        "name": "一个名字特别长的示例用户，用来检查标题会不会在一行里截断",
+        "text": "深夜视频，点我头像",
+        "kind": "adult",
+        "source": "model",
+        "message": "deleted",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796612880000
+      },
+      {
+        "id": 34,
+        "user_id": 7000000008,
+        "name": "Robin Placeholder",
+        "text": "注册就送体验金\n首充翻倍\n联系客服领取",
+        "kind": "ad",
+        "source": "model",
+        "message": "deleted",
+        "member": "failed",
+        "dismissed": false,
+        "sent_at": 1796610600000
+      },
+      {
+        "id": 33,
+        "user_id": 7000000009,
+        "name": "示例用户乙",
+        "text": "代写各类作业，价格好商量",
+        "kind": "ad",
+        "source": "model",
+        "message": "failed",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796563020000
+      }
+    ],
+    "next": "1796563020.33",
+    "retention_days": 7
+  }
+}

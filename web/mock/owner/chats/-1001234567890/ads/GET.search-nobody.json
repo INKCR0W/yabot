@@ -1,0 +1,8 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [],
+    "next": "",
+    "retention_days": 7
+  }
+}

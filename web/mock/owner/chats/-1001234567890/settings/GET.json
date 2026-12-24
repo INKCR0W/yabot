@@ -211,6 +211,71 @@
         "etag": "\"5f1c2a9be0d34e77\""
       },
       {
+        "feature": "ads",
+        "title": "广告拦截",
+        "groups": [
+          {
+            "id": "scope",
+            "title": "检查范围"
+          },
+          {
+            "id": "handling",
+            "title": "处理方式"
+          }
+        ],
+        "fields": [
+          {
+            "key": "enabled",
+            "type": "bool",
+            "label": "启用广告拦截",
+            "group": "scope",
+            "default": false
+          },
+          {
+            "key": "messages",
+            "type": "int",
+            "label": "检查每人前几条消息",
+            "help": "通过后不再检查，退群后重新计算。不检查管理员。",
+            "group": "scope",
+            "default": 3,
+            "min": 1,
+            "max": 20
+          },
+          {
+            "key": "on_adult",
+            "type": "enum",
+            "label": "发现成人内容时",
+            "group": "handling",
+            "default": "allow",
+            "options": [
+              {
+                "value": "allow",
+                "label": "允许"
+              },
+              {
+                "value": "record",
+                "label": "只记录"
+              }
+            ]
+          },
+          {
+            "key": "review",
+            "type": "bool",
+            "label": "拿不准时交给 AI 复核",
+            "help": "把这条消息和发送者的名字、简介发给第三方 AI 判断。关闭后，拿不准的消息只记录，不处理。",
+            "group": "handling",
+            "default": true
+          }
+        ],
+        "values": {
+          "enabled": true,
+          "messages": 3,
+          "on_adult": "record",
+          "review": true
+        },
+        "etag": "\"0\""
+      },
+      {
         "feature": "commands",
         "title": "管理命令",
         "groups": [

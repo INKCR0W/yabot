@@ -8,8 +8,8 @@ import (
 
 var ErrAborted = errors.New("chat purge aborted")
 
-// ErrInvalidCursor reports a malformed ApplicationLog cursor.
-var ErrInvalidCursor = errors.New("invalid application cursor")
+// ErrInvalidCursor reports a malformed cursor of a record list.
+var ErrInvalidCursor = errors.New("invalid record list cursor")
 
 type Summarizer interface {
 	Summary(ctx context.Context, chatID int64, lang string) (Summary, bool)
@@ -107,4 +107,41 @@ type Application struct {
 	// ClientError is the code the verification page reported when it gave up: unsupported, load_error, script_timeout,
 	// widget_timeout, not_in_telegram, a 6-digit Turnstile code or other. It may be set with any Reason and is empty without a report.
 	ClientError string
+}
+
+// AdRetentionDays is how long ad records are kept.
+const AdRetentionDays = 7
+
+type AdQuery struct {
+	// Kind is ad, adult or unsure; empty selects all.
+	Kind string
+	// The rest works like in ApplicationQuery.
+	Search string
+	Before string
+	Limit  int
+}
+
+type AdLog interface {
+	// AdRecords returns the newest records first; next is empty when there are no more.
+	AdRecords(ctx context.Context, chatID int64, query AdQuery) (records []AdRecord, next string, err error)
+	// AdRecord returns false when the chat has no record with this ID.
+	AdRecord(ctx context.Context, chatID, id int64) (AdRecord, bool, error)
+	// AdsToday counts the records of messages sent on the current day in the configured time zone.
+	AdsToday(ctx context.Context, chatID int64) (int64, error)
+}
+
+// AdRecord is a message that was not found to be normal.
+type AdRecord struct {
+	ID, UserID     int64
+	Name, Username string // When the message was sent.
+	Text           string
+	SentAt         time.Time
+	// Kind is ad, adult or unsure.
+	Kind string
+	// Source is model or review, whichever gave the final verdict.
+	Source string
+	// Message is kept, deleted or failed; Member is none, banned or failed.
+	Message, Member string
+	// IsDismissed means that someone marked the record as a mistake.
+	IsDismissed bool
 }

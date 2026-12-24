@@ -1,0 +1,58 @@
+{
+  "status": 200,
+  "delay": 800,
+  "body": {
+    "entries": [
+      {
+        "id": 32,
+        "user_id": 7000000010,
+        "name": "Sam Example",
+        "text": "成人内容合集，私信获取",
+        "kind": "adult",
+        "source": "review",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796558520000
+      },
+      {
+        "id": 31,
+        "user_id": 7000000011,
+        "name": "小北",
+        "text": "这个比官方便宜，我一直在用",
+        "kind": "unsure",
+        "source": "review",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796539500000
+      },
+      {
+        "id": 30,
+        "user_id": 7000000012,
+        "name": "Kim Placeholder",
+        "text": "出售闲置账号，量大从优",
+        "kind": "ad",
+        "source": "model",
+        "message": "failed",
+        "member": "banned",
+        "dismissed": false,
+        "sent_at": 1796481000000
+      },
+      {
+        "id": 29,
+        "user_id": 7000000013,
+        "name": "示例用户丙",
+        "text": "刷单返利，一单一结",
+        "kind": "ad",
+        "source": "model",
+        "message": "failed",
+        "member": "failed",
+        "dismissed": false,
+        "sent_at": 1796432580000
+      }
+    ],
+    "next": "",
+    "retention_days": 7
+  }
+}

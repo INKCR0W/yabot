@@ -17,6 +17,7 @@
     "blocked_total": 69,
     "blocked_today": 8,
     "verifying": 1,
+    "ads_today": 3,
     "role": "owner",
     "summaries": [
       {
@@ -24,6 +25,13 @@
         "title": "入群验证",
         "lines": [
           "已开启"
+        ]
+      },
+      {
+        "feature": "ads",
+        "title": "广告拦截",
+        "lines": [
+          "只记录"
         ]
       },
       {

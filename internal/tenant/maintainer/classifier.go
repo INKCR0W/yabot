@@ -23,7 +23,7 @@ const (
 
 type Classifier interface {
 	Check(ctx context.Context, text string) (classifier.Result, error)
-	Review(ctx context.Context, text, name, bio string) (classifier.Result, error)
+	Review(ctx context.Context, text, name, bio string, valid func() bool) (classifier.Result, error)
 	Health(ctx context.Context) (classifier.Health, error)
 }
 
@@ -74,7 +74,7 @@ func (m *Maintainer) testClassifier(w http.ResponseWriter, r *http.Request) {
 		ElapsedMillis  int64              `json:"elapsed_ms"`
 	}{Check: check}
 	if input.AlwaysReview || check.Ad == classifier.Unsure {
-		review, err := m.deps.Classifier.Review(ctx, input.Text, input.Name, input.Bio)
+		review, err := m.deps.Classifier.Review(ctx, input.Text, input.Name, input.Bio, func() bool { return true })
 		if err != nil {
 			m.logClassifier(r, "review", err)
 			response.IsReviewFailed = true

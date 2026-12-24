@@ -357,7 +357,7 @@ type lookupResult struct {
 func startLookup(ctx context.Context, q heldQueue) <-chan lookupResult {
 	out := make(chan lookupResult, 1)
 	go func() {
-		member, info, _ := lookupApplicant(ctx, q, fixtureChatID, 5)
+		member, info, _ := lookupUser(ctx, q, fixtureChatID, 5)
 		out <- lookupResult{member, info}
 	}()
 	return out
@@ -477,7 +477,7 @@ func TestApplicantLookupKeepsReadyResultsWhenCanceled(t *testing.T) {
 	sdk := applicantSDK(t)
 	for range 100 {
 		ctx, cancel := context.WithCancel(t.Context())
-		member, _, _ := lookupApplicant(ctx, finishThenCancel{t, sdk, cancel}, fixtureChatID, 5)
+		member, _, _ := lookupUser(ctx, finishThenCancel{t, sdk, cancel}, fixtureChatID, 5)
 		cancel()
 		if member == nil {
 			t.Fatal("lookup dropped a membership that finished before it was canceled")

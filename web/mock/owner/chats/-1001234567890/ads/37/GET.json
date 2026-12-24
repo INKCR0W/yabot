@@ -1,0 +1,24 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "record": {
+      "id": 37,
+      "user_id": 7000000002,
+      "name": "Lee Sample",
+      "text": "代开各类票据，诚信合作",
+      "kind": "ad",
+      "source": "model",
+      "message": "deleted",
+      "member": "banned",
+      "dismissed": false,
+      "sent_at": 1796630700000
+    },
+    "profile": {
+      "first_name": "Lee",
+      "last_name": "Sample",
+      "status": "kicked"
+    },
+    "blacklisted": true
+  }
+}

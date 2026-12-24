@@ -195,6 +195,36 @@ it("shows the applicants in verification on the join requests entry", async () =
   }
 });
 
+it.each([
+  ["an owner, with today's count", "owner", 3, settingsText().adsToday(3)],
+  ["an owner, without a count when there is none today", "owner", 0, undefined],
+  ["a manager", "manager", 3, settingsText().adsToday(3)],
+] as const)("shows the ad records entry to %s", async (_name, role, adsToday, subtitle) => {
+  const text = settingsText();
+  resetStack([{ kind: "home" }, { kind: "chat", chatID: 1 }]);
+  hooks.origin = stack.value[1]!.id;
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(path.endsWith("/members") ? { count: 0 }
+    : path.endsWith("/settings") ? settings : { ...detail, role, ads_today: adsToday })));
+  const records = () => findAll(findAll(renderChat(1), Section).find(section => section.props.header === text.recordsAndLists), Cell);
+  await vi.waitFor(() => expect(records().map(cell => cell.props.title)).toEqual([text.applications, text.adRecords, text.blacklist]));
+  expect(records()[1]!.props.subtitle).toBe(subtitle);
+  (records()[1]!.props.onClick as () => void)();
+  expect(stack.value[2]!.page).toEqual({ kind: "ads", chatID: 1 });
+});
+
+it("names the settings it can copy, but not the access settings", async () => {
+  resetStack([{ kind: "home" }, { kind: "chat", chatID: 1 }]);
+  hooks.origin = stack.value[1]!.id;
+  const spec = (feature: string, title: string) => ({ feature, title, groups: [], fields: [], values: {}, etag: "\"e1\"" });
+  const specs = [spec("guard", "Verification"), spec("ads", "Ad blocking"), spec("commands", "Commands"), spec("access", "Access")];
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(path.endsWith("/members") ? { count: 0 }
+    : path.endsWith("/settings") ? { schema_version: 1, specs } : detail)));
+  const copy = () => findAll(renderChat(1), Cell).find(cell => cell.props.title === settingsText().copySettings);
+  await vi.waitFor(() => expect(copy()).toBeDefined());
+  (copy()!.props.onClick as () => void)();
+  expect(stack.value[2]!.page).toEqual({ kind: "copySettings", chatID: 1, titles: ["Verification", "Ad blocking", "Commands"] });
+});
+
 it("groups the entries by what they do", async () => {
   const text = settingsText();
   const spec = (feature: string) => ({ feature, title: feature, groups: [], fields: [], values: {}, etag: "\"e1\"" });

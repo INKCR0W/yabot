@@ -714,7 +714,8 @@ button.settings-cell:active {
 
 .app-filter {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   margin: 0.75rem 0.75rem 0;
   padding: 0.1875rem;
   border-radius: 0.75rem;

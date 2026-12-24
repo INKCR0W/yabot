@@ -1,0 +1,33 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [
+      {
+        "id": 40,
+        "user_id": 7000000003,
+        "name": "小满",
+        "text": "有需要的看我主页",
+        "kind": "unsure",
+        "source": "model",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796704800000
+      },
+      {
+        "id": 31,
+        "user_id": 7000000011,
+        "name": "小北",
+        "text": "这个比官方便宜，我一直在用",
+        "kind": "unsure",
+        "source": "review",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796539500000
+      }
+    ],
+    "next": "",
+    "retention_days": 7
+  }
+}

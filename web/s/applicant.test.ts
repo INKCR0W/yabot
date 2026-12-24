@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   avatarLetter, avatarURL, birthdateText, blacklistAction, currentApplication, dcText, fullName, languageText, memberStatusText,
-  ratingText, requestedText,
+  ratingText,
 } from "./applicant";
 import type { Application } from "./applications";
 
@@ -95,12 +95,6 @@ describe("profile values", () => {
   it("shows just the tag when the language has no name or the tag is invalid", () => {
     expect(languageText("xx-yy", "en")).toBe("xx-yy");
     expect(languageText("not a tag", "zh")).toBe("not a tag");
-  });
-
-  it("labels the request time with the day and the clock time", () => {
-    expect(requestedText(new Date(2026, 11, 8, 9, 5).getTime(), now, "zh")).toBe("今天 09:05");
-    expect(requestedText(new Date(2026, 11, 7, 23, 40).getTime(), now, "en")).toBe("Yesterday 23:40");
-    expect(requestedText(new Date(2026, 11, 2, 14, 32).getTime(), now, "zh")).toBe("12月2日 14:32");
   });
 });
 

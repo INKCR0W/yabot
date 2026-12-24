@@ -9,6 +9,7 @@ import { resetStack, stack } from "../store";
 import { settingsText } from "../text";
 import { ApplicantSheet } from "./applicant";
 import { ApplicationsPage } from "./applications";
+import { RecordsPage } from "./records";
 
 // Renders a component by calling it, keeping hook state between calls; an effect runs again when its dependencies change.
 const hooks = vi.hoisted(() => {
@@ -113,9 +114,14 @@ afterEach(() => {
 
 const entry = (id: number, status = "approved"): Application => ({ id, status, reason: "", requested_at: 1796709900000 + id });
 
-function renderPage(canEditSettings = true, initialFilter?: ApplicationFilter) {
+function pageTree(canEditSettings = true, initialFilter?: ApplicationFilter) {
   hooks.next = 0;
-  const page = ApplicationsPage({ chatID: 1, canEditSettings, initialFilter });
+  const { props } = ApplicationsPage({ chatID: 1, canEditSettings, initialFilter });
+  return RecordsPage(props as Parameters<typeof RecordsPage>[0]);
+}
+
+function renderPage(canEditSettings = true, initialFilter?: ApplicationFilter) {
+  const page = pageTree(canEditSettings, initialFilter);
   const list = findAll(page, vnode => "pager" in vnode.props)[0]!;
   const rows = (list.type as (props: unknown) => unknown)(list.props);
   return {
@@ -223,12 +229,9 @@ it("passes the saved name to the applicant's details", async () => {
   renderPage();
   requests[0]!.answer(200, { entries: [{ ...entry(1), name: "Dana" }], next: "", retention_days: 30 });
   await settled();
-  hooks.next = 0;
-  const list = findAll(ApplicationsPage({ chatID: 1, canEditSettings: true, initialFilter: undefined }), vnode => "pager" in vnode.props)[0]!;
+  const list = findAll(pageTree(), vnode => "pager" in vnode.props)[0]!;
   (list.props.onOpen as (opened: Application, row: unknown) => void)({ ...entry(1), name: "Dana" }, { focus: () => {} });
-  hooks.next = 0;
-  const page = ApplicationsPage({ chatID: 1, canEditSettings: true, initialFilter: undefined });
-  expect(findAll(page, vnode => vnode.type === ApplicantSheet)[0]!.props.listName).toBe("Dana");
+  expect(findAll(pageTree(), vnode => vnode.type === ApplicantSheet)[0]!.props.listName).toBe("Dana");
 });
 
 it("tells an empty filter from having no records at all", async () => {

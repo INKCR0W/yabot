@@ -1,0 +1,21 @@
+{
+  "status": 200,
+  "body": {
+    "entries": [
+      {
+        "id": 41,
+        "user_id": 7000000001,
+        "name": "Mika Example",
+        "text": "线上兼职日结，名额不多，私聊我",
+        "kind": "ad",
+        "source": "review",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796707260000
+      }
+    ],
+    "next": "",
+    "retention_days": 7
+  }
+}

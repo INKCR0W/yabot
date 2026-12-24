@@ -44,7 +44,7 @@ func (c *Console) readApplications(r *http.Request, chatID int64, _ authz.Grant)
 		return nil, errBadRequest
 	}
 	search := query.Get("search")
-	if !utf8.ValidString(search) || utf8.RuneCountInString(search) > maxSearchRunes {
+	if !validSearch(search) {
 		return nil, errBadRequest
 	}
 	entries, next, err := c.deps.Applications.Applications(r.Context(), chatID, contract.ApplicationQuery{
@@ -59,4 +59,8 @@ func (c *Console) readApplications(r *http.Request, chatID int64, _ authz.Grant)
 		page.Entries = append(page.Entries, toApplicationEntry(entry))
 	}
 	return func(authz.Grant) any { return page }, nil
+}
+
+func validSearch(search string) bool {
+	return utf8.ValidString(search) && utf8.RuneCountInString(search) <= maxSearchRunes
 }

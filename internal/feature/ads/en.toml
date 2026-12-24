@@ -1,0 +1,16 @@
+[settings]
+title = "Ad blocking"
+scope = "What to check"
+handling = "What to do"
+enabled = "Block ads"
+messages = "Messages checked per person"
+messages_help = "After that they are no longer checked, until they leave and come back. Admins are not checked."
+on_adult = "When adult content is found"
+allow = "Allow"
+record = "Record only"
+review = "Ask an AI service when unsure"
+review_help = "Sends the message and the sender’s name and bio to a third-party AI service. When off, unsure messages are only recorded."
+
+[summary]
+disabled = "Off"
+record = "Record only"

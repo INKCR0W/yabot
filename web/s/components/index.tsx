@@ -30,7 +30,8 @@ type CellProps = {
   subtitle?: ComponentChildren;
   value?: ComponentChildren;
   chevron?: boolean;
-  ellipsis?: boolean;
+  // Cuts the title to one line; "all" also cuts the subtitle.
+  ellipsis?: boolean | "all";
   tone?: "link" | "danger";
   disabled?: boolean;
   // Marks the selected item in a list of choices for screen readers.
@@ -46,7 +47,9 @@ export function Cell({ class: className, title, subtitle, value, chevron, ellips
         <span class={ellipsis ? "settings-cell-title settings-ellipsis" : "settings-cell-title"} data-tone={tone}>
           {title}
         </span>
-        {subtitle != null && <span class="settings-cell-subtitle">{subtitle}</span>}
+        {subtitle != null && (
+          <span class={ellipsis === "all" ? "settings-cell-subtitle settings-ellipsis" : "settings-cell-subtitle"}>{subtitle}</span>
+        )}
       </span>
       {value != null && <span class="settings-cell-value">{value}</span>}
       {chevron && <span class="settings-cell-chevron"><ChevronRight /></span>}

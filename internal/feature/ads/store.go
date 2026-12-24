@@ -1,0 +1,89 @@
+package ads
+
+import (
+	"database/sql"
+	_ "embed"
+	"fmt"
+	"time"
+
+	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/contract"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+func Migrations() []store.Migration {
+	return []store.Migration{{Component: feature, Version: 1, SQL: schemaSQL}}
+}
+
+const (
+	keepRecords       = contract.AdRetentionDays * 24 * time.Hour
+	maxRecordsPerChat = 2000
+	maxRecordRunes    = 1000
+)
+
+type messageState string
+
+const messageKept messageState = "kept"
+
+type memberState string
+
+const memberUntouched memberState = "none"
+
+type record struct {
+	message
+	kind         kind
+	source       source
+	messageState messageState
+	memberState  memberState
+}
+
+// insertRecord skips a message that is already recorded, which happens when an update is delivered again after a crash.
+func insertRecord(r record, valid func() bool) store.Op {
+	return func(tx *sql.Tx) error {
+		if !valid() {
+			return nil
+		}
+		if _, err := tx.Exec(`INSERT INTO ad_records
+			(chat_id, user_id, message_id, sent_at, name, username, text, kind, source, message_state, member_state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
+			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.name, r.username, truncate(r.text, maxRecordRunes),
+			string(r.kind), string(r.source), string(r.messageState), string(r.memberState)); err != nil {
+			return fmt.Errorf("insert ad record: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM ad_records WHERE chat_id = ?1 AND (sent_at, id) <= (
+			SELECT sent_at, id FROM ad_records WHERE chat_id = ?1 ORDER BY sent_at DESC, id DESC LIMIT 1 OFFSET ?2
+		)`, r.chatID, maxRecordsPerChat); err != nil {
+			return fmt.Errorf("trim ad records: %w", err)
+		}
+		return nil
+	}
+}
+
+func truncate(text string, limit int) string {
+	runes := 0
+	for i := range text {
+		if runes == limit {
+			return text[:i]
+		}
+		runes++
+	}
+	return text
+}
+
+func expireRecords(now func() time.Time) func(*sql.Tx, int) (int, error) {
+	return func(tx *sql.Tx, limit int) (int, error) {
+		return deleteRows(tx, `DELETE FROM ad_records WHERE id IN (SELECT id FROM ad_records WHERE sent_at < ? LIMIT ?)`,
+			now().Add(-keepRecords).Unix(), limit)
+	}
+}
+
+func deleteRows(tx *sql.Tx, query string, args ...any) (int, error) {
+	result, err := tx.Exec(query, args...)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := result.RowsAffected()
+	return int(rows), err
+}

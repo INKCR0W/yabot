@@ -1,11 +1,10 @@
 import type { Language } from "../shared/lang";
-import { clockText, dayLabel } from "./applications";
 import type { Application } from "./applications";
 
 export type MemberStatus = "creator" | "administrator" | "member" | "restricted" | "left" | "kicked";
 
 // Looked up from Telegram when the sheet opens; any field may be missing.
-export type ApplicantProfile = {
+export type UserProfile = {
   first_name?: string;
   last_name?: string;
   // As Telegram lists them; the first one is used for the avatar and the link.
@@ -30,7 +29,7 @@ export type ApplicantDetail = {
   id: number;
   applications: Application[];
   retention_days: number;
-  profile: ApplicantProfile | null;
+  profile: UserProfile | null;
   // Whether the applicant is on this group's blacklist.
   blacklisted: boolean;
 };
@@ -85,7 +84,7 @@ const copy = {
   },
 };
 
-export function fullName(profile: Pick<ApplicantProfile, "first_name" | "last_name">): string {
+export function fullName(profile: Pick<UserProfile, "first_name" | "last_name">): string {
   return [profile.first_name, profile.last_name].filter(Boolean).join(" ");
 }
 
@@ -111,14 +110,14 @@ export function untilText(until: number, now: Date, lang: Language): string {
   return formatDate(date, date.getFullYear() !== now.getFullYear(), lang);
 }
 
-export function birthdateText({ day, month, year }: NonNullable<ApplicantProfile["birthdate"]>, lang: Language): string {
+export function birthdateText({ day, month, year }: NonNullable<UserProfile["birthdate"]>, lang: Language): string {
   // A leap year, so 29 February without a year stays a valid date.
   return formatDate(new Date(year ?? 2000, month - 1, day), year !== undefined, lang);
 }
 
 // The applicant's standing in the group; danger when they are no longer in it.
 export function memberStatusText(
-  { status, until, title }: Pick<ApplicantProfile, "status" | "until" | "title">,
+  { status, until, title }: Pick<UserProfile, "status" | "until" | "title">,
   now: Date,
   lang: Language,
 ): { text: string; danger: boolean } | undefined {
@@ -157,10 +156,6 @@ export function languageText(tag: string, lang: Language): string {
     return tag;
   }
   return name && name.toLowerCase() !== tag.toLowerCase() ? `${name} · ${tag}` : tag;
-}
-
-export function requestedText(time: number, now: Date, lang: Language): string {
-  return `${dayLabel(time, now, lang)} ${clockText(time)}`;
 }
 
 // Finds the opened row in the fresh history. The list may be older than the

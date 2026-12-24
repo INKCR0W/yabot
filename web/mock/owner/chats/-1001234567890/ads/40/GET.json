@@ -1,0 +1,36 @@
+[
+  {
+    "status": 503,
+    "delay": 600,
+    "body": {
+      "error": {
+        "code": "busy",
+        "message": "服务器繁忙，请稍后再试。"
+      }
+    }
+  },
+  {
+    "status": 200,
+    "delay": 600,
+    "body": {
+      "record": {
+        "id": 40,
+        "user_id": 7000000003,
+        "name": "小满",
+        "text": "有需要的看我主页",
+        "kind": "unsure",
+        "source": "model",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796704800000
+      },
+      "profile": {
+        "first_name": "小满",
+        "status": "member",
+        "bio": "更多内容见频道"
+      },
+      "blacklisted": false
+    }
+  }
+]

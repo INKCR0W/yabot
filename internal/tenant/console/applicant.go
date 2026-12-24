@@ -18,8 +18,8 @@ import (
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
 
-// applicantProfile is looked up live for display only; it must never be stored or logged.
-type applicantProfile struct {
+// userProfile is looked up live for display only; it must never be stored or logged.
+type userProfile struct {
 	FirstName    string        `json:"first_name,omitempty"`
 	LastName     string        `json:"last_name,omitempty"`
 	Usernames    []string      `json:"usernames,omitempty"`
@@ -51,7 +51,7 @@ type applicantDetail struct {
 	Applications  []applicationEntry `json:"applications"`
 	RetentionDays int                `json:"retention_days"`
 	Blacklisted   bool               `json:"blacklisted"`
-	Profile       *applicantProfile  `json:"profile"`
+	Profile       *userProfile       `json:"profile"`
 }
 
 // readApplicant answers only for users with an application in this chat, so the endpoint cannot be used to read
@@ -73,17 +73,17 @@ func (c *Console) readApplicant(r *http.Request, chatID int64, _ authz.Grant) (v
 	for i, entry := range history {
 		detail.Applications[i] = toApplicationEntry(entry)
 	}
-	member, info, memberResult := lookupApplicant(r.Context(), c.deps.Sender, chatID, userID)
+	member, info, memberResult := lookupUser(r.Context(), c.deps.Sender, chatID, userID)
 	c.reportMigration(chatID, []peerlist.NameResult{{Result: memberResult}})
 	detail.Profile = buildProfile(member, info)
 	detail.Blacklisted = c.deps.Lists.Listed(peerlist.Blacklist, chatID, userID)
 	return func(authz.Grant) any { return detail }, nil
 }
 
-// lookupApplicant runs getChatMember in the chat and getChat for the user concurrently as Interactive requests
+// lookupUser runs getChatMember in the chat and getChat for the user concurrently as Interactive requests
 // without retries, sharing one deadline. A lookup that failed or had not finished in time yields nil; the
 // membership result is returned for migration reports and is zero when that lookup did not finish.
-func lookupApplicant(ctx context.Context, q interface{ Enqueue(sender.Request) error }, chatID, userID int64) (
+func lookupUser(ctx context.Context, q interface{ Enqueue(sender.Request) error }, chatID, userID int64) (
 	member *models.ChatMember, info *models.ChatFullInfo, memberResult sender.Result) {
 	type finished struct {
 		method string
@@ -159,11 +159,11 @@ func lookupApplicant(ctx context.Context, q interface{ Enqueue(sender.Request) e
 
 // buildProfile prefers getChat for names, which also lists every active username; the membership lookup adds the
 // status in the chat and the fields only User objects carry. It is nil when neither lookup succeeded.
-func buildProfile(member *models.ChatMember, info *models.ChatFullInfo) *applicantProfile {
+func buildProfile(member *models.ChatMember, info *models.ChatFullInfo) *userProfile {
 	if member == nil && info == nil {
 		return nil
 	}
-	var p applicantProfile
+	var p userProfile
 	if member != nil {
 		if user := peerlist.MemberUser(member); user != nil {
 			p.FirstName, p.LastName = user.FirstName, user.LastName

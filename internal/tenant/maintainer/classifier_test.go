@@ -27,7 +27,7 @@ func (c *classifierFixture) Check(ctx context.Context, text string) (classifier.
 	return c.check, c.checkErr
 }
 
-func (c *classifierFixture) Review(ctx context.Context, text, name, bio string) (classifier.Result, error) {
+func (c *classifierFixture) Review(ctx context.Context, text, name, bio string, _ func() bool) (classifier.Result, error) {
 	c.called(ctx, "review "+text+"/"+name+"/"+bio)
 	return c.review, c.reviewErr
 }

@@ -79,8 +79,10 @@ type Deps struct {
 	Summarizers []contract.Summarizer
 	// Applications may be called concurrently.
 	Applications contract.ApplicationLog
-	Stats        contract.StatsReader
-	UserErasers  []contract.UserEraser
+	// Ads is nil without a classifier service, which leaves out its routes. It may be called concurrently.
+	Ads         contract.AdLog
+	Stats       contract.StatsReader
+	UserErasers []contract.UserEraser
 	// Maintainer is the maintainer service's IsMaintainer; it may be called concurrently.
 	Maintainer func(userID int64) bool
 	// HasClassifier shows maintainers the page for testing the classifier service.
@@ -150,6 +152,11 @@ func (c *Console) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/chats/{id}/applicants/{user_id}", Handler: c.withView(authz.Read, c.readApplicant)},
 		{Method: http.MethodGet, Path: "/chats/{id}/members", Handler: c.withView(authz.Read, c.readMembers)},
 		{Method: http.MethodGet, Path: "/chats/{id}/admins", Handler: c.withView(authz.View, c.readAdmins)},
+	}
+	if c.deps.Ads != nil {
+		routes = append(routes,
+			api.Route{Method: http.MethodGet, Path: "/chats/{id}/ads", Handler: c.withView(authz.Read, c.readAds)},
+			api.Route{Method: http.MethodGet, Path: "/chats/{id}/ads/{ad_id}", Handler: c.withView(authz.Read, c.readAd)})
 	}
 	for _, list := range [...]struct {
 		kind       peerlist.Kind

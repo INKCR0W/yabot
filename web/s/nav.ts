@@ -11,9 +11,11 @@ export type Page =
   | { kind: "chat"; chatID: number }
   // Only the top page is mounted, so form lives in the entry to outlast pages opened above it.
   | { kind: "feature"; chatID: number; spec: RenderedSpec; form: Signal<FormState> }
-  | { kind: "copySettings"; chatID: number }
+  // titles names the settings that are copied.
+  | { kind: "copySettings"; chatID: number; titles: string[] }
   | { kind: "lists"; chatID: number; list: ListKind }
   | { kind: "applications"; chatID: number; canEditSettings: boolean; filter?: ApplicationFilter }
+  | { kind: "ads"; chatID: number }
   | { kind: "claim"; chatID: number }
   | { kind: "purged" }
   | { kind: "myData" }

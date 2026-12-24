@@ -21,6 +21,7 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
+	"github.com/INKCR0W/yabot/internal/feature/ads"
 	"github.com/INKCR0W/yabot/internal/platform/config"
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
@@ -74,6 +75,8 @@ func TestAssembledUserErasure(t *testing.T) {
 		{"SELECT count(*) FROM peer_lists WHERE chat_id=-102 AND list='blacklist' AND peer_id=42", 1},
 		{"SELECT count(*) FROM peer_lists WHERE list='managers' AND peer_id=42", 1},
 		{"SELECT count(*) FROM peer_lists WHERE list='admins'", 0},
+		{"SELECT count(*) FROM ad_records", 0},
+		{"SELECT count(*) FROM ad_passed", 0},
 	} {
 		var got int
 		if err := db.Read().QueryRowContext(ctx, tc.query).Scan(&got); err != nil {
@@ -135,6 +138,7 @@ func startErasureService(t *testing.T) (*store.Store, *chats.Chats, *httptest.Se
 	var view *chats.Chats
 	var registry *settings.Registry
 	var preferences *prefs.Prefs
+	var messages *ads.Ads
 	for _, component := range components {
 		switch c := component.(type) {
 		case *obs.Admin, *janitor.Janitor:
@@ -148,6 +152,9 @@ func startErasureService(t *testing.T) (*store.Store, *chats.Chats, *httptest.Se
 			if erasureGatePointer(t, preferences, "deps", "Erasure") != gate {
 				t.Fatal("prefs and chats use different erasure gates")
 			}
+			if erasureGatePointer(t, messages, "deps", "Erasure") != gate {
+				t.Fatal("ads and chats use different erasure gates")
+			}
 			server := httptest.NewServer(c.Handler())
 			t.Cleanup(server.Close)
 			return db, view, server, token
@@ -157,6 +164,8 @@ func startErasureService(t *testing.T) (*store.Store, *chats.Chats, *httptest.Se
 			registry = c
 		case *prefs.Prefs:
 			preferences = c
+		case *ads.Ads:
+			messages = c
 		}
 		if err := component.Start(t.Context()); err != nil {
 			t.Fatalf("start %s: %v", component.Name(), err)
@@ -209,6 +218,9 @@ func seedErasureData(tx *sql.Tx) error {
             VALUES(-101,42,'pm_test','presented',0,0,2,2,2000,3000,(unixepoch()+300)*1000,'','',0,1,'private',42);
         INSERT INTO guard_history(chat_id,user_id,query_hash,req_date,update_id,result,reason,recv_at,closed_at)
             VALUES(-101,42,zeroblob(16),1,1,'approved','verified',1000,1500);
+        INSERT INTO ad_records(chat_id,user_id,message_id,sent_at,name,username,text,kind,source,message_state,member_state)
+            VALUES(-101,42,1,unixepoch(),'','','text','ad','model','kept','none');
+        INSERT INTO ad_passed(chat_id,user_id) VALUES(-101,42);
         CREATE TRIGGER guard_first BEFORE DELETE ON guard_history
         WHEN NOT EXISTS (SELECT 1 FROM chats WHERE owner_id=OLD.user_id)
           OR NOT EXISTS (SELECT 1 FROM chat_settings WHERE updated_by=OLD.user_id)

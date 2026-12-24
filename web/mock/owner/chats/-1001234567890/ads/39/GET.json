@@ -1,0 +1,20 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "record": {
+      "id": 39,
+      "user_id": 7000000004,
+      "name": "Dana Reyes",
+      "text": "招募线上文员，工作时间自由，在家就能做。\n\n要求：\n1. 年满十八岁\n2. 会用手机打字\n3. 每天能抽出两小时\n\n待遇日结，绝不拖欠，名额只剩最后三个，想做的尽快私聊我，备注“文员”。\n\n报名链接：https://example.com/join/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "kind": "ad",
+      "source": "model",
+      "message": "kept",
+      "member": "none",
+      "dismissed": false,
+      "sent_at": 1796692440000
+    },
+    "profile": null,
+    "blacklisted": false
+  }
+}

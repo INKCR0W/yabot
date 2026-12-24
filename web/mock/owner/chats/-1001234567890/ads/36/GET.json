@@ -1,0 +1,22 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "record": {
+      "id": 36,
+      "user_id": 7000000006,
+      "text": "低价换汇，秒到账",
+      "kind": "ad",
+      "source": "model",
+      "message": "deleted",
+      "member": "none",
+      "dismissed": false,
+      "sent_at": 1796629920000
+    },
+    "profile": {
+      "first_name": "示例用户甲",
+      "status": "left"
+    },
+    "blacklisted": false
+  }
+}

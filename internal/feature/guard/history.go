@@ -12,6 +12,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/INKCR0W/yabot/internal/tenant/recordlist"
 )
 
 const statusVerifying = "verifying"
@@ -27,23 +28,6 @@ WHERE chat_id > ? ORDER BY chat_id, recv_at LIMIT 1`
 func activeApplicationsSQL(search string) string {
 	return `SELECT user_id, recv_at, mode, name, username FROM guard_sessions
 WHERE chat_id = ?` + search + ` ORDER BY recv_at DESC, user_id DESC`
-}
-
-// applicantSearch returns the condition for contract.ApplicationQuery.Search and its arguments.
-func applicantSearch(search string) (condition string, args []any) {
-	text := strings.TrimSpace(search)
-	if text == "" {
-		return "", nil
-	}
-	username := strings.TrimPrefix(text, "@")
-	if username == "" {
-		username = text // An empty string is part of every username.
-	}
-	condition, args = `instr(lower(name), lower(?)) OR instr(lower(username), lower(?))`, []any{text, username}
-	if id, err := strconv.ParseUint(text, 10, 63); err == nil {
-		condition, args = condition+` OR user_id = ?`, append(args, int64(id))
-	}
-	return ` AND (` + condition + `)`, args
 }
 
 func closedApplicationsSQL(filter contract.ApplicationFilter, search string) string {
@@ -64,12 +48,9 @@ WHERE chat_id = ? AND (recv_at, id) < (?, ?)` + condition + search + ` ORDER BY 
 
 // Applications reads committed rows only.
 func (g *Guard) Applications(ctx context.Context, chatID int64, query contract.ApplicationQuery) ([]contract.Application, string, error) {
-	at, id := int64(math.MaxInt64), int64(math.MaxInt64)
-	if query.Before != "" {
-		var ok bool
-		if at, id, ok = parseHistoryCursor(query.Before); !ok {
-			return nil, "", contract.ErrInvalidCursor
-		}
+	before, err := recordlist.ParseCursor(query.Before)
+	if err != nil {
+		return nil, "", err
 	}
 	// One transaction keeps an application that closes mid-read from appearing both active and closed.
 	tx, err := g.deps.Store.Read().BeginTx(ctx, nil)
@@ -78,7 +59,7 @@ func (g *Guard) Applications(ctx context.Context, chatID int64, query contract.A
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	search, searchArgs := applicantSearch(query.Search)
+	search, searchArgs := recordlist.Search(query.Search)
 	var entries []contract.Application
 	if query.Before == "" && (query.Filter == "" || query.Filter == contract.OtherApplications) {
 		err := readRows(ctx, tx, "guard applications", activeApplicationsSQL(search), scanActiveApplication, func(a contract.Application) error {
@@ -90,9 +71,9 @@ func (g *Guard) Applications(ctx context.Context, chatID int64, query contract.A
 		}
 	}
 
-	var last historyCursor
+	var last recordlist.Cursor
 	closed := 0
-	args := append([]any{chatID, at, id}, searchArgs...)
+	args := append([]any{chatID, before.At, before.ID}, searchArgs...)
 	err = readRows(ctx, tx, "guard history", closedApplicationsSQL(query.Filter, search), scanClosedApplication, func(row closedApplication) error {
 		if closed++; closed > query.Limit {
 			return nil
@@ -184,29 +165,9 @@ func (g *Guard) RetentionDays(chatID int64) int {
 	return days
 }
 
-type historyCursor struct{ at, id int64 }
-
-func (c historyCursor) String() string {
-	return strconv.FormatInt(c.at, 10) + "." + strconv.FormatInt(c.id, 10)
-}
-
-// parseHistoryCursor accepts only the canonical form produced by historyCursor.
-func parseHistoryCursor(s string) (at, id int64, ok bool) {
-	head, tail, found := strings.Cut(s, ".")
-	if !found {
-		return 0, 0, false
-	}
-	at, errAt := strconv.ParseInt(head, 10, 64)
-	id, errID := strconv.ParseInt(tail, 10, 64)
-	if errAt != nil || errID != nil || at < 0 || id <= 0 || (historyCursor{at, id}).String() != s {
-		return 0, 0, false
-	}
-	return at, id, true
-}
-
 type closedApplication struct {
 	contract.Application
-	cursor historyCursor
+	cursor recordlist.Cursor
 }
 
 func scanActiveApplication(rows *sql.Rows) (contract.Application, error) {
@@ -226,9 +187,9 @@ func scanClosedApplication(rows *sql.Rows) (closedApplication, error) {
 	var reason Reason
 	var mode Mode
 	var opened sql.NullBool
-	if err := rows.Scan(&row.cursor.id, &row.UserID, &result, &reason, &row.cursor.at, &mode, &row.ClientError,
+	if err := rows.Scan(&row.cursor.ID, &row.UserID, &result, &reason, &row.cursor.At, &mode, &row.ClientError,
 		&row.Name, &row.Username, &opened); err != nil {
-		return closedApplication{}, fmt.Errorf("decode guard history %d for application list", row.cursor.id)
+		return closedApplication{}, fmt.Errorf("decode guard history %d for application list", row.cursor.ID)
 	}
 	row.Status, row.Reason = applicationStatus(result, reason)
 	if row.Reason == string(ReasonTimeout) && opened.Valid {
@@ -237,7 +198,7 @@ func scanClosedApplication(rows *sql.Rows) (closedApplication, error) {
 			row.Reason = contract.TimeoutOpened
 		}
 	}
-	row.RequestedAt, row.Mode = time.UnixMilli(row.cursor.at).UTC(), mode.String()
+	row.RequestedAt, row.Mode = time.UnixMilli(row.cursor.At).UTC(), mode.String()
 	return row, nil
 }
 

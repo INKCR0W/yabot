@@ -41,7 +41,7 @@ func TestRequestsAndAnswers(t *testing.T) {
 	if want := (call{"POST", "/v1/check", "application/json", `{"text":"say \"hi\""}`}); got != want {
 		t.Errorf("check request = %+v, want %+v", got, want)
 	}
-	if result, err := client.Review(t.Context(), "text", "Mika", "bio"); err != nil || result != want {
+	if result, err := client.Review(t.Context(), "text", "Mika", "bio", always); err != nil || result != want {
 		t.Fatalf("Review = %+v, %v", result, err)
 	}
 	if want := (call{"POST", "/v1/review", "application/json", `{"text":"text","name":"Mika","bio":"bio"}`}); got != want {
@@ -114,7 +114,7 @@ func TestReviewWithoutAIServiceIsNotAnOutage(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, body)
 		})
-		if _, err := client.Review(t.Context(), "text", "", ""); err == nil || errors.Is(err, ErrReviewDisabled) != want {
+		if _, err := client.Review(t.Context(), "text", "", "", always); err == nil || errors.Is(err, ErrReviewDisabled) != want {
 			t.Errorf("answer %q: Review = %v, want ErrReviewDisabled: %t", body, err, want)
 		}
 	}
@@ -163,7 +163,7 @@ func TestConcurrentRequestsAreLimited(t *testing.T) {
 		// Reviews have their own limit and do not wait for checks.
 		for range 2 * maxReviews {
 			go func() {
-				_, err := client.Review(ctx, "text", "", "")
+				_, err := client.Review(ctx, "text", "", "", always)
 				done <- err
 			}()
 		}
@@ -184,6 +184,37 @@ func TestConcurrentRequestsAreLimited(t *testing.T) {
 	})
 }
 
+func TestReviewIsNotSentOnceStale(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Int32
+		client := blocked(&started)
+		others, cancel := context.WithCancel(t.Context())
+		for range maxReviews {
+			go func() { _, _ = client.Review(others, "text", "", "", always) }()
+		}
+		synctest.Wait()
+		var isStale atomic.Bool
+		done := make(chan error, 1)
+		go func() {
+			_, err := client.Review(t.Context(), "text", "", "", func() bool { return !isStale.Load() })
+			done <- err
+		}()
+		synctest.Wait()
+		isStale.Store(true)
+		cancel()
+		if err := <-done; !errors.Is(err, ErrStale) {
+			t.Errorf("Review = %v, want ErrStale", err)
+		}
+		if n := started.Load(); n != maxReviews {
+			t.Errorf("%d reviews sent, want %d", n, maxReviews)
+		}
+		synctest.Wait()
+		if n := len(client.reviews); n != 0 {
+			t.Errorf("%d review slots still taken", n)
+		}
+	})
+}
+
 func TestRequestsTimeOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var started atomic.Int32
@@ -193,7 +224,7 @@ func TestRequestsTimeOut(t *testing.T) {
 			want time.Duration
 		}{
 			"check":  {func() error { _, err := client.Check(t.Context(), "text"); return err }, checkTimeout},
-			"review": {func() error { _, err := client.Review(t.Context(), "text", "", ""); return err }, reviewTimeout},
+			"review": {func() error { _, err := client.Review(t.Context(), "text", "", "", always); return err }, reviewTimeout},
 			"health": {func() error { _, err := client.Health(t.Context()); return err }, healthTimeout},
 		} {
 			start := time.Now()

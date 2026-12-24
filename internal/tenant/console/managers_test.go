@@ -62,6 +62,7 @@ func newManagerFixture(t *testing.T, granted *grantedAccess, status *string) (*c
 			return contract.Summary{Feature: "guard", Title: "Verification"}, true
 		})}
 		d.Applications = fixtureApplications{days: 30, history: applicantHistory(nil)}
+		d.Ads = fixtureAds{records: sampleAds}
 		authorizer, err := authz.New(authz.Deps{Chats: d.Chats.(fixtureChats), Managers: granted, Reporter: unusedReporter{}, Sender: d.Sender, Now: d.Now})
 		if err != nil {
 			t.Fatal(err)
@@ -85,6 +86,8 @@ func TestManagersReachOnlyRecordsAndTheBlacklist(t *testing.T) {
 		{http.MethodGet, detailPath + "/applications", ""},
 		{http.MethodGet, detailPath + "/applicants/5", ""},
 		{http.MethodGet, detailPath + "/names?ids=5", ""},
+		{http.MethodGet, adsPath, ""},
+		{http.MethodGet, adsPath + "/12", ""},
 		{http.MethodGet, detailPath + "/peers/5", ""},
 		{http.MethodGet, detailPath + "/blacklist", ""},
 		{http.MethodPut, detailPath + "/blacklist/5", ""},

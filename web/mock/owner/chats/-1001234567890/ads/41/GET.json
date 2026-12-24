@@ -1,0 +1,36 @@
+{
+  "status": 200,
+  "delay": 600,
+  "body": {
+    "record": {
+      "id": 41,
+      "user_id": 7000000001,
+      "name": "Mika Example",
+      "text": "线上兼职日结，名额不多，私聊我",
+      "kind": "ad",
+      "source": "review",
+      "message": "kept",
+      "member": "none",
+      "dismissed": false,
+      "sent_at": 1796707260000
+    },
+    "profile": {
+      "first_name": "Mika",
+      "last_name": "Example",
+      "is_premium": true,
+      "language": "zh-hans",
+      "status": "member",
+      "bio": "兼职咨询\n每天上午在线",
+      "birthdate": {
+        "day": 2,
+        "month": 5
+      },
+      "personal_chat": {
+        "title": "示例频道"
+      },
+      "rating": 2,
+      "dc": 5
+    },
+    "blacklisted": false
+  }
+}

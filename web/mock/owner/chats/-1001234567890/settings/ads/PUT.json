@@ -1,0 +1,12 @@
+{
+  "status": 200,
+  "body": {
+    "etag": "\"3d0b7c51e9a246f8\"",
+    "values": {
+      "enabled": true,
+      "messages": 3,
+      "on_adult": "record",
+      "review": true
+    }
+  }
+}

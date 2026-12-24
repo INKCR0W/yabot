@@ -29,6 +29,9 @@ const (
 // ErrReviewDisabled means that the service has no AI service to ask. It is not an outage.
 var ErrReviewDisabled = errors.New("classifier: no AI service is configured")
 
+// ErrStale means that the message was no longer wanted once its turn came, and was not sent.
+var ErrStale = errors.New("classifier: message is out of date")
+
 type Verdict string
 
 const (
@@ -74,14 +77,15 @@ func New(serviceURL string) *Client {
 
 // Check judges the text with the local model.
 func (c *Client) Check(ctx context.Context, text string) (Result, error) {
-	return c.classify(ctx, c.checks, checkTimeout, "/v1/check", struct {
+	return c.classify(ctx, c.checks, checkTimeout, always, "/v1/check", struct {
 		Text string `json:"text"`
 	}{text})
 }
 
 // Review also asks the AI service, which sees the sender's name and bio. It returns ErrReviewDisabled without one.
-func (c *Client) Review(ctx context.Context, text, name, bio string) (Result, error) {
-	return c.classify(ctx, c.reviews, reviewTimeout, "/v1/review", struct {
+// valid runs after the wait for a free slot, right before the message is sent.
+func (c *Client) Review(ctx context.Context, text, name, bio string, valid func() bool) (Result, error) {
+	return c.classify(ctx, c.reviews, reviewTimeout, valid, "/v1/review", struct {
 		Text string `json:"text"`
 		Name string `json:"name"`
 		Bio  string `json:"bio"`
@@ -101,7 +105,10 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	return health, nil
 }
 
-func (c *Client) classify(ctx context.Context, slots chan struct{}, timeout time.Duration, path string, input any) (Result, error) {
+func always() bool { return true }
+
+func (c *Client) classify(ctx context.Context, slots chan struct{}, timeout time.Duration, valid func() bool, path string, input any) (
+	Result, error) {
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
@@ -111,6 +118,9 @@ func (c *Client) classify(ctx context.Context, slots chan struct{}, timeout time
 	body, err := json.Marshal(input)
 	if err != nil {
 		return Result{}, fmt.Errorf("classifier %s: encode request: %w", path, err)
+	}
+	if !valid() {
+		return Result{}, ErrStale
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

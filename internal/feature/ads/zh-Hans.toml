@@ -1,0 +1,16 @@
+[settings]
+title = "广告拦截"
+scope = "检查范围"
+handling = "处理方式"
+enabled = "启用广告拦截"
+messages = "检查每人前几条消息"
+messages_help = "通过后不再检查，退群后重新计算。不检查管理员。"
+on_adult = "发现成人内容时"
+allow = "允许"
+record = "只记录"
+review = "拿不准时交给 AI 复核"
+review_help = "把这条消息和发送者的名字、简介发给第三方 AI 判断。关闭后，拿不准的消息只记录，不处理。"
+
+[summary]
+disabled = "已关闭"
+record = "只记录"

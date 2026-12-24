@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  appendPage, applicationsQuery, applicationSubtitle, dayLabel, groupByDay, modeText, reasonText, statusLabel,
-} from "./applications";
+import { applicationsQuery, applicationSubtitle, groupByDay, modeText, reasonText, statusLabel } from "./applications";
 import type { Application, ApplicationPage } from "./applications";
+import { appendPage, dayLabel } from "./records";
 
 const now = new Date(2026, 11, 8, 15, 0);
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
