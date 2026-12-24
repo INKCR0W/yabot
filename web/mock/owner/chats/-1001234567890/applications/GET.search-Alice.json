@@ -7,7 +7,7 @@
         "id": 5904417765,
         "name": "Alice",
         "status": "declined",
-        "reason": "timeout",
+        "reason": "timeout_unopened",
         "mode": "private",
         "requested_at": 1796698920000
       }

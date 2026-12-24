@@ -219,6 +219,38 @@ func TestApplicationsSearch(t *testing.T) {
 	}
 }
 
+func TestApplicationsTellWhetherATimedOutPageWasOpened(t *testing.T) {
+	r, db := newHistoryRuntime(t)
+	now := r.clock.Now()
+	for i, tc := range []struct {
+		result Result
+		reason Reason
+		opened bool
+	}{
+		{ResultDeclined, ReasonTimeout, false},
+		{ResultDeclined, ReasonTimeout, true},
+		{ResultQueued, ReasonTimeout, true},
+		{ResultDeclined, ReasonCooldown, false},
+		{ResultApproved, ReasonVerified, true},
+	} {
+		s := historySession(apiChat, int64(i+1), now.Add(-time.Duration(i)*time.Minute), tc.reason)
+		s.Opened = tc.opened
+		writeGuardOp(t, db, newSessionWrites(db).closeOp(s, tc.result, now))
+	}
+	entries, _, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range entries {
+		got = append(got, entry.Status+" "+entry.Reason)
+	}
+	want := []string{"declined timeout_unopened", "declined timeout_opened", "queued timeout_opened", "declined cooldown", "approved verified"}
+	if !slices.Equal(got, want) {
+		t.Errorf("applications = %q, want %q", got, want)
+	}
+}
+
 func TestApplicationKeepsTheNameItWasMadeWith(t *testing.T) {
 	var logs bytes.Buffer
 	r, db := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
@@ -677,7 +709,7 @@ func TestApplicantHistoryListsOneApplicantInTheChat(t *testing.T) {
 	want := []contract.Application{
 		{UserID: 5, Status: statusVerifying, RequestedAt: now.UTC(), Mode: "query"},
 		{UserID: 5, Status: "approved", Reason: "verified", RequestedAt: now.Add(-time.Hour).UTC(), Mode: "query"},
-		{UserID: 5, Status: "declined", Reason: "timeout", RequestedAt: now.Add(-2 * time.Hour).UTC(), Mode: "query"},
+		{UserID: 5, Status: "declined", Reason: contract.TimeoutUnopened, RequestedAt: now.Add(-2 * time.Hour).UTC(), Mode: "query"},
 	}
 	if !slices.EqualFunc(got, want, func(a, b contract.Application) bool { return a == b }) {
 		t.Errorf("ApplicantHistory = %+v, want the active application, then closed ones newest first, of this chat only: %+v", got, want)

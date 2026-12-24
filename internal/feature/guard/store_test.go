@@ -185,7 +185,7 @@ recv_at, closed_at) VALUES (?, ?, X'00', ?, ?, ?, ?, ?, ?)`, s.Chat, 18, s.ReqDa
 	}
 }
 
-func TestClientErrorMigrationLeavesExistingRowsEmpty(t *testing.T) {
+func TestMigrationsLeaveNewHistoryFieldsEmpty(t *testing.T) {
 	dir := storetest.TempDir(t)
 	at := time.UnixMilli(1712345678123).UTC()
 	s := Session{Chat: apiChat, User: 17, QueryID: "before upgrade", State: StateDeciding, ReqDate: 1712345678, UpdateID: 3,
@@ -196,8 +196,9 @@ recv_at, present_by, deadline, decision, reason, deciding_since, p0_ambiguous, s
 VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'query', 0)`, s.Chat, s.User, s.QueryID, s.State, s.ReqDate, s.UpdateID,
 		storedTime(s.RecvAt), storedTime(s.PresentBy), storedTime(s.Deadline), s.Decision, s.Reason, storedTime(s.DecidingSince), s.Seq)
 	execGuardSQL(t, old, `INSERT INTO guard_history (chat_id, user_id, query_hash, req_date, update_id, result, reason,
-recv_at, closed_at, mode) VALUES (?, 18, X'00', ?, ?, ?, ?, ?, ?, 'query')`, s.Chat, s.ReqDate, s.UpdateID, ResultDeclined,
-		ReasonClientFailed, at.UnixMilli(), at.UnixMilli())
+recv_at, closed_at, mode) VALUES (?, 18, X'00', ?, ?, ?, ?, ?, ?, 'query'), (?, 19, X'00', ?, ?, ?, ?, ?, ?, 'query')`,
+		s.Chat, s.ReqDate, s.UpdateID, ResultDeclined, ReasonClientFailed, at.UnixMilli(), at.UnixMilli(),
+		s.Chat, s.ReqDate, s.UpdateID, ResultDeclined, ReasonTimeout, at.UnixMilli()-1, at.UnixMilli())
 	if err := old.Stop(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -208,8 +209,9 @@ recv_at, closed_at, mode) VALUES (?, 18, X'00', ?, ?, ?, ?, ?, ?, 'query')`, s.C
 	}
 	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Store = db })
 	entries, _, err := r.g.Applications(t.Context(), apiChat, contract.ApplicationQuery{Limit: 50})
-	if err != nil || len(entries) != 2 || entries[1].Reason != string(ReasonClientFailed) || entries[1].ClientError != "" {
-		t.Fatalf("applications after upgrade = %+v, %v, want the old row without a client error", entries, err)
+	if err != nil || len(entries) != 3 || entries[1].Reason != string(ReasonClientFailed) || entries[1].ClientError != "" ||
+		entries[2].Reason != string(ReasonTimeout) {
+		t.Fatalf("applications after upgrade = %+v, %v, want the old rows without a client error or whether the page was opened", entries, err)
 	}
 }
 

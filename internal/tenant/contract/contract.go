@@ -63,6 +63,12 @@ const (
 	OtherApplications    ApplicationFilter = "other" // None of the above, active ones included.
 )
 
+// Reasons that replace the guard reason timeout when it is known whether the applicant opened the verification page.
+const (
+	TimeoutUnopened = "timeout_unopened"
+	TimeoutOpened   = "timeout_opened"
+)
+
 type ApplicationQuery struct {
 	Filter ApplicationFilter
 	// Search matches part of the name or username at the time of the request, ignoring ASCII case, or the whole
@@ -93,7 +99,7 @@ type Application struct {
 	Name, Username string
 	// Status is verifying, approved, declined, queued, missed, superseded, expired, withdrawn or failed.
 	Status string
-	// Reason is the guard reason, or chat_closed, bot_lost_rights or error when Status is failed; it may be empty.
+	// Reason is the guard reason, TimeoutUnopened, TimeoutOpened, or chat_closed, bot_lost_rights or error when Status is failed; it may be empty.
 	Reason      string
 	RequestedAt time.Time
 	// Mode is the channel the application was handled through: query or private. Status holds the outcome.

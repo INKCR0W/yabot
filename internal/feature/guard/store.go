@@ -33,6 +33,9 @@ ALTER TABLE guard_sessions ADD COLUMN username TEXT NOT NULL DEFAULT '';
 ALTER TABLE guard_history ADD COLUMN name TEXT NOT NULL DEFAULT '';
 ALTER TABLE guard_history ADD COLUMN username TEXT NOT NULL DEFAULT '';`
 
+// Whether the applicant opened the verification page. Null in records from before this column.
+const historyOpenedSQL = `ALTER TABLE guard_history ADD COLUMN opened INTEGER;`
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: "guard", Version: 1, SQL: schemaSQL},
@@ -41,6 +44,7 @@ func Migrations() []store.Migration {
 		{Component: "guard", Version: 4, SQL: dailySchemaSQL},
 		{Component: "guard", Version: 5, SQL: clientErrorSQL},
 		{Component: "guard", Version: 6, SQL: applicantNameSQL},
+		{Component: "guard", Version: 7, SQL: historyOpenedSQL},
 	}
 }
 
@@ -73,8 +77,8 @@ ON CONFLICT (chat_id, user_id) DO UPDATE SET
 const deleteSessionSQL = `DELETE FROM guard_sessions WHERE chat_id = ? AND user_id = ?`
 
 const insertHistorySQL = `INSERT INTO guard_history
-    (chat_id, user_id, query_hash, req_date, update_id, result, reason, recv_at, deadline, deciding_since, closed_at, mode, client_error, name, username)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    (chat_id, user_id, query_hash, req_date, update_id, result, reason, recv_at, deadline, deciding_since, closed_at, mode, client_error, name, username, opened)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 type sessionWrites struct {
 	upsert, delete, history, daily *store.Statement
@@ -125,7 +129,7 @@ func (w sessionWrites) insertHistory(tx *sql.Tx, s Session, result Result, close
 	hash := hashQuery(s.QueryID)
 	_, err := w.history.Exec(tx, s.Chat, s.User, hash[:], s.ReqDate, s.UpdateID, result, s.Reason,
 		storedTime(s.RecvAt), storedTime(s.Deadline), storedTime(s.DecidingSince), storedTime(closedAt), s.Mode, s.ClientError,
-		s.Name, s.Username)
+		s.Name, s.Username, s.Opened)
 	if err != nil {
 		return err
 	}

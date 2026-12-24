@@ -66,7 +66,7 @@ describe("statuses and reasons", () => {
   it("names every reason in both languages", () => {
     const reasons = [
       "verified", "blacklisted", "degraded", "disabled", "raid", "chat_limit", "verify_failed", "attempts_exhausted",
-      "verifier_error", "client_failed", "timeout", "cooldown", "admin_handled", "chat_closed", "bot_lost_rights", "error",
+      "verifier_error", "client_failed", "timeout", "timeout_unopened", "timeout_opened", "cooldown", "admin_handled", "chat_closed", "bot_lost_rights", "error",
     ];
     for (const lang of ["zh", "en"] as const) {
       for (const reason of reasons) {
@@ -75,6 +75,10 @@ describe("statuses and reasons", () => {
     }
     expect(reasonText({ status: "declined", reason: "blacklisted" }, "zh")).toBe("黑名单");
     expect(reasonText({ status: "failed", reason: "bot_lost_rights" }, "en")).toBe("Bot lost permissions");
+    expect(reasonText({ status: "declined", reason: "timeout_unopened" }, "zh")).toBe("未打开验证页");
+    expect(reasonText({ status: "declined", reason: "timeout_opened" }, "zh")).toBe("打开后超时");
+    expect(reasonText({ status: "declined", reason: "timeout_unopened" }, "en")).toBe("Never opened");
+    expect(reasonText({ status: "declined", reason: "timeout_opened" }, "en")).toBe("Opened, timed out");
   });
 
   it.each([

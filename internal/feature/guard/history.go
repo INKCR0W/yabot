@@ -58,7 +58,7 @@ func closedApplicationsSQL(filter contract.ApplicationFilter, search string) str
 	case contract.OtherApplications:
 		condition = ` AND result NOT IN ('approved', 'declined', 'missed')`
 	}
-	return `SELECT id, user_id, result, reason, recv_at, mode, client_error, name, username FROM guard_history
+	return `SELECT id, user_id, result, reason, recv_at, mode, client_error, name, username, opened FROM guard_history
 WHERE chat_id = ? AND (recv_at, id) < (?, ?)` + condition + search + ` ORDER BY recv_at DESC, id DESC LIMIT ?`
 }
 
@@ -147,7 +147,7 @@ const applicantHistoryLimit = 100
 
 const (
 	applicantSessionSQL = `SELECT user_id, recv_at, mode, name, username FROM guard_sessions WHERE chat_id = ? AND user_id = ?`
-	applicantHistorySQL = `SELECT id, user_id, result, reason, recv_at, mode, client_error, name, username
+	applicantHistorySQL = `SELECT id, user_id, result, reason, recv_at, mode, client_error, name, username, opened
 FROM guard_history INDEXED BY guard_history_user_id
 WHERE user_id = ? AND chat_id = ? ORDER BY recv_at DESC, id DESC LIMIT ?`
 )
@@ -225,11 +225,18 @@ func scanClosedApplication(rows *sql.Rows) (closedApplication, error) {
 	var result Result
 	var reason Reason
 	var mode Mode
+	var opened sql.NullBool
 	if err := rows.Scan(&row.cursor.id, &row.UserID, &result, &reason, &row.cursor.at, &mode, &row.ClientError,
-		&row.Name, &row.Username); err != nil {
+		&row.Name, &row.Username, &opened); err != nil {
 		return closedApplication{}, fmt.Errorf("decode guard history %d for application list", row.cursor.id)
 	}
 	row.Status, row.Reason = applicationStatus(result, reason)
+	if row.Reason == string(ReasonTimeout) && opened.Valid {
+		row.Reason = contract.TimeoutUnopened
+		if opened.Bool {
+			row.Reason = contract.TimeoutOpened
+		}
+	}
 	row.RequestedAt, row.Mode = time.UnixMilli(row.cursor.at).UTC(), mode.String()
 	return row, nil
 }
