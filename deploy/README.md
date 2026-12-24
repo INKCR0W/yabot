@@ -224,7 +224,7 @@ The service answers three requests with status 200 and JSON:
 A result looks like `{"ad":"yes","ad_score":0.98,"adult":false,"adult_score":0.01,"model":"v1"}`. `ad` is `yes`, `no` or `unsure`; scores are between 0 and 1; `model` must not be empty. Answers may have up to 4 KB, and requests up to about 25 KB. YaBot sends at most 8 checks and 4 reviews at a time, and each must be answered within its limit. YaBot asks for a review only when `ad` is `unsure`; the test on the maintainer page can ask for one every time. If a check fails, the message is let through. If a review fails, the result of the check counts.
 
 > [!NOTE]
-> With reviews, message text and the sender's name and bio leave your server for the AI service you chose. The built-in privacy policy says so. It also promises that messages judged normal are not stored and that no messages are used for training, so the service must not store, log or train on what it receives. Requests carry no credentials: let the service listen on a loopback address only.
+> With reviews, message text and the sender's name and bio leave your server for the AI service you chose. The built-in privacy policy says so. It also promises that messages judged normal are not stored, so the service must not store or log what it receives. Requests carry no credentials: let the service listen on a loopback address only.
 
 ## Operations
 

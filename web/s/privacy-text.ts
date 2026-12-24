@@ -26,7 +26,7 @@ export const policy = {
       paragraphs: [
         "运营者接入了判断服务时，群主可以启用广告拦截，默认关闭。启用后，YaBot 检查每个人在群里的前几条带文字的消息，默认 3 条，群主可设为 1 至 20 条，查够条数后不再检查此人，判为广告或不允许的成人内容的消息不算在内。离开后再进群会重新检查。YaBot 重启后，还没查够的人重新计数。机器人的消息不检查。结果不正常时，YaBot 会先向 Telegram 查询发送者在本群的身份，管理员的消息不保存、不处理。",
         "消息正文先由运营者自己服务器上的程序判断。这个程序拿不准时，YaBot 会查询发送者的个人简介，把消息正文、发送者的名字和简介发给运营者选用的第三方 AI 服务，用来判断消息是不是广告或成人内容。这些内容按原文发送（过长时只发送开头部分），其中的手机号、证件号等不会遮住。第三方 AI 服务如何处理收到的内容，以其自己的政策为准。群主可以关闭这一步。",
-        "判断结果由程序自动得出，可能有误。群主可以设置为只记录、自动删除消息，或自动删除消息并封禁发送者（加入本群黑名单并移出群）。这些消息和记录不用于训练判断程序。",
+        "判断结果由程序自动得出，可能有误。群主可以设置为只记录、自动删除消息，或自动删除消息并封禁发送者（加入本群黑名单并移出群）。被记录的消息可能会用于训练判断程序（见“删除的限制”）。",
       ],
     },
     retention: {
@@ -108,6 +108,7 @@ export const policy = {
       heading: "删除的限制",
       items: [
         "删除个人或群数据不影响服务日志。日志按运营者配置的保留期清理。",
+        "运营者可能会从广告拦截记录中另外保存消息，用于训练判断程序。这些副本不受 7 天期限限制，删除个人或群数据时不会一并删除。",
         "灾难恢复或版本升级回滚时，从快照恢复数据库会带回快照之后已删除的数据。YaBot 无法自动重做快照之后发生的删除。恢复时被替换下来的旧数据库由运营者核对恢复结果后删除。",
         "若你在快照之后删除过个人数据，恢复后需要重新删除。若恢复带回了已删除的群数据且 YaBot 已不在该群，YaBot 核实退群状态后，该群将从管理入口移除。后台通常按退群后的保留期（默认 30 天）清理该群的数据。",
         "断电可能使最后提交的删除回滚。",
@@ -142,7 +143,7 @@ export const policy = {
       paragraphs: [
         "If the operator has connected a classifier service, group owners can turn on ad blocking. It is off by default. When it is on, YaBot checks the first few messages with text that each person sends in the group: 3 by default, or 1–20 as set by the owner. After that many, the person is no longer checked. Messages judged to be ads, or adult content that the owner does not allow, do not count toward the number. Checks start over when someone leaves and joins again. After YaBot restarts, the count starts over for people who have not reached the number. Messages from bots are not checked. Unless the result is normal, YaBot first asks Telegram for the sender’s role in the group. Messages from admins are neither stored nor acted on.",
         "The message text is first judged by a program on the operator’s own server. If that program is unsure, YaBot looks up the sender’s bio and sends the message text and the sender’s name and bio to a third-party AI service chosen by the operator, to decide whether the message is an ad or adult content. They are sent as written, with only the beginning of long texts, and phone numbers, ID numbers and the like are not masked. How the AI service handles what it receives is governed by its own policy. Group owners can turn this step off.",
-        "The results are produced automatically and can be wrong. The owner can choose to only record the message, to delete it automatically, or to delete it and ban the sender automatically, which adds them to the group’s blacklist and removes them from the group. These messages and records are not used to train the program.",
+        "The results are produced automatically and can be wrong. The owner can choose to only record the message, to delete it automatically, or to delete it and ban the sender automatically, which adds them to the group’s blacklist and removes them from the group. Recorded messages may be used to train the program (see “Limits on deletion”).",
       ],
     },
     retention: {
@@ -233,6 +234,7 @@ export const policy = {
       heading: "Limits on deletion",
       items: [
         "Deleting personal or group data does not clear service logs. Logs expire under the operator’s retention settings.",
+        "The operator may save copies of messages from ad blocking records to train the classifier program. The 7-day limit does not apply to these copies, and deleting personal or group data does not delete them.",
         "Restoring the database from a snapshot for disaster recovery or rollback after a version upgrade brings back data deleted after the snapshot was taken. YaBot cannot automatically repeat deletions made after that snapshot. The operator deletes the old database after verifying the restore.",
         "If you deleted personal data after the snapshot was taken, you need to delete it again after the restore. If the restore brings back deleted group data and YaBot is already out of the group, the group is removed from the management interface once YaBot confirms it is out. A background task normally clears the group’s data under the retention period for groups YaBot has left, which defaults to 30 days.",
         "A power outage can roll back the most recently committed deletion.",
