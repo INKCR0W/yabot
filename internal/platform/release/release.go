@@ -51,7 +51,7 @@ func (t UpdateTimes) Durations(online time.Time) (took, offline time.Duration) {
 
 func (t UpdateTimes) String() string { return fmt.Sprintf("%d,%d", t.Started, t.Offline) }
 
-// parseUpdateTimes returns zero times for anything that String does not produce.
+// parseUpdateTimes returns zero times if it cannot parse text.
 func parseUpdateTimes(text string) UpdateTimes {
 	before, after, _ := strings.Cut(text, ",")
 	started, startedErr := strconv.ParseInt(before, 10, 64)

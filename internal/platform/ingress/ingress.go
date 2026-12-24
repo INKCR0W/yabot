@@ -183,13 +183,14 @@ func (i *Ingress) run(ctx context.Context, allowed []string) {
 				return
 			}
 			if ctx.Err() != nil {
-				break
+				// The canceled request normally carried the offset, and Telegram delays a repeat within 3 seconds.
+				// If it never arrived, the last batch is delivered again.
+				return
 			}
 			waitRetry(ctx, i.logPollError(ctx, err, outcome))
 			continue
 		}
 
-		// Only a completed request is known to have confirmed the offset with Telegram.
 		needsConfirmation = false
 		if onFirstPoll != nil {
 			onFirstPoll()

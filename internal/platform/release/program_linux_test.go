@@ -19,7 +19,7 @@ func TestCheckRunsRealProgram(t *testing.T) {
 	h := newHarness(t, "")
 	h.runProgram = runProgram
 	h.installProgram(t, newVersion, []byte(`#!/bin/sh
-[ "$1 $2 $3" = "-config test.toml -check" ] && [ -z "${YABOT_LISTEN_FD+set}" ] || exit 3
+[ "$1 $2 $3" = "-config test.toml -check" ] && [ -z "${YABOT_LISTEN_FD+set}${YABOT_UPDATE_TIMES+set}" ] || exit 3
 echo '{"version":"v1.0.5","store_dir":"/data","migrates":true,"future":1}'
 `))
 	got, err := h.check(t.Context(), filepath.Join(h.dir, newVersion), newVersion)

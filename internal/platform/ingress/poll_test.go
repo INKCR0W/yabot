@@ -99,20 +99,11 @@ func TestPollSettlesWholeBatch(t *testing.T) {
 	case <-time.After(testWait):
 		t.Fatal("no poll after the retried update settled")
 	}
-	// The canceled long poll may not have reached Telegram, so Stop confirms the offset again.
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		ctx, cancel := context.WithTimeout(context.Background(), testWait)
-		defer cancel()
-		if err := i.Stop(ctx); err != nil {
-			t.Errorf("Stop: %v", err)
-		}
-	}()
-	confirmation := h.next(t, "getUpdates")
-	assertPollRequest(t, confirmation, 14, 1, 0, wantAllowed)
-	confirmation.ok(`[]`)
-	<-stopped
+	ctx, cancel := context.WithTimeout(t.Context(), testWait)
+	defer cancel()
+	if err := i.Stop(ctx); err != nil {
+		t.Errorf("Stop: %v", err)
+	}
 	assertPollExit(t, h)
 }
 

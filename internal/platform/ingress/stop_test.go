@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -79,6 +80,79 @@ func TestStopSettlesSuccessfulPollAfterCancellation(t *testing.T) {
 			t.Fatal("Stop returned without confirming the offset")
 		}
 	})
+}
+
+func TestStopDoesNotRepeatTheOffsetOfACanceledPoll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var offsets []int64
+		router := newTestRouter(t, nil)
+		registerRoute(router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(_ *models.Update, ack dispatch.Ack) { ack.Done(nil) })
+		source := stubSource{poll: func(ctx context.Context, offset int64, _ int, _ time.Duration, _ []string) ([]telegram.Update, error) {
+			offsets = append(offsets, offset)
+			if len(offsets) == 1 {
+				return []telegram.Update{{Update: models.Update{ID: 10, ChatJoinRequest: &models.ChatJoinRequest{}}}}, nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		i := startTestIngress(t, testDeps(source, router, telegram.NewTimeSkew(nil, nil), make(chan fatalCall, 1)))
+		synctest.Wait()
+		if err := i.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if want := []int64{0, 11}; !slices.Equal(offsets, want) {
+			t.Errorf("requested offsets = %v, want %v", offsets, want)
+		}
+	})
+}
+
+func TestStopWhileWaitingToRetry(t *testing.T) {
+	join := func(id int64) []telegram.Update {
+		return []telegram.Update{{Update: models.Update{ID: id, ChatJoinRequest: &models.ChatJoinRequest{}}}}
+	}
+	for _, tc := range []struct {
+		name    string
+		updates []telegram.Update // Result of the second poll.
+		err     error
+		want    []int64
+	}{
+		{"failed poll", nil, errors.New("connection reset"), []int64{0, 11, 11}},
+		{"failed update", join(11), nil, []int64{0, 11}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var offsets []int64
+				router := newTestRouter(t, nil)
+				registerRoute(router, "join", dispatch.KindChatJoinRequest.Mask(), true, func(u *models.Update, ack dispatch.Ack) {
+					if u.ID == 11 {
+						ack.Done(errors.New("retry update"))
+						return
+					}
+					ack.Done(nil)
+				})
+				source := stubSource{poll: func(_ context.Context, offset int64, _ int, _ time.Duration, _ []string) ([]telegram.Update, error) {
+					offsets = append(offsets, offset)
+					switch len(offsets) {
+					case 1:
+						return join(10), nil
+					case 2:
+						return tc.updates, tc.err
+					}
+					return nil, nil
+				}}
+				deps := testDeps(source, router, telegram.NewTimeSkew(nil, nil), make(chan fatalCall, 1))
+				deps.RetryDelay = time.Minute
+				i := startTestIngress(t, deps)
+				synctest.Wait()
+				if err := i.Stop(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(offsets, tc.want) {
+					t.Errorf("requested offsets = %v, want %v", offsets, tc.want)
+				}
+			})
+		})
+	}
 }
 
 func TestStopConfirmationTimesOut(t *testing.T) {
