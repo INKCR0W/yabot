@@ -14,6 +14,7 @@ type policy struct {
 	Timeout                         time.Duration
 	MaxAttempts                     int
 	OnFail, OnTimeout, OnClientFail Decision
+	OnAdProfile                     Decision
 	// Blacklisted is read when the event runs: completions can overtake eventBlacklisted, and a restart loses it.
 	Blacklisted bool
 }
@@ -49,6 +50,7 @@ type event struct {
 	CheckOutcome  verifier.Outcome
 	CheckedAt     time.Time
 	VerifierError bool
+	AdReason      Reason // Why a verified applicant still looks like an advertiser, or empty.
 	ChatRemoved   bool   // Chat state at recovery.
 	SkippedResult Result // Closure when a private decision was withheld before sending.
 	Joined        bool   // The applicant is in the chat, for eventMemberResult.
@@ -317,6 +319,10 @@ func handleCheck(s Session, ev event, now time.Time, p policy) (Session, []effec
 	var effects []effect
 	switch ev.CheckOutcome {
 	case verifier.Pass:
+		if ev.AdReason != "" && p.OnAdProfile != DecisionApprove {
+			s, effects = decideShown(s, p.OnAdProfile, ev.AdReason, now)
+			break
+		}
 		s, effects = decide(s, DecisionApprove, ReasonVerified, now)
 		return s, append(effects, effect{Reply: &replyEffect{Kind: replyAwaitApproval, Seq: ev.Seq}})
 	case verifier.Fail:

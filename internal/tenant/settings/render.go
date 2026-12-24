@@ -70,6 +70,10 @@ func (r *Registry) Render(chatID int64, lang string) Schema {
 			})
 		}
 		for _, field := range spec.Fields {
+			if field.Hidden {
+				delete(rendered.Values, field.Key)
+				continue
+			}
 			rendered.Fields = append(rendered.Fields, r.renderField(lang, field))
 		}
 		response.Specs = append(response.Specs, rendered)

@@ -48,6 +48,8 @@ func TestCreatesCooldown(t *testing.T) {
 		{ResultDeclined, ReasonChatLimit, false},
 		{ResultDeclined, ReasonVerifierError, false},
 		{ResultDeclined, ReasonClientFailed, false},
+		{ResultDeclined, ReasonAdName, false},
+		{ResultDeclined, ReasonAdBio, false},
 		{ResultDeclined, ReasonCooldown, false},
 		{ResultDeclined, "future_reason", false},
 		{ResultDeclined, "", false},

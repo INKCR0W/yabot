@@ -6,11 +6,11 @@ A self-hosted Telegram bot for managing groups, with join verification through C
 
 ## Features
 
-- **Join verification**: handles join requests as the group's join request guard. Applicants open a verification page in Telegram, complete a Cloudflare Turnstile check, and are approved automatically. Requests that Telegram does not open a page for receive a verification link by private message. Groups only: Telegram does not let channels assign a bot to handle join requests.
+- **Join verification**: handles join requests as the group's join request guard. Applicants open a verification page in Telegram, complete a Cloudflare Turnstile check, and are then approved automatically by default. Requests that Telegram does not open a page for receive a verification link by private message. Groups only: Telegram does not let channels assign a bot to handle join requests.
 - **Per-group settings**: time limit, number of attempts, cooldown before reapplying, and whether failed, timed-out or unverifiable requests are declined or left for admins.
 - **Join request surges**: when requests exceed a threshold, new ones are verified as usual, left for admins, declined, or ignored, as configured.
 - **Mini App**: group owners check the bot's rights and status, change settings and copy them to other groups, view and filter the join request history, ban applicants, and manage the blacklist and command allowlist. Owners can let admins with ban rights or chosen members view records and handle bans.
-- **Ad blocking** (optional): checks the first few messages of each person and records, deletes, or deletes and bans, as configured. Requires your own classifier service; YaBot does not include one.
+- **Ad blocking** (optional): checks the first few messages of each person and records, deletes, or deletes and bans, as configured. The name and bio are checked too, and can also be checked when someone passes join verification, to leave suspicious requests for admins or decline them. Requires your own classifier service; YaBot does not include one.
 - **Moderation commands**: `/ban` adds a user to the group blacklist and removes them from the group; `/unban` removes them from the blacklist. Access can be limited to the owner and admins with ban rights, or to the owner only; users on the command allowlist are always allowed.
 - **Maintainer tools**: view all groups, manage a global blacklist (which can ban whole groups), send announcements to all group owners and a status channel, and receive alerts when the verification or classifier service fails.
 - **Data deletion**: users can delete their own data, and group owners can delete their group's data.

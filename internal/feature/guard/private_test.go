@@ -287,7 +287,10 @@ func TestPrivateApplicationOutcomes(t *testing.T) {
 				t.Fatalf("closed %s = %d, want 1", tc.result, got)
 			}
 			if tc.result == ResultMissed {
-				assertFlowEmpty(t, p.db.commits)
+				p.db.awaitCommit(t)
+				if result, reason, mode := p.history(t); result != ResultMissed || reason != "" || mode != "private" {
+					t.Fatalf("history = %s %s %s, want missed", result, reason, mode)
+				}
 				if n := takeRuntime(t, p.notices); n.Kind != noticeBypassed {
 					t.Fatalf("notice = %+v, want the bypassed notice", n)
 				}

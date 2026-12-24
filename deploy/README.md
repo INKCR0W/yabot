@@ -211,20 +211,20 @@ The remote must preserve file modification times and delete without a recycle bi
 
 Optional. YaBot does not judge messages itself: it asks a classifier service that you run on the same server. YaBot includes neither a service nor a model. Without one, nothing about ad blocking is shown in the Mini App.
 
-Set `service_url` under `[ads]` in `config.toml`, for example `http://127.0.0.1:8090` (plain HTTP on a loopback address, without a path), and run `docker compose up -d --force-recreate`. Then open "Ad detection" on the maintainer page to see whether the service works and to try out messages. Group owners turn ad blocking on for each group; it is off by default. The bot needs the right to delete messages in groups that delete ads.
+Set `service_url` under `[ads]` in `config.toml`, for example `http://127.0.0.1:8090` (plain HTTP on a loopback address, without a path), and run `docker compose up -d --force-recreate`. Then open "Ad detection" on the maintainer page to see whether the service works and to try out messages. Group owners turn ad blocking on for each group; it is off by default. They can also have the name and bio of applicants checked after join verification: under "Join request verification", choose what happens "When the name or bio looks like an ad". The bot needs the right to delete messages in groups that delete ads.
 
 The service answers three requests with status 200 and JSON:
 
 | Request | Body | Answer |
 | --- | --- | --- |
 | `GET /healthz` | None | `{"model":"v1","review":true}`, within 3 seconds: the model version, and whether an AI service is configured for reviews |
-| `POST /v1/check` | `{"text":"…"}` | A result, within 5 seconds |
+| `POST /v1/check` | `{"text":"…","name":"…","bio":"…"}` | A result, within 5 seconds |
 | `POST /v1/review` | `{"text":"…","name":"…","bio":"…"}` | A result that takes the AI service's opinion into account, within 25 seconds. Without an AI service: any other status with `{"error":"review_disabled"}` |
 
-A result looks like `{"ad":"yes","ad_score":0.98,"adult":false,"adult_score":0.01,"model":"v1"}`. `ad` is `yes`, `no` or `unsure`; scores are between 0 and 1; `model` must not be empty. Answers may have up to 4 KB, and requests up to about 25 KB. YaBot sends at most 8 checks and 4 reviews at a time, and each must be answered within its limit. YaBot asks for a review only when `ad` is `unsure`; the test on the maintainer page can ask for one every time. If a check fails, the message is let through. If a review fails, the result of the check counts.
+A result looks like `{"ad":"yes","ad_score":0.98,"part":"text","adult":false,"adult_score":0.01,"model":"v1"}`. `ad` is `yes`, `no` or `unsure`; `part` says whether the ad is in the `text` (the message), the `name` or the `bio`, and may be empty when `ad` is `no`; scores are between 0 and 1; `model` must not be empty. `name` and `bio` are the sender's and may be empty, and `text` is empty when an applicant is checked; the service should judge all three, so that ads in a name are found too. Answers may have up to 4 KB, and requests up to about 28 KB. YaBot sends at most 8 checks and 4 reviews at a time, and each must be answered within its limit. YaBot asks for a review only when `ad` is `unsure`; the test on the maintainer page can ask for one every time. Checking an applicant has to fit into the 8 seconds that it shares with the Turnstile check; after that they are approved, so an AI service that takes longer than a few seconds has no effect there. If a check fails, the message or applicant is let through. If a review fails, the result of the check counts, and applicants are let through.
 
 > [!NOTE]
-> With reviews, message text and the sender's name and bio leave your server for the AI service you chose. The built-in privacy policy says so. It also promises that messages judged normal are not stored, so the service must not store or log what it receives. Requests carry no credentials: let the service listen on a loopback address only.
+> With reviews, message text and the name and bio of senders and applicants leave your server for the AI service you chose. The built-in privacy policy says so. It also promises that messages judged normal are not stored, so the service must not store or log what it receives. Requests carry no credentials: let the service listen on a loopback address only.
 
 ## Operations
 

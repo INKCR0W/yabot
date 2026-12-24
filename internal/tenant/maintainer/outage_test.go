@@ -156,11 +156,11 @@ func TestAlertsUseEachMaintainerLanguageAndEnglishInChannel(t *testing.T) {
 func TestAdBlockingAlerts(t *testing.T) {
 	for kind, want := range map[string][2]string{
 		maintainer.AdCheck: {
-			"YaBot: the ad classifier service is failing repeatedly (3 failed checks in 1m0s). Groups with ad blocking do not check new messages until it recovers.",
+			"YaBot: the ad classifier service is failing repeatedly (3 failed checks in 1m0s). Until it recovers, groups with ad blocking do not check new messages, and the names and bios of applicants are not checked.",
 			"YaBot: the ad classifier service has recovered.",
 		},
 		maintainer.AdReview: {
-			"YaBot: AI reviews for ad blocking are failing repeatedly (3 failed reviews in 1m0s). Unsure messages are only recorded until they recover.",
+			"YaBot: AI reviews for ad blocking are failing repeatedly (3 failed reviews in 1m0s). Until they recover, unsure messages are only recorded, and applicants with a suspicious name or bio are approved.",
 			"YaBot: AI reviews for ad blocking have recovered.",
 		},
 	} {

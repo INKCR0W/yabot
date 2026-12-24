@@ -18,6 +18,7 @@ type Settings struct {
 	OnFail        string           `json:"on_fail"`
 	OnTimeout     string           `json:"on_timeout"`
 	OnClientFail  string           `json:"on_client_fail"`
+	OnAdProfile   string           `json:"on_ad_profile"`
 	RetryCooldown settings.Seconds `json:"retry_cooldown"`
 	RaidRate      int              `json:"raid_rate"`
 	RaidPolicy    string           `json:"raid_policy"`
@@ -25,7 +26,7 @@ type Settings struct {
 }
 
 // registerSettings requires at least one verifier kind and runs before the registry is frozen.
-func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Settings], error) {
+func registerSettings(r *settings.Registry, kinds []string, hasClassifier bool) (*settings.Handle[Settings], error) {
 	const (
 		prefix       = "guard.settings."
 		verification = "verification"
@@ -89,6 +90,11 @@ func registerSettings(r *settings.Registry, kinds []string) (*settings.Handle[Se
 			{
 				Key: "on_client_fail", Type: settings.FieldEnum, Group: handling, Label: prefix + "on_client_fail", Help: prefix + "on_client_fail_help",
 				Default: json.RawMessage(`"decline"`), Options: []settings.Option{decline, queue},
+			},
+			{
+				Key: "on_ad_profile", Type: settings.FieldEnum, Group: handling, Label: prefix + "on_ad_profile", Help: prefix + "on_ad_profile_help",
+				Default: json.RawMessage(`"approve"`), Hidden: !hasClassifier,
+				Options: []settings.Option{{Value: string(DecisionApprove), Label: prefix + "options.approve"}, queue, decline},
 			},
 			{
 				Key: "retry_cooldown", Type: settings.FieldDuration, Group: handling, Label: prefix + "retry_cooldown", Help: prefix + "retry_cooldown_help",

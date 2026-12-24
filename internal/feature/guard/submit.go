@@ -10,11 +10,12 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/verifier"
 )
 
 const (
-	checkTimeout = 8 * time.Second
+	checkTimeout = 8 * time.Second // Covers the check of the name and bio too.
 	approvalWait = 3 * time.Second
 )
 
@@ -23,6 +24,8 @@ type checkGrant struct {
 	input  verifier.CheckInput
 	kind   string
 	update int64
+	name   string
+	mark   erasure.Mark
 }
 
 type submitWaiter struct {
@@ -42,7 +45,8 @@ func (g *Guard) grantCheck(local *shardState, k dispatch.Key, w *eventWork, inpu
 	s := local.sessions[k]
 	s.waiter = &submitWaiter{seq: input.Seq, call: call}
 	local.sessions[k] = s
-	call.grant <- checkGrant{ticket: *w.ticket, input: input, kind: w.settings.Verifier, update: w.source.UpdateID}
+	call.grant <- checkGrant{ticket: *w.ticket, input: input, kind: w.settings.Verifier, update: w.source.UpdateID,
+		name: s.Name, mark: g.deps.Erasure.Mark()}
 	w.ticket = nil
 }
 
@@ -55,7 +59,7 @@ func (g *Guard) submit(ctx context.Context, w *eventWork, payload json.RawMessag
 	}
 	in := grant.input
 	in.Payload = payload
-	source := Session{Chat: in.ChatID, User: in.UserID, QueryID: in.QueryID, UpdateID: grant.update}
+	source := Session{Chat: in.ChatID, User: in.UserID, Name: grant.name, QueryID: in.QueryID, UpdateID: grant.update}
 	k := keyOf(in.ChatID, in.UserID)
 	ev := event{Kind: eventCheckResult, QueryID: in.QueryID, Seq: in.Seq,
 		CheckOutcome: verifier.Retry, VerifierError: true}
@@ -89,10 +93,19 @@ func (g *Guard) submit(ctx context.Context, w *eventWork, payload json.RawMessag
 	default:
 		ev.CheckOutcome, ev.VerifierError = outcome, false
 	}
-	if report := g.deps.VerifierResult; report != nil && (err != nil || ev.CheckOutcome == verifier.Pass) {
-		report(grant.kind, err == nil)
+	if err != nil || ev.CheckOutcome == verifier.Pass {
+		g.reportService(grant.kind, err == nil)
+	}
+	if ev.CheckOutcome == verifier.Pass {
+		ev.AdReason = g.adReason(ctx, source, grant.mark)
 	}
 	returned = true
+}
+
+func (g *Guard) reportService(kind string, ok bool) {
+	if g.deps.ServiceResult != nil {
+		g.deps.ServiceResult(kind, ok)
+	}
 }
 
 func resultResponse(result string, attempt int) apiResponse {

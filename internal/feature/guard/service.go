@@ -96,7 +96,7 @@ func (g *Guard) item(w *eventWork) dispatch.Item {
 			cfg := g.chatSettings(k.A, state)
 			w.settings = cfg
 			p := policy{Timeout: cfg.Timeout.Duration(), MaxAttempts: cfg.MaxAttempts,
-				OnFail: Decision(cfg.OnFail), OnTimeout: Decision(cfg.OnTimeout), OnClientFail: Decision(cfg.OnClientFail),
+				OnFail: Decision(cfg.OnFail), OnTimeout: Decision(cfg.OnTimeout), OnClientFail: Decision(cfg.OnClientFail), OnAdProfile: Decision(cfg.OnAdProfile),
 				Blacklisted: g.isBlacklisted(k.A, k.B)}
 			next, effects := step(s, ev, now, p)
 			if ev.Kind == eventRecover {

@@ -22,6 +22,7 @@ import (
 	"github.com/VictoriaMetrics/metrics"
 
 	"github.com/INKCR0W/yabot/internal/feature/ads"
+	"github.com/INKCR0W/yabot/internal/feature/guard"
 	"github.com/INKCR0W/yabot/internal/platform/config"
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
 	"github.com/INKCR0W/yabot/internal/platform/janitor"
@@ -139,6 +140,7 @@ func startErasureService(t *testing.T) (*store.Store, *chats.Chats, *httptest.Se
 	var registry *settings.Registry
 	var preferences *prefs.Prefs
 	var messages *ads.Ads
+	var applications *guard.Guard
 	for _, component := range components {
 		switch c := component.(type) {
 		case *obs.Admin, *janitor.Janitor:
@@ -155,6 +157,9 @@ func startErasureService(t *testing.T) (*store.Store, *chats.Chats, *httptest.Se
 			if erasureGatePointer(t, messages, "deps", "Erasure") != gate {
 				t.Fatal("ads and chats use different erasure gates")
 			}
+			if erasureGatePointer(t, applications, "deps", "Erasure") != gate {
+				t.Fatal("guard and chats use different erasure gates")
+			}
 			server := httptest.NewServer(c.Handler())
 			t.Cleanup(server.Close)
 			return db, view, server, token
@@ -166,6 +171,8 @@ func startErasureService(t *testing.T) (*store.Store, *chats.Chats, *httptest.Se
 			preferences = c
 		case *ads.Ads:
 			messages = c
+		case *guard.Guard:
+			applications = c
 		}
 		if err := component.Start(t.Context()); err != nil {
 			t.Fatalf("start %s: %v", component.Name(), err)

@@ -11,12 +11,28 @@
         "requested_at": 1796711520000
       },
       {
+        "id": 6700000001,
+        "name": "小鹿引流（主页有方法）",
+        "status": "declined",
+        "reason": "ad_name",
+        "mode": "query",
+        "requested_at": 1796710800000
+      },
+      {
         "id": 5120448831,
         "name": "李四",
         "status": "approved",
         "reason": "verified",
         "mode": "private",
         "requested_at": 1796709900000
+      },
+      {
+        "id": 6700000002,
+        "name": "示例用户甲",
+        "status": "queued",
+        "reason": "ad_bio",
+        "mode": "query",
+        "requested_at": 1796709600000
       },
       {
         "id": 7782323845,

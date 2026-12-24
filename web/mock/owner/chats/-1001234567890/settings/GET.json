@@ -118,6 +118,28 @@
             ]
           },
           {
+            "key": "on_ad_profile",
+            "type": "enum",
+            "label": "名字或简介像广告时",
+            "help": "申请人通过验证后，再检查名字和简介，可疑时交给第三方 AI 确认。拿不准或检查没有结果时，照常通过。建议先交由管理员审核，确认没有误判后再改成拒绝。",
+            "group": "handling",
+            "default": "approve",
+            "options": [
+              {
+                "value": "approve",
+                "label": "照常通过"
+              },
+              {
+                "value": "queue",
+                "label": "交由管理员审核"
+              },
+              {
+                "value": "decline",
+                "label": "拒绝申请"
+              }
+            ]
+          },
+          {
             "key": "retry_cooldown",
             "type": "duration",
             "label": "重新申请冷却时间",
@@ -203,6 +225,7 @@
           "on_fail": "decline",
           "on_timeout": "decline",
           "on_client_fail": "queue",
+          "on_ad_profile": "approve",
           "retry_cooldown": 600,
           "raid_rate": 5,
           "raid_policy": "challenge",
@@ -236,7 +259,7 @@
             "key": "messages",
             "type": "int",
             "label": "检查每人前几条消息",
-            "help": "通过后不再检查，退群后重新计算。管理员不受影响。",
+            "help": "发送者的名字和简介也会一起检查。通过后不再检查，退群后重新计算。管理员不受影响。",
             "group": "scope",
             "default": 3,
             "min": 1,

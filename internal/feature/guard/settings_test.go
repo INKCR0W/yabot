@@ -18,7 +18,7 @@ import (
 
 func TestGuardSettingsRender(t *testing.T) {
 	registry, _ := newGuardSettingsRegistry(t)
-	handle, err := registerSettings(registry, []string{"test", "turnstile"})
+	handle, err := registerSettings(registry, []string{"test", "turnstile"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestGuardSettingsRender(t *testing.T) {
 
 	want := Settings{
 		Enabled: true, Verifier: "turnstile", Timeout: 300, MaxAttempts: 3,
-		OnFail: "decline", OnTimeout: "decline", OnClientFail: "decline",
+		OnFail: "decline", OnTimeout: "decline", OnClientFail: "decline", OnAdProfile: "approve",
 		RetryCooldown: 600, RaidRate: 5, RaidPolicy: "challenge", HistoryDays: "30",
 	}
 	if got := handle.Get(-42); got != want {
@@ -48,6 +48,7 @@ func TestGuardSettingsRender(t *testing.T) {
 		{key: "on_fail", typ: settings.FieldEnum, value: `"decline"`, options: []string{"decline", "queue"}},
 		{key: "on_timeout", typ: settings.FieldEnum, value: `"decline"`, options: []string{"decline", "queue"}},
 		{key: "on_client_fail", typ: settings.FieldEnum, value: `"decline"`, options: []string{"decline", "queue"}},
+		{key: "on_ad_profile", typ: settings.FieldEnum, value: `"approve"`, options: []string{"approve", "queue", "decline"}},
 		{key: "retry_cooldown", typ: settings.FieldDuration, value: `600`, min: 0, max: 3600, step: 300},
 		{key: "raid_rate", typ: settings.FieldInt, value: `5`, min: 1, max: 50},
 		{key: "raid_policy", typ: settings.FieldEnum, value: `"challenge"`, options: []string{"challenge", "queue", "decline", "ignore"}},
@@ -109,9 +110,26 @@ func TestGuardSettingsRender(t *testing.T) {
 	}
 }
 
+func TestAdProfileSettingNeedsAClassifier(t *testing.T) {
+	registry, _ := newGuardSettingsRegistry(t)
+	handle, err := registerSettings(registry, []string{"turnstile"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Freeze()
+	spec := registry.Render(-42, i18n.En).Specs[0]
+	isOffered := slices.ContainsFunc(spec.Fields, func(f settings.RenderedField) bool { return f.Key == "on_ad_profile" })
+	if _, hasValue := spec.Values["on_ad_profile"]; isOffered || hasValue || len(spec.Fields) != len(spec.Values) {
+		t.Errorf("offered = %t, value = %t, with %d fields and %d values", isOffered, hasValue, len(spec.Fields), len(spec.Values))
+	}
+	if got := handle.Get(-42).OnAdProfile; got != "approve" {
+		t.Errorf("default = %q, want approve", got)
+	}
+}
+
 func TestGuardSettingsWithoutTurnstile(t *testing.T) {
 	registry, _ := newGuardSettingsRegistry(t)
-	handle, err := registerSettings(registry, []string{"first", "second"})
+	handle, err := registerSettings(registry, []string{"first", "second"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +141,7 @@ func TestGuardSettingsWithoutTurnstile(t *testing.T) {
 
 func TestGuardSettingsPatchValidation(t *testing.T) {
 	registry, _ := newGuardSettingsRegistry(t)
-	handle, err := registerSettings(registry, []string{"turnstile", "test"})
+	handle, err := registerSettings(registry, []string{"turnstile", "test"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +205,7 @@ func TestGuardSettingsPatchValidation(t *testing.T) {
 
 func TestGuardSettingsKeepsFailurePoliciesIndependent(t *testing.T) {
 	registry, _ := newGuardSettingsRegistry(t)
-	handle, err := registerSettings(registry, []string{"turnstile"})
+	handle, err := registerSettings(registry, []string{"turnstile"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

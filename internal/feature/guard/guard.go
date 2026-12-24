@@ -18,6 +18,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/store"
 	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/INKCR0W/yabot/internal/tenant/notify"
 	"github.com/INKCR0W/yabot/internal/tenant/settings"
 	"github.com/INKCR0W/yabot/internal/verifier"
@@ -89,8 +90,11 @@ type Deps struct {
 	MaxActiveTotal   int
 	RaidWeight       float64
 
-	// VerifierResult, when set, runs on the verification goroutine and must return quickly.
-	VerifierResult func(kind string, ok bool)
+	// ServiceResult, when set, hears whether a verifier or the classifier worked. It must return quickly.
+	ServiceResult func(kind string, ok bool)
+	// Classifier is nil without a classifier service, which leaves out the check of names and bios.
+	Classifier Classifier
+	Erasure    *erasure.Gate
 }
 
 type Guard struct {
@@ -109,7 +113,7 @@ func New(d Deps) (*Guard, error) {
 	if d.API == nil || d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Scheduler == nil ||
 		d.Chats == nil || d.Reporter == nil || d.Settings == nil || d.Verifiers == nil || d.Catalog == nil ||
 		d.Notifier == nil || d.UserLanguage == nil || d.Janitor == nil || d.Skew == nil || d.Now == nil || d.PublicBaseURL == "" ||
-		d.BotUsername == "" {
+		d.BotUsername == "" || d.Erasure == nil {
 		return nil, errors.New("guard: missing required dependency")
 	}
 	if d.StatsLocation == nil {
@@ -128,7 +132,7 @@ func New(d Deps) (*Guard, error) {
 	if err := d.Catalog.Register("guard", guardTranslations); err != nil {
 		return nil, err
 	}
-	handle, err := registerSettings(d.Settings, kinds)
+	handle, err := registerSettings(d.Settings, kinds, d.Classifier != nil)
 	if err != nil {
 		return nil, err
 	}

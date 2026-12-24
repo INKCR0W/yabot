@@ -25,8 +25,9 @@ export const policy = {
       heading: "广告拦截",
       paragraphs: [
         "运营者接入了判断服务时，群主可以启用广告拦截，默认关闭。启用后，YaBot 检查每个人在群里的前几条带文字的消息，默认 3 条，群主可设为 1 至 20 条，查够条数后不再检查此人，判为广告或不允许的成人内容的消息不算在内。离开后再进群会重新检查。YaBot 重启后，还没查够的人重新计数。机器人的消息不检查。结果不正常时，YaBot 会先向 Telegram 查询发送者在本群的身份，管理员的消息不保存、不处理。",
-        "消息正文先由运营者自己服务器上的程序判断。这个程序拿不准时，YaBot 会查询发送者的个人简介，把消息正文、发送者的名字和简介发给运营者选用的第三方 AI 服务，用来判断消息是不是广告或成人内容。这些内容按原文发送（过长时只发送开头部分），其中的手机号、证件号等不会遮住。第三方 AI 服务如何处理收到的内容，以其自己的政策为准。群主可以关闭这一步。",
+        "检查时，YaBot 会向 Telegram 查询发送者的个人简介，连同消息正文和发送者的名字，先由运营者自己服务器上的程序判断。名字或简介有问题时，即使消息正常，也可能判为广告或拿不准。这个程序拿不准时，YaBot 把消息正文、发送者的名字和简介发给运营者选用的第三方 AI 服务，用来判断是不是广告或成人内容。简介不保存。这些内容按原文发送（过长时只发送开头部分），其中的手机号、证件号等不会遮住。第三方 AI 服务如何处理收到的内容，以其自己的政策为准。群主可以关闭这一步。",
         "判断结果由程序自动得出，可能有误。群主可以设置为只记录、自动删除消息，或自动删除消息并封禁发送者（加入本群黑名单并移出群）。被记录的消息可能会用于训练判断程序（见“删除的限制”）。",
+        "群主也可以让 YaBot 在入群验证通过后检查申请人，默认关闭，与上面的广告拦截分开设置。启用后，YaBot 向 Telegram 查询申请人当时的名字和个人简介，用同样的方式判断：先由运营者自己服务器上的程序判断，拿不准时发给第三方 AI 服务。判为广告的申请按群主的设置交由管理员审核或拒绝，申请记录里注明是名字还是简介的问题。简介不保存。",
       ],
     },
     retention: {
@@ -142,8 +143,9 @@ export const policy = {
       heading: "Ad blocking",
       paragraphs: [
         "If the operator has connected a classifier service, group owners can turn on ad blocking. It is off by default. When it is on, YaBot checks the first few messages with text that each person sends in the group: 3 by default, or 1–20 as set by the owner. After that many, the person is no longer checked. Messages judged to be ads, or adult content that the owner does not allow, do not count toward the number. Checks start over when someone leaves and joins again. After YaBot restarts, the count starts over for people who have not reached the number. Messages from bots are not checked. Unless the result is normal, YaBot first asks Telegram for the sender’s role in the group. Messages from admins are neither stored nor acted on.",
-        "The message text is first judged by a program on the operator’s own server. If that program is unsure, YaBot looks up the sender’s bio and sends the message text and the sender’s name and bio to a third-party AI service chosen by the operator, to decide whether the message is an ad or adult content. They are sent as written, with only the beginning of long texts, and phone numbers, ID numbers and the like are not masked. How the AI service handles what it receives is governed by its own policy. Group owners can turn this step off.",
+        "For each check, YaBot looks up the sender’s bio from Telegram. The message text and the sender’s name and bio are first judged by a program on the operator’s own server. A problem in the name or bio can make a normal message count as an ad or as unsure. If that program is unsure, YaBot sends the message text and the sender’s name and bio to a third-party AI service chosen by the operator, to decide whether they contain an ad or adult content. YaBot does not store the bio. These texts are sent as written, with only the beginning of long texts, and phone numbers, ID numbers and the like are not masked. How the AI service handles what it receives is governed by its own policy. Group owners can turn this step off.",
         "The results are produced automatically and can be wrong. The owner can choose to only record the message, to delete it automatically, or to delete it and ban the sender automatically, which adds them to the group’s blacklist and removes them from the group. Recorded messages may be used to train the program (see “Limits on deletion”).",
+        "Group owners can also have YaBot check applicants once they pass join verification. This is off by default and set separately from the ad blocking above. When it is on, YaBot looks up the applicant’s current name and bio from Telegram and judges them the same way: first by the program on the operator’s own server, then by the third-party AI service if that program is unsure. If they are judged to be an ad, the request is left to the group’s admins or declined, as set by the owner, and the join request record says whether it was the name or the bio. YaBot does not store the bio.",
       ],
     },
     retention: {

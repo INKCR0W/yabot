@@ -37,6 +37,7 @@ type Field struct {
 	Options   []Option
 	VisibleIf *Cond
 	Group     string
+	Hidden    bool // Not offered to owners.
 }
 
 type Option struct {

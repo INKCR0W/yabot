@@ -58,6 +58,8 @@ const (
 	ReasonTimeout           Reason = "timeout"
 	ReasonCooldown          Reason = "cooldown"
 	ReasonAdminHandled      Reason = "admin_handled"
+	ReasonAdName            Reason = "ad_name" // The name or the bio is an advertisement.
+	ReasonAdBio             Reason = "ad_bio"
 )
 
 // Mode is how the applicant is reached: Telegram's join request query, or a private message

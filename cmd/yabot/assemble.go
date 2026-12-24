@@ -245,7 +245,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		Log: log, Metrics: set, Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL, BotUsername: a.me.Username, HMACKey: hmacKey,
 		PresentBudget: config.GuardPresentBudget, BacklogCutoff: config.GuardBacklogCutoff,
 		MaxActivePerChat: config.GuardMaxActivePerChat, MaxActiveTotal: config.GuardMaxActiveTotal, RaidWeight: config.SenderRaidWeight,
-		StatsLocation: statsLocation, VerifierResult: maintainers.ServiceResult,
+		StatsLocation: statsLocation, ServiceResult: maintainers.ServiceResult, Classifier: classify, Erasure: gate,
 	})
 	if err != nil {
 		return nil, err

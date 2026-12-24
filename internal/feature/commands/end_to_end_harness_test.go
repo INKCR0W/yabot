@@ -173,7 +173,7 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 		Settings: h.registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: skew, Now: time.Now, Log: logger,
 		Metrics: h.metrics, Blacklisted: h.lists.Blacklisted, PublicBaseURL: e2eBaseURL, BotUsername: e2eBotName, HMACKey: make([]byte, 32),
 		PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second, MaxActivePerChat: 20, MaxActiveTotal: 20,
-		StatsLocation: time.UTC, RaidWeight: .25, VerifierResult: alerts.ServiceResult})
+		StatsLocation: time.UTC, RaidWeight: .25, ServiceResult: alerts.ServiceResult, Erasure: gate})
 	checkFlow(t, err)
 	bans, err := moderation.New(moderation.Deps{Authz: access, Lists: h.lists, DeclinePending: g.DeclineBlacklisted, Chats: view, Sender: outbound})
 	checkFlow(t, err)

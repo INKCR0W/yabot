@@ -179,7 +179,7 @@ func TestSubmitClientDisconnectKeepsCheckAlive(t *testing.T) {
 				return verifier.Pass, nil
 			}
 		}})
-		d.VerifierResult = func(_ string, ok bool) { reports <- ok }
+		d.ServiceResult = func(_ string, ok bool) { reports <- ok }
 		sh.TicketsPerShard = 8
 	})
 	defer close(release)
@@ -316,7 +316,7 @@ func TestSubmitReportsVerifierResultBeforeCommit(t *testing.T) {
 						return tc.outcome, tc.err
 					}})
 					if !tc.noCallback {
-						d.VerifierResult = func(kind string, ok bool) {
+						d.ServiceResult = func(kind string, ok bool) {
 							reports <- observation{kind: kind, ok: ok}
 							if tc.panicReport {
 								panic("injected callback panic")

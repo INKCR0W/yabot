@@ -302,6 +302,12 @@ func (r *modelRecord) checked(view Session) {
 	policy := r.input.policy
 	switch r.input.event.CheckOutcome {
 	case verifier.Pass:
+		if r.input.event.AdReason != "" && policy.OnAdProfile != DecisionApprove {
+			r.decideShown(policy.OnAdProfile, r.input.event.AdReason)
+			r.reply = replyCheck
+			r.status = http.StatusOK
+			return
+		}
 		r.decide(DecisionApprove, ReasonVerified)
 		r.reply = replyAwaitApproval
 	case verifier.Fail:
@@ -758,6 +764,9 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 		check := []verifier.Outcome{verifier.Pass, verifier.Fail, verifier.Retry, verifier.Retry, verifier.Retry}
 		event.CheckOutcome = check[rng.IntN(len(check))]
 		event.VerifierError = event.CheckOutcome == verifier.Retry && rng.IntN(2) == 0
+		if event.CheckOutcome == verifier.Pass {
+			event.AdReason = []Reason{"", ReasonAdName, ReasonAdBio}[rng.IntN(3)]
+		}
 	case eventP0Result, eventAnswerResult, eventFallbackResult, eventCooldownNoticeResult:
 		event.SendResult = modelRandomBotResult(rng)
 	case eventMemberResult:
@@ -774,6 +783,7 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 		Blacklisted: rng.IntN(4) == 0,
 		Timeout:     time.Duration(1+rng.IntN(9)) * time.Second, MaxAttempts: 1 + rng.IntN(5),
 		OnFail: choices[rng.IntN(2)], OnTimeout: choices[rng.IntN(2)], OnClientFail: choices[rng.IntN(2)],
+		OnAdProfile: []Decision{DecisionApprove, DecisionQueue, DecisionDecline}[rng.IntN(3)],
 	}
 	at := modelRandomTime(rng, state, previous)
 	if kind == eventCheckResult {
