@@ -96,7 +96,8 @@ func TestSwitchKeepsProcessAndListener(t *testing.T) {
 	if got.PID != cmd.Process.Pid || !slices.Equal(got.Args, cmd.Args) {
 		t.Errorf("successor has PID %d and args %q, want %d and %q", got.PID, got.Args, cmd.Process.Pid, cmd.Args)
 	}
-	if got.Env.Release != "v1.0.5" || got.Env.RolledBack != "" || got.Env.ListenFD == "" {
+	if got.Env.Release != "v1.0.5" || got.Env.RolledBack != "" || got.Env.ListenFD == "" ||
+		got.Env.Times.Started != 1000 || got.Env.Times.Offline <= 1000 {
 		t.Errorf("successor environment = %+v", got.Env)
 	}
 }
@@ -112,11 +113,13 @@ func TestUpdateButtonSwitchesAssembledService(t *testing.T) {
 		s.switcher.dupListener = func() (int, error) { return 7, nil }
 		s.start(t)
 		time.Sleep(2 * time.Minute)
+		clicked := time.Now().UnixMilli()
 		s.updates <- `[{"update_id":1,"callback_query":{"id":"1","from":{"id":71,"first_name":"M"},"chat_instance":"x",
 			"data":"update:v1.0.6","message":{"message_id":5,"date":1,"chat":{"id":71,"type":"private"},"text":"x"}}}]`
 		<-s.ctx.Done()
-		if next := s.switcher.accepted(t.Context(), nil); next == nil || *next != (nextRelease{version: "v1.0.6", listenFD: 7}) {
-			t.Errorf("accepted = %+v, want v1.0.6", next)
+		want := nextRelease{version: "v1.0.6", listenFD: 7, times: release.UpdateTimes{Started: clicked, Offline: time.Now().UnixMilli()}}
+		if next := s.switcher.accepted(t.Context(), nil); next == nil || *next != want {
+			t.Errorf("accepted = %+v, want %+v", next, want)
 		}
 		s.expectCalls(t, "answerCallbackQuery", "")
 		s.expectCalls(t, "editMessageText", "Downloading and checking v1.0.6. The service keeps running.",
@@ -131,7 +134,7 @@ func runPredecessor(t *testing.T) {
 	server := startSwitchServer(t, httpx.Deps{Listen: "127.0.0.1:0"}, http.NotFoundHandler())
 	_, cancel := context.WithCancel(t.Context())
 	s := &switcher{stopService: cancel, dupListener: server.DupListener}
-	if err := s.switchTo("v1.0.5"); err != nil {
+	if err := s.switchTo("v1.0.5", time.UnixMilli(1000)); err != nil {
 		t.Fatal(err)
 	}
 	address := server.Addr().String()
@@ -146,7 +149,7 @@ func runPredecessor(t *testing.T) {
 	manager := release.New(release.Deps{
 		StoreDir: storeDir, PublicKey: key.Public().(ed25519.PublicKey), Version: "v1.0.3", Log: slog.Default(),
 	})
-	t.Fatalf("Switch returned: %v", manager.Switch(t.Context(), next.version, next.listenFD))
+	t.Fatalf("Switch returned: %v", manager.Switch(t.Context(), next.version, next.listenFD, next.times))
 }
 
 func runSuccessor(t *testing.T, env release.Env) {

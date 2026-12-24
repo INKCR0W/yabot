@@ -63,6 +63,7 @@ type assembly struct {
 	listener net.Listener     // Inherited HTTP listener. Nil means that the server opens its own.
 	// version is the running one. rolledBack is the failed release that it replaced, or empty.
 	version, rolledBack string
+	updateTimes         release.UpdateTimes
 }
 
 // assemble opens and migrates the store and builds every component without starting any.
@@ -283,9 +284,10 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 
 	readiness = release.NewReadiness(release.ReadinessDeps{
 		Manager: a.releases, Updater: a.updater, Channel: maintainers.UpdateChannel, OnUpdate: maintainers.OfferUpdate,
-		OnReady: func(isConfirmed bool) {
+		// Polling begins right after this component starts.
+		OnReady: func(isConfirmed bool, online time.Time) {
 			if isConfirmed {
-				maintainers.NotifyUpdated()
+				maintainers.NotifyUpdated(a.updateTimes.Durations(online))
 			} else if a.rolledBack != "" {
 				maintainers.NotifyRolledBack(a.rolledBack)
 			}

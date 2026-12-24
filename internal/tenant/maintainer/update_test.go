@@ -387,6 +387,26 @@ func TestOnlyOneMaintainerUpdatesAtATime(t *testing.T) {
 	})
 }
 
+func TestSwitchReportsWhenTheUpdateBegan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newUpdateFixture(t)
+		f.install = func(context.Context) (bool, error) {
+			time.Sleep(7 * time.Second)
+			return true, nil
+		}
+		f.mount(t)
+		f.click(maintainerID, "update:v1.0.5")
+		time.Sleep(time.Minute)
+		began := time.Now()
+		f.click(maintainerID, "update_confirm:v1.0.5")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if !f.switchStarted.Equal(began) {
+			t.Errorf("update began at %v, want the confirmation at %v", f.switchStarted, began)
+		}
+	})
+}
+
 func TestUpdateSwitchesDespiteFailedEdits(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -541,7 +561,9 @@ func TestNoticesGoToEveryMaintainer(t *testing.T) {
 			return nil
 		}
 		f.mount(t)
-		f.component.NotifyUpdated()
+		f.component.NotifyUpdated(0, 0)
+		f.component.NotifyUpdated(9100*time.Millisecond, 2240*time.Millisecond)
+		f.component.NotifyUpdated(312400*time.Millisecond, 9960*time.Millisecond)
 		f.component.OfferUpdate("v1.0.5")
 		requireStatus(t, f.request(t, "PUT", updatesPath, `{"channel":"edge"}`, maintainerID), 200)
 		f.component.OfferUpdate("v1.0.6-edge.2")
@@ -554,6 +576,10 @@ func TestNoticesGoToEveryMaintainer(t *testing.T) {
 		want := []string{
 			"71 已更新到 v1.0.3。",
 			"72 Updated to v1.0.3.",
+			"71 已更新到 v1.0.3。用时 9.1 秒，其中离线 2.2 秒。",
+			"72 Updated to v1.0.3 in 9.1 seconds, including 2.2 seconds offline.",
+			"71 已更新到 v1.0.3。用时 312 秒，其中离线 10 秒。",
+			"72 Updated to v1.0.3 in 312 seconds, including 10 seconds offline.",
 			"71 YaBot v1.0.5 已发布，当前版本 v1.0.3。" + link + "查看更新内容</a> [更新|update:v1.0.5]",
 			"72 YaBot v1.0.5 is available. Current version: v1.0.3. " + link + "Release notes</a> [Update|update:v1.0.5]",
 			"71 YaBot v1.0.6-edge.2 已发布，当前版本 v1.0.3。" + edgeLink + "查看更新内容</a> [更新|update:v1.0.6-edge.2]",
@@ -581,7 +607,7 @@ func TestNoticesNeverBlock(t *testing.T) {
 		f.mount(t)
 		start := time.Now()
 		for range 20 {
-			f.component.NotifyUpdated()
+			f.component.NotifyUpdated(0, 0)
 		}
 		if time.Since(start) != 0 {
 			t.Errorf("notices took %v", time.Since(start))
@@ -609,6 +635,8 @@ type updateFixture struct {
 	checked   []string // Channel at each requested update check.
 	install   func(context.Context) (bool, error)
 	switchErr error
+	// switchStarted is when the update that switched last began.
+	switchStarted time.Time
 }
 
 // newUpdateFixture runs v1.0.3 with two maintainers. Installing and switching succeed by default.
@@ -632,7 +660,8 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 	f.deps.Updates = &maintainer.Updates{
 		Router: f, Dispatcher: f, Updater: updaterStub{updater, f}, ReleasesURL: "https://example.com/releases",
 		Ready: func() bool { return f.isReady }, CheckNow: func() { f.checked = append(f.checked, string(f.component.UpdateChannel())) },
-		Switch: func(version string) error {
+		Switch: func(version string, started time.Time) error {
+			f.switchStarted = started
 			f.tg.record("switch " + version)
 			return f.switchErr
 		},

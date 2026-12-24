@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/config"
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
@@ -81,10 +82,11 @@ type switcher struct {
 type nextRelease struct {
 	version  string
 	listenFD int
+	times    release.UpdateTimes
 }
 
-// switchTo begins shutdown and returns immediately. On error it has changed nothing.
-func (s *switcher) switchTo(version string) error {
+// switchTo begins shutdown and returns immediately. started is when the update began. On error it has changed nothing.
+func (s *switcher) switchTo(version string, started time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.next != nil {
@@ -94,7 +96,9 @@ func (s *switcher) switchTo(version string) error {
 	if err != nil {
 		return err
 	}
-	s.next = &nextRelease{version: version, listenFD: fd}
+	s.next = &nextRelease{version: version, listenFD: fd, times: release.UpdateTimes{
+		Started: started.UnixMilli(), Offline: time.Now().UnixMilli(),
+	}}
 	s.stopService()
 	return nil
 }

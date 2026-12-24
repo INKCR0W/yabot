@@ -133,7 +133,7 @@ func run() int {
 	components, err := assemble(ctx, assembly{
 		cfg: cfg, log: logger, metrics: set, health: health, fatal: runner.Fatal(), client: client, skew: skew, me: me,
 		releases: releases, switcher: switcher, listener: listener,
-		updater: newUpdater(cfg.Update.Check, releases, logger), version: version, rolledBack: env.RolledBack,
+		updater: newUpdater(cfg.Update.Check, releases, logger), version: version, rolledBack: env.RolledBack, updateTimes: env.Times,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -148,7 +148,7 @@ func run() int {
 	runErr := runner.Run(ctx, components...)
 	if next := switcher.accepted(signalCtx, runErr); next != nil {
 		logger.Info("switching release", "release", next.version)
-		if err := releases.Switch(signalCtx, next.version, next.listenFD); err != nil {
+		if err := releases.Switch(signalCtx, next.version, next.listenFD, next.times); err != nil {
 			logger.Error("switch release", "release", next.version, "error", err)
 			return 1
 		}

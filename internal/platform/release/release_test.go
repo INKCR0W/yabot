@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func stateJSON(base, current, previous string, trial bool) string {
@@ -225,11 +226,11 @@ func TestSwitch(t *testing.T) {
 			}
 			var stateAtExec string
 			h.onExec = func() { stateAtExec = h.stateText(t) }
-			if err := h.Switch(t.Context(), newVersion, 7); err != nil {
+			if err := h.Switch(t.Context(), newVersion, 7, UpdateTimes{Started: 1000, Offline: 2500}); err != nil {
 				t.Fatal(err)
 			}
 			assertRuns(t, "exec", h.execs, programRun{
-				version: newVersion, internal: map[string]string{envRelease: newVersion, envListenFD: "7"},
+				version: newVersion, internal: map[string]string{envRelease: newVersion, envListenFD: "7", envTimes: "1000,2500"},
 			})
 			if !slices.Equal(h.execs[0].args, os.Args) {
 				t.Errorf("exec args = %q, want %q", h.execs[0].args, os.Args)
@@ -246,7 +247,7 @@ func TestSwitchInterruptedAfterSavingState(t *testing.T) {
 	h.install(t, newVersion)
 	ctx, cancel := context.WithCancel(t.Context())
 	h.syncDir = func(string) error { cancel(); return nil }
-	if err := h.Switch(ctx, newVersion, 7); err != nil {
+	if err := h.Switch(ctx, newVersion, 7, UpdateTimes{}); err != nil {
 		t.Fatal(err)
 	}
 	assertRuns(t, "exec", h.execs)
@@ -281,7 +282,7 @@ func TestSwitchFailures(t *testing.T) {
 			if tc.sabotage != nil {
 				tc.sabotage(t, h)
 			}
-			if err := h.Switch(t.Context(), tc.target, 7); err == nil {
+			if err := h.Switch(t.Context(), tc.target, 7, UpdateTimes{}); err == nil {
 				t.Error("Switch succeeded")
 			}
 			assertRuns(t, "exec", h.execs)
@@ -295,16 +296,37 @@ func TestSwitchFailures(t *testing.T) {
 		h := newHarness(t, "")
 		h.install(t, newVersion)
 		h.execErr[newVersion] = errors.New("exec failed")
-		if err := h.Switch(t.Context(), newVersion, 7); !errors.Is(err, h.execErr[newVersion]) {
+		if err := h.Switch(t.Context(), newVersion, 7, UpdateTimes{Started: 1000, Offline: 2500}); !errors.Is(err, h.execErr[newVersion]) {
 			t.Errorf("Switch = %v, want the exec error", err)
 		}
 	})
+}
+
+func TestUpdateTimes(t *testing.T) {
+	online := time.UnixMilli(10_000)
+	for text, want := range map[string][2]time.Duration{
+		"1000,7500":   {9 * time.Second, 2500 * time.Millisecond},
+		"10000,10000": {},
+		"":            {},
+		"1000":        {},
+		"1000,x":      {},
+		"1000,2000,3": {},
+		"0,7500":      {},
+		"7500,1000":   {}, // The clock went backwards.
+		"1000,10001":  {},
+	} {
+		took, offline := parseUpdateTimes(text).Durations(online)
+		if got := [2]time.Duration{took, offline}; got != want {
+			t.Errorf("durations of %q = %v, want %v", text, got, want)
+		}
+	}
 }
 
 func TestInternalVariablesDoNotLeak(t *testing.T) {
 	t.Setenv(envRelease, "v9.9.9")
 	t.Setenv(envRolledBack, "v9.9.8")
 	t.Setenv(envListenFD, "99")
+	t.Setenv(envTimes, "1000,2500")
 	t.Setenv("YABOT_HMAC_KEY", "kept")
 
 	h := newHarness(t, "")
@@ -327,7 +349,7 @@ func TestInternalVariablesDoNotLeak(t *testing.T) {
 	}
 
 	got, err := TakeEnv()
-	if want := (Env{Release: "v9.9.9", RolledBack: "v9.9.8", ListenFD: "99"}); err != nil || got != want {
+	if want := (Env{Release: "v9.9.9", RolledBack: "v9.9.8", ListenFD: "99", Times: UpdateTimes{Started: 1000, Offline: 2500}}); err != nil || got != want {
 		t.Errorf("TakeEnv = %+v, %v, want %+v", got, err, want)
 	}
 	if got, err := TakeEnv(); err != nil || got != (Env{}) {

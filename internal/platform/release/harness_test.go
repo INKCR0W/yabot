@@ -80,7 +80,7 @@ func recordRun(path string, args, env []string) programRun {
 	for _, entry := range env {
 		name, value, _ := strings.Cut(entry, "=")
 		switch name {
-		case "YABOT_RELEASE", "YABOT_ROLLED_BACK", "YABOT_LISTEN_FD":
+		case "YABOT_RELEASE", "YABOT_ROLLED_BACK", "YABOT_LISTEN_FD", "YABOT_UPDATE_TIMES":
 			run.internal[name] = value
 		}
 	}

@@ -3,6 +3,8 @@ package maintainer
 import (
 	"context"
 	"log/slog"
+	"strconv"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -24,9 +26,24 @@ type notice struct {
 	action  string
 }
 
-// NotifyUpdated queues the news that the running release has been confirmed. It returns immediately.
-func (m *Maintainer) NotifyUpdated() {
-	m.notify(notice{text: "updated", args: i18n.Args{"version": m.deps.Version}})
+// NotifyUpdated queues the news that the running release has been confirmed. took is the length of the update and
+// includes offline; zero means unknown. It returns immediately.
+func (m *Maintainer) NotifyUpdated(took, offline time.Duration) {
+	n := notice{text: "updated", args: i18n.Args{"version": m.deps.Version}}
+	if took > 0 {
+		n.text = "updated_in"
+		n.args["took"], n.args["offline"] = formatSeconds(took), formatSeconds(offline)
+	}
+	m.notify(n)
+}
+
+// formatSeconds keeps a decimal only below 10 seconds.
+func formatSeconds(d time.Duration) string {
+	decimals := 0
+	if d.Round(100*time.Millisecond) < 10*time.Second {
+		decimals = 1
+	}
+	return strconv.FormatFloat(d.Seconds(), 'f', decimals, 64)
 }
 
 // NotifyRolledBack queues the news that this program replaced the failed release, which it will then not install

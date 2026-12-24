@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/app"
 	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
@@ -34,7 +35,7 @@ func TestSwitchNeedsCleanShutdown(t *testing.T) {
 		fatal    app.Fatal
 	}
 	nothing := func(shutdown) error { return nil }
-	request := func(s shutdown) error { return s.switcher.switchTo("v1.0.5") }
+	request := func(s shutdown) error { return s.switcher.switchTo("v1.0.5", time.Now()) }
 	for _, tc := range []struct {
 		name        string
 		start, stop func(shutdown) error
@@ -64,7 +65,7 @@ func TestSwitchNeedsCleanShutdown(t *testing.T) {
 			if (got != nil) != tc.want {
 				t.Fatalf("accepted = %+v after Run = %v, want accepted %t", got, err, tc.want)
 			}
-			if got != nil && *got != (nextRelease{version: "v1.0.5", listenFD: 7}) {
+			if got != nil && (got.version != "v1.0.5" || got.listenFD != 7) {
 				t.Errorf("accepted = %+v", *got)
 			}
 		})
@@ -76,17 +77,17 @@ func TestSwitchToFailuresChangeNothing(t *testing.T) {
 	defer cancel()
 	failure := errors.ErrUnsupported
 	s := &switcher{stopService: cancel, dupListener: func() (int, error) { return 7, failure }}
-	if err := s.switchTo("v1.0.5"); !errors.Is(err, failure) {
+	if err := s.switchTo("v1.0.5", time.Now()); !errors.Is(err, failure) {
 		t.Errorf("switchTo = %v, want %v", err, failure)
 	}
 	if ctx.Err() != nil || s.accepted(t.Context(), nil) != nil {
 		t.Error("failed request changed the service")
 	}
 	failure = nil
-	if err := s.switchTo("v1.0.5"); err != nil || ctx.Err() == nil {
+	if err := s.switchTo("v1.0.5", time.Now()); err != nil || ctx.Err() == nil {
 		t.Fatalf("switchTo = %v, service context = %v, want a stopping service", err, ctx.Err())
 	}
-	if err := s.switchTo("v1.0.6"); err == nil {
+	if err := s.switchTo("v1.0.6", time.Now()); err == nil {
 		t.Error("second request succeeded")
 	}
 	if got := s.accepted(t.Context(), nil); got == nil || got.version != "v1.0.5" {
@@ -103,7 +104,7 @@ func TestConcurrentSwitchesAcceptOne(t *testing.T) {
 	for i := range cap(results) {
 		version := fmt.Sprintf("v1.0.%d", i)
 		go func() {
-			if s.switchTo(version) != nil {
+			if s.switchTo(version, time.Now()) != nil {
 				version = ""
 			}
 			results <- version
@@ -117,7 +118,7 @@ func TestConcurrentSwitchesAcceptOne(t *testing.T) {
 			succeeded = append(succeeded, version)
 		}
 	}
-	if len(succeeded) != 1 || got == nil || *got != (nextRelease{version: succeeded[0], listenFD: 1}) {
+	if len(succeeded) != 1 || got == nil || got.version != succeeded[0] || got.listenFD != 1 {
 		t.Errorf("accepted = %+v after successful requests %q, want exactly one", got, succeeded)
 	}
 }

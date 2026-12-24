@@ -11,6 +11,7 @@ started = "开始更新到 {version}，完成后会再通知你。"
 failed = "没有更新到 {version}，服务不受影响。原因见服务器日志。"
 postponed = "公告正在发送，暂未切换到 {version}。"
 updated = "已更新到 {version}。"
+updated_in = "已更新到 {version}。用时 {took} 秒，其中离线 {offline} 秒。"
 rolled_back = "{failed} 启动失败，已退回 {current}。原因见服务器日志。"
 
 [update_button]

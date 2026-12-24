@@ -41,8 +41,8 @@ type Updates struct {
 	Ready func() bool
 	// CheckNow starts an update check soon and returns immediately.
 	CheckNow func()
-	// Switch begins shutdown and returns immediately. On error it has changed nothing.
-	Switch      func(version string) error
+	// Switch begins shutdown and returns immediately. started is when the update began. On error it has changed nothing.
+	Switch      func(version string, started time.Time) error
 	ReleasesURL string // Releases page without a trailing slash.
 }
 
@@ -180,6 +180,7 @@ func (m *Maintainer) reserveUpdate(update func(context.Context)) (isStarted bool
 // runUpdate calls show at each step with the version concerned. The action is the way to go on from there, if any.
 // It keeps the update slot after a successful switch, because the process is about to be replaced.
 func (m *Maintainer) runUpdate(ctx context.Context, version string, isConfirmed bool, show func(text, action, version string)) {
+	started := m.deps.Now()
 	show("downloading", "", version)
 	installed, migrates, err := m.deps.Updates.Updater.Install(ctx, version)
 	if err == nil {
@@ -207,7 +208,7 @@ func (m *Maintainer) runUpdate(ctx context.Context, version string, isConfirmed 
 	show("switching", "", version)
 	err = ctx.Err()
 	if err == nil {
-		err = m.deps.Updates.Switch(version)
+		err = m.deps.Updates.Switch(version, started)
 	}
 	if err != nil {
 		m.failUpdate(ctx, version, err, show)

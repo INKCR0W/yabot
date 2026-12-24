@@ -18,8 +18,8 @@ type ReadinessDeps struct {
 	// Channel returns the channel to look for updates on. Updater needs it.
 	Channel func() Channel
 	// OnReady runs once when the program becomes ready, before any OnUpdate call. isConfirmed reports whether
-	// that ended the trial of this release. It must return immediately. Nil is allowed.
-	OnReady func(isConfirmed bool)
+	// that ended the trial of this release, and started is when Start was called. It must return immediately. Nil is allowed.
+	OnReady func(isConfirmed bool, started time.Time)
 	// OnUpdate receives each newer version once, and again after CheckNow. It must return immediately. Nil means that the version is only logged.
 	OnUpdate func(version string)
 }
@@ -42,7 +42,7 @@ func (*Readiness) Name() string { return "release" }
 
 // Start must be called only once. Canceling ctx ends the wait for confirmation and any update check.
 func (r *Readiness) Start(ctx context.Context) error {
-	go r.run(ctx)
+	go r.run(ctx, time.Now())
 	return nil
 }
 
@@ -73,7 +73,7 @@ func (r *Readiness) CheckNow() {
 	}
 }
 
-func (r *Readiness) run(ctx context.Context) {
+func (r *Readiness) run(ctx context.Context, started time.Time) {
 	defer close(r.done)
 	select {
 	case <-r.firstPoll:
@@ -93,7 +93,7 @@ func (r *Readiness) run(ctx context.Context) {
 	isConfirmed := r.deps.Manager.confirm()
 	r.isReady.Store(true)
 	if r.deps.OnReady != nil {
-		r.deps.OnReady(isConfirmed)
+		r.deps.OnReady(isConfirmed, started)
 	}
 	if r.deps.Updater != nil {
 		r.watchUpdates(ctx)

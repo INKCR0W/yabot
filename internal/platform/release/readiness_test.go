@@ -16,9 +16,13 @@ func TestReadinessConfirmsAfterDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
+		start := time.Now()
 		reports := make(chan bool, 2)
 		var r *Readiness
-		r = NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(isConfirmed bool) {
+		r = NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(isConfirmed bool, started time.Time) {
+			if !started.Equal(start) {
+				t.Errorf("started = %v, want %v", started, start)
+			}
 			if !r.Ready() {
 				t.Error("reported before being ready")
 			}
@@ -86,7 +90,7 @@ func TestReadinessCanceled(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				r := NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(bool) { t.Error("reported as ready") }})
+				r := NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(bool, time.Time) { t.Error("reported as ready") }})
 				if err := r.Start(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -162,7 +166,7 @@ func TestReadyDespiteFailedConfirmation(t *testing.T) {
 func becomeReady(t *testing.T, h *harness) (isConfirmed bool) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		r := NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(got bool) { isConfirmed = got }})
+		r := NewReadiness(ReadinessDeps{Manager: h.Manager, OnReady: func(got bool, _ time.Time) { isConfirmed = got }})
 		if err := r.Start(t.Context()); err != nil {
 			t.Fatal(err)
 		}

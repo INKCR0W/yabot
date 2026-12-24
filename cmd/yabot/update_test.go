@@ -47,6 +47,8 @@ func TestAssembledServiceReportsRelease(t *testing.T) {
 	}{
 		{"confirmed", serviceSetup{version: "v1.0.5", release: "v1.0.5", isChecking: true}, onTrial,
 			[]string{"Updated to v1.0.5.", available("v1.0.5")}},
+		{"confirmed with update times", serviceSetup{version: "v1.0.5", release: "v1.0.5", updateTook: 72 * time.Second, wasOffline: 2240 * time.Millisecond}, onTrial,
+			[]string{"Updated to v1.0.5 in 72 seconds, including 2.2 seconds offline."}},
 		{"confirmed without update checks", serviceSetup{version: "v1.0.5", release: "v1.0.5"}, onTrial, []string{"Updated to v1.0.5."}},
 		{"rolled back", serviceSetup{version: "v1.0.4", rolledBack: "v1.0.5", isChecking: true}, "",
 			[]string{"v1.0.5 failed to start. YaBot is back on v1.0.4. See the server log for the reason.", available("v1.0.4")}},
@@ -112,6 +114,7 @@ func TestUpdateButtonRouting(t *testing.T) {
 type serviceSetup struct {
 	version, release, rolledBack string
 	isChecking, hasCommands      bool
+	updateTook, wasOffline       time.Duration // Zero means that the old program did not report them.
 }
 
 // updateService is an assembled service behind in-memory connections. It serves both Telegram and the releases page.
@@ -159,12 +162,17 @@ func newUpdateService(t *testing.T, setup serviceSetup) *updateService {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	s.ctx, s.switcher = ctx, &switcher{stopService: cancel}
+	var times release.UpdateTimes
+	if setup.updateTook != 0 {
+		now := time.Now()
+		times = release.UpdateTimes{Started: now.Add(-setup.updateTook).UnixMilli(), Offline: now.Add(-setup.wasOffline).UnixMilli()}
+	}
 	s.components, err = assemble(ctx, assembly{
 		cfg: cfg, log: logger, metrics: metrics.NewSet(), health: obs.NewHealth(),
 		fatal:  func(name string, err error) { t.Errorf("%s: %v", name, err) },
 		client: client, skew: skew, me: telegram.Me{ID: 123456, Username: "test_bot"},
 		releases: releases, switcher: s.switcher, updater: newUpdater(cfg.Update.Check, releases, logger),
-		version: setup.version, rolledBack: setup.rolledBack,
+		version: setup.version, rolledBack: setup.rolledBack, updateTimes: times,
 	})
 	if err != nil {
 		t.Fatal(err)

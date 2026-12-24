@@ -11,6 +11,7 @@ started = "Updating to {version}. You will be notified when it is done."
 failed = "{version} was not installed. The service is not affected. See the server log for the reason."
 postponed = "An announcement is being sent, so YaBot did not switch to {version}."
 updated = "Updated to {version}."
+updated_in = "Updated to {version} in {took} seconds, including {offline} seconds offline."
 rolled_back = "{failed} failed to start. YaBot is back on {current}. See the server log for the reason."
 
 [update_button]

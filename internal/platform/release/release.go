@@ -20,6 +20,7 @@ const (
 	envRelease    = "YABOT_RELEASE"
 	envRolledBack = "YABOT_ROLLED_BACK"
 	envListenFD   = "YABOT_LISTEN_FD"
+	envTimes      = "YABOT_UPDATE_TIMES"
 )
 
 const checkTimeout = 30 * time.Second
@@ -29,12 +30,45 @@ type Env struct {
 	Release    string // Version of this program. Empty if it is the one built into the image.
 	RolledBack string // Version that failed before this one was started in its place.
 	ListenFD   string
+	Times      UpdateTimes // Zero if this process did not replace another one, or the other one did not report it.
+}
+
+// UpdateTimes holds wall clock times in Unix milliseconds, because the monotonic clock does not outlive a process image.
+type UpdateTimes struct {
+	Started int64 // When the update began.
+	Offline int64 // When the old program began to stop.
+}
+
+// Durations returns how long the update took and how long the service was offline, given when the new program
+// went online. Both are zero if the times are unknown or the clock went backwards.
+func (t UpdateTimes) Durations(online time.Time) (took, offline time.Duration) {
+	end := online.UnixMilli()
+	if t.Started <= 0 || t.Offline < t.Started || end < t.Offline {
+		return 0, 0
+	}
+	return time.Duration(end-t.Started) * time.Millisecond, time.Duration(end-t.Offline) * time.Millisecond
+}
+
+func (t UpdateTimes) String() string { return fmt.Sprintf("%d,%d", t.Started, t.Offline) }
+
+// parseUpdateTimes returns zero times for anything that String does not produce.
+func parseUpdateTimes(text string) UpdateTimes {
+	before, after, _ := strings.Cut(text, ",")
+	started, startedErr := strconv.ParseInt(before, 10, 64)
+	offline, offlineErr := strconv.ParseInt(after, 10, 64)
+	if startedErr != nil || offlineErr != nil {
+		return UpdateTimes{}
+	}
+	return UpdateTimes{Started: started, Offline: offline}
 }
 
 // TakeEnv reads the internal variables and removes them from the process environment.
 func TakeEnv() (Env, error) {
-	env := Env{Release: os.Getenv(envRelease), RolledBack: os.Getenv(envRolledBack), ListenFD: os.Getenv(envListenFD)}
-	return env, errors.Join(os.Unsetenv(envRelease), os.Unsetenv(envRolledBack), os.Unsetenv(envListenFD))
+	env := Env{
+		Release: os.Getenv(envRelease), RolledBack: os.Getenv(envRolledBack), ListenFD: os.Getenv(envListenFD),
+		Times: parseUpdateTimes(os.Getenv(envTimes)),
+	}
+	return env, errors.Join(os.Unsetenv(envRelease), os.Unsetenv(envRolledBack), os.Unsetenv(envListenFD), os.Unsetenv(envTimes))
 }
 
 // programEnv is the only source of environments for installed programs.
@@ -42,7 +76,7 @@ func programEnv(extra ...string) []string {
 	var env []string
 	for _, entry := range os.Environ() {
 		switch name, _, _ := strings.Cut(entry, "="); name {
-		case envRelease, envRolledBack, envListenFD:
+		case envRelease, envRolledBack, envListenFD, envTimes:
 		default:
 			env = append(env, entry)
 		}
@@ -134,7 +168,7 @@ func (m *Manager) rollBack(ctx context.Context, s state) (rolledBack string) {
 
 // Switch replaces this process with an installed release on trial. Call it only after shutdown has finished.
 // It returns nil only if ctx was canceled before the replacement. listenFD must survive exec.
-func (m *Manager) Switch(ctx context.Context, version string, listenFD int) error {
+func (m *Manager) Switch(ctx context.Context, version string, listenFD int, times UpdateTimes) error {
 	if err := validateVersion(version); err != nil {
 		return err
 	}
@@ -149,7 +183,7 @@ func (m *Manager) Switch(ctx context.Context, version string, listenFD int) erro
 	if err := m.writeState(next); err != nil {
 		return err
 	}
-	err := m.execInstalled(ctx, version, envRelease+"="+version, envListenFD+"="+strconv.Itoa(listenFD))
+	err := m.execInstalled(ctx, version, envRelease+"="+version, envListenFD+"="+strconv.Itoa(listenFD), envTimes+"="+times.String())
 	if err != nil && ctx.Err() != nil {
 		m.deps.Log.Info("release switch interrupted", "release", version, "error", err)
 		return nil

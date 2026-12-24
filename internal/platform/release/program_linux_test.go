@@ -15,6 +15,7 @@ import (
 
 func TestCheckRunsRealProgram(t *testing.T) {
 	t.Setenv(envListenFD, "99")
+	t.Setenv(envTimes, "1000,2500")
 	h := newHarness(t, "")
 	h.runProgram = runProgram
 	h.installProgram(t, newVersion, []byte(`#!/bin/sh
@@ -82,7 +83,7 @@ func TestSwitchInterruptedDuringVerification(t *testing.T) {
 		_, err = pipe.Write(data)
 		written <- errors.Join(err, pipe.Close())
 	}()
-	if err := h.Switch(ctx, newVersion, 7); err != nil {
+	if err := h.Switch(ctx, newVersion, 7, UpdateTimes{}); err != nil {
 		t.Errorf("Switch = %v, want nil after an interruption", err)
 	}
 	if err := <-written; err != nil {
