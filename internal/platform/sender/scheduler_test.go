@@ -3,6 +3,7 @@ package sender
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -422,26 +423,36 @@ func TestSchedulerWeightedMessageChatKeepsShareBesideOtherRequests(t *testing.T)
 	})
 }
 
-// A chat 429 on a message pauses the chat in both schedulers, and a message that cannot outlast the pause
+func parkedIn(s *Sender, chatID int64) (others, messages bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, others = s.others.queue.parked[chatID]
+	_, messages = s.messages.queue.parked[chatID]
+	return others, messages
+}
+
+func requireNoPausedChats(t *testing.T, s *Sender) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.gate.chats) != 0 {
+		t.Errorf("paused chats = %v, want none", s.gate.chats)
+	}
+}
+
+// A chat 429 on a join request pauses the chat in both schedulers, and a message that cannot outlast the pause
 // expires at admission.
 func TestSchedulerChatPauseCoversMessages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := gateRuntimeStart(t, gateRuntimeDeps(t))
 		defer gateRuntimeStop(t, s)
-		trigger, done := gateRuntimeRequest(Decision, 5, "sendMessage", time.Time{})
+		trigger, done := gateRuntimeRequest(Decision, 5, "approveChatJoinRequest", time.Time{})
 		trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 3} }
 		trigger.NoRetry = true
 		gateRuntimeEnqueue(t, s, trigger)
 		synctest.Wait()
 		gateRuntimeResult(t, done)
-		parked := func() (bool, bool) {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			_, other := s.others.queue.parked[5]
-			_, message := s.messages.queue.parked[5]
-			return other, message
-		}
-		if other, message := parked(); !other || !message {
+		if other, message := parkedIn(s, 5); !other || !message {
 			t.Fatalf("parked in others=%v messages=%v, want both", other, message)
 		}
 		late, lateDone := gateRuntimeRequest(Interactive, 5, "sendMessage", time.Now().Add(time.Second))
@@ -450,10 +461,136 @@ func TestSchedulerChatPauseCoversMessages(t *testing.T) {
 		gateRuntimeExpired(t, lateDone, 0)
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
-		if other, message := parked(); other || message {
+		if other, message := parkedIn(s, 5); other || message {
 			t.Fatalf("after the pause parked in others=%v messages=%v, want neither", other, message)
 		}
 	})
+}
+
+func TestSchedulerPausesSpareJoinRequests(t *testing.T) {
+	for _, method := range []string{"deleteMessage", "sendMessage", "getChatMember"} {
+		t.Run(method, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := gateRuntimeStart(t, gateRuntimeDeps(t))
+				defer gateRuntimeStop(t, s)
+				start := time.Now()
+				trigger, done := gateRuntimeRequest(Decision, -5, method, time.Time{})
+				trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 3} }
+				trigger.NoRetry = true
+				gateRuntimeEnqueue(t, s, trigger)
+				synctest.Wait()
+				gateRuntimeResult(t, done)
+
+				if others, messages := parkedIn(s, -5); others || !messages {
+					t.Errorf("parked in others=%v messages=%v, want only messages", others, messages)
+				}
+				if s.WouldMiss(Deadline, -5, "sendChatJoinRequestWebApp", start.Add(time.Second)) {
+					t.Error("a join request would miss its deadline")
+				}
+				request, requestDone := gateRuntimeRequest(Deadline, -5, "sendChatJoinRequestWebApp", start.Add(time.Second))
+				later, laterDone := gateRuntimeRequest(Decision, -5, method, time.Time{})
+				gateRuntimeEnqueue(t, s, later)
+				gateRuntimeEnqueue(t, s, request)
+				synctest.Wait()
+				if got := gateRuntimeResult(t, requestDone); got.Outcome.Class != telegram.OK {
+					t.Errorf("join request during the pause = %+v, want it sent", got)
+				}
+				time.Sleep(3*time.Second - time.Nanosecond)
+				synctest.Wait()
+				gateRuntimePending(t, laterDone)
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				if got := gateRuntimeResult(t, laterDone); got.Outcome.Class != telegram.OK {
+					t.Errorf("request after its pause = %+v, want it sent", got)
+				}
+				requireNoPausedChats(t, s)
+			})
+		})
+	}
+}
+
+func TestSchedulerQueryPauseKeepsTheTurnOfJoinRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := gateRuntimeStart(t, gateRuntimeDeps(t))
+		defer gateRuntimeStop(t, s)
+		// The lookup holds the only worker until both requests are queued.
+		lookup, _ := gateRuntimeRequest(Interactive, -1, "getChatMember", time.Now().Add(time.Minute))
+		lookup.Do = func(context.Context, *bot.Bot) error {
+			time.Sleep(time.Millisecond)
+			return &bot.TooManyRequestsError{RetryAfter: 3}
+		}
+		lookup.NoRetry = true
+		gateRuntimeEnqueue(t, s, lookup)
+		synctest.Wait()
+		var order []int64
+		for _, chatID := range []int64{-1, -2} {
+			approval, _ := gateRuntimeRequest(Deadline, chatID, "approveChatJoinRequest", time.Now().Add(time.Minute))
+			approval.Do = func(context.Context, *bot.Bot) error {
+				order = append(order, chatID)
+				return nil
+			}
+			gateRuntimeEnqueue(t, s, approval)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if want := []int64{-1, -2}; !slices.Equal(order, want) {
+			t.Errorf("chats served in order %v, want %v", order, want)
+		}
+	})
+}
+
+func TestSchedulerOverlappingPausesEndSeparately(t *testing.T) {
+	const joinRequest = "approveChatJoinRequest"
+	for _, order := range [][2]string{
+		{joinRequest, "deleteMessage"}, {"deleteMessage", joinRequest}, {joinRequest, "getChatMember"}, {"getChatMember", joinRequest},
+	} {
+		t.Run(order[0]+" then "+order[1], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := gateRuntimeDeps(t)
+				d.Workers = 2
+				s := gateRuntimeStart(t, d)
+				defer gateRuntimeStop(t, s)
+				start := time.Now()
+				var other string
+				for i, method := range order {
+					seconds := 2
+					if method != joinRequest {
+						other, seconds = method, 12
+					}
+					trigger, _ := gateRuntimeRequest(Decision, -5, method, time.Time{})
+					trigger.Do = func(context.Context, *bot.Bot) error {
+						time.Sleep(time.Duration(i+1) * time.Millisecond) // Both are on their way before either is answered.
+						return &bot.TooManyRequestsError{RetryAfter: seconds}
+					}
+					trigger.NoRetry = true
+					gateRuntimeEnqueue(t, s, trigger)
+				}
+				time.Sleep(10 * time.Millisecond)
+				// A chat that stays in the ring would count in the predicted wait of the others.
+				if others, messages := parkedIn(s, -5); !others || !messages {
+					t.Errorf("parked in others=%v messages=%v, want both", others, messages)
+				}
+				approval, approved := gateRuntimeRequest(Deadline, -5, joinRequest, start.Add(9*time.Second))
+				request, sent := gateRuntimeRequest(Decision, -5, other, time.Time{})
+				gateRuntimeEnqueue(t, s, approval)
+				gateRuntimeEnqueue(t, s, request)
+				for _, step := range []struct {
+					done <-chan Result
+					at   time.Duration
+				}{{approved, 2 * time.Second}, {sent, 12 * time.Second}} {
+					time.Sleep(time.Until(start.Add(step.at - time.Millisecond)))
+					synctest.Wait()
+					gateRuntimePending(t, step.done)
+					time.Sleep(3 * time.Millisecond)
+					synctest.Wait()
+					if got := gateRuntimeResult(t, step.done); got.Outcome.Class != telegram.OK {
+						t.Errorf("result after %v = %+v, want it sent", step.at, got)
+					}
+				}
+				requireNoPausedChats(t, s)
+			})
+		})
+	}
 }
 
 func TestMessageQuota(t *testing.T) {

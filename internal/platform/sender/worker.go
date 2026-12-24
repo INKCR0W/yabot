@@ -139,7 +139,7 @@ func (s *Sender) finishAttempt(run *call, outcome telegram.Outcome, err error) {
 	}
 	entry.result = result
 	var expiresDuringPause bool
-	if r.Class == Deadline && !entry.limited {
+	if r.Class == Deadline && !entry.method.rateLimited() {
 		s.recordCallTime(now.Sub(entry.dispatchedAt))
 	}
 	if outcome.RateLimited {

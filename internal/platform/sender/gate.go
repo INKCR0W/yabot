@@ -15,11 +15,14 @@ const (
 
 // A rateGate is ready to use at its zero value and needs external synchronization.
 type rateGate struct {
-	chats       map[int64]time.Time
+	chats       map[int64]chatPauses
 	methods     [methodClassCount]time.Time
 	globalUntil time.Time
 	windows     [methodClassCount]resultWindow
 }
+
+// chatPauses holds until when each pause rank of a chat waits. No rank recovers after a higher one.
+type chatPauses [methodMessage + 1]time.Time
 
 type gateUpdate struct {
 	// chatUntil is set only when the input chat is newly paused or its pause is extended.
@@ -36,6 +39,8 @@ type gateCounts struct {
 }
 
 // record429 counts a 429 toward its method class. A zero retryAfter pauses nothing.
+// It never pauses more urgent requests of the chat: join requests would miss their deadline in a chat where many
+// messages are being checked or deleted.
 func (g *rateGate) record429(now time.Time, chatID int64, class methodClass, retryAfter time.Duration) gateUpdate {
 	delay := g.windows[class].record429(now, chatID, retryAfter)
 	var update gateUpdate
@@ -46,12 +51,18 @@ func (g *rateGate) record429(now time.Time, chatID int64, class methodClass, ret
 			if retryAfter > gateGlobalThreshold {
 				g.globalUntil = laterPause(g.globalUntil, until)
 			}
-		} else if previous := g.chats[chatID]; previous.IsZero() || previous.Before(until) {
-			if g.chats == nil {
-				g.chats = make(map[int64]time.Time)
+		} else {
+			pauses := g.chats[chatID]
+			for rank := class.pauseRank(); int(rank) < len(pauses); rank++ {
+				if pauses[rank].Before(until) {
+					pauses[rank] = until
+					update.chatUntil = until
+				}
 			}
-			g.chats[chatID] = until
-			update.chatUntil = until
+			if g.chats == nil {
+				g.chats = make(map[int64]chatPauses)
+			}
+			g.chats[chatID] = pauses
 		}
 		if delay > 0 {
 			g.methods[class] = laterPause(g.methods[class], now.Add(min(delay, gateMaxEscalatedPause)))
@@ -69,7 +80,7 @@ func (g *rateGate) recordResult(now time.Time, class methodClass) {
 
 func (g *rateGate) blockedUntil(now time.Time, chatID int64, class methodClass) (time.Time, bool) {
 	global, _ := g.globalPause(now)
-	until := laterPause(g.chats[chatID], g.methods[class])
+	until := laterPause(g.chats[chatID][class.pauseRank()], g.methods[class])
 	until = activePause(now, laterPause(until, global))
 	return until, !until.IsZero()
 }
@@ -91,28 +102,18 @@ func (g *rateGate) nextRecovery(now time.Time) (time.Time, bool) {
 	for _, until := range g.methods {
 		next = earlierPause(next, activePause(now, until))
 	}
-	for _, until := range g.chats {
-		next = earlierPause(next, activePause(now, until))
+	for _, pauses := range g.chats {
+		for _, until := range pauses {
+			next = earlierPause(next, activePause(now, until))
+		}
 	}
 	return next, !next.IsZero()
 }
 
-// advance returns each expired chat once, in unspecified order.
-func (g *rateGate) advance(now time.Time) []int64 {
-	var expired []int64
-	for chatID, until := range g.chats {
-		if !now.Before(until) {
-			expired = append(expired, chatID)
-			delete(g.chats, chatID)
-		}
-	}
-	return expired
-}
-
 func (g *rateGate) counts(now time.Time) gateCounts {
 	var counts gateCounts
-	for _, until := range g.chats {
-		if !activePause(now, until).IsZero() {
+	for _, pauses := range g.chats {
+		if !activePause(now, pauses[methodMessage]).IsZero() {
 			counts.chats++
 		}
 	}

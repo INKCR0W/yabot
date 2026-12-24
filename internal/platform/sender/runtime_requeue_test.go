@@ -49,7 +49,7 @@ func TestRuntimeRequestsInterruptedBeforeDoKeepAdmissionOrder(t *testing.T) {
 		}
 
 		reply := make(chan struct{})
-		trigger, triggerDone := gateRuntimeRequest(Decision, chat, "getChat", time.Time{})
+		trigger, triggerDone := gateRuntimeRequest(Decision, chat, "declineChatJoinRequest", time.Time{})
 		trigger.Do = func(ctx context.Context, _ *bot.Bot) error {
 			select {
 			case <-reply:

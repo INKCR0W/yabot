@@ -40,7 +40,7 @@ func gateRuntimeDeps(t *testing.T) Deps {
 func testEstimate(s *Sender, class Class, chatID int64) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	method := methodOther
+	method := methodQuery
 	if class == Deadline {
 		method = methodJoinRequest
 	}
@@ -324,13 +324,13 @@ func TestSenderRuntimePredictionInputs(t *testing.T) {
 			t.Error("request without a deadline would miss")
 		}
 		if got := testEstimate(s, Decision, 1); got != 2*time.Second {
-			t.Errorf("Decision estimate during other-method pause = %v, want 2s", got)
+			t.Errorf("Decision estimate during query pause = %v, want 2s", got)
 		}
 		if !s.WouldMiss(Decision, 1, "getChat", time.Now().Add(time.Second)) {
 			t.Error("Decision estimate excluded its method pause")
 		}
 		if got := testEstimate(s, Deadline, 1); got != 0 {
-			t.Errorf("Deadline estimate during other-method pause = %v, want 0", got)
+			t.Errorf("Deadline estimate during query pause = %v, want 0", got)
 		}
 	})
 }
@@ -462,7 +462,7 @@ func TestSenderGateRuntimeChatPause(t *testing.T) {
 		defer gateRuntimeStop(t, s)
 		began := time.Now()
 		release := make(chan struct{})
-		trigger, triggerDone := gateRuntimeRequest(Background, 4, "getChat", time.Time{})
+		trigger, triggerDone := gateRuntimeRequest(Background, 4, "declineChatJoinRequest", time.Time{})
 		trigger.Do = func(ctx context.Context, _ *bot.Bot) error {
 			select {
 			case <-release:
@@ -535,7 +535,7 @@ func TestSenderRuntimePausedChatDoesNotDelayOtherJoinRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := gateRuntimeStart(t, gateRuntimeDeps(t))
 		defer gateRuntimeStop(t, s)
-		trigger, done := gateRuntimeRequest(Decision, 1, "getChat", time.Time{})
+		trigger, done := gateRuntimeRequest(Decision, 1, "declineChatJoinRequest", time.Time{})
 		trigger.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 1} }
 		gateRuntimeEnqueue(t, s, trigger)
 		synctest.Wait()
@@ -705,13 +705,9 @@ func TestSenderGateRuntimeMethodPause(t *testing.T) {
 			}
 		}
 		gateRuntimeEnqueue(t, s, trigger)
-		// The blocker holds the only worker for other requests until the 429 has paused chat 3.
-		unblock := make(chan struct{})
-		blocker, blockerDone := gateRuntimeRequest(Decision, 8, "getChat", time.Time{})
-		blocker.Do = func(context.Context, *bot.Bot) error { <-unblock; return nil }
-		gateRuntimeEnqueue(t, s, blocker)
 		synctest.Wait()
-		chatOnly, chatOnlyDone := gateRuntimeRequest(Background, 3, "getChat", time.Now().Add(time.Second))
+		// The trigger holds the only message worker, so this request waits until the 429 has paused chat 3.
+		chatOnly, chatOnlyDone := gateRuntimeRequest(Background, 3, "deleteMessage", time.Now().Add(time.Second))
 		gateRuntimeEnqueue(t, s, chatOnly)
 		close(release)
 		synctest.Wait()
@@ -719,9 +715,6 @@ func TestSenderGateRuntimeMethodPause(t *testing.T) {
 			t.Fatalf("escalating 429 = %+v, want 4s RetryAfter", got)
 		}
 		gateRuntimeExpired(t, chatOnlyDone, 0)
-		close(unblock)
-		synctest.Wait()
-		gateRuntimeResult(t, blockerDone)
 		blocked, blockedDone := gateRuntimeRequest(Background, 9, "editMessageText", time.Time{})
 		other, otherDone := gateRuntimeRequest(Decision, 9, "getChat", time.Time{})
 		gateRuntimeEnqueue(t, s, blocked)
@@ -1090,14 +1083,14 @@ func TestSenderGateRuntimeGlobalPause(t *testing.T) {
 	})
 }
 
-// Admin writes run on the message scheduler, yet their 429s still pause only the other method class.
+// Admin writes run on the message scheduler, yet a 429 without a chat pauses only their own class.
 func TestSenderGateRuntimeAdminWritePauseScope(t *testing.T) {
 	for _, tc := range []struct {
 		trigger string
 		paused  []string
 		free    []string
 	}{
-		{"banChatMember", []string{"getChat", "unbanChatMember"}, []string{"sendMessage", "approveChatJoinRequest"}},
+		{"banChatMember", []string{"unbanChatMember", "deleteMessage"}, []string{"sendMessage", "getChat", "approveChatJoinRequest"}},
 		{"sendMessage", []string{"editMessageText"}, []string{"banChatMember", "getChat", "approveChatJoinRequest"}},
 	} {
 		t.Run(tc.trigger, func(t *testing.T) {

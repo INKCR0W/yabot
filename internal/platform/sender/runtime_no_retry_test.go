@@ -96,7 +96,7 @@ func TestRuntimeNoRetry429PreservesChatPause(t *testing.T) {
 		}
 		assertRuntimeFinalRetryObserved(t, &logs, deps.Metrics, first, retryAfter)
 
-		second, secondDone := gateRuntimeRequest(Background, chatID, "getChat", time.Time{})
+		second, secondDone := gateRuntimeRequest(Background, chatID, "deleteMessage", time.Time{})
 		secondCalls := make(chan time.Time, deps.MaxRetries+1)
 		second.Do = func(context.Context, *bot.Bot) error {
 			secondCalls <- time.Now()

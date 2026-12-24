@@ -113,7 +113,7 @@ func TestSenderRuntimeRandomized(t *testing.T) {
 			if until, blocked := s.gate.blockedUntil(at, r.ChatID, classifyMethod(r.Method)); blocked {
 				t.Errorf("dispatched %q for chat %d during pause until %v", r.Method, r.ChatID, until)
 			}
-			if entry.limited {
+			if entry.method.rateLimited() {
 				busy := s.messages.quota.busy
 				if total := busy[Deadline] + busy[Decision] + busy[Interactive] + busy[Background]; busy[r.Class] < 1 || total > deps.MessageWorkers {
 					t.Errorf("message workers at dispatch: %v, want %s counted within %d", busy, r.Class, deps.MessageWorkers)
@@ -177,7 +177,7 @@ func newModelRuntimePlan(rng *rand.Rand) modelRuntimePlan {
 	methods := [...]modelRuntimeMethod{
 		{"sendChatJoinRequestWebApp", methodJoinRequest, false}, {"approveChatJoinRequest", methodJoinRequest, false},
 		{"sendMessage", methodMessage, true}, {"editMessageText", methodMessage, true},
-		{"getChat", methodOther, false}, {"banChatMember", methodOther, true}, {"modelCustom", methodOther, true},
+		{"getChat", methodQuery, false}, {"banChatMember", methodOther, true}, {"modelCustom", methodOther, true},
 	}
 	plan := modelRuntimePlan{
 		class:   Class(1 + rng.IntN(int(Background))),
@@ -393,7 +393,12 @@ func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses
 	slices.SortStableFunc(responses, func(a, b modelRuntimeResponse) int {
 		return cmp.Or(a.at.Compare(b.at), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.duration, b.duration))
 	})
-	chatUntil := make(map[int64]time.Time)
+	// A 429 pauses its chat for equally and less urgent methods.
+	type chatScope struct {
+		chat    int64
+		urgency int
+	}
+	chatUntil := make(map[chatScope]time.Time)
 	var methodUntil [methodClassCount]time.Time
 	var history [methodClassCount][]modelRuntimeResponse
 	var globalUntil time.Time
@@ -411,8 +416,10 @@ func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses
 				globalUntil = until
 			}
 			if response.chat != 0 {
-				if chatUntil[response.chat].Before(until) {
-					chatUntil[response.chat] = until
+				for urgency := modelUrgency[response.scope]; urgency <= 2; urgency++ {
+					if scope := (chatScope{response.chat, urgency}); chatUntil[scope].Before(until) {
+						chatUntil[scope] = until
+					}
 				}
 				// The window surely counts responses under 9.9 seconds old and may
 				// count those under 10. Counting only the latter's other responses
@@ -444,10 +451,10 @@ func checkModelRuntimePauses(t *testing.T, starts []modelRuntimeStart, responses
 				methodUntil[response.scope] = until
 			}
 		}
-		if start.at.Before(globalUntil) || start.at.Before(chatUntil[start.chat]) ||
-			start.at.Before(methodUntil[start.scope]) {
+		chatPause := chatUntil[chatScope{start.chat, modelUrgency[start.scope]}]
+		if start.at.Before(globalUntil) || start.at.Before(chatPause) || start.at.Before(methodUntil[start.scope]) {
 			t.Errorf("Do for chat %d, method scope %v at %v violated 429 pause (global=%v, chat=%v, method=%v)",
-				start.chat, start.scope, start.at, globalUntil, chatUntil[start.chat], methodUntil[start.scope])
+				start.chat, start.scope, start.at, globalUntil, chatPause, methodUntil[start.scope])
 		}
 	}
 }

@@ -21,7 +21,7 @@ func TestRateGateChatPause(t *testing.T) {
 		want  time.Time
 	}{
 		{"affected chat", now, -1, methodMessage, until},
-		{"same chat, different method", now, -1, methodJoinRequest, until},
+		{"same chat, different method", now, -1, methodOther, until},
 		{"another chat", now, -2, methodMessage, time.Time{}},
 		{"no chat", now, 0, methodMessage, time.Time{}},
 		{"one nanosecond before recovery", until.Add(-time.Nanosecond), -1, methodMessage, until},
@@ -32,6 +32,35 @@ func TestRateGateChatPause(t *testing.T) {
 			got, paused := gate.blockedUntil(tc.at, tc.chat, tc.class)
 			checkGateTime(t, got, paused, tc.want)
 		})
+	}
+}
+
+func TestRateGateChatPauseSparesMoreUrgentMethods(t *testing.T) {
+	now := time.Unix(100, 0)
+	all := []methodClass{methodJoinRequest, methodQuery, methodMessage, methodOther}
+	for class, paused := range map[methodClass][]methodClass{
+		methodJoinRequest: all,
+		methodQuery:       {methodQuery, methodMessage, methodOther},
+		methodMessage:     {methodMessage, methodOther},
+		methodOther:       {methodMessage, methodOther},
+	} {
+		var gate rateGate
+		until := now.Add(2 * time.Second)
+		if got := gate.record429(now, -1, class, 2*time.Second); got != (gateUpdate{chatUntil: until}) {
+			t.Fatalf("record429(%s) = %+v, want chat pause until %v", class, got, until)
+		}
+		for _, blocked := range all {
+			want := time.Time{}
+			if slices.Contains(paused, blocked) {
+				want = until
+			}
+			if got, _ := gate.blockedUntil(now, -1, blocked); !got.Equal(want) {
+				t.Errorf("after a 429 for %s, %s is paused until %v, want %v", class, blocked, got, want)
+			}
+		}
+		if got := gate.record429(now, -1, class, time.Second); got != (gateUpdate{}) {
+			t.Errorf("shorter record429(%s) = %+v, want no change", class, got)
+		}
 	}
 }
 
@@ -139,6 +168,7 @@ func TestRateGateAllMethodsPaused(t *testing.T) {
 				gate.record429(now, 0, methodOther, explicitDelay)
 			}
 			gate.record429(now, 0, methodJoinRequest, 8*time.Second)
+			gate.record429(now, 0, methodQuery, 6*time.Second)
 			gate.record429(now, 0, methodOther, 5*time.Second)
 			update := gate.record429(now, 0, methodMessage, 3*time.Second)
 			until := now.Add(max(3*time.Second, explicitDelay))
@@ -151,8 +181,8 @@ func TestRateGateAllMethodsPaused(t *testing.T) {
 			checkGateTime(t, got, paused, now.Add(max(8*time.Second, explicitDelay)))
 			got, paused = gate.nextRecovery(now)
 			checkGateTime(t, got, paused, first)
-			if counts := gate.counts(now); counts.methods != 3 || counts.global != 1 {
-				t.Fatalf("counts() = %+v, want three method pauses and one global pause", counts)
+			if counts := gate.counts(now); counts.methods != 4 || counts.global != 1 {
+				t.Fatalf("counts() = %+v, want four method pauses and one global pause", counts)
 			}
 			got, paused = gate.globalPause(until)
 			checkGateTime(t, got, paused, time.Time{})
@@ -167,6 +197,7 @@ func TestRateGateAllMethodsPaused(t *testing.T) {
 		var gate rateGate
 		gate.record429(start, 0, methodOther, 31*time.Second)
 		gate.record429(now, 0, methodJoinRequest, 30*time.Second)
+		gate.record429(now, 0, methodQuery, 30*time.Second)
 		gate.record429(now, 0, methodOther, 30*time.Second)
 		update := gate.record429(now, 0, methodMessage, 30*time.Second)
 		if !update.globalUntil.Equal(until) {
@@ -296,7 +327,7 @@ func TestRateGateChatless429DoesNotCountTowardEscalation(t *testing.T) {
 }
 
 func TestRateGateRecoveryAndCounts(t *testing.T) {
-	t.Run("advance through recoveries", func(t *testing.T) {
+	t.Run("one recovery after another", func(t *testing.T) {
 		now := time.Unix(100, 0)
 		var gate rateGate
 		gate.record429(now, 2, methodMessage, time.Second)
@@ -305,17 +336,15 @@ func TestRateGateRecoveryAndCounts(t *testing.T) {
 		gate.record429(now, 0, methodMessage, 3*time.Second)
 		gate.record429(now, 0, methodJoinRequest, 31*time.Second)
 		for _, tc := range []struct {
-			at      time.Duration
-			expired []int64
-			next    time.Duration
-			counts  gateCounts
+			at     time.Duration
+			next   time.Duration
+			counts gateCounts
 		}{
-			{0, nil, time.Second, gateCounts{chats: 3, methods: 2, global: 1}},
-			{time.Second, []int64{1, 2}, 3 * time.Second, gateCounts{chats: 1, methods: 2, global: 1}},
-			{time.Second, nil, 3 * time.Second, gateCounts{chats: 1, methods: 2, global: 1}},
-			{3 * time.Second, nil, 4 * time.Second, gateCounts{chats: 1, methods: 1, global: 1}},
-			{4 * time.Second, []int64{3}, 31 * time.Second, gateCounts{methods: 1, global: 1}},
-			{31 * time.Second, nil, 0, gateCounts{}},
+			{0, time.Second, gateCounts{chats: 3, methods: 2, global: 1}},
+			{time.Second, 3 * time.Second, gateCounts{chats: 1, methods: 2, global: 1}},
+			{3 * time.Second, 4 * time.Second, gateCounts{chats: 1, methods: 1, global: 1}},
+			{4 * time.Second, 31 * time.Second, gateCounts{methods: 1, global: 1}},
+			{31 * time.Second, 0, gateCounts{}},
 		} {
 			at := now.Add(tc.at)
 			if got := gate.counts(at); got != tc.counts {
@@ -328,11 +357,6 @@ func TestRateGateRecoveryAndCounts(t *testing.T) {
 			got, ok := gate.nextRecovery(at)
 			if !got.Equal(want) || ok != !want.IsZero() {
 				t.Fatalf("nextRecovery() at %v = (%v, %v), want (%v, %v)", tc.at, got, ok, want, !want.IsZero())
-			}
-			expired := gate.advance(at)
-			slices.Sort(expired)
-			if !slices.Equal(expired, tc.expired) {
-				t.Fatalf("advance() at %v = %v, want %v", tc.at, expired, tc.expired)
 			}
 		}
 	})
@@ -358,7 +382,7 @@ func TestRateGateRecoveryAndCounts(t *testing.T) {
 		now := start.Add(5 * time.Second)
 		var gate rateGate
 		gate.record429(start, 0, methodMessage, 31*time.Second)
-		for _, class := range []methodClass{methodJoinRequest, methodMessage, methodOther} {
+		for _, class := range []methodClass{methodJoinRequest, methodMessage, methodQuery, methodOther} {
 			gate.record429(now, 0, class, 30*time.Second)
 		}
 		got, ok := gate.nextRecovery(now)
@@ -368,21 +392,23 @@ func TestRateGateRecoveryAndCounts(t *testing.T) {
 
 func TestRateGateScattered429PausesOnlyChats(t *testing.T) {
 	start := time.Unix(100, 0)
-	var gate rateGate
-	// One response in twenty is a 429, spread over different chats.
-	for i := range 400 {
-		now := start.Add(time.Duration(i) * 25 * time.Millisecond)
-		chat := int64(i/20 + 1)
-		if i%20 != 0 {
-			gate.recordResult(now, methodMessage)
-			continue
+	for _, class := range []methodClass{methodJoinRequest, methodQuery, methodMessage, methodOther} {
+		var gate rateGate
+		// One response in twenty is a 429, spread over different chats.
+		for i := range 400 {
+			now := start.Add(time.Duration(i) * 25 * time.Millisecond)
+			chat := int64(i/20 + 1)
+			if i%20 != 0 {
+				gate.recordResult(now, class)
+				continue
+			}
+			update := gate.record429(now, chat, class, 2*time.Second)
+			if !update.methodUntil.IsZero() {
+				t.Fatalf("429 %d for %s paused the method class: %+v", i/20, class, update)
+			}
+			got, paused := gate.blockedUntil(now, chat, class)
+			checkGateTime(t, got, paused, now.Add(2*time.Second))
 		}
-		update := gate.record429(now, chat, methodMessage, 2*time.Second)
-		if !update.methodUntil.IsZero() {
-			t.Fatalf("429 %d paused the method class: %+v", i/20, update)
-		}
-		got, paused := gate.blockedUntil(now, chat, methodMessage)
-		checkGateTime(t, got, paused, now.Add(2*time.Second))
 	}
 }
 

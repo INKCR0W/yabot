@@ -15,7 +15,6 @@ const (
 type item struct {
 	request           Request
 	method            methodClass
-	limited           bool
 	admissionSeq      uint64
 	enqueuedAt        time.Time
 	retryAt           time.Time

@@ -94,7 +94,7 @@ func TestSenderRuntimeLogsRecoveryBeforeRenewedGlobalPause(t *testing.T) {
 		}
 		gateRuntimeEnqueue(t, s, pending)
 		synctest.Wait()
-		for _, method := range []string{"getChat", "sendMessage", "approveChatJoinRequest"} {
+		for _, method := range []string{"getChat", "sendMessage", "approveChatJoinRequest", "deleteMessage"} {
 			r, done := gateRuntimeRequest(Decision, 0, method, time.Time{})
 			r.Do = func(context.Context, *bot.Bot) error { return &bot.TooManyRequestsError{RetryAfter: 1} }
 			gateRuntimeEnqueue(t, s, r)

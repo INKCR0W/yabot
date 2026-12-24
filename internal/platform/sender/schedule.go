@@ -19,10 +19,7 @@ func (s *Sender) run() {
 		s.loops++
 		now := time.Now()
 		s.advanceStop(now)
-		for _, chat := range s.gate.advance(now) {
-			s.others.queue.unpark(chat)
-			s.messages.queue.unpark(chat)
-		}
+		s.resumeChats(now)
 		s.observeGate(now)
 		s.expireAdmissions()
 		s.promoteRetries(now)
@@ -77,6 +74,18 @@ func (s *Sender) run() {
 			wakeAt = time.Time{}
 		}
 		s.wait(wakeAt)
+	}
+}
+
+func (s *Sender) resumeChats(now time.Time) {
+	for chatID, pauses := range s.gate.chats {
+		if !now.Before(pauses[methodJoinRequest]) {
+			s.others.queue.unpark(chatID)
+		}
+		if !now.Before(pauses[methodMessage]) {
+			s.messages.queue.unpark(chatID)
+			delete(s.gate.chats, chatID)
+		}
 	}
 }
 
@@ -188,7 +197,7 @@ func (s *Sender) dropAll(entries []*item, reason DropReason) {
 }
 
 func (s *Sender) refundTokens(now time.Time, entry *item) {
-	if entry.limited {
+	if entry.method.rateLimited() {
 		s.messageBucket.refund(now)
 		s.chatBuckets.refund(now, entry.request.ChatID, entry.method)
 	}
@@ -259,8 +268,10 @@ func (s *Sender) record429(now time.Time, chat int64, method methodClass, retryA
 	s.observeGate(now)
 	chatExtended := !update.chatUntil.IsZero()
 	if chatExtended {
-		s.others.queue.park(chat)
 		s.messages.queue.park(chat)
+		if method == methodJoinRequest { // Join requests share this queue with queries and go on when only those pause.
+			s.others.queue.park(chat)
+		}
 	}
 	methodExtended := update.methodUntil.After(methodUntil)
 	if !chatExtended && !methodExtended && !globalExtended {

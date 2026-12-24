@@ -16,6 +16,8 @@ func (class methodClass) String() string {
 		return "join_request"
 	case methodMessage:
 		return "message"
+	case methodQuery:
+		return "query"
 	case methodOther:
 		return "other"
 	default:
@@ -38,10 +40,12 @@ func TestClassifyMethod(t *testing.T) {
 			"sendMediaGroup", "copyMessage", "forwardMessage",
 			"sendLocation", "sendPoll", "sendDice", "editMessageLiveLocation", "copyMessages", "forwardMessages",
 		}},
+		{methodQuery, "query", []string{
+			"getChat", "getChatMember", "getChatMemberCount", "getChatAdministrators", "getMe", "answerCallbackQuery",
+		}},
 		{methodOther, "other", []string{
-			"getChat", "getChatMember", "getChatMemberCount", "getChatAdministrators", "leaveChat", "deleteMessage",
-			"banChatMember", "unbanChatMember", "answerCallbackQuery", "unknownMethod", "SendMessage", "",
-			"stopMessageLiveLocation", "stopPoll", "pinChatMessage",
+			"leaveChat", "deleteMessage", "banChatMember", "unbanChatMember", "unknownMethod", "SendMessage", "",
+			"stopMessageLiveLocation", "stopPoll", "pinChatMessage", "setMyCommands",
 		}},
 	}
 	for _, tt := range tests {
@@ -62,7 +66,7 @@ func TestRateLimited(t *testing.T) {
 		"banChatMember", "unbanChatMember", "restrictChatMember", "deleteMessage",
 		"leaveChat", "pinChatMessage", "setMyCommands", "unknownMethod",
 	} {
-		if !classifyMethod(method).rateLimited(method) {
+		if !classifyMethod(method).rateLimited() {
 			t.Errorf("rateLimited(%q) = false, want true", method)
 		}
 	}
@@ -70,7 +74,7 @@ func TestRateLimited(t *testing.T) {
 		"sendChatJoinRequestWebApp", "answerChatJoinRequestQuery", "approveChatJoinRequest", "declineChatJoinRequest",
 		"answerCallbackQuery", "getChat", "getChatMember", "getChatMemberCount", "getChatAdministrators", "getMe",
 	} {
-		if classifyMethod(method).rateLimited(method) {
+		if classifyMethod(method).rateLimited() {
 			t.Errorf("rateLimited(%q) = true, want false", method)
 		}
 	}

@@ -4,9 +4,13 @@ import "strings"
 
 type methodClass uint8
 
+// The most urgent class comes first. Messages and other writes are equally urgent.
 const (
 	methodJoinRequest methodClass = iota
+	// methodQuery covers get* and answerCallbackQuery, which change nothing in a chat.
+	methodQuery
 	methodMessage
+	// methodOther covers every other write, such as banChatMember.
 	methodOther
 	methodClassCount
 )
@@ -17,6 +21,11 @@ func classifyMethod(method string) methodClass {
 	switch method {
 	case "sendChatJoinRequestWebApp", "answerChatJoinRequestQuery", "approveChatJoinRequest", "declineChatJoinRequest":
 		return methodJoinRequest
+	case "answerCallbackQuery":
+		return methodQuery
+	}
+	if strings.HasPrefix(method, "get") {
+		return methodQuery
 	}
 	for _, prefix := range [...]string{"send", "edit", "copyMessage", "forwardMessage"} {
 		if strings.HasPrefix(method, prefix) {
@@ -26,12 +35,16 @@ func classifyMethod(method string) methodClass {
 	return methodOther
 }
 
-// rateLimited reports whether a method runs on the message scheduler and spends global message tokens.
-// Join-request methods, answerCallbackQuery and get* queries are exempt: Telegram may count admin
-// writes such as banChatMember toward the same global limit as messages, but a button answer sends
+// rateLimited reports whether the methods run on the message scheduler and spend global message tokens.
+// Telegram may count admin writes toward the same global limit as messages, but a button answer sends
 // no message and would expire while queued behind them.
-func (class methodClass) rateLimited(method string) bool {
-	return class != methodJoinRequest && method != "answerCallbackQuery" && !strings.HasPrefix(method, "get")
+func (class methodClass) rateLimited() bool {
+	return class >= methodMessage
+}
+
+// pauseRank is where a 429 of a chat begins to pause its requests. Higher ranks are paused too.
+func (class methodClass) pauseRank() methodClass {
+	return min(class, methodMessage)
 }
 
 // Unlisted methods use a bounded label regardless of their scheduling class.

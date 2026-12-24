@@ -73,8 +73,10 @@ type Request struct {
 	// Method must be the exact Bot API name (e.g. sendMessage or approveChatJoinRequest).
 	// Every method except the four join-request methods, answerCallbackQuery and get* queries shares the
 	// message scheduler and the global message limit. Only send*, edit*, copyMessage* and forwardMessage*
-	// spend per-chat message tokens; 429 pauses are scoped to join requests, those messages, or everything
-	// else.
+	// spend per-chat message tokens.
+	// A 429 pauses equally and less urgent methods of its chat: join requests come first, then get* queries
+	// and button answers, then everything else. A chat's requests of one Class wait in line, so join requests
+	// must not share a Class with queries.
 	// Metrics label only known methods, the rest as other.
 	Method string
 	// Deadline is required for Deadline and Interactive requests. Otherwise zero means no deadline.

@@ -31,6 +31,7 @@ func TestSenderHealthCheck(t *testing.T) {
 				{"approveChatJoinRequest", 9},
 				{"sendMessage", 5},
 				{"getChat", 7},
+				{"deleteMessage", 8},
 			},
 			recoverIn: 5 * time.Second,
 		},
@@ -105,6 +106,8 @@ func TestSenderHealthCheckExtendedDerivedGlobalPause(t *testing.T) {
 		enqueueHealthRateLimit(t, s, "approveChatJoinRequest", 9)
 		enqueueHealthRateLimit(t, s, messageMethod, 5)
 		enqueueHealthRateLimit(t, s, "getChat", 7)
+		requireSenderHealthy(t, s)
+		enqueueHealthRateLimit(t, s, "deleteMessage", 10)
 		firstRecovery := start.Add(5 * time.Second)
 		extendedRecovery := start.Add(7 * time.Second)
 		requireSenderDegraded(t, s.HealthCheck(), firstRecovery)

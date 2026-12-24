@@ -93,7 +93,7 @@ type scheduler struct {
 }
 
 func (s *Sender) schedulerFor(entry *item) *scheduler {
-	if entry.limited {
+	if entry.method.rateLimited() {
 		return &s.messages
 	}
 	return &s.others
@@ -213,7 +213,7 @@ func (s *Sender) Enqueue(r Request) error {
 	}
 	now := time.Now()
 	method := classifyMethod(r.Method)
-	entry := &item{request: r, method: method, limited: method.rateLimited(r.Method), enqueuedAt: now}
+	entry := &item{request: r, method: method, enqueuedAt: now}
 	if r.Class == Deadline && s.wouldMiss(now, entry) {
 		s.metrics.countDrop(r.Class, "would_miss")
 		return ErrWouldMiss
@@ -238,7 +238,7 @@ func (s *Sender) WouldMiss(class Class, chatID int64, method string, deadline ti
 		return false
 	}
 	kind := classifyMethod(method)
-	entry := &item{request: Request{Class: class, ChatID: chatID, Deadline: deadline}, method: kind, limited: kind.rateLimited(method)}
+	entry := &item{request: Request{Class: class, ChatID: chatID, Deadline: deadline}, method: kind}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.wouldMiss(time.Now(), entry)
@@ -250,7 +250,7 @@ func (s *Sender) WouldMiss(class Class, chatID int64, method string, deadline ti
 func (s *Sender) wouldMiss(now time.Time, entry *item) bool {
 	r := entry.request
 	wait := s.pauseWait(now, r.ChatID, entry.method)
-	if r.Class == Deadline && !entry.limited {
+	if r.Class == Deadline && !entry.method.rateLimited() {
 		// The queue does not drain during a pause.
 		wait += s.backlogWait(now, r.ChatID)
 	}
