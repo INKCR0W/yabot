@@ -134,7 +134,7 @@ function ApplicationList({ canEditSettings, pager, names, filtered, onOpen }: Ap
                 );
               })}
               {last && more !== undefined && <MoreCell loading={loading === "more"} failed={moreError !== undefined}
-                disabled={loading !== undefined} badge onClick={() => void pager.load(more)} />}
+                disabled={loading !== undefined} badge auto onClick={() => void pager.load(more)} />}
               {last && moreError !== undefined && loading !== "more" &&
                 <p class="settings-field-error" role="alert">{moreError.message}</p>}
             </Section>

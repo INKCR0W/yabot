@@ -105,21 +105,6 @@ it("aborts its request and ignores answers after dispose", async () => {
   expect(calls).toHaveLength(1);
 });
 
-it("waits for the request in flight before sending the next batch", async () => {
-  const { calls, fetch } = server();
-  const names = createNames(fetch);
-  names.request(1);
-  await vi.advanceTimersByTimeAsync(100);
-  names.request(2);
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(calls.map(call => call.ids)).toEqual([[1]]);
-  calls[0]!.resolve(named([1]));
-  await vi.advanceTimersByTimeAsync(0);
-  expect(calls.map(call => call.ids)).toEqual([[1], [2]]);
-  calls[1]!.resolve(named([2]));
-  await vi.runAllTimersAsync();
-});
-
 it("batches rows that arrive within 100 ms and sends a later row in the next batch", async () => {
   const { calls, fetch } = server();
   const names = createNames(fetch);
@@ -141,7 +126,10 @@ it("batches rows that arrive within 100 ms and sends a later row in the next bat
 class FakeObserver {
   static current: FakeObserver | undefined;
   readonly watched = new Set<Element>();
-  constructor(readonly callback: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+  constructor(
+    readonly callback: (entries: { target: Element; isIntersecting: boolean }[]) => void,
+    readonly options?: IntersectionObserverInit,
+  ) {
     FakeObserver.current = this;
   }
   observe(element: Element) {
@@ -155,7 +143,7 @@ class FakeObserver {
   }
 }
 
-it("asks only for rows that scroll into view", async () => {
+it("asks only for rows in or near the view", async () => {
   vi.stubGlobal("IntersectionObserver", FakeObserver);
   try {
     const { calls, fetch } = server();
@@ -166,6 +154,7 @@ it("asks only for rows that scroll into view", async () => {
       return element;
     });
     const observer = FakeObserver.current!;
+    expect(observer.options?.rootMargin).toBe("1200px 0px");
     expect(observer.watched.size).toBe(3);
     observer.callback([
       { target: rows[0]!, isIntersecting: true },
@@ -183,38 +172,21 @@ it("asks only for rows that scroll into view", async () => {
   }
 });
 
-it("lets a row that arrives during a request wait out its batch window", async () => {
+it("sends everything that gathered during a request together, 100 ms after it", async () => {
   const { calls, fetch } = server();
   const names = createNames(fetch);
   names.request(1);
   await vi.advanceTimersByTimeAsync(100);
   names.request(2);
-  await vi.advanceTimersByTimeAsync(30);
-  calls[0]!.resolve(named([1]));
-  await vi.advanceTimersByTimeAsync(30);
+  await vi.advanceTimersByTimeAsync(150);
   names.request(3);
+  await vi.advanceTimersByTimeAsync(50);
+  calls[0]!.resolve(named([1]));
+  await vi.advanceTimersByTimeAsync(99);
+  names.request(4);
   expect(calls.map(call => call.ids)).toEqual([[1]]);
-  await vi.advanceTimersByTimeAsync(40);
-  expect(calls.map(call => call.ids)).toEqual([[1], [2, 3]]);
-});
-
-it("fixes a batch when its window ends and starts the next window for later rows", async () => {
-  const { calls, fetch } = server();
-  const names = createNames(fetch);
-  names.request(1);
-  await vi.advanceTimersByTimeAsync(100);
-  names.request(2);
-  await vi.advanceTimersByTimeAsync(100);
-  names.request(3);
-  await vi.advanceTimersByTimeAsync(30);
-  calls[0]!.resolve(named([1]));
-  await vi.advanceTimersByTimeAsync(0);
-  expect(calls.map(call => call.ids)).toEqual([[1], [2]]);
-  calls[1]!.resolve(named([2]));
-  await vi.advanceTimersByTimeAsync(69);
-  expect(calls.map(call => call.ids)).toEqual([[1], [2]]);
   await vi.advanceTimersByTimeAsync(1);
-  expect(calls.map(call => call.ids)).toEqual([[1], [2], [3]]);
+  expect(calls.map(call => call.ids)).toEqual([[1], [2, 3, 4]]);
 });
 
 it("aborts a request still unanswered after 10 seconds, shows the IDs and sends the next batch", async () => {
@@ -229,5 +201,6 @@ it("aborts a request still unanswered after 10 seconds, shows the IDs and sends 
   await vi.advanceTimersByTimeAsync(1);
   expect(calls[0]!.signal.aborted).toBe(true);
   expect(names.names.value.get(1)).toEqual({ name: "", username: "" });
+  await vi.advanceTimersByTimeAsync(100);
   expect(calls.map(call => call.ids)).toEqual([[1], [3]]);
 });

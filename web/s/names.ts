@@ -10,8 +10,11 @@ export function namesPath(base: string, ids: readonly number[]) {
   return `${base}?ids=${ids.join(",")}`;
 }
 
-// Rows that enter the view within this time share a request.
+// Rows that come near the view within this time share a request.
 const batchDelayMs = 100;
+
+// Names are looked up for rows up to this far outside the view, about two screens, so they are there when scrolled to.
+const preloadMargin = "1200px 0px";
 
 // A request still unanswered after this is aborted, so a hung one cannot hold up the page's later batches.
 const nameTimeoutMs = 10_000;
@@ -22,19 +25,19 @@ const nameTimeoutMs = 10_000;
 export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promise<APIResult<NamesResponse>>) {
   const names = signal<ReadonlyMap<number, PeerName>>(new Map());
   const requested = new Set<number>();
-  // IDs whose batch window is still open, and batches whose window has ended, in order.
-  let collecting: number[] = [];
-  const batches: number[][] = [];
+  // IDs not asked for yet, in order. A request takes as many as fit, so rows passed while another request runs
+  // do not fall behind the scrolling.
+  const waiting: number[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let observer: IntersectionObserver | undefined;
   let inFlight: AbortController | undefined;
 
   async function flush() {
-    if (disposed || inFlight || batches.length === 0) {
+    if (disposed || inFlight || waiting.length === 0) {
       return;
     }
-    const ids = batches.shift()!;
+    const ids = waiting.splice(0, maxNameBatch);
     const controller = new AbortController();
     inFlight = controller;
     // AbortSignal.timeout is missing from the oldest supported WebViews.
@@ -52,7 +55,19 @@ export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promi
       next.set(id, { name: peer?.name ?? "", username: peer?.username ?? "" });
     }
     names.value = next;
-    void flush();
+    if (waiting.length >= maxNameBatch) {
+      void flush();
+    } else if (waiting.length > 0) {
+      schedule();
+    }
+  }
+
+  // A partial batch waits, which keeps steady scrolling near or below the server's request limit.
+  function schedule() {
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      void flush();
+    }, batchDelayMs);
   }
 
   function request(id: number) {
@@ -60,18 +75,13 @@ export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promi
       return;
     }
     requested.add(id);
-    collecting.push(id);
-    timer ??= setTimeout(() => {
-      timer = undefined;
-      for (let at = 0; at < collecting.length; at += maxNameBatch) {
-        batches.push(collecting.slice(at, at + maxNameBatch));
-      }
-      collecting = [];
-      void flush();
-    }, batchDelayMs);
+    waiting.push(id);
+    if (!inFlight) {
+      schedule();
+    }
   }
 
-  // Requests the name once the element scrolls into view.
+  // Requests the name once the element is in or near the view.
   function observe(element: Element, id: number) {
     if (requested.has(id)) {
       return () => {};
@@ -87,7 +97,7 @@ export function createNames(fetch: (ids: number[], signal: AbortSignal) => Promi
           request(Number((entry.target as HTMLElement).dataset.peerId));
         }
       }
-    });
+    }, { rootMargin: preloadMargin });
     (element as HTMLElement).dataset.peerId = String(id);
     observer.observe(element);
     return () => observer?.unobserve(element);

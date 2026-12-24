@@ -93,12 +93,32 @@ type MoreCellProps = {
   failed: boolean;
   disabled?: boolean;
   badge?: boolean;
+  // Also loads when the row comes near the view. After a failure only a tap loads.
+  auto?: boolean;
   onClick: () => void;
 };
 
+// The next page starts loading this far before its place in the list is reached.
+const preloadMargin = "1600px 0px";
+
 // Load more: shows progress in place and the shape of the rows to come.
-export function MoreCell({ loading, failed, disabled, badge, onClick }: MoreCellProps) {
+export function MoreCell({ loading, failed, disabled, badge, auto, onClick }: MoreCellProps) {
   const text = settingsText();
+  const label = useRef<HTMLSpanElement>(null);
+  const waiting = Boolean(auto) && !loading && !failed && !disabled;
+  useEffect(() => {
+    if (!waiting || !label.current || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        onClick();
+      }
+    }, { rootMargin: preloadMargin });
+    observer.observe(label.current);
+    return () => observer.disconnect();
+  }, [waiting]);
   if (loading) {
     return (
       <>
@@ -111,7 +131,7 @@ export function MoreCell({ loading, failed, disabled, badge, onClick }: MoreCell
       </>
     );
   }
-  return <Cell class="settings-peer-more" title={failed ? text.retry : text.loadMore} tone="link" disabled={disabled} onClick={onClick} />;
+  return <Cell class="settings-peer-more" title={<span ref={label}>{failed ? text.retry : text.loadMore}</span>} tone="link" disabled={disabled} onClick={onClick} />;
 }
 
 export function RefreshFailed({ onRetry, disabled }: { onRetry: () => void; disabled?: boolean }) {
