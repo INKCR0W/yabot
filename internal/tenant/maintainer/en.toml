@@ -1,6 +1,10 @@
 [alerts]
 failing = "YaBot: the {kind} verification service is failing repeatedly ({failures} failed checks in {elapsed}). Join requests that use it cannot be verified until it recovers."
 recovered = "YaBot: the {kind} verification service has recovered. Checks are passing again."
+ad_check_failing = "YaBot: the ad classifier service is failing repeatedly ({failures} failed checks in {elapsed}). Groups with ad blocking do not check new messages until it recovers."
+ad_check_recovered = "YaBot: the ad classifier service has recovered."
+ad_review_failing = "YaBot: AI reviews for ad blocking are failing repeatedly ({failures} failed reviews in {elapsed}). Unsure messages are only recorded until they recover."
+ad_review_recovered = "YaBot: AI reviews for ad blocking have recovered."
 
 [update]
 available = 'YaBot {version} is available. Current version: {current}. <a href="{url}">Release notes</a>'

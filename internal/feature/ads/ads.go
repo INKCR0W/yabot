@@ -68,7 +68,9 @@ type Deps struct {
 	Janitor interface {
 		Register(string, time.Duration, func(context.Context) (int, error))
 	}
-	Erasure       *erasure.Gate
+	Erasure *erasure.Gate
+	// ServiceResult learns whether a check ("ad_check") or an AI review ("ad_review") worked. It must return quickly.
+	ServiceResult func(kind string, ok bool)
 	StatsLocation *time.Location
 	Now           func() time.Time
 	Log           *slog.Logger
@@ -93,7 +95,7 @@ type Ads struct {
 func New(d Deps) (*Ads, error) {
 	if d.Dispatcher == nil || d.Router == nil || d.Store == nil || d.Sender == nil || d.Chats == nil || d.Members == nil ||
 		d.Moderation == nil || d.Lists == nil || d.Settings == nil || d.Catalog == nil || d.Janitor == nil || d.Erasure == nil ||
-		d.StatsLocation == nil {
+		d.ServiceResult == nil || d.StatsLocation == nil {
 		return nil, errors.New("ads: missing required dependency")
 	}
 	if d.Now == nil {

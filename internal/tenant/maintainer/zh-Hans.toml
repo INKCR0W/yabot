@@ -1,6 +1,10 @@
 [alerts]
 failing = "YaBot：{kind} 核验服务连续失败（{elapsed} 内失败 {failures} 次）。使用该服务的入群申请在恢复前无法完成核验。"
 recovered = "YaBot：{kind} 核验服务已恢复，核验重新通过。"
+ad_check_failing = "YaBot：广告判断服务连续失败（{elapsed} 内失败 {failures} 次）。恢复前，启用了广告拦截的群不会检查新消息。"
+ad_check_recovered = "YaBot：广告判断服务已恢复。"
+ad_review_failing = "YaBot：广告的 AI 复核连续失败（{elapsed} 内失败 {failures} 次）。恢复前，拿不准的消息只记录，不处理。"
+ad_review_recovered = "YaBot：广告的 AI 复核已恢复。"
 
 [update]
 available = 'YaBot {version} 已发布，当前版本 {current}。<a href="{url}">查看更新内容</a>'

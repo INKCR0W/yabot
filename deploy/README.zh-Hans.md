@@ -21,7 +21,7 @@ YaBot 通过 Docker Compose 部署，镜像为 `inkcrow/yabot`。一个目录对
 1. 开启 Guard Mode、Allow Groups 和 Group Privacy。
 2. 将 Main Mini App URL 设为 `https://yabot.example.com/s/`。
 3. 将隐私政策链接设为 `https://yabot.example.com/s/privacy`（YaBot 内置的完整隐私政策）。
-4. 将默认管理员权限设为 `invite_users` 和 `restrict_members`（YaBot 每次启动时也会自动设置）。
+4. 将默认管理员权限设为 `invite_users` 和 `restrict_members`；如需接入判断服务使用[广告拦截](#广告拦截)，再加上 `delete_messages`（YaBot 每次启动时也会自动设置）。
 5. 保持 Inline、Secretary、Bot-to-Bot、Threaded、Guest 和 Bot Management 关闭。
 6. 清除该 token 以前设置过的命令菜单。
 
@@ -198,6 +198,24 @@ YaBot 每天使用 `VACUUM INTO` 在 `data/backup/` 生成一份快照，日志�
 3. 执行 `crontab -e`，添加每日任务：`0 4 * * * /usr/local/sbin/yabot-offsite-backup`。cron 的 PATH 通常只有 `/usr/bin:/bin`，rclone 不在其中时，在脚本中使用完整路径（`command -v rclone` 可查）。
 4. 定期核对远端最新和最旧快照的日期（cron 失败时不会有通知）。
 5. 上线前按[恢复](#恢复)一节进行一次演练。
+
+### 广告拦截
+
+可选。YaBot 本身不判断消息，而是询问你在同一台服务器上运行的判断服务。YaBot 不附带判断服务和模型。没有接入时，Mini App 不显示任何广告拦截的内容。
+
+在 `config.toml` 的 `[ads]` 中填写 `service_url`，例如 `http://127.0.0.1:8090`（本机环回地址的 HTTP，不带路径），然后执行 `docker compose up -d --force-recreate`。再打开维护者页面的「广告判断」，查看服务是否正常，并输入消息试用。广告拦截默认关闭，由群主在各自的群里启用。需要删除广告的群，bot 要有删除消息的权限。
+
+判断服务需要响应以下三个请求，返回状态码 200 和 JSON：
+
+| 请求 | 内容 | 返回 |
+| --- | --- | --- |
+| `GET /healthz` | 无 | `{"model":"v1","review":true}`，须在 3 秒内返回：模型版本，以及是否配置了用于复核的 AI 服务 |
+| `POST /v1/check` | `{"text":"…"}` | 判断结果，须在 5 秒内返回 |
+| `POST /v1/review` | `{"text":"…","name":"…","bio":"…"}` | 参考 AI 服务意见后的判断结果，须在 25 秒内返回。没有配置 AI 服务时，用其他状态码返回 `{"error":"review_disabled"}` |
+
+判断结果形如 `{"ad":"yes","ad_score":0.98,"adult":false,"adult_score":0.01,"model":"v1"}`。`ad` 为 `yes`（是广告）、`no`（不是）或 `unsure`（拿不准），分数在 0 到 1 之间，`model` 不能为空。每个响应不超过 4 KB，请求最大约 25 KB。YaBot 同时最多发送 8 个判断请求和 4 个复核请求，每个都须在时限内返回。只有 `ad` 为 `unsure` 时 YaBot 才请求复核，维护者页面的测试可以选择总是复核。判断失败时，消息会放行；复核失败时，以判断结果为准。
+
+> **注意**：使用复核时，消息正文、发送者的名字和简介会离开你的服务器，发给你选用的 AI 服务。内置隐私政策已写明这一点。政策还承诺判为正常的消息不保存、任何消息都不用于训练，因此判断服务不得保存收到的内容、写入日志或用于训练。请求不带凭据，判断服务只应监听本机环回地址。
 
 ## 运维
 
@@ -377,6 +395,7 @@ curl -i http://127.0.0.1:9090/healthz
 | --- | --- | --- |
 | store 故障 | 日志出现 `store entered fault state`，此前有 `store batch failed`；`yabot_store_batch_aborts_total` 增长。进程退出后由 Docker 重启 | 检查磁盘空间、`data/` 的属主和权限、磁盘 I/O |
 | 验证服务故障 | 维护者收到故障推送（已配置状态频道时同时发到频道），恢复后收到恢复通知 | 使用正式 widget 完成一次验证，检查服务器到 Cloudflare 的网络。收不到推送时，检查「故障推送」中的「私信所有维护者」是否关闭、私聊和频道权限、`yabot_maintainer_alerts_total`，以及日志中的 `maintainer alert not delivered`、`maintainer alert dropped` |
+| 广告判断服务故障 | 维护者收到广告判断服务或 AI 复核连续失败的推送（已配置状态频道时同时发到频道），恢复后收到恢复通知 | 在维护者页面的「广告判断」查看服务状态，并检查判断服务自己的日志。YaBot 日志中的 `classifier request failed` 会给出原因。判断失败期间消息会放行，只有复核失败时以判断结果为准 |
 | 时钟偏差 | `yabot_clock_skew_seconds` 绝对值超过 2 秒，日志出现 `Telegram clock skew exceeds threshold` | 检查 NTP，同步系统时钟 |
 | 全局 429 暂停 | `yabot_sender_gate_paused{scope="global"}` 为 1，`/healthz` 返回 503 和 `degraded: sender globally paused until …` | 无需重启，暂停结束后自动恢复。频繁出现时，查看 `yabot_sender_requests_total` 中 `outcome="retry"` 的增长并减少出站请求 |
 | 死信 | `yabot_ingress_dead_letters_total` 增长，日志出现 `update moved to dead letter` | 根据日志中的更新类型和错误定位原因，并在 Telegram 中检查受影响的申请。死信默认保留 30 天 |

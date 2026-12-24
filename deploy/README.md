@@ -22,7 +22,7 @@ YaBot is deployed with Docker Compose from the image `inkcrow/yabot`. Each insta
 1. Turn on Guard Mode, Allow Groups and Group Privacy.
 2. Set the Main Mini App URL to `https://yabot.example.com/s/`.
 3. Set the privacy policy link to `https://yabot.example.com/s/privacy` (YaBot's built-in full privacy policy).
-4. Set the default admin rights to `invite_users` and `restrict_members` (YaBot also sets them on every start).
+4. Set the default admin rights to `invite_users` and `restrict_members`, plus `delete_messages` if you connect a classifier service for [ad blocking](#ad-blocking) (YaBot also sets them on every start).
 5. Keep Inline, Secretary, Bot-to-Bot, Threaded, Guest and Bot Management off.
 6. Remove command menus previously set for this token.
 
@@ -207,6 +207,25 @@ The remote must preserve file modification times and delete without a recycle bi
 4. Check the dates of the newest and oldest remote snapshots regularly (cron failures are not reported).
 5. Before going live, run one drill as described in [Restore](#restore).
 
+### Ad blocking
+
+Optional. YaBot does not judge messages itself: it asks a classifier service that you run on the same server. YaBot includes neither a service nor a model. Without one, nothing about ad blocking is shown in the Mini App.
+
+Set `service_url` under `[ads]` in `config.toml`, for example `http://127.0.0.1:8090` (plain HTTP on a loopback address, without a path), and run `docker compose up -d --force-recreate`. Then open "Ad detection" on the maintainer page to see whether the service works and to try out messages. Group owners turn ad blocking on for each group; it is off by default. The bot needs the right to delete messages in groups that delete ads.
+
+The service answers three requests with status 200 and JSON:
+
+| Request | Body | Answer |
+| --- | --- | --- |
+| `GET /healthz` | None | `{"model":"v1","review":true}`, within 3 seconds: the model version, and whether an AI service is configured for reviews |
+| `POST /v1/check` | `{"text":"…"}` | A result, within 5 seconds |
+| `POST /v1/review` | `{"text":"…","name":"…","bio":"…"}` | A result that takes the AI service's opinion into account, within 25 seconds. Without an AI service: any other status with `{"error":"review_disabled"}` |
+
+A result looks like `{"ad":"yes","ad_score":0.98,"adult":false,"adult_score":0.01,"model":"v1"}`. `ad` is `yes`, `no` or `unsure`; scores are between 0 and 1; `model` must not be empty. Answers may have up to 4 KB, and requests up to about 25 KB. YaBot sends at most 8 checks and 4 reviews at a time, and each must be answered within its limit. YaBot asks for a review only when `ad` is `unsure`; the test on the maintainer page can ask for one every time. If a check fails, the message is let through. If a review fails, the result of the check counts.
+
+> [!NOTE]
+> With reviews, message text and the sender's name and bio leave your server for the AI service you chose. The built-in privacy policy says so. It also promises that messages judged normal are not stored and that no messages are used for training, so the service must not store, log or train on what it receives. Requests carry no credentials: let the service listen on a loopback address only.
+
 ## Operations
 
 ### Common commands
@@ -386,6 +405,7 @@ curl -i http://127.0.0.1:9090/healthz
 | --- | --- | --- |
 | Store fault | Log shows `store entered fault state`, preceded by `store batch failed`; `yabot_store_batch_aborts_total` grows. The process exits and Docker restarts it | Check disk space, the owner and permissions of `data/`, and disk I/O |
 | Verifier fault | Maintainers receive an alert (and the status channel, if configured); a recovery notice follows | Complete a verification with the production widget and check the network from the server to Cloudflare. If alerts do not arrive, check whether "Message all maintainers" under "Service alerts" is off, private chat and channel permissions, `yabot_maintainer_alerts_total`, and `maintainer alert not delivered` or `maintainer alert dropped` in the log |
+| Ad classifier fault | Maintainers receive an alert that the ad classifier service or AI reviews are failing (and the status channel, if configured); a recovery notice follows | Open "Ad detection" on the maintainer page to see the state of the service, and check the service's own log. In YaBot's log, `classifier request failed` gives the reason. While checks fail, messages are let through; while only reviews fail, the results of the checks count |
 | Clock skew | `yabot_clock_skew_seconds` beyond 2 seconds either way; log shows `Telegram clock skew exceeds threshold` | Check NTP and sync the system clock |
 | Global 429 pause | `yabot_sender_gate_paused{scope="global"}` is 1; `/healthz` returns 503 with `degraded: sender globally paused until …` | Do not restart; it recovers when the pause ends. If it recurs, watch `outcome="retry"` in `yabot_sender_requests_total` and reduce outgoing requests |
 | Dead letters | `yabot_ingress_dead_letters_total` grows; log shows `update moved to dead letter` | Find the cause from the update type and error in the log, and check the affected requests in Telegram. Dead letters are kept for 30 days by default |

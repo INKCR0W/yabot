@@ -88,6 +88,7 @@ func TestNothingIsRecordedWithoutKnowingTheSender(t *testing.T) {
 	f.settle()
 	requireEqual(t, "reviewed", f.classifier.reviewed, nil)
 	requireEqual(t, "records", f.records(), nil)
+	requireEqual(t, "reports", f.reports, []string{"ad_check true", "ad_check true"})
 	f.members.fail(nil)
 	f.members.set(newcomer, authz.Member{}) // Known not to be in the group, like a commenter.
 	f.say(group, newcomer, "buy again")
@@ -102,19 +103,21 @@ func TestVerdicts(t *testing.T) {
 		reviewErr       error
 		want            []string
 		reviewed        bool
+		reports         []string // Of the review, in addition to a check that worked.
 	}{
 		"normal":                    {text: "hello"},
 		"ad":                        {text: "buy", want: []string{"ad model"}},
 		"adult is allowed":          {text: "nsfw"},
 		"adult is recorded":         {text: "nsfw", configure: `{"on_adult":"record"}`, want: []string{"adult model"}},
 		"ad before adult":           {text: "buy nsfw", configure: `{"on_adult":"record"}`, want: []string{"ad model"}},
-		"unsure becomes ad":         {text: "maybe", review: classifier.Yes, want: []string{"ad review"}, reviewed: true},
-		"unsure becomes normal":     {text: "maybe", review: classifier.No, reviewed: true},
-		"unsure stays unsure":       {text: "maybe", review: classifier.Unsure, want: []string{"unsure review"}, reviewed: true},
+		"unsure becomes ad":         {text: "maybe", review: classifier.Yes, want: []string{"ad review"}, reviewed: true, reports: []string{"ad_review true"}},
+		"unsure becomes normal":     {text: "maybe", review: classifier.No, reviewed: true, reports: []string{"ad_review true"}},
+		"unsure stays unsure":       {text: "maybe", review: classifier.Unsure, want: []string{"unsure review"}, reviewed: true, reports: []string{"ad_review true"}},
 		"review is turned off":      {text: "maybe", configure: `{"review":false}`, want: []string{"unsure model"}},
-		"review fails":              {text: "maybe", reviewErr: errors.New("status 502"), want: []string{"unsure model"}, reviewed: true},
+		"review fails":              {text: "maybe", reviewErr: errors.New("status 502"), want: []string{"unsure model"}, reviewed: true, reports: []string{"ad_review false"}},
+		"review takes too long":     {text: "maybe", reviewErr: fmt.Errorf("review: %w", context.DeadlineExceeded), want: []string{"unsure model"}, reviewed: true, reports: []string{"ad_review false"}},
 		"no AI service":             {text: "maybe", reviewErr: classifier.ErrReviewDisabled, want: []string{"unsure model"}, reviewed: true},
-		"adult when review fails":   {text: "maybe nsfw", configure: `{"on_adult":"record"}`, reviewErr: errors.New("status 502"), want: []string{"adult model"}, reviewed: true},
+		"adult when review fails":   {text: "maybe nsfw", configure: `{"on_adult":"record"}`, reviewErr: errors.New("status 502"), want: []string{"adult model"}, reviewed: true, reports: []string{"ad_review false"}},
 		"classifier does not work":  {text: "broken"},
 		"unsure adult that is fine": {text: "maybe nsfw", configure: `{"review":false}`, want: []string{"unsure model"}},
 	} {
@@ -132,6 +135,7 @@ func TestVerdicts(t *testing.T) {
 				reviewed = []string{test.text + "|Mika Lind|see my channel"}
 			}
 			requireEqual(t, "reviewed", f.classifier.reviewed, reviewed)
+			requireEqual(t, "reports", f.reports, append([]string{fmt.Sprintf("ad_check %t", test.text != "broken")}, test.reports...))
 			if log := f.log.String(); strings.Contains(log, test.text) || strings.Contains(log, "Mika") {
 				t.Errorf("log contains the message or the sender: %s", log)
 			}
@@ -366,6 +370,7 @@ func TestTurningOffPreventsTheReview(t *testing.T) {
 		release()
 		f.settle()
 		requireEqual(t, "reviewed after "+change, f.classifier.reviewed, nil)
+		requireEqual(t, "reports after "+change, f.reports, []string{"ad_check true"})
 		requireEqual(t, "records after "+change, f.records(), []string{"7001 unsure model kept none maybe"})
 		requireEqual(t, "passed after "+change, f.rows(passedRows), []string{fmt.Sprint(group, " ", newcomer)})
 		if n := f.counter(`yabot_ads_reviews_total{outcome="canceled"}`); n != 1 {
@@ -467,6 +472,7 @@ func TestStopCancelsChecksAndKeepsFindings(t *testing.T) {
 		t.Fatalf("Stop = %v", err)
 	}
 	f.settle()
+	requireEqual(t, "reports", f.reports, []string{"ad_check true"}) // Canceled requests say nothing about the service.
 	requireEqual(t, "checked", f.classifier.texts(), []string{"one", "maybe"})
 	for _, step := range []string{"checks", "reviews"} {
 		if n := f.counter(fmt.Sprintf(`yabot_ads_%s_total{outcome="canceled"}`, step)); n != 1 {
@@ -478,6 +484,14 @@ func TestStopCancelsChecksAndKeepsFindings(t *testing.T) {
 	chat, _ := f.chats.State(group)
 	f.ads.record(job{message: message{chatID: group, userID: newcomer, id: 1, text: "buy", sentAt: start}, epoch: chat.MemberEpoch, mark: f.gate.Mark()}, ad, byModel, handled{messageKept, memberUntouched})
 	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe", "7001 ad model kept none buy"})
+}
+
+func TestGivingUpTheWaitIsNoFailureOfTheService(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	f.ads.failed(ctx, "review", ctx.Err())
+	requireEqual(t, "reports", f.reports, nil)
 }
 
 func TestNothingIsStoredAfterDeletion(t *testing.T) {

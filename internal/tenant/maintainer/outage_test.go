@@ -16,6 +16,7 @@ import (
 
 	"github.com/INKCR0W/yabot/internal/platform/sender"
 	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/INKCR0W/yabot/internal/tenant/maintainer"
 )
 
 const (
@@ -29,14 +30,14 @@ func TestFailingNeedsBothCountAndDuration(t *testing.T) {
 		f, tg := newAlertFixture(t, 0, maintainerID)
 		m := f.component
 		// Three failures inside a minute are not enough.
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		time.Sleep(20 * time.Second)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		time.Sleep(20 * time.Second)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		tg.idle(t)
 		time.Sleep(20 * time.Second)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		got := tg.reply(t, http.StatusOK)
 		if got.chatID != maintainerID || !strings.Contains(got.text, "turnstile verification service is failing repeatedly") {
 			t.Fatalf("failing alert = %+v", got)
@@ -44,11 +45,11 @@ func TestFailingNeedsBothCountAndDuration(t *testing.T) {
 		tg.idle(t)
 
 		// Two failures spread over minutes are not enough either.
-		m.VerifierResult("other", false)
+		m.ServiceResult("other", false)
 		time.Sleep(3 * time.Minute)
-		m.VerifierResult("other", false)
+		m.ServiceResult("other", false)
 		tg.idle(t)
-		m.VerifierResult("other", false)
+		m.ServiceResult("other", false)
 		if got := tg.reply(t, http.StatusOK); !strings.Contains(got.text, "other verification service") {
 			t.Fatalf("failing alert = %+v", got)
 		}
@@ -60,17 +61,17 @@ func TestSparseFailuresStartOver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, tg := newAlertFixture(t, 0, maintainerID)
 		m := f.component
-		m.VerifierResult("turnstile", false)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		time.Sleep(11 * time.Minute)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		time.Sleep(30 * time.Second)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		time.Sleep(20 * time.Second)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		tg.idle(t)
 		time.Sleep(10 * time.Second)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		got := tg.reply(t, http.StatusOK)
 		if !strings.Contains(got.text, "4 failed checks in 1m0s") {
 			t.Fatalf("failing alert = %q, want four failures since the restart", got.text)
@@ -87,20 +88,20 @@ func TestOnlyPassRecoversAndChannelOncePerIncident(t *testing.T) {
 			failFor(m, "turnstile", 3, time.Minute)
 			tg.expect(t, http.StatusOK, maintainerID)
 			time.Sleep(4 * time.Minute)
-			m.VerifierResult("turnstile", false)
+			m.ServiceResult("turnstile", false)
 			tg.expect(t, http.StatusOK, statusChannelID)
 			for range 3 {
 				time.Sleep(time.Minute)
-				m.VerifierResult("turnstile", false)
+				m.ServiceResult("turnstile", false)
 			}
 			tg.idle(t)
-			m.VerifierResult("turnstile", true)
+			m.ServiceResult("turnstile", true)
 			for _, id := range []int64{maintainerID, statusChannelID} {
 				if got := tg.reply(t, http.StatusOK); got.chatID != id || !strings.Contains(got.text, "has recovered") {
 					t.Fatalf("recovery = %+v, want recovery to %d", got, id)
 				}
 			}
-			m.VerifierResult("turnstile", true)
+			m.ServiceResult("turnstile", true)
 			tg.idle(t)
 		}
 		assertAlertCount(t, f, "failing", "sent", 2)
@@ -135,11 +136,11 @@ func TestAlertsUseEachMaintainerLanguageAndEnglishInChannel(t *testing.T) {
 			}
 		}
 		time.Sleep(4 * time.Minute)
-		m.VerifierResult("turnstile", false)
+		m.ServiceResult("turnstile", false)
 		if got := tg.reply(t, http.StatusOK); got.chatID != statusChannelID || !strings.Contains(got.text, "is failing repeatedly") {
 			t.Fatalf("channel alert = %+v, want English", got)
 		}
-		m.VerifierResult("turnstile", true)
+		m.ServiceResult("turnstile", true)
 		for _, w := range []struct {
 			chatID int64
 			text   string
@@ -152,22 +153,63 @@ func TestAlertsUseEachMaintainerLanguageAndEnglishInChannel(t *testing.T) {
 	})
 }
 
+func TestAdBlockingAlerts(t *testing.T) {
+	for kind, want := range map[string][2]string{
+		maintainer.AdCheck: {
+			"YaBot: the ad classifier service is failing repeatedly (3 failed checks in 1m0s). Groups with ad blocking do not check new messages until it recovers.",
+			"YaBot: the ad classifier service has recovered.",
+		},
+		maintainer.AdReview: {
+			"YaBot: AI reviews for ad blocking are failing repeatedly (3 failed reviews in 1m0s). Unsure messages are only recorded until they recover.",
+			"YaBot: AI reviews for ad blocking have recovered.",
+		},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			f, tg := newAlertFixture(t, 0, maintainerID)
+			failFor(f.component, kind, 3, time.Minute)
+			if got := tg.reply(t, http.StatusOK).text; got != want[0] {
+				t.Errorf("%s failing = %q", kind, got)
+			}
+			f.component.ServiceResult(kind, true)
+			if got := tg.reply(t, http.StatusOK).text; got != want[1] {
+				t.Errorf("%s recovered = %q", kind, got)
+			}
+			tg.idle(t)
+		})
+	}
+}
+
+func TestWorkingChecksDoNotHideFailingReviews(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, tg := newAlertFixture(t, 0, maintainerID)
+		for range 3 {
+			f.component.ServiceResult(maintainer.AdCheck, true)
+			f.component.ServiceResult(maintainer.AdReview, false)
+			time.Sleep(30 * time.Second)
+		}
+		if got := tg.reply(t, http.StatusOK).text; !strings.Contains(got, "AI reviews") {
+			t.Errorf("alert = %q, want one about AI reviews", got)
+		}
+		tg.idle(t)
+	})
+}
+
 func TestVerifierKindsAreIndependent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, tg := newAlertFixture(t, 0, maintainerID)
 		m := f.component
-		m.VerifierResult("a", false)
-		m.VerifierResult("b", false)
-		m.VerifierResult("a", false)
+		m.ServiceResult("a", false)
+		m.ServiceResult("b", false)
+		m.ServiceResult("a", false)
 		time.Sleep(time.Minute)
-		m.VerifierResult("b", true)
-		m.VerifierResult("a", false)
+		m.ServiceResult("b", true)
+		m.ServiceResult("a", false)
 		if got := tg.reply(t, http.StatusOK); !strings.Contains(got.text, " a verification") {
 			t.Fatalf("alert = %q, want kind a", got.text)
 		}
-		m.VerifierResult("b", false)
+		m.ServiceResult("b", false)
 		tg.idle(t)
-		m.VerifierResult("b", true)
+		m.ServiceResult("b", true)
 		tg.idle(t)
 	})
 }
@@ -178,7 +220,7 @@ func TestRecoveryWaitsForFailureInFlight(t *testing.T) {
 		m := f.component
 		failFor(m, "turnstile", 3, time.Minute)
 		first := tg.take(t)
-		m.VerifierResult("turnstile", true)
+		m.ServiceResult("turnstile", true)
 		tg.idle(t)
 		tg.answer(t, first, http.StatusOK)
 		want := []struct {
@@ -208,7 +250,7 @@ func TestRecoveryGoesOnlyToDeliveredTargets(t *testing.T) {
 		tg.expect(t, http.StatusOK, statusChannelID)
 		tg.idle(t)
 		assertJSON(t, f.saveAlerts(t, clearChannel), 200, alertsOff)
-		m.VerifierResult("turnstile", true)
+		m.ServiceResult("turnstile", true)
 		tg.expect(t, http.StatusOK, maintainerID)
 		tg.expect(t, http.StatusOK, statusChannelID)
 		tg.idle(t)
@@ -229,7 +271,7 @@ func TestRecoveryGoesOnlyToDeliveredTargets(t *testing.T) {
 
 		// A new incident follows the current settings: maintainers off and no channel.
 		failFor(m, "turnstile", 3, 5*time.Minute)
-		m.VerifierResult("turnstile", true)
+		m.ServiceResult("turnstile", true)
 		tg.idle(t)
 	})
 }
@@ -241,10 +283,10 @@ func TestFullAlertQueueDropsAndCounts(t *testing.T) {
 		const incidents = 40
 		failFor(m, "turnstile", 3, time.Minute)
 		inFlight := tg.take(t)
-		m.VerifierResult("turnstile", true)
+		m.ServiceResult("turnstile", true)
 		for range incidents - 1 {
 			failFor(m, "turnstile", 3, time.Minute)
-			m.VerifierResult("turnstile", true)
+			m.ServiceResult("turnstile", true)
 		}
 		dropped := 0.0
 		for _, event := range []string{"failing", "recovered"} {
@@ -273,7 +315,7 @@ func TestStopLeavesRequestInFlightToSender(t *testing.T) {
 		if err := m.Stop(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		m.VerifierResult("turnstile", true)
+		m.ServiceResult("turnstile", true)
 		inFlight.Done(sender.DroppedResult(sender.Shutdown, sender.ErrClosed))
 		tg.idle(t)
 		assertAlertCount(t, f, "recovered", "dropped", 0)
@@ -282,12 +324,12 @@ func TestStopLeavesRequestInFlightToSender(t *testing.T) {
 }
 
 // failFor reports failures spread evenly over the duration.
-func failFor(m interface{ VerifierResult(string, bool) }, kind string, count int, over time.Duration) {
+func failFor(m interface{ ServiceResult(string, bool) }, kind string, count int, over time.Duration) {
 	for i := range count {
 		if i > 0 {
 			time.Sleep(over / time.Duration(count-1))
 		}
-		m.VerifierResult(kind, false)
+		m.ServiceResult(kind, false)
 	}
 }
 

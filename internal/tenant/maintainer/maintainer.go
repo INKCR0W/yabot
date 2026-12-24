@@ -86,7 +86,7 @@ type Maintainer struct {
 
 	mu           sync.Mutex
 	running      bool
-	failures     map[string]*verifierFailures
+	failures     map[string]*serviceFailures
 	announcement *announcementProgress
 	service      context.Context // Canceled when shutdown begins. Set by Start.
 	isUpdating   bool            // Set while the only update slot is taken.
@@ -110,7 +110,7 @@ func New(deps Deps) (*Maintainer, error) {
 	}
 	m := &Maintainer{
 		deps: deps, queue: make(chan alertJob, alertQueueSize), notices: make(chan notice, noticeQueueSize),
-		stop: make(chan struct{}), failures: make(map[string]*verifierFailures),
+		stop: make(chan struct{}), failures: make(map[string]*serviceFailures),
 	}
 	if deps.Updates != nil {
 		m.registerUpdates()

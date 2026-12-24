@@ -64,6 +64,9 @@ type fixture struct {
 	clock      *clock
 	nextID     int
 	etags      map[int64]string // Of the settings, by chat.
+
+	mu      sync.Mutex
+	reports []string // Kind and result of ServiceResult calls.
 }
 
 type clock struct {
@@ -392,6 +395,7 @@ func newFixtureIn(t *testing.T, dir string, hasClassifier bool) *fixture {
 		Dispatcher: f.dispatcher, Router: f.router, Store: f.db, Sender: f.telegram, Chats: f.chats, Members: f.members,
 		Moderation: f.moderation, Lists: f.moderation, Settings: f.settings,
 		Catalog: catalog, Janitor: f.janitor, Erasure: f.gate, StatsLocation: time.FixedZone("test", 8*3600), Now: f.clock.Now, Log: log, Metrics: f.metrics,
+		ServiceResult: f.report,
 	}
 	if hasClassifier {
 		deps.Classifier = f.classifier
@@ -551,6 +555,12 @@ func (f *fixture) records() []string {
 	f.t.Helper()
 	return f.rows(`SELECT user_id || ' ' || kind || ' ' || source || ' ' || message_state || ' ' || member_state || ' ' || text
 		FROM ad_records ORDER BY id`)
+}
+
+func (f *fixture) report(kind string, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reports = append(f.reports, fmt.Sprint(kind, " ", ok))
 }
 
 func (f *fixture) counter(name string) uint64 { return f.metrics.GetOrCreateCounter(name).Get() }

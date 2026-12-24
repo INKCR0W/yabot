@@ -130,6 +130,7 @@ func (a *Ads) check(j job, cfg adSettings) int {
 		a.failed(ctx, "check", err)
 		return 0
 	}
+	a.deps.ServiceResult("ad_check", true)
 	by := byModel
 	if kindOf(result, cfg) != normal {
 		// A message does not tell whether its sender is an administrator.
@@ -151,6 +152,7 @@ func (a *Ads) check(j job, cfg adSettings) int {
 			if err != nil {
 				a.failed(ctx, "review", err)
 			} else {
+				a.deps.ServiceResult("ad_review", true)
 				result, by = reviewed, byReview
 				a.countOutcome("review", string(reviewed.Ad))
 			}
@@ -236,6 +238,7 @@ func (a *Ads) failed(ctx context.Context, step string, err error) {
 		a.countOutcome(step, "disabled")
 	default:
 		a.countOutcome(step, "error")
+		a.deps.ServiceResult("ad_"+step, false)
 		a.deps.Log.LogAttrs(ctx, slog.LevelInfo, "classifier request failed", slog.String("step", step), slog.Any("error", err))
 	}
 }

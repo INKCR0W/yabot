@@ -42,6 +42,9 @@ export function PrivacyPage() {
         <p><PolicyText parts={text.verification.intro} /></p>
         <p>{text.verification.details}</p>
 
+        <h2>{text.adBlocking.heading}</h2>
+        {text.adBlocking.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+
         <h2>{text.retention.heading}</h2>
         <p>{text.retention.intro}</p>
         {text.retention.categories.map(({ heading, body }) => (

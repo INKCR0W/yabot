@@ -10,8 +10,9 @@ A self-hosted Telegram bot for managing groups, with join verification through C
 - **Per-group settings**: time limit, number of attempts, cooldown before reapplying, and whether failed, timed-out or unverifiable requests are declined or left for admins.
 - **Join request surges**: when requests exceed a threshold, new ones are verified as usual, left for admins, declined, or ignored, as configured.
 - **Mini App**: group owners check the bot's rights and status, change settings and copy them to other groups, view and filter the join request history, ban applicants, and manage the blacklist and command allowlist. Owners can let admins with ban rights or chosen members view records and handle bans.
+- **Ad blocking** (optional): checks the first few messages of each person and records, deletes, or deletes and bans, as configured. Requires your own classifier service; YaBot does not include one.
 - **Moderation commands**: `/ban` adds a user to the group blacklist and removes them from the group; `/unban` removes them from the blacklist. Access can be limited to the owner and admins with ban rights, or to the owner only; users on the command allowlist are always allowed.
-- **Maintainer tools**: view all groups, manage a global blacklist (which can ban whole groups), send announcements to all group owners and a status channel, and receive alerts when the verification service fails.
+- **Maintainer tools**: view all groups, manage a global blacklist (which can ban whole groups), send announcements to all group owners and a status channel, and receive alerts when the verification or classifier service fails.
 - **Data deletion**: users can delete their own data, and group owners can delete their group's data.
 - **Languages**: interface and messages in Chinese and English.
 
@@ -25,7 +26,7 @@ See the [deployment guide](deploy/README.md) for the full steps.
 
 Once deployed, the built-in privacy policy is served at `https://<your-domain>/s/privacy`. It describes what is stored, for how long, and how to delete it.
 
-YaBot stores only the data it needs to run. It does not keep group message content or write user IPs or profile photos to its database. An applicant's name and username at the time of the request are saved with the join request record and deleted with it; other names are looked up from Telegram when they are displayed.
+YaBot stores only the data it needs to run. It does not write user IPs or profile photos to its database, and keeps no group message content except the messages recorded by ad blocking, which are deleted after 7 days. Join request records and ad records keep the name and username the person had at the time, which are deleted with the record; other names are looked up from Telegram when they are displayed.
 
 ## Development
 

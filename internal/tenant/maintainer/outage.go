@@ -26,10 +26,16 @@ const (
 	eventRecovered     = "recovered"
 )
 
-type verifierFailures struct {
+// Kinds that ServiceResult has texts of their own for. Any other kind is a verifier.
+const (
+	AdCheck  = "ad_check"
+	AdReview = "ad_review"
+)
+
+type serviceFailures struct {
 	first       time.Time
 	count       int
-	incident    *incident // Non-nil while the verifier is failing.
+	incident    *incident // Non-nil while the service is failing.
 	channelSent bool
 }
 
@@ -45,9 +51,9 @@ type alertJob struct {
 	incident    *incident
 }
 
-// VerifierResult records a verification error (ok false) or a passing check (ok true) of a verifier kind.
-// It does not wait for alerts to be sent.
-func (m *Maintainer) VerifierResult(kind string, ok bool) {
+// ServiceResult records an error (ok false) or a proof that the service works (ok true). It does not wait for alerts to
+// be sent.
+func (m *Maintainer) ServiceResult(kind string, ok bool) {
 	for _, event := range m.recordResult(kind, ok) {
 		m.deps.Log.Log(context.Background(), slog.LevelInfo, "maintainer alert dropped", "event", event, "kind", kind)
 	}
@@ -72,11 +78,11 @@ func (m *Maintainer) recordResult(kind string, ok bool) (dropped []string) {
 		return dropped
 	}
 	if state == nil {
-		state = &verifierFailures{}
+		state = &serviceFailures{}
 		m.failures[kind] = state
 	}
 	if state.incident == nil && state.count > 0 && now.Sub(state.first) > failureReset {
-		*state = verifierFailures{}
+		*state = serviceFailures{}
 	}
 	if state.count == 0 {
 		state.first = now
@@ -109,10 +115,14 @@ func (m *Maintainer) alertText(job alertJob, target int64) string {
 	if target > 0 {
 		lang = i18n.Resolve(m.deps.UserLanguage(target))
 	}
-	if job.event == eventRecovered {
-		return m.deps.Catalog.T(lang, "maintainer.alerts.recovered", i18n.Args{"kind": job.kind})
+	key := "maintainer.alerts."
+	if job.kind == AdCheck || job.kind == AdReview {
+		key += job.kind + "_"
 	}
-	return m.deps.Catalog.T(lang, "maintainer.alerts.failing", i18n.Args{
+	if job.event == eventRecovered {
+		return m.deps.Catalog.T(lang, key+"recovered", i18n.Args{"kind": job.kind})
+	}
+	return m.deps.Catalog.T(lang, key+"failing", i18n.Args{
 		"kind": job.kind, "failures": strconv.Itoa(job.failures), "elapsed": job.elapsed.Truncate(time.Second).String(),
 	})
 }

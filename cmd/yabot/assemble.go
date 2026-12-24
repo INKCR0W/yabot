@@ -245,7 +245,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		Log: log, Metrics: set, Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL, BotUsername: a.me.Username, HMACKey: hmacKey,
 		PresentBudget: config.GuardPresentBudget, BacklogCutoff: config.GuardBacklogCutoff,
 		MaxActivePerChat: config.GuardMaxActivePerChat, MaxActiveTotal: config.GuardMaxActiveTotal, RaidWeight: config.SenderRaidWeight,
-		StatsLocation: statsLocation, VerifierResult: maintainers.VerifierResult,
+		StatsLocation: statsLocation, VerifierResult: maintainers.ServiceResult,
 	})
 	if err != nil {
 		return nil, err
@@ -260,7 +260,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	adChecks, err := ads.New(ads.Deps{
 		Classifier: classify, Dispatcher: d, Router: router, Store: db, Sender: outbound, Chats: view, Members: authorizer,
 		Moderation: bans, Lists: lists, Settings: registry, Catalog: catalog, Janitor: jobs, Erasure: gate, StatsLocation: statsLocation,
-		Log: log, Metrics: set,
+		ServiceResult: maintainers.ServiceResult, Log: log, Metrics: set,
 	})
 	if err != nil {
 		return nil, err
