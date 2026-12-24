@@ -13,6 +13,8 @@
       "dismissed": false,
       "sent_at": 1796629920000
     },
+    "handler": null,
+    "others": [],
     "profile": {
       "first_name": "示例用户甲",
       "status": "left"

@@ -1,5 +1,5 @@
 import { language } from "../../shared/lang";
-import { adActions, adActionText, adKindText, adSourceText } from "../ads";
+import { adActions, adActionText, adBadge, adKindText, adPreview, adSourceText } from "../ads";
 import type { AdAction, AdDetail, AdRecord } from "../ads";
 import { banFailed, fullName } from "../applicant";
 import type { BanOutcome } from "../applicant";
@@ -24,6 +24,7 @@ type AdSheetProps = {
 export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
   const text = settingsText();
   const lang = language();
+  const now = new Date();
   const details = useDetail<AdDetail>(chatPath(chatID, `/ads/${entry.id}`));
   const { act, isActing, notice } = useSheetActions(chatID, details, onChanged);
   const { detail } = details;
@@ -34,7 +35,7 @@ export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
   const recordedUsernames = record.username ? [record.username] : [];
 
   const blacklisted = data?.blacklisted ?? false;
-  const actions = adActions({ record, blacklisted }, new Date());
+  const actions = adActions({ record, blacklisted }, now);
   const deletes = actions.includes("delete");
   const popups = {
     ban: { title: fitPopupTitle(text.banTitle, name || String(record.user_id)), message: deletes ? text.adBanMessage : text.banMessage, confirmText: text.ban },
@@ -62,7 +63,8 @@ export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
     done: ({ record: changed, outcome }) => ({
       notice: noticeOf(action, changed, outcome),
       change: outcome === "target_admin" ? undefined
-        : { record: changed, blacklisted: action === "delete" ? blacklisted : action === "ban" },
+        // The refresh brings the new handler.
+        : { record: changed, handler: null, blacklisted: action === "delete" ? blacklisted : action === "ban" },
     }),
   });
 
@@ -79,8 +81,9 @@ export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
       <SheetSection header={text.adVerdict}>
         <Row label={text.adKind}>{adKindText(record.kind, lang)}</Row>
         <Row label={text.adSource}>{adSourceText(record.source, lang)}</Row>
-        <Row label={text.sentAt}>{dayTimeText(record.sent_at, new Date(), lang)}</Row>
+        <Row label={text.sentAt}>{dayTimeText(record.sent_at, now, lang)}</Row>
         <Row label={text.adAction}>{adActionText(record, lang)}</Row>
+        {data?.handler && <Row label={text.handledBy}>{data.handler.name || data.handler.id}</Row>}
       </SheetSection>
 
       {data && (
@@ -90,6 +93,23 @@ export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
       )}
 
       <ProfileSection detail={detail} onRetry={details.retry} />
+
+      {data && data.others.length > 0 && (
+        <SheetSection header={text.otherAdRecords}>
+          {data.others.map(other => {
+            const badge = adBadge(other, lang);
+            return (
+              <div class="person-row" key={other.id}>
+                <div class="person-record">
+                  <div>{dayTimeText(other.sent_at, now, lang)}</div>
+                  <div class="person-note settings-ellipsis">{adPreview(other.text)}</div>
+                </div>
+                <span class="settings-badge" data-tone={badge.tone}>{badge.text}</span>
+              </div>
+            );
+          })}
+        </SheetSection>
+      )}
     </PersonSheet>
   );
 }

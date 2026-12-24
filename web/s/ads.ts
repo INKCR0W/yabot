@@ -21,7 +21,15 @@ export type AdRecord = {
   sent_at: number;
 };
 
-export type AdDetail = { record: AdRecord; profile: UserProfile | null; blacklisted: boolean };
+export type AdDetail = {
+  record: AdRecord;
+  // The last person who chose an action, if anyone did; without a name if Telegram did not tell it.
+  handler: { id: number; name?: string } | null;
+  // Further records of the same sender, the newest first.
+  others: readonly AdRecord[];
+  profile: UserProfile | null;
+  blacklisted: boolean;
+};
 
 export type AdFilter = "all" | AdRecord["kind"];
 
@@ -113,8 +121,12 @@ export function adBadge({ kind, message, member, dismissed }: Pick<AdRecord, "ki
 }
 
 // More than a row can show. A screen reader reads out all of it.
-const maxSubtitleText = 100;
+const maxPreview = 100;
+
+export function adPreview(text: string): string {
+  return [...text].slice(0, maxPreview).join("");
+}
 
 export function adSubtitle({ sent_at: sentAt, text }: Pick<AdRecord, "sent_at" | "text">): string {
-  return `${clockText(sentAt)} · ${[...text].slice(0, maxSubtitleText).join("")}`;
+  return `${clockText(sentAt)} · ${adPreview(text)}`;
 }

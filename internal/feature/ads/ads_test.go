@@ -630,22 +630,23 @@ func TestPurgeChat(t *testing.T) {
 }
 
 func TestDeletionInBatches(t *testing.T) {
-	const rows = 2*deleteBatchRows + 1
-	remaining := `SELECT (SELECT COUNT(*) FROM ad_passed) || ' ' || (SELECT COUNT(*) FROM ad_records)`
+	const rows = 2*batchRows + 1
+	const remaining = `SELECT (SELECT COUNT(*) FROM ad_passed) || ' ' || COUNT(*) || ' ' || COUNT(NULLIF(handled_by, 0)) FROM ad_records`
 	for name, test := range map[string]struct {
 		run     func(*fixture) error
 		wantErr error
 		want    string
 	}{
-		"user": {func(f *fixture) error { return f.ads.DeleteUser(f.t.Context(), newcomer) }, nil, fmt.Sprint(rows-1, " 0")},
+		"user":    {func(f *fixture) error { return f.ads.DeleteUser(f.t.Context(), newcomer) }, nil, fmt.Sprint(rows-1, " 0 0")},
+		"handler": {func(f *fixture) error { return f.ads.DeleteUser(f.t.Context(), handlerID) }, nil, fmt.Sprint(rows-1, " ", rows, " 0")},
 		"chat": {func(f *fixture) error {
 			return f.ads.PurgeChat(f.t.Context(), group, func() bool { return true })
-		}, nil, "0 0"},
+		}, nil, "0 0 0"},
 		"chat that is back halfway": {func(f *fixture) error {
 			return f.ads.PurgeChat(f.t.Context(), group, func() bool {
 				return f.rows(`SELECT CAST(COUNT(*) AS TEXT) FROM ad_passed`)[0] == fmt.Sprint(rows)
 			})
-		}, contract.ErrAborted, fmt.Sprint(rows-deleteBatchRows, " ", rows)},
+		}, contract.ErrAborted, fmt.Sprint(rows-batchRows, " ", rows, " ", rows)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -658,7 +659,8 @@ func TestDeletionInBatches(t *testing.T) {
 						return err
 					}
 				}
-				return nil
+				_, err := tx.Exec(`UPDATE ad_records SET handled_by = ?`, handlerID)
+				return err
 			}); err != nil {
 				t.Fatal(err)
 			}

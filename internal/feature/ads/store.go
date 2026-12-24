@@ -86,12 +86,12 @@ func truncate(text string, limit int) string {
 
 func expireRecords(now func() time.Time) func(*sql.Tx, int) (int, error) {
 	return func(tx *sql.Tx, limit int) (int, error) {
-		return deleteRows(tx, `DELETE FROM ad_records WHERE id IN (SELECT id FROM ad_records WHERE sent_at < ? LIMIT ?)`,
+		return changeRows(tx, `DELETE FROM ad_records WHERE id IN (SELECT id FROM ad_records WHERE sent_at < ? LIMIT ?)`,
 			now().Add(-keepRecords).Unix(), limit)
 	}
 }
 
-func deleteRows(tx *sql.Tx, query string, args ...any) (int, error) {
+func changeRows(tx *sql.Tx, query string, args ...any) (int, error) {
 	result, err := tx.Exec(query, args...)
 	if err != nil {
 		return 0, err

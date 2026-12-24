@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/INKCR0W/yabot/internal/tenant/access"
 	"github.com/INKCR0W/yabot/internal/tenant/contract"
 	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 )
@@ -24,9 +28,11 @@ type fixtureAds struct {
 	queries  *[]contract.AdQuery
 	handled  *[]contract.AdAction
 	onHandle func(context.Context)
+	handler  *int64
 }
 
-func (a fixtureAds) HandleAd(ctx context.Context, chatID, id int64, action contract.AdAction, valid func() bool) (contract.AdRecord, string, error) {
+func (a fixtureAds) HandleAd(ctx context.Context, chatID, id int64, action contract.AdAction, valid func() bool, handler func() int64) (
+	contract.AdRecord, string, error) {
 	if a.onHandle != nil {
 		a.onHandle(ctx)
 	}
@@ -41,6 +47,11 @@ func (a fixtureAds) HandleAd(ctx context.Context, chatID, id int64, action contr
 		return record, "", contract.ErrNoAdRecord
 	case !valid():
 		return record, "", peerlist.ErrStale
+	}
+	if a.handler != nil {
+		*a.handler = handler()
+	}
+	switch {
 	case action == contract.BanAdSender:
 		return record, "removed", nil
 	}
@@ -66,6 +77,15 @@ func (a fixtureAds) AdRecord(_ context.Context, chatID, id int64) (contract.AdRe
 	return contract.AdRecord{}, false, a.err
 }
 
+func (a fixtureAds) AdsFrom(_ context.Context, chatID, userID int64) (records []contract.AdRecord, err error) {
+	for _, record := range a.records {
+		if chatID == fixtureChatID && record.UserID == userID {
+			records = append(records, record)
+		}
+	}
+	return records, a.err
+}
+
 func (a fixtureAds) AdsToday(context.Context, int64) (int64, error) {
 	return int64(len(a.records)), a.err
 }
@@ -73,7 +93,7 @@ func (a fixtureAds) AdsToday(context.Context, int64) (int64, error) {
 var sampleAds = []contract.AdRecord{
 	{ID: 12, UserID: 5, Name: "Ann Lee", Username: "ann", Text: "buy\nthis", SentAt: time.Unix(1_700_000_000, 0),
 		Kind: "ad", Source: "review", Message: "deleted", Member: "banned", IsDismissed: true},
-	{ID: 11, UserID: 6, Text: "maybe", SentAt: time.Unix(1_699_999_000, 0), Kind: "unsure", Source: "model", Message: "kept", Member: "none"},
+	{ID: 11, UserID: 5, Text: "maybe", SentAt: time.Unix(1_699_999_000, 0), Kind: "unsure", Source: "model", Message: "kept", Member: "none"},
 }
 
 const (
@@ -136,7 +156,7 @@ func TestAdList(t *testing.T) {
 	f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, next: "1699999000.11", queries: &queries} })
 	response := f.get(t, adsPath+"?kind=ad&before=1700000999.12&search=%40Ann%26+x", signedAuthorization(ownerID, "en", f.now), "en")
 	assertResponse(t, response, http.StatusOK, `{"entries":[`+firstAdJSON+`,
-		{"id":11,"user_id":6,"text":"maybe","kind":"unsure","source":"model","message":"kept","member":"none","dismissed":false,"sent_at":1699999000000}
+		{"id":11,"user_id":5,"text":"maybe","kind":"unsure","source":"model","message":"kept","member":"none","dismissed":false,"sent_at":1699999000000}
 	],"next":"1699999000.11","retention_days":7}`)
 	if want := (contract.AdQuery{Kind: "ad", Search: "@Ann& x", Before: "1700000999.12", Limit: 50}); len(queries) != 1 || queries[0] != want {
 		t.Errorf("queries = %+v, want %+v", queries, want)
@@ -200,10 +220,96 @@ func TestAdDetail(t *testing.T) {
 		d.Lists = lists
 	})
 	response := f.get(t, adsPath+"/12", signedAuthorization(ownerID, "en", f.now), "en")
-	assertResponse(t, response, http.StatusOK, `{"record":`+firstAdJSON+`,"blacklisted":true,"profile":{
+	assertResponse(t, response, http.StatusOK, `{"record":`+firstAdJSON+`,"handler":null,"others":[{"id":11,"user_id":5,"text":"maybe",
+		"kind":"unsure","source":"model","message":"kept","member":"none","dismissed":false,"sent_at":1699999000000}],
+		"blacklisted":true,"profile":{
 		"first_name":"Ann","last_name":"Lee","usernames":["ann"],"is_premium":true,"language":"zh-hans","status":"restricted","until":1800003600000}}`)
 	if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "buy") {
 		t.Errorf("logs contain the record or the profile: %s", logs)
+	}
+}
+
+func TestAdDetailNamesTheHandler(t *testing.T) {
+	user := func(id string) memberReply {
+		return memberReply{http.StatusOK, `{"ok":true,"result":{"status":"member","user":{"id":` + id + `,"first_name":"Kit","last_name":"Lane"}}}`}
+	}
+	for _, tc := range []struct {
+		name  string
+		by    int64
+		reply memberReply
+		want  string
+		moved [][2]int64
+	}{
+		{"found", 77, user("77"), `{"id":77,"name":"Kit Lane"}`, nil},
+		{"not found", 77, memberReply{http.StatusBadRequest, `{"ok":false,"error_code":400,"description":"Bad Request: user not found"}`}, `{"id":77}`, nil},
+		{"group upgraded", 77, memberReply{http.StatusBadRequest, `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat",
+			"parameters":{"migrate_to_chat_id":-10055}}`}, `{"id":77}`, [][2]int64{{fixtureChatID, -10055}}},
+		{"nobody", 0, memberReply{}, `null`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sender := applicantTransport(t, user("5"), memberReply{http.StatusBadRequest, `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`})
+			var log *migrationLog
+			f := newConsoleFixture(t, fixtureOptions{transport: func(r *http.Request) (*http.Response, error) {
+				if err := r.ParseMultipartForm(1024); err != nil {
+					return nil, err
+				}
+				if r.FormValue("user_id") != "77" {
+					return sender(r)
+				}
+				if method, chatID := path.Base(r.URL.Path), r.FormValue("chat_id"); method != "getChatMember" || chatID != fmt.Sprint(fixtureChatID) {
+					t.Errorf("%s in chat %s, want getChatMember in %d", method, chatID, fixtureChatID)
+				}
+				response := telegramTestResponse(tc.reply.body)
+				response.StatusCode = tc.reply.status
+				return response, nil
+			}}, func(d *Deps) {
+				record := sampleAds[0]
+				record.HandledBy = tc.by
+				d.Ads = fixtureAds{records: []contract.AdRecord{record}}
+				log = &migrationLog{fixtureChats: d.Chats.(fixtureChats)}
+				d.Chats = log
+			})
+			response := f.get(t, adsPath+"/12", signedAuthorization(ownerID, "en", f.now), "en")
+			if body := response.Body.String(); !strings.Contains(body, `"handler":`+tc.want+`,"others":[]`) {
+				t.Errorf("detail = %s, want handler %s and no other records", body, tc.want)
+			}
+			if !slices.Equal(log.reports, tc.moved) {
+				t.Errorf("reported upgrades = %v, want %v", log.reports, tc.moved)
+			}
+		})
+	}
+}
+
+func TestHandlerOfAnAd(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       string
+		erasedDuring string
+		want         int64
+	}{
+		{"administrator", statusBanning, "", managerID},
+		{"anonymous administrator", statusBanning + `,"is_anonymous":true`, "", managerID},
+		{"data deleted during authorization", statusBanning, "authorization", 0},
+		{"data deleted during the action", statusBanning, "action", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			granted := &grantedAccess{basis: access.Admin}
+			f, _ := newManagerFixture(t, granted, &tc.status)
+			erase := sync.OnceFunc(func() { f.console.deps.Erasure.Begin(managerID)() })
+			if tc.erasedDuring == "authorization" {
+				granted.onBasis = erase
+			}
+			handler := int64(-1)
+			f.console.deps.Ads = fixtureAds{records: sampleAds, handler: &handler, onHandle: func(context.Context) {
+				if tc.erasedDuring == "action" {
+					erase()
+				}
+			}}
+			response := f.write(t, http.MethodPost, adsPath+"/12/delete", "", "", signedAuthorization(managerID, "en", f.now))
+			if response.Code != http.StatusOK || handler != tc.want {
+				t.Errorf("status %d, handler %d, want %d", response.Code, handler, tc.want)
+			}
+		})
 	}
 }
 

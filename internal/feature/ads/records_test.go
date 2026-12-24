@@ -105,6 +105,27 @@ func TestOneRecord(t *testing.T) {
 	}
 }
 
+func TestAdsFromOneSender(t *testing.T) {
+	f := newFixture(t)
+	var want, got []string
+	for i := range 21 { // Written in the opposite order, as after slow reviews.
+		f.insert(listed(group, i, start.Add(-time.Duration(i)*time.Second), ad, newcomer, "Mika Lind", ""))
+		if i < 20 {
+			want = append(want, fmt.Sprint(i))
+		}
+	}
+	later := start.Add(time.Hour)
+	f.insert(listed(group, 100, later, ad, regular, "", ""), listed(otherGroup, 101, later, ad, newcomer, "", ""))
+	records, err := f.ads.AdsFrom(t.Context(), group, newcomer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		got = append(got, fmt.Sprint(r.MessageID))
+	}
+	requireEqual(t, "messages", got, want)
+}
+
 func TestAdsToday(t *testing.T) {
 	f := newFixture(t)
 	midnight := start.Add(8 * time.Hour) // The fixture's day is eight hours ahead of UTC, where it is still the day before.

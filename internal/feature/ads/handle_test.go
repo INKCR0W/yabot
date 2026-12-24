@@ -2,6 +2,7 @@ package ads
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -26,17 +27,28 @@ func recorded(t *testing.T) (*fixture, int64) {
 	return f, records[0].ID
 }
 
+const handlerID int64 = 7009
+
 func always() bool { return true }
+
+func byAdmin() int64 { return handlerID }
 
 // handle does the action and checks that the returned record is the stored one.
 func (f *fixture) handle(id int64, action contract.AdAction) (outcome string) {
 	f.t.Helper()
-	got, outcome, err := f.ads.HandleAd(f.t.Context(), group, id, action, always)
+	got, outcome, err := f.ads.HandleAd(f.t.Context(), group, id, action, always, byAdmin)
 	if err != nil {
 		f.t.Fatalf("%s = %v", action, err)
 	}
-	if stored, _, err := f.ads.AdRecord(f.t.Context(), group, id); err != nil || got != stored {
-		f.t.Errorf("%s returned %+v, stored is %+v, %v", action, got, stored, err)
+	stored, _, err := f.ads.AdRecord(f.t.Context(), group, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if outcome != string(moderation.TargetAdmin) {
+		got.HandledBy = handlerID
+	}
+	if got != stored {
+		f.t.Errorf("%s returned %+v, stored is %+v", action, got, stored)
 	}
 	return outcome
 }
@@ -51,7 +63,7 @@ func TestHandleDelete(t *testing.T) {
 	f.handle(id, contract.DeleteAd)
 	requireEqual(t, "after success", f.rows(stateRow), []string{"deleted none 0"})
 	f.clock.advance(time.Second)
-	if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.DeleteAd, always); !errors.Is(err, contract.ErrAdTooOld) {
+	if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.DeleteAd, always, byAdmin); !errors.Is(err, contract.ErrAdTooOld) {
 		t.Errorf("deleting an old message = %v, want ErrAdTooOld", err)
 	}
 	requireEqual(t, "deleted", f.telegram.deleted, []string{"-100500 1", "-100500 1"})
@@ -92,7 +104,7 @@ func TestHandleBan(t *testing.T) {
 	t.Run("blacklist is full", func(t *testing.T) {
 		f, id := recorded(t)
 		f.moderation.err = peerlist.ErrFull
-		if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.BanAdSender, always); !errors.Is(err, peerlist.ErrFull) {
+		if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.BanAdSender, always, byAdmin); !errors.Is(err, peerlist.ErrFull) {
 			t.Errorf("HandleAd = %v, want ErrFull", err)
 		}
 		requireEqual(t, "record", f.rows(stateRow), []string{"kept none 0"})
@@ -137,7 +149,7 @@ func TestDismissingDoesNotBringBackDeletedData(t *testing.T) {
 		}
 		return true
 	}
-	if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.DismissAd, erase); err != nil {
+	if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.DismissAd, erase, byAdmin); err != nil {
 		t.Fatal(err)
 	}
 	f.settle()
@@ -149,23 +161,78 @@ func TestHandlingIsRecordedAfterTheRequestIsCanceled(t *testing.T) {
 	f, id := recorded(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	f.telegram.onDelete = cancel
-	if _, _, err := f.ads.HandleAd(ctx, group, id, contract.BanAdSender, always); err != nil {
+	if _, _, err := f.ads.HandleAd(ctx, group, id, contract.BanAdSender, always, byAdmin); err != nil {
 		t.Fatal(err)
 	}
 	requireEqual(t, "member", f.rows(`SELECT member_state FROM ad_records`), []string{"banned"})
 }
 
+func TestTheLastHandlerIsRecorded(t *testing.T) {
+	f, id := recorded(t)
+	f.handle(id, contract.DeleteAd)
+	for _, test := range []struct {
+		outcome moderation.Outcome
+		by      int64
+		want    string
+	}{{moderation.TargetAdmin, 7010, "7009"}, {moderation.Removed, 7010, "7010"}, {moderation.Removed, 0, "0"}} {
+		f.moderation.outcome = test.outcome
+		if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.BanAdSender, always, func() int64 { return test.by }); err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, "handler", f.rows(`SELECT CAST(handled_by AS TEXT) FROM ad_records`), []string{test.want})
+	}
+}
+
+func TestTheHandlerIsAskedForWhenTheRecordIsWritten(t *testing.T) {
+	t.Parallel() // It waits until the action gives up on the write.
+	f, id := recorded(t)
+	busy, release := make(chan struct{}), make(chan struct{})
+	f.telegram.onDelete = func() {
+		if err := f.db.Write(func(*sql.Tx) error {
+			close(busy)
+			<-release
+			return nil
+		}, func(error) {}); err != nil {
+			t.Error(err)
+		}
+		<-busy
+	}
+	by := handlerID
+	if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.DeleteAd, always, func() int64 { return by }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("HandleAd = %v, want DeadlineExceeded", err)
+	}
+	by = 0
+	close(release)
+	f.settle()
+	requireEqual(t, "record", f.rows(`SELECT message_state || ' ' || handled_by FROM ad_records`), []string{"deleted 0"})
+}
+
 func TestHandleChecksTheChatAndTheCaller(t *testing.T) {
 	f, id := recorded(t)
 	for _, action := range []contract.AdAction{contract.DeleteAd, contract.BanAdSender, contract.DismissAd} {
-		if _, _, err := f.ads.HandleAd(t.Context(), otherGroup, id, action, always); !errors.Is(err, contract.ErrNoAdRecord) {
+		if _, _, err := f.ads.HandleAd(t.Context(), otherGroup, id, action, always, byAdmin); !errors.Is(err, contract.ErrNoAdRecord) {
 			t.Errorf("%s from another chat = %v, want ErrNoAdRecord", action, err)
 		}
-		if _, _, err := f.ads.HandleAd(t.Context(), group, id, action, func() bool { return false }); !errors.Is(err, peerlist.ErrStale) {
+		if _, _, err := f.ads.HandleAd(t.Context(), group, id, action, func() bool { return false }, byAdmin); !errors.Is(err, peerlist.ErrStale) {
 			t.Errorf("%s without the right to = %v, want ErrStale", action, err)
 		}
 	}
 	requireEqual(t, "record", f.rows(stateRow), []string{"kept none 0"})
 	requireEqual(t, "deleted", f.telegram.deleted, nil)
 	requireEqual(t, "blacklist", f.moderation.blacklisted(), nil)
+}
+
+func TestHandlersWhoDeleteTheirDataAreForgotten(t *testing.T) {
+	f := newFixture(t)
+	f.insert(insertFor(group, 1, start), insertFor(otherGroup, 2, start), insertFor(group, 3, start), insertFor(group, 4, start))
+	if err := f.db.WriteWait(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE ad_records SET handled_by = CASE message_id WHEN 3 THEN 7010 WHEN 4 THEN 0 ELSE ? END`, handlerID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ads.DeleteUser(t.Context(), handlerID); err != nil {
+		t.Fatal(err)
+	}
+	requireEqual(t, "handlers", f.rows(`SELECT message_id || ' ' || handled_by FROM ad_records ORDER BY message_id`), []string{"1 0", "2 0", "3 7010", "4 0"})
 }

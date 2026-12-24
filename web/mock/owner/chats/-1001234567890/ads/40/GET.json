@@ -25,6 +25,8 @@
         "dismissed": false,
         "sent_at": 1796704800000
       },
+      "handler": null,
+      "others": [],
       "profile": {
         "first_name": "小满",
         "status": "member",

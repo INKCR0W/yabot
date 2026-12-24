@@ -15,7 +15,7 @@ import (
 // Telegram lets bots delete messages for this long.
 const deletableFor = 48 * time.Hour
 
-func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.AdAction, valid func() bool) (
+func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.AdAction, valid func() bool, handler func() int64) (
 	r contract.AdRecord, banOutcome string, err error) {
 	chat, _ := a.deps.Chats.State(chatID)
 	mark := a.deps.Erasure.Mark()
@@ -36,7 +36,7 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 			return r, "", peerlist.ErrStale
 		}
 		r.Message = string(a.deleteMessage(ctx, chatID, r.MessageID))
-		err = a.updateRecord(ctx, `UPDATE ad_records SET message_state = ?, dismissed = 0 WHERE id = ?`, r.Message, id)
+		err = a.updateRecord(ctx, id, handler, `message_state = ?, dismissed = 0`, r.Message)
 	case contract.BanAdSender:
 		outcome, err := a.ban(ctx, chatID, chat.Type, r.UserID, valid)
 		if err != nil || outcome == moderation.TargetAdmin {
@@ -47,8 +47,7 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 			r.Message = string(a.deleteMessage(ctx, chatID, r.MessageID))
 		}
 		r.Member = string(memberStateOf(outcome))
-		if err := a.updateRecord(ctx, `UPDATE ad_records SET message_state = ?, member_state = ?, dismissed = 0 WHERE id = ?`,
-			r.Message, r.Member, id); err != nil {
+		if err := a.updateRecord(ctx, id, handler, `message_state = ?, member_state = ?, dismissed = 0`, r.Message, r.Member); err != nil {
 			return r, "", err
 		}
 	case contract.DismissAd:
@@ -66,7 +65,7 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 			return r, "", err
 		}
 		r.Member = string(memberUntouched)
-		err = a.updateRecord(ctx, `UPDATE ad_records SET member_state = ?, dismissed = 1 WHERE id = ?`, r.Member, id)
+		err = a.updateRecord(ctx, id, handler, `member_state = ?, dismissed = 1`, r.Member)
 	default:
 		return r, "", fmt.Errorf("unknown ad action %q", chosen)
 	}
@@ -75,11 +74,11 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 }
 
 // updateRecord also runs when the request was canceled, since the action itself has already happened.
-func (a *Ads) updateRecord(ctx context.Context, query string, args ...any) error {
+func (a *Ads) updateRecord(ctx context.Context, id int64, handler func() int64, changes string, args ...any) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	return a.deps.Store.WriteWait(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(query, args...)
+		_, err := tx.Exec(`UPDATE ad_records SET `+changes+`, handled_by = ? WHERE id = ?`, append(args, handler(), id)...)
 		return err
 	})
 }

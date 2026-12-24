@@ -20,9 +20,15 @@ import (
 
 const managerID = 77
 
-type grantedAccess struct{ basis access.Basis }
+type grantedAccess struct {
+	basis   access.Basis
+	onBasis func()
+}
 
 func (g *grantedAccess) Basis(chatID, userID int64) access.Basis {
+	if g.onBasis != nil {
+		g.onBasis()
+	}
 	if chatID == fixtureChatID && userID == managerID {
 		return g.basis
 	}

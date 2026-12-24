@@ -126,9 +126,13 @@ type AdLog interface {
 	AdRecords(ctx context.Context, chatID int64, query AdQuery) (records []AdRecord, next string, err error)
 	// AdRecord returns false when the chat has no record with this ID.
 	AdRecord(ctx context.Context, chatID, id int64) (AdRecord, bool, error)
+	// AdsFrom returns the newest records of one sender.
+	AdsFrom(ctx context.Context, chatID, userID int64) ([]AdRecord, error)
 	// HandleAd does the action and returns the updated record, or ErrNoAdRecord or ErrAdTooOld. For BanAdSender it also
-	// returns the moderation.Outcome. valid is checked as in peerlist's Add. ctx must have a deadline.
-	HandleAd(ctx context.Context, chatID, id int64, action AdAction, valid func() bool) (r AdRecord, banOutcome string, err error)
+	// returns the moderation.Outcome. valid is checked as in peerlist's Add. handler returns the new HandledBy; it runs in
+	// the update, so the returned record still has the old one. ctx must have a deadline.
+	HandleAd(ctx context.Context, chatID, id int64, action AdAction, valid func() bool, handler func() int64) (
+		r AdRecord, banOutcome string, err error)
 	// AdsToday counts the records of messages sent on the current day in the configured time zone.
 	AdsToday(ctx context.Context, chatID int64) (int64, error)
 }
@@ -163,4 +167,6 @@ type AdRecord struct {
 	Message, Member string
 	// IsDismissed means that someone marked the record as a mistake.
 	IsDismissed bool
+	// HandledBy is the last person who chose an action, or 0 when nobody did or they deleted their data since.
+	HandledBy int64
 }

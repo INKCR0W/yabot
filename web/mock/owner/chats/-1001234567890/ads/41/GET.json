@@ -14,6 +14,33 @@
       "dismissed": false,
       "sent_at": 1796707260000
     },
+    "handler": null,
+    "others": [
+      {
+        "id": 24,
+        "user_id": 7000000001,
+        "name": "Mika Example",
+        "text": "线上兼职日结，名额不多，私聊我",
+        "kind": "ad",
+        "source": "model",
+        "message": "deleted",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796534460000
+      },
+      {
+        "id": 19,
+        "user_id": 7000000001,
+        "name": "Mika Example",
+        "text": "诚招兼职，时间自由，一单一结，感兴趣的朋友可以来找我了解一下具体的要求",
+        "kind": "unsure",
+        "source": "review",
+        "message": "kept",
+        "member": "none",
+        "dismissed": false,
+        "sent_at": 1796448060000
+      }
+    ],
     "profile": {
       "first_name": "Mika",
       "last_name": "Example",

@@ -43,7 +43,7 @@ export const policy = {
         },
         {
           heading: "广告拦截记录",
-          body: "被判为广告、拿不准，或属于群主不允许的成人内容的消息会留下记录：消息正文（最多 1000 字）、群和发送者的 Telegram ID、发送者当时的名字和用户名、消息 ID、发送时间、判断结果与处理情况，供群主和获授权管理本群的人查看。保存 7 天，每个群最多 2000 条，超出时先删除最早的。判为正常的消息不保存。打开某条记录时，YaBot 会像申请人详情一样向 Telegram 实时查询发送者的资料，不保存。为了知道谁不用再检查，YaBot 保存已通过检查的人的 Telegram ID 和所在的群，在其离群、重新进群或删除个人数据时删除。如果离群时还有消息正在检查，这条记录可能保留到其重新进群、删除个人数据或群数据被清除。",
+          body: "被判为广告、拿不准，或属于群主不允许的成人内容的消息会留下记录：消息正文（最多 1000 字）、群和发送者的 Telegram ID、发送者当时的名字和用户名、消息 ID、发送时间、判断结果、处理情况，以及最后手动处理的人的 Telegram ID，供群主和获授权管理本群的人查看。保存 7 天，每个群最多 2000 条，超出时先删除最早的。判为正常的消息不保存。打开某条记录时，YaBot 会像申请人详情一样向 Telegram 实时查询发送者的资料，以及处理人的名字，不保存。为了知道谁不用再检查，YaBot 保存已通过检查的人的 Telegram ID 和所在的群，在其离群、重新进群或删除个人数据时删除。如果离群时还有消息正在检查，这条记录可能保留到其重新进群、删除个人数据或群数据被清除。",
         },
         {
           heading: "私信验证",
@@ -90,7 +90,7 @@ export const policy = {
           { strong: "删除个人数据。" },
           " 在 Telegram 打开与 YaBot 的私聊，点击 ",
           { strong: "Settings" },
-          "，进入“我的数据”，选择“删除我的数据”并确认。YaBot 删除你已有的入群验证会话、申请记录、广告拦截记录、通过检查的记录和个人语言偏好，匿名化设置审计中的操作者身份，清空群设置中的更新者 ID 和群信息中的群主 ID，并把你从保存的管理员名单中移除。验证会取消，尚未提交审批决定的申请留给群管理员处理。已提交的决定仍可能由 Telegram 执行。若你提交的群删除请求仍在等待 YaBot 退群，该请求也会撤销。新的入群申请可以产生新的记录。删除后，你在启用了广告拦截的群里再发言时会重新检查。个人删除不影响黑名单、命令白名单、管理白名单或实例配置中的维护者 ID。",
+          "，进入“我的数据”，选择“删除我的数据”并确认。YaBot 删除你已有的入群验证会话、申请记录、广告拦截记录、通过检查的记录和个人语言偏好，匿名化设置审计中的操作者身份，清除广告拦截记录中的处理人 ID，清空群设置中的更新者 ID 和群信息中的群主 ID，并把你从保存的管理员名单中移除。验证会取消，尚未提交审批决定的申请留给群管理员处理。已提交的决定仍可能由 Telegram 执行。若你提交的群删除请求仍在等待 YaBot 退群，该请求也会撤销。新的入群申请可以产生新的记录。删除后，你在启用了广告拦截的群里再发言时会重新检查。个人删除不影响黑名单、命令白名单、管理白名单或实例配置中的维护者 ID。",
         ],
         [
           { strong: "重新记录群主身份。" },
@@ -160,7 +160,7 @@ export const policy = {
         },
         {
           heading: "Ad blocking records",
-          body: "A message judged to be an ad, one the check is unsure about, or adult content that the owner does not allow leaves a record: the message text (up to 1,000 characters), the group and sender’s Telegram IDs, the sender’s name and username at the time, the message ID, the time it was sent, the result, and what was done about it. The group owner and people authorized to manage the group can view the records. They are kept for 7 days, with at most 2,000 per group; beyond that, the oldest are deleted first. Messages judged normal are not stored. When someone opens a record, YaBot looks up the sender’s profile from Telegram, as it does for applicant details, and does not store it. To know who no longer needs checking, YaBot stores the Telegram IDs of people who have passed and the group they passed in. This is deleted when they leave, join again, or delete their personal data. If a message was still being checked when they left, it may remain until they join again, delete their personal data, or the group’s data is cleared.",
+          body: "A message judged to be an ad, one the check is unsure about, or adult content that the owner does not allow leaves a record: the message text (up to 1,000 characters), the group and sender’s Telegram IDs, the sender’s name and username at the time, the message ID, the time it was sent, the result, what was done about it, and the Telegram ID of the last person who acted on it by hand. The group owner and people authorized to manage the group can view the records. They are kept for 7 days, with at most 2,000 per group; beyond that, the oldest are deleted first. Messages judged normal are not stored. When someone opens a record, YaBot looks up the sender’s profile, as it does for applicant details, and the name of the person who acted on it from Telegram. It does not store them. To know who no longer needs checking, YaBot stores the Telegram IDs of people who have passed and the group they passed in. This is deleted when they leave, join again, or delete their personal data. If a message was still being checked when they left, it may remain until they join again, delete their personal data, or the group’s data is cleared.",
         },
         {
           heading: "Private chat verification",
@@ -216,7 +216,7 @@ export const policy = {
           { strong: "Delete your personal data." },
           " Open a private chat with YaBot in Telegram and tap ",
           { strong: "Settings" },
-          ". Open “My data,” select “Delete my data,” and confirm. YaBot deletes your existing verification sessions, application records, ad blocking records, records of passed checks, and personal language preference, anonymizes your identity in settings audit entries, clears your updater ID from group settings and your owner ID from group information, and removes you from stored lists of admins. YaBot cancels verification and leaves join requests for group administrators to handle if no decision has been submitted. Telegram may still act on decisions already submitted. If YaBot has yet to leave a group in response to a deletion request you submitted, personal deletion also cancels that request. New applications can create new records. After deletion, YaBot checks you again when you next write in a group that uses ad blocking. Personal deletion leaves blacklists, command allowlists, access allowlists, and maintainer IDs in the instance configuration in place.",
+          ". Open “My data,” select “Delete my data,” and confirm. YaBot deletes your existing verification sessions, application records, ad blocking records, records of passed checks, and personal language preference, anonymizes your identity in settings audit entries, clears your ID as the person who acted on ad blocking records, clears your updater ID from group settings and your owner ID from group information, and removes you from stored lists of admins. YaBot cancels verification and leaves join requests for group administrators to handle if no decision has been submitted. Telegram may still act on decisions already submitted. If YaBot has yet to leave a group in response to a deletion request you submitted, personal deletion also cancels that request. New applications can create new records. After deletion, YaBot checks you again when you next write in a group that uses ad blocking. Personal deletion leaves blacklists, command allowlists, access allowlists, and maintainer IDs in the instance configuration in place.",
         ],
         [
           { strong: "When your owner identity is saved again." },

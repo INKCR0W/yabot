@@ -1235,6 +1235,11 @@ button.settings-cell:active {
   white-space: pre-line;
 }
 
+.person-record {
+  flex: 1;
+  min-width: 0;
+}
+
 .person-open {
   gap: 0.5rem;
   border: 0;

@@ -306,7 +306,7 @@ it("shows the record at once and the profile when it arrives", async () => {
   const opened = page().sheet!;
   expect(opened).toMatchObject({ id: `${text.copyUserID}: 7000000001`, name: ["Mika Example"], usernames: ["@invented"], loading: true });
   expect(opened.sections.slice(0, 2)).toEqual([messageSection(ad), verdictSection(ad)]);
-  await answer("GET /ads/12", 200, { record: ad, profile: { first_name: "Mika", status: "member" }, blacklisted: false });
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [], profile: { first_name: "Mika", status: "member" }, blacklisted: false });
   expect(page().sheet).toMatchObject({
     name: ["Mika"], usernames: [], loading: false,
     sections: [messageSection(ad), verdictSection(ad), [text.telegramProfile, [text.inThisGroup, "Member"]]],
@@ -317,20 +317,66 @@ it("shows what was done since the list loaded", async () => {
   await openRecord(ad);
   page();
   const handled: AdRecord = { ...ad, message: "deleted", member: "banned" };
-  await answer("GET /ads/12", 200, { record: handled, profile: null, blacklisted: true });
+  await answer("GET /ads/12", 200, { record: handled, handler: null, others: [], profile: null, blacklisted: true });
   expect(page().sheet!.sections).toContainEqual(verdictSection(handled));
+});
+
+it.each([
+  [{ id: 7000000009, name: "Kit Lane" }, "Kit Lane"],
+  [{ id: 7000000009 }, "7000000009"],
+])("says who chose the last action: %j", async (handler, name) => {
+  await openRecord(ad);
+  page();
+  await answer("GET /ads/12", 200, { record: ad, handler, others: [], profile: null, blacklisted: false });
+  expect(page().sheet!.sections[1]).toEqual([...verdictSection(ad), [text.handledBy, name]]);
+});
+
+it("hides the last handler after an action until the refresh names the new one", async () => {
+  await openRecord(ad);
+  page();
+  const detail = { record: ad, others: [], profile: null, blacklisted: false };
+  await answer("GET /ads/12", 200, { ...detail, handler: { id: 7000000009, name: "Kit Lane" } });
+  press(page().sheet!.actions.at(-1));
+  await settled();
+  const record = { ...ad, dismissed: true };
+  await answer("POST /ads/12/dismiss", 200, { record });
+  expect(page().sheet!.sections[1]).toEqual(verdictSection(record));
+  await vi.waitFor(() => {
+    page();
+    expect(requests).toHaveLength(1);
+  }, 3000);
+  await answer("GET /ads/12", 200, { ...detail, record, handler: { id: 7000000008, name: "Ada Lane" } });
+  expect(page().sheet!.sections[1]).toEqual([...verdictSection(record), [text.handledBy, "Ada Lane"]]);
+});
+
+it("lists the other records of the sender last", async () => {
+  await openRecord(ad);
+  page();
+  const long: AdRecord = { ...ad, id: 9, text: "y".repeat(200), message: "deleted", sent_at: sentAt - 86_400_000 };
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [nameless, long], profile: { status: "member" }, blacklisted: false });
+  const { sections } = page().sheet!;
+  expect(sections[2]![0]).toBe(text.telegramProfile);
+  const row = (record: AdRecord, preview: string, badge: string) => {
+    const time = dayTimeText(record.sent_at, new Date(), lang);
+    return [time + preview, time, preview, badge];
+  };
+  expect(sections[3]).toEqual([
+    text.otherAdRecords,
+    row(nameless, "Look at my page", "Unsure"),
+    row(long, "y".repeat(100), "Deleted"),
+  ]);
 });
 
 it("names a sender without a saved name from the profile", async () => {
   await openRecord(nameless);
   expect(page().sheet!.name).toEqual([""]);
-  await answer("GET /ads/11", 200, { record: nameless, profile: { first_name: "Dana", last_name: "Reyes" }, blacklisted: false });
+  await answer("GET /ads/11", 200, { record: nameless, handler: null, others: [], profile: { first_name: "Dana", last_name: "Reyes" }, blacklisted: false });
   expect(page().sheet!.name).toEqual(["Dana Reyes"]);
 });
 
 it.each([
   ["the server is busy", 503, busy, busy.error.message],
-  ["Telegram has no profile", 200, { record: ad, profile: null, blacklisted: false }, text.profileFailed],
+  ["Telegram has no profile", 200, { record: ad, handler: null, others: [], profile: null, blacklisted: false }, text.profileFailed],
 ])("keeps the record and loads the profile again on retry when %s", async (_name, status, body, message) => {
   await openRecord(ad);
   page();
@@ -340,14 +386,14 @@ it.each([
   });
   press(page().sheet!.retry);
   expect(page().sheet!.loading).toBe(true);
-  await answer("GET /ads/12", 200, { record: ad, profile: { status: "left" }, blacklisted: false });
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [], profile: { status: "left" }, blacklisted: false });
   expect(page().sheet!.sections[2]).toEqual([text.telegramProfile, [text.inThisGroup, "Not in the group"]]);
 });
 
 it("loads a photo only by the current username, which may differ from the one in the record", async () => {
   await openRecord(ad);
   expect(page().sheet).toMatchObject({ usernames: ["@invented"], avatar: undefined });
-  await answer("GET /ads/12", 200, { record: ad, profile: { first_name: "Mika", usernames: ["renamed"] }, blacklisted: false });
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [], profile: { first_name: "Mika", usernames: ["renamed"] }, blacklisted: false });
   expect(page().sheet).toMatchObject({ usernames: ["@renamed"], avatar: avatarURL("renamed") });
 });
 
@@ -366,7 +412,7 @@ it.each([
   const record: AdRecord = { ...ad, ...change };
   await openRecord(record);
   expect(page().sheet!.actions).toEqual([]);
-  await answer("GET /ads/12", 200, { record, profile: null, blacklisted });
+  await answer("GET /ads/12", 200, { record, handler: null, others: [], profile: null, blacklisted });
   expect(page().sheet!.actions.map(textOf)).toEqual(labels);
   expect(page().sheet!.footer).toEqual(hint ? [[undefined, hint]] : []);
 });
@@ -383,7 +429,7 @@ it.each([
   const popup = vi.spyOn(tg, "showPopup").mockResolvedValue(true);
   await openRecord(ad);
   page();
-  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: false });
+  await answer("GET /ads/12", 200, { record: ad, handler: { id: 7000000009, name: "Kit Lane" }, others: [], profile: null, blacklisted: false });
   press(page().sheet!.actions[button]);
   await settled();
   expect(popup.mock.calls).toEqual(action === "dismiss" ? [] : [[{
@@ -411,7 +457,7 @@ it("changes nothing when an admin declines, or when the sender became one", asyn
   const popup = vi.spyOn(tg, "showPopup").mockResolvedValue(false);
   await openRecord(ad);
   page();
-  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: false });
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [], profile: null, blacklisted: false });
   press(page().sheet!.actions[0]);
   await settled();
   expect(requests).toEqual([]);
@@ -431,7 +477,7 @@ it("does not report a message that was too old to delete", async () => {
   vi.spyOn(tg, "showPopup").mockResolvedValue(true);
   await openRecord(old);
   page();
-  await answer("GET /ads/12", 200, { record: old, profile: null, blacklisted: false });
+  await answer("GET /ads/12", 200, { record: old, handler: null, others: [], profile: null, blacklisted: false });
   press(page().sheet!.actions[0]);
   await settled();
   await answer("POST /ads/12/ban", 200, { record: { ...old, member: "banned" }, outcome: "removed" });
@@ -443,7 +489,7 @@ it("still offers to unban after a deletion", async () => {
   vi.spyOn(tg, "showPopup").mockResolvedValue(true);
   await openRecord(ad);
   page();
-  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: true });
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [], profile: null, blacklisted: true });
   press(page().sheet!.actions[0]);
   await settled();
   await answer("POST /ads/12/delete", 200, { record: { ...ad, message: "deleted" } });
@@ -454,7 +500,7 @@ it("offers to unban until the ad is dismissed", async () => {
   vi.setSystemTime(sentAt);
   await openRecord(ad);
   page();
-  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: true });
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [], profile: null, blacklisted: true });
   press(page().sheet!.actions[1]);
   await settled();
   await answer("POST /ads/12/dismiss", 200, { record: { ...ad, dismissed: true } });
@@ -468,7 +514,7 @@ it("does nothing once the record is closed behind the popup", async () => {
   vi.spyOn(tg, "showPopup").mockReturnValue(new Promise(resolve => { confirm = resolve; }));
   await openRecord(ad);
   page();
-  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: false });
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [], profile: null, blacklisted: false });
   press(page().sheet!.actions[0]);
   press(page().sheet!.close);
   page();
@@ -481,7 +527,7 @@ it("opens the claim page when access was lost before an action", async () => {
   vi.setSystemTime(sentAt);
   await openRecord(ad);
   page();
-  await answer("GET /ads/12", 200, { record: ad, profile: null, blacklisted: false });
+  await answer("GET /ads/12", 200, { record: ad, handler: null, others: [], profile: null, blacklisted: false });
   press(page().sheet!.actions[2]);
   await settled();
   await answer("POST /ads/12/dismiss", 403, { error: { code: "forbidden", message: "Access denied." } });

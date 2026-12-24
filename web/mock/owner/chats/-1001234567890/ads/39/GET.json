@@ -14,6 +14,8 @@
       "dismissed": false,
       "sent_at": 1796692440000
     },
+    "handler": null,
+    "others": [],
     "profile": null,
     "blacklisted": false
   }

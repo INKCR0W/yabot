@@ -13,7 +13,9 @@ import (
 
 var _ contract.AdLog = (*Ads)(nil)
 
-const recordColumns = `id, message_id, user_id, name, username, text, sent_at, kind, source, message_state, member_state, dismissed`
+const maxAdsFrom = 20
+
+const recordColumns = `id, message_id, user_id, name, username, text, sent_at, kind, source, message_state, member_state, dismissed, handled_by`
 
 func (a *Ads) AdRecords(ctx context.Context, chatID int64, query contract.AdQuery) (records []contract.AdRecord, next string, err error) {
 	before, err := recordlist.ParseCursor(query.Before)
@@ -31,20 +33,22 @@ func (a *Ads) AdRecords(ctx context.Context, chatID int64, query contract.AdQuer
 	if err != nil {
 		return nil, "", fmt.Errorf("query ad records: %w", err)
 	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	for rows.Next() {
-		if len(records) == query.Limit {
-			last := records[query.Limit-1]
-			next = recordlist.Cursor{At: last.SentAt.Unix(), ID: last.ID}.String()
-			break
-		}
-		record, err := scanRecord(rows)
-		if err != nil {
-			return nil, "", err
-		}
-		records = append(records, record)
+	records, err = scanRecords(rows)
+	if len(records) > query.Limit {
+		records = records[:query.Limit]
+		last := records[query.Limit-1]
+		next = recordlist.Cursor{At: last.SentAt.Unix(), ID: last.ID}.String()
 	}
-	return records, next, rows.Err()
+	return records, next, err
+}
+
+func (a *Ads) AdsFrom(ctx context.Context, chatID, userID int64) ([]contract.AdRecord, error) {
+	rows, err := a.deps.Store.Read().QueryContext(ctx, `SELECT `+recordColumns+` FROM ad_records
+		WHERE user_id = ? AND chat_id = ? ORDER BY sent_at DESC, id DESC LIMIT ?`, userID, chatID, maxAdsFrom)
+	if err != nil {
+		return nil, fmt.Errorf("query ad records of a sender: %w", err)
+	}
+	return scanRecords(rows)
 }
 
 func (a *Ads) AdRecord(ctx context.Context, chatID, id int64) (contract.AdRecord, bool, error) {
@@ -63,10 +67,23 @@ func (a *Ads) AdsToday(ctx context.Context, chatID int64) (count int64, err erro
 	return count, err
 }
 
+func scanRecords(rows *sql.Rows) (records []contract.AdRecord, err error) {
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		record, err := scanRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, rows.Err()
+}
+
 func scanRecord(row interface{ Scan(...any) error }) (contract.AdRecord, error) {
 	var r contract.AdRecord
 	var sentAt int64
-	if err := row.Scan(&r.ID, &r.MessageID, &r.UserID, &r.Name, &r.Username, &r.Text, &sentAt, &r.Kind, &r.Source, &r.Message, &r.Member, &r.IsDismissed); err != nil {
+	if err := row.Scan(&r.ID, &r.MessageID, &r.UserID, &r.Name, &r.Username, &r.Text, &sentAt, &r.Kind, &r.Source,
+		&r.Message, &r.Member, &r.IsDismissed, &r.HandledBy); err != nil {
 		return contract.AdRecord{}, fmt.Errorf("read ad record: %w", err)
 	}
 	r.SentAt = time.Unix(sentAt, 0).UTC()

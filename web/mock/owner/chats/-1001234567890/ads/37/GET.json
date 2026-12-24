@@ -14,6 +14,11 @@
       "dismissed": false,
       "sent_at": 1796630700000
     },
+    "handler": {
+      "id": 7000000090,
+      "name": "Kit Sample"
+    },
+    "others": [],
     "profile": {
       "first_name": "Lee",
       "last_name": "Sample",

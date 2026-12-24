@@ -35,9 +35,19 @@ type adPage struct {
 }
 
 type adDetail struct {
-	Record      adEntry      `json:"record"`
+	Record adEntry `json:"record"`
+	// Handler is the last person who chose an action, if anyone did.
+	Handler *adHandler `json:"handler"`
+	// Others are further records of the same sender, the newest first.
+	Others      []adEntry    `json:"others"`
 	Blacklisted bool         `json:"blacklisted"`
 	Profile     *userProfile `json:"profile"`
+}
+
+// adHandler has no name if it could not be looked up.
+type adHandler struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name,omitempty"`
 }
 
 func (c *Console) readAds(r *http.Request, chatID int64, _ authz.Grant) (viewResponse, error) {
@@ -80,11 +90,32 @@ func (c *Console) readAd(r *http.Request, chatID int64, _ authz.Grant) (viewResp
 	if !found {
 		return nil, contract.ErrNoAdRecord
 	}
+	records, err := c.deps.Ads.AdsFrom(r.Context(), chatID, record.UserID)
+	if err != nil {
+		return nil, err
+	}
+	detail := adDetail{Record: toAdEntry(record), Others: []adEntry{}}
+	for _, other := range records {
+		if other.ID != id {
+			detail.Others = append(detail.Others, toAdEntry(other))
+		}
+	}
+	handler := make(chan *adHandler, 1)
+	go func() { handler <- c.adHandler(r.Context(), chatID, record.HandledBy) }()
 	member, info, memberResult := lookupUser(r.Context(), c.deps.Sender, chatID, record.UserID)
 	c.reportMigration(chatID, []peerlist.NameResult{{Result: memberResult}})
-	detail := adDetail{Record: toAdEntry(record), Profile: buildProfile(member, info),
-		Blacklisted: c.deps.Lists.Listed(peerlist.Blacklist, chatID, record.UserID)}
+	detail.Handler, detail.Profile = <-handler, buildProfile(member, info)
+	detail.Blacklisted = c.deps.Lists.Listed(peerlist.Blacklist, chatID, record.UserID)
 	return func(authz.Grant) any { return detail }, nil
+}
+
+func (c *Console) adHandler(ctx context.Context, chatID, userID int64) *adHandler {
+	if userID == 0 {
+		return nil
+	}
+	found := peerlist.PreviewName(ctx, c.deps.Sender, peerlist.MemberLookup(chatID, userID))
+	c.reportMigration(chatID, []peerlist.NameResult{found})
+	return &adHandler{ID: userID, Name: found.Name}
 }
 
 func (c *Console) handleAd(action contract.AdAction) http.HandlerFunc {
@@ -103,12 +134,20 @@ func (c *Console) handleAd(action contract.AdAction) http.HandlerFunc {
 			return
 		}
 		identity, _ := api.IdentityFrom(ctx)
+		mark := c.deps.Erasure.Mark()
 		grant, err := c.deps.Authz.Authorize(ctx, identity.UserID, chatID, "", authz.Moderate)
 		if err != nil {
 			c.writeAuthzError(w, r, chatID, err)
 			return
 		}
-		record, outcome, err := c.deps.Ads.HandleAd(ctx, chatID, id, action, c.validity(ctx, chatID, identity.UserID, authz.Moderate, grant))
+		handler := func() int64 {
+			if c.deps.Erasure.Clean(identity.UserID, mark) {
+				return identity.UserID
+			}
+			return 0
+		}
+		record, outcome, err := c.deps.Ads.HandleAd(ctx, chatID, id, action,
+			c.validity(ctx, chatID, identity.UserID, authz.Moderate, grant), handler)
 		if err != nil {
 			c.writeError(w, r, chatID, err, nil)
 			return
