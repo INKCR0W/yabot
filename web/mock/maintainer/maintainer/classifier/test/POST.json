@@ -1,0 +1,54 @@
+[
+  {
+    "status": 200,
+    "delay": 1300,
+    "body": {
+      "check": {
+        "ad": "unsure",
+        "ad_score": 0.41,
+        "adult": false,
+        "adult_score": 0.02,
+        "model": "0123456789ab"
+      },
+      "review": {
+        "ad": "yes",
+        "ad_score": 0.68,
+        "adult": false,
+        "adult_score": 0.02,
+        "model": "0123456789ab"
+      },
+      "review_failed": false,
+      "elapsed_ms": 1300
+    }
+  },
+  {
+    "status": 200,
+    "body": {
+      "check": {
+        "ad": "no",
+        "ad_score": 0.01,
+        "adult": false,
+        "adult_score": 0,
+        "model": "0123456789ab"
+      },
+      "review": null,
+      "review_failed": false,
+      "elapsed_ms": 20
+    }
+  },
+  {
+    "status": 200,
+    "body": {
+      "check": {
+        "ad": "unsure",
+        "ad_score": 0.52,
+        "adult": true,
+        "adult_score": 0.81,
+        "model": "0123456789ab"
+      },
+      "review": null,
+      "review_failed": true,
+      "elapsed_ms": 20310
+    }
+  }
+]

@@ -67,6 +67,8 @@ type Deps struct {
 	Now     func() time.Time
 	Version string   // Version of the running program.
 	Updates *Updates // Nil turns updates off.
+	// Classifier is nil without a classifier service, which leaves out its routes.
+	Classifier Classifier
 }
 
 //go:embed en.toml zh-Hans.toml
@@ -119,7 +121,7 @@ func New(deps Deps) (*Maintainer, error) {
 func (*Maintainer) Name() string { return "maintainer" }
 
 func (m *Maintainer) Routes() []api.Route {
-	return []api.Route{
+	routes := []api.Route{
 		{Method: http.MethodGet, Path: "/maintainer/chats", Handler: m.authorize(m.listChats)},
 		{Method: http.MethodGet, Path: "/maintainer/chats/{id}/settings", Handler: m.authorize(m.readSettings)},
 		{Method: http.MethodGet, Path: "/maintainer/blacklist", Handler: m.authorize(m.readBlacklist)},
@@ -134,6 +136,12 @@ func (m *Maintainer) Routes() []api.Route {
 		{Method: http.MethodGet, Path: "/maintainer/announcements", Handler: m.authorize(m.readAnnouncement)},
 		{Method: http.MethodPost, Path: "/maintainer/announcements", Handler: m.authorize(m.announce)},
 	}
+	if m.deps.Classifier != nil {
+		routes = append(routes,
+			api.Route{Method: http.MethodGet, Path: "/maintainer/classifier", Handler: m.authorize(m.readClassifier)},
+			api.Route{Method: http.MethodPost, Path: "/maintainer/classifier/test", Handler: m.authorize(m.testClassifier)})
+	}
+	return routes
 }
 
 func (m *Maintainer) authorize(next http.HandlerFunc) http.HandlerFunc {

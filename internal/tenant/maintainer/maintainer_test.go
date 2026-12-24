@@ -47,6 +47,7 @@ func TestMaintainerAuthorization(t *testing.T) {
 	f := newUpdateFixture(t)
 	f.deps.Maintainers = []int64{maintainerID}
 	f.ifMatch = `"true:0"`
+	f.deps.Classifier = &classifierFixture{}
 	for _, route := range []struct {
 		method, path, body string
 	}{
@@ -60,6 +61,8 @@ func TestMaintainerAuthorization(t *testing.T) {
 		{"PUT", alertsPath, clearChannel},
 		{"GET", updatesPath, ""},
 		{"PUT", updatesPath, `{"channel":"edge"}`},
+		{"GET", classifierPath, ""},
+		{"POST", classifierPath + "/test", `{"text":"hello"}`},
 	} {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			assertError(t, f.request(t, route.method, route.path, route.body, 0), 401, "unauthorized")
@@ -68,7 +71,7 @@ func TestMaintainerAuthorization(t *testing.T) {
 		})
 	}
 	value := f.metrics.GetOrCreateCounter(`yabot_maintainer_errors_total{outcome="forbidden"}`).Get()
-	if value != 10 || len(f.log.records) != 0 {
+	if value != 12 || len(f.log.records) != 0 {
 		t.Fatalf("denials produced counter %d and logs %v", value, f.log.records)
 	}
 }
@@ -264,6 +267,11 @@ func (f *fixture) saveAlerts(t *testing.T, body string) *httptest.ResponseRecord
 
 func (f *fixture) requestContext(t *testing.T, ctx context.Context, method, path, body string, userID int64) *httptest.ResponseRecorder {
 	t.Helper()
+	return f.serve(t, ctx, method, path, body, userID).ResponseRecorder
+}
+
+func (f *fixture) serve(t *testing.T, ctx context.Context, method, path, body string, userID int64) *deadlineRecorder {
+	t.Helper()
 	f.mount(t)
 	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 	if f.ifMatch != "" {
@@ -281,9 +289,19 @@ func (f *fixture) requestContext(t *testing.T, ctx context.Context, method, path
 		fields.Set("hash", hex.EncodeToString(signature.Sum(nil)))
 		req.Header.Set("Authorization", "tma "+fields.Encode())
 	}
-	resp := httptest.NewRecorder()
+	resp := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 	f.mux.ServeHTTP(resp, req)
 	return resp
+}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time // Zero if the handler keeps the server's write timeout.
+}
+
+func (r *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.deadline = deadline
+	return nil
 }
 
 type testRegistrar struct{ *http.ServeMux }

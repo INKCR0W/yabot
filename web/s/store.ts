@@ -3,7 +3,7 @@ import type { ReadonlySignal } from "@preact/signals";
 import { createContext } from "preact";
 import { useContext, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
 import { request } from "../shared/api";
-import type { APIResult } from "../shared/api";
+import type { APIResult, RequestOptions } from "../shared/api";
 import { navigate } from "./nav";
 import type { Entry, NavAction, Page } from "./nav";
 import { saveRequest } from "./patch";
@@ -62,9 +62,9 @@ export function useUnsavedChanges(changed: ReadonlySignal<boolean>) {
 
 // A 401 from an authenticated endpoint replaces the whole app with the reopen page.
 export async function call<T>(
-  method: string, path: string, body?: unknown, headers?: HeadersInit, signal?: AbortSignal,
+  method: string, path: string, body?: unknown, options?: RequestOptions,
 ): Promise<APIResult<T>> {
-  const result = await request<T>(method, path, body, headers, signal);
+  const result = await request<T>(method, path, body, options);
   if (!result.ok && result.status === 401) {
     expired.value = true;
   }

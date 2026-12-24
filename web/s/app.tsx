@@ -18,6 +18,7 @@ import { LanguagePage } from "./pages/language";
 import { GlobalBlacklistPage, ListsPage } from "./pages/lists";
 import { AlertsPage, MaintainerChatsPage, MaintainerChatSettingsPage, MaintainerPage } from "./pages/maintainer";
 import { UpdatesPage } from "./pages/updates";
+import { ClassifierPage } from "./pages/classifier";
 import { AnnouncementsPage } from "./pages/announcements";
 import { MyDataPage } from "./pages/my-data";
 import { PrivacyPage } from "./pages/privacy";
@@ -52,7 +53,7 @@ function PageView({ page }: { page: Page }) {
     case "privacy":
       return <PrivacyPage />;
     case "maintainer":
-      return <MaintainerPage />;
+      return <MaintainerPage hasClassifier={page.hasClassifier} />;
     case "maintainerChats":
       return <MaintainerChatsPage />;
     case "maintainerChatSettings":
@@ -63,6 +64,8 @@ function PageView({ page }: { page: Page }) {
       return <AlertsPage />;
     case "updates":
       return <UpdatesPage />;
+    case "classifier":
+      return <ClassifierPage />;
     case "announcements":
       return <AnnouncementsPage />;
     default: {

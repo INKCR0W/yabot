@@ -69,7 +69,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
     memberRequest.current?.abort();
     const controller = new AbortController();
     memberRequest.current = controller;
-    const result = await call<{ count: number }>("GET", chatPath(chatID, "/members"), undefined, undefined, controller.signal);
+    const result = await call<{ count: number }>("GET", chatPath(chatID, "/members"), undefined, { signal: controller.signal });
     if (!controller.signal.aborted) {
       members.value = result.ok ? result.data.count : undefined;
     }

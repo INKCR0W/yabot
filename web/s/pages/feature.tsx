@@ -50,7 +50,7 @@ export function FeaturePage({ chatID, spec, form }: { chatID: number; spec: Rend
       "PUT",
       chatPath(chatID, `/settings/${encodeURIComponent(spec.feature)}`),
       request.body,
-      { "If-Match": request.ifMatch },
+      { headers: { "If-Match": request.ifMatch } },
     );
     saving.value = false;
     if (result.ok) {

@@ -1,7 +1,9 @@
 import { language } from "./lang";
 import { tg } from "./tg";
 
-const requestTimeoutMs = 20_000;
+const defaultTimeoutMs = 20_000;
+
+export type RequestOptions = { headers?: HeadersInit; signal?: AbortSignal; timeoutMs?: number };
 
 export type FieldError = { code: string; message: string };
 
@@ -28,8 +30,7 @@ export async function request<T = unknown>(
   method: string,
   path: string,
   body?: unknown,
-  headers?: HeadersInit,
-  signal?: AbortSignal,
+  { headers, signal, timeoutMs = defaultTimeoutMs }: RequestOptions = {},
 ): Promise<APIResult<T>> {
   const requestHeaders = new Headers(headers);
   requestHeaders.set("Accept", "application/json");
@@ -51,7 +52,7 @@ export async function request<T = unknown>(
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener("abort", abort);
-  const timer = setTimeout(abort, requestTimeoutMs);
+  const timer = setTimeout(abort, timeoutMs);
   let response: Response;
   let text: string;
   try {

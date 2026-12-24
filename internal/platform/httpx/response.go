@@ -84,6 +84,11 @@ func (w *responseWriter) FlushError() error {
 	return err
 }
 
+// SetWriteDeadline lets http.ResponseController extend the write timeout for a slow handler.
+func (w *responseWriter) SetWriteDeadline(deadline time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(deadline)
+}
+
 func (w *responseWriter) closeUnreadBody() {
 	if w.status != 0 || w.body == nil || w.body.done.Load() {
 		return

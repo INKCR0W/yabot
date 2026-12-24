@@ -95,7 +95,7 @@ export function HomePage() {
     return <LoadError message={state.message} onRetry={reload} />;
   }
 
-  const { chats, shared, maintainer, language = "", stats } = state.data;
+  const { chats, shared, maintainer, classifier = false, language = "", stats } = state.data;
   return (
     <>
       {stats && <StatsCard days={stats.days} />}
@@ -111,7 +111,7 @@ export function HomePage() {
         />
         <Cell title={text.myData} chevron onClick={() => navigate({ type: "push", page: { kind: "myData" } })} />
         {maintainer && (
-          <Cell title={text.maintainer} chevron onClick={() => navigate({ type: "push", page: { kind: "maintainer" } })} />
+          <Cell title={text.maintainer} chevron onClick={() => navigate({ type: "push", page: { kind: "maintainer", hasClassifier: classifier } })} />
         )}
       </Section>
     </>

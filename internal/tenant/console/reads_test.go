@@ -176,6 +176,19 @@ func TestListChatsReportsMaintainer(t *testing.T) {
 	}
 }
 
+func TestListChatsShowsClassifierToMaintainersOnly(t *testing.T) {
+	f := newReadFixture(t, func(d *Deps) {
+		d.Maintainer = func(userID int64) bool { return userID == otherUserID }
+		d.HasClassifier = true
+	})
+	for id, want := range map[int64]string{
+		otherUserID:     `{"chats":[],"shared":[],"maintainer":true,"classifier":true,"language":""}`,
+		otherUserID + 1: `{"chats":[],"shared":[],"maintainer":false,"language":""}`,
+	} {
+		assertResponse(t, f.get(t, listPath, signedAuthorization(id, "en", f.now), "en"), http.StatusOK, want)
+	}
+}
+
 func TestDetailReauthorizesAfterSummary(t *testing.T) {
 	for _, test := range []struct {
 		name, code, message string

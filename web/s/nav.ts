@@ -20,12 +20,13 @@ export type Page =
   | { kind: "language"; current: LanguageChoice }
   | { kind: "deleted" }
   | { kind: "privacy" }
-  | { kind: "maintainer" }
+  | { kind: "maintainer"; hasClassifier: boolean }
   | { kind: "maintainerChats" }
   | { kind: "maintainerChatSettings"; group: { id: number; title: string } }
   | { kind: "globalBlacklist" }
   | { kind: "alerts" }
   | { kind: "updates" }
+  | { kind: "classifier" }
   | { kind: "announcements" };
 
 export type Entry = { id: number; page: Page };

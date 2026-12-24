@@ -104,7 +104,7 @@ function PeerList({ path, peersPath, namesPath: namesBase, title, chatID, admins
       handled: handleAccessError,
     });
     const names = createNames((ids, signal) =>
-      call<NamesResponse>("GET", namesPath(namesBase, ids), undefined, undefined, signal));
+      call<NamesResponse>("GET", namesPath(namesBase, ids), undefined, { signal }));
     return { pager, names };
   }, [path]);
   const page = pager.page;

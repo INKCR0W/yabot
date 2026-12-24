@@ -26,6 +26,7 @@ func (c *Config) Validate() error {
 	errs.validateSecurity(c.Security)
 	errs.positiveDuration("tenant.idle_leave_after", c.Tenant.IdleLeaveAfter)
 	errs.validateMaintainer(c.Maintainer)
+	errs.validateAds(c.Ads)
 	if _, err := c.Stats.Location(); err != nil {
 		errs = append(errs, err)
 	}
@@ -79,15 +80,18 @@ func (e *validationErrors) validateTelegram(c TelegramConfig) {
 	e.require(validEndpoint && (apiServer.Scheme == "http" || apiServer.Scheme == "https"),
 		apiServerPath, "must be an absolute HTTP or HTTPS URL with a valid host and optional port, without credentials, query, or fragment")
 	if apiServer != nil && apiServer.Scheme == "http" {
-		host := apiServer.Hostname()
-		ip, err := netip.ParseAddr(host)
 		// Go's default HTTP proxy bypass recognizes the exact spelling localhost.
-		e.require(host == "localhost" || (err == nil && ip.IsLoopback()), apiServerPath,
+		e.require(isLoopbackHost(apiServer.Hostname()), apiServerPath,
 			"HTTP is only allowed for localhost or a loopback IP because the Bot API URL contains the token")
 	}
 	e.positiveDuration(pollTimeoutPath, c.PollTimeout)
 	e.require(c.PollTimeout.Std() <= maxPollTimeout, pollTimeoutPath, "must be <= 50s")
 	e.require(c.PollTimeout.Std()%time.Second == 0, pollTimeoutPath, "must be a whole number of seconds")
+}
+
+func isLoopbackHost(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return host == "localhost" || (err == nil && ip.IsLoopback())
 }
 
 func (e *validationErrors) validateHTTP(c HTTPConfig) {
@@ -232,6 +236,17 @@ func (e *validationErrors) validateSecurity(c SecurityConfig) {
 	if _, err := c.HMACKeyBytes(); err != nil {
 		*e = append(*e, err)
 	}
+}
+
+func (e *validationErrors) validateAds(c AdsConfig) {
+	if c.ServiceURL == "" {
+		return
+	}
+	service, validEndpoint := parseEndpointURL(c.ServiceURL)
+	// Messages are sent without encryption or credentials, so the service must be on this host.
+	e.require(validEndpoint && service.Scheme == "http" && isLoopbackHost(service.Hostname()) &&
+		(service.EscapedPath() == "" || service.EscapedPath() == "/"),
+		"ads.service_url", "must be empty or an HTTP URL without a path on localhost or a loopback IP")
 }
 
 func (e *validationErrors) validateMaintainer(c MaintainerConfig) {

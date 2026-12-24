@@ -10,6 +10,7 @@ export type MyChats = {
   // Groups of other owners that the user may manage.
   shared: ChatEntry[];
   maintainer: boolean;
+  classifier?: boolean;
   language?: LanguageChoice;
   stats?: { days: DailyStats[] };
 };

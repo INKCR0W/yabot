@@ -250,6 +250,30 @@ func TestValidateTelegramAPIServerTransport(t *testing.T) {
 	}
 }
 
+func TestValidateAdsServiceURL(t *testing.T) {
+	const rejected = "ads.service_url: must be empty or an HTTP URL without a path on localhost or a loopback IP"
+	for value, want := range map[string]string{
+		"":                             "",
+		"http://127.0.0.1:8090":        "",
+		"http://localhost:8090/":       "",
+		"http://[::1]:8090":            "",
+		"https://127.0.0.1:8090":       rejected,
+		"http://192.0.2.1:8090":        rejected,
+		"http://ads.example.com":       rejected,
+		"http://127.0.0.1:8090/v1":     rejected,
+		"http://127.0.0.1:8090?key=1":  rejected,
+		"http://user@127.0.0.1:8090":   rejected,
+		"127.0.0.1:8090":               rejected,
+		"http://127.0.0.1:8090/#check": rejected,
+	} {
+		t.Run(value, func(t *testing.T) {
+			c := validConfigForValidation()
+			c.Ads.ServiceURL = value
+			requireValidation(t, c, want)
+		})
+	}
+}
+
 func TestValidateLocalValues(t *testing.T) {
 	cases := []struct {
 		name   string

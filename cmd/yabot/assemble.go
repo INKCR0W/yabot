@@ -12,6 +12,7 @@ import (
 	"github.com/INKCR0W/yabot/internal/feature/commands"
 	"github.com/INKCR0W/yabot/internal/feature/guard"
 	"github.com/INKCR0W/yabot/internal/platform/app"
+	"github.com/INKCR0W/yabot/internal/platform/classifier"
 	"github.com/INKCR0W/yabot/internal/platform/config"
 	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/INKCR0W/yabot/internal/platform/httpx"
@@ -218,10 +219,14 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 			Switch: a.switcher.switchTo,
 		}
 	}
+	var classify maintainer.Classifier
+	if cfg.Ads.ServiceURL != "" {
+		classify = classifier.New(cfg.Ads.ServiceURL)
+	}
 	maintainers, err := maintainer.New(maintainer.Deps{
 		Maintainers: cfg.Maintainer.UserIDs, Store: db, Chats: view, Lists: lists, Settings: registry,
 		Sender: outbound, Catalog: catalog, UserLanguage: preferences.Language, API: miniApp, Log: log, Metrics: set,
-		Version: a.version, Updates: updates,
+		Version: a.version, Updates: updates, Classifier: classify,
 	})
 	if err != nil {
 		return nil, err
@@ -274,8 +279,8 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		Prefs: preferences, Summarizers: summarizers, Applications: joins, Stats: joins,
 		// Guard runs first because its call time sets the cutoff for deleting applications.
 		UserErasers: []contract.UserEraser{joins, view, registry, preferences, lists},
-		Maintainer:  maintainers.IsMaintainer,
-		Log:         log, Metrics: set,
+		Maintainer:  maintainers.IsMaintainer, HasClassifier: classify != nil,
+		Log: log, Metrics: set,
 	})
 	if err != nil {
 		return nil, err

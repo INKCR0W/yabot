@@ -25,7 +25,7 @@ export function MaintainerLoadError({ failure, onRetry }: { failure: LoadFailure
     : <LoadError message={failure.message} onRetry={onRetry} />;
 }
 
-export function MaintainerPage() {
+export function MaintainerPage({ hasClassifier }: { hasClassifier: boolean }) {
   const text = settingsText();
   const navigate = useNavigate();
   return (
@@ -34,6 +34,9 @@ export function MaintainerPage() {
       <Section>
         <Cell title={text.allChats} chevron onClick={() => navigate({ type: "push", page: { kind: "maintainerChats" } })} />
         <Cell title={text.globalBlacklist} chevron onClick={() => navigate({ type: "push", page: { kind: "globalBlacklist" } })} />
+        {hasClassifier && (
+          <Cell title={text.classifier} chevron onClick={() => navigate({ type: "push", page: { kind: "classifier" } })} />
+        )}
         <Cell title={text.alerts} chevron onClick={() => navigate({ type: "push", page: { kind: "alerts" } })} />
         <Cell title={text.announcements} chevron onClick={() => navigate({ type: "push", page: { kind: "announcements" } })} />
         <Cell title={text.updates} chevron onClick={() => navigate({ type: "push", page: { kind: "updates" } })} />
@@ -142,7 +145,7 @@ function AlertsForm({ data, onForbidden }: { data: Alerts; onForbidden: (message
     banner.value = "";
     channelError.value = "";
     const payload = { ...form.value, status_channel: form.value.status_channel.trim() };
-    const result = await call<Alerts>("PUT", alertsPath, payload, { "If-Match": saved.value.etag });
+    const result = await call<Alerts>("PUT", alertsPath, payload, { headers: { "If-Match": saved.value.etag } });
     saving.value = false;
     if (result.ok) {
       saved.value = result.data;

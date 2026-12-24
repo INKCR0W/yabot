@@ -22,13 +22,26 @@ it.each(["headers", "body"])("aborts after 20 seconds while waiting for response
   });
 
   const caller = phase === "body" ? new AbortController() : undefined;
-  const result = request("GET", route, undefined, undefined, caller?.signal);
+  const result = request("GET", route, undefined, { signal: caller?.signal });
   await vi.advanceTimersByTimeAsync(19_999);
   expect(aborted).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(aborted).toHaveBeenCalledOnce();
   expect(await result).toMatchObject({ ok: false, status: 0, code: "network" });
   expect(caller?.signal.aborted).not.toBe(true);
+});
+
+it("waits as long as the caller allows", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", (_: string, { signal }: RequestInit) => new Promise((resolve, reject) => {
+    signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    setTimeout(() => resolve(Response.json({ slow: true })), 30_000);
+  }));
+  const slow = request("POST", route, {}, { timeoutMs: 45_000 });
+  const tooSlow = request("POST", route, {}, { timeoutMs: 25_000 });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await slow).toMatchObject({ ok: true, data: { slow: true } });
+  expect(await tooSlow).toMatchObject({ ok: false, code: "network" });
 });
 
 it("honors cancellation before the request starts", async () => {
@@ -39,7 +52,7 @@ it("honors cancellation before the request starts", async () => {
     return Response.json({});
   });
   caller.abort();
-  const result = request("GET", route, undefined, undefined, caller.signal);
+  const result = request("GET", route, undefined, { signal: caller.signal });
   expect(await result).toMatchObject({ ok: false, status: 0, code: "network" });
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -52,7 +65,7 @@ it("stops forwarding cancellation once the response is complete", async () => {
     signal?.addEventListener("abort", aborted);
     return Response.json({});
   });
-  expect((await request("GET", route, undefined, undefined, caller.signal)).ok).toBe(true);
+  expect((await request("GET", route, undefined, { signal: caller.signal })).ok).toBe(true);
   caller.abort();
   expect(aborted).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
@@ -66,7 +79,7 @@ it.each([
   const fetchMock = vi.fn(async (_input: string, _init: RequestInit) => Response.json({ etag: "new" }));
   vi.stubGlobal("fetch", fetchMock);
 
-  const result = await request<{ etag: string }>("PUT", route, { enabled: true }, { "If-Match": "old" });
+  const result = await request<{ etag: string }>("PUT", route, { enabled: true }, { headers: { "If-Match": "old" } });
 
   expect(result).toEqual({ ok: true, status: 200, data: { etag: "new" } });
   expect(fetchMock).toHaveBeenCalledTimes(1);

@@ -60,11 +60,13 @@ func (c *Console) listChats(w http.ResponseWriter, r *http.Request) {
 		Chats      []chatListEntry `json:"chats"`
 		Shared     []chatListEntry `json:"shared"`
 		Maintainer bool            `json:"maintainer"`
+		Classifier bool            `json:"classifier,omitempty"`
 		Language   string          `json:"language"`
 		Stats      *contract.Stats `json:"stats,omitempty"`
 	}{
 		Chats: listEntries(refs), Shared: listEntries(c.deps.Authz.SharedWith(identity.UserID)),
-		Maintainer: isMaintainer, Language: c.deps.Prefs.Language(identity.UserID), Stats: c.listStats(r, ids),
+		Maintainer: isMaintainer, Classifier: isMaintainer && c.deps.HasClassifier,
+		Language: c.deps.Prefs.Language(identity.UserID), Stats: c.listStats(r, ids),
 	})
 }
 

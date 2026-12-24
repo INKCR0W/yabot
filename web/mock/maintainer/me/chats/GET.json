@@ -4,6 +4,7 @@
     "chats": [],
     "shared": [],
     "maintainer": true,
+    "classifier": true,
     "language": ""
   }
 }

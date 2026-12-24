@@ -67,7 +67,7 @@ export function ApplicationsPage({ chatID, canEditSettings, initialFilter = "all
   }), [chatID, filter, search]);
   currentPager.current = pager;
   const names = useMemo(() => createNames((ids, signal) =>
-    call<NamesResponse>("GET", namesPath(chatPath(chatID, "/names"), ids), undefined, undefined, signal)), [chatID]);
+    call<NamesResponse>("GET", namesPath(chatPath(chatID, "/names"), ids), undefined, { signal })), [chatID]);
   useEffect(() => names.dispose, [names]);
 
   useEffect(() => {

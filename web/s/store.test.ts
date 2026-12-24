@@ -218,7 +218,7 @@ it("cancels a pending name lookup when the caller aborts", async () => {
     });
   }));
   const controller = new AbortController();
-  const result = call("GET", "/api/v1/chats/-1/names?ids=1", undefined, undefined, controller.signal);
+  const result = call("GET", "/api/v1/chats/-1/names?ids=1", undefined, { signal: controller.signal });
   controller.abort();
   expect(aborted).toHaveBeenCalledOnce();
   expect(await result).toMatchObject({ ok: false, status: 0, code: "network" });

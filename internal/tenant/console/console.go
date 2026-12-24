@@ -83,7 +83,9 @@ type Deps struct {
 	UserErasers  []contract.UserEraser
 	// Maintainer is the maintainer service's IsMaintainer; it may be called concurrently.
 	Maintainer func(userID int64) bool
-	Log        interface {
+	// HasClassifier shows maintainers the page for testing the classifier service.
+	HasClassifier bool
+	Log           interface {
 		Log(context.Context, slog.Level, string, ...any)
 	}
 	Metrics interface{ GetOrCreateCounter(string) *metrics.Counter }

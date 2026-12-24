@@ -145,7 +145,7 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
   useEffect(() => {
     const controller = new AbortController();
     lookup.current = controller;
-    void call<ApplicantDetail>("GET", chatPath(chatID, `/applicants/${entry.id}`), undefined, undefined, controller.signal)
+    void call<ApplicantDetail>("GET", chatPath(chatID, `/applicants/${entry.id}`), undefined, { signal: controller.signal })
       .then((result) => {
         if (!controller.signal.aborted) {
           // A missing record or a lost permission does not change on retry.

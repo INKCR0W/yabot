@@ -1,0 +1,8 @@
+{
+  "status": 200,
+  "body": {
+    "available": true,
+    "model": "0123456789ab",
+    "review": true
+  }
+}

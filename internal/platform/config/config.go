@@ -63,6 +63,7 @@ type Config struct {
 	Tenant     TenantConfig     `toml:"tenant"`
 	Maintainer MaintainerConfig `toml:"maintainer"`
 	Update     UpdateConfig     `toml:"update"`
+	Ads        AdsConfig        `toml:"ads"`
 	Stats      StatsConfig      `toml:"stats"`
 	Retention  RetentionConfig  `toml:"retention"`
 }
@@ -154,6 +155,11 @@ type MaintainerConfig struct {
 
 type UpdateConfig struct {
 	Check bool `toml:"check"`
+}
+
+type AdsConfig struct {
+	// ServiceURL is the message classifier service. Empty turns ad blocking off.
+	ServiceURL string `toml:"service_url"`
 }
 
 type StatsConfig struct {

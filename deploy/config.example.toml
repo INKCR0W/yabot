@@ -48,6 +48,9 @@ user_ids = []                 # Telegram user IDs allowed to access maintainer f
 [update]
 check = true                  # Check GitHub for new versions and offer or install them.
 
+[ads]
+service_url = ""              # Message classifier service on this host, such as http://127.0.0.1:8090. Empty turns ad blocking off.
+
 [stats]
 timezone = "UTC"              # IANA time zone that decides when a day starts in the statistics.
 
