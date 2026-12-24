@@ -32,16 +32,16 @@ function Bar({ width }: { width: string }) {
 
 function Row({ label, danger, children }: { label: ComponentChildren; danger?: boolean; children: ComponentChildren }) {
   return (
-    <div class="ad-row">
-      <span class="ad-label">{label}</span>
-      <span class="ad-value" data-tone={danger ? "danger" : undefined}>{children}</span>
+    <div class="person-row">
+      <span class="person-label">{label}</span>
+      <span class="person-value" data-tone={danger ? "danger" : undefined}>{children}</span>
     </div>
   );
 }
 
 function SheetSection({ header, footer, children }: { header: ComponentChildren; footer?: string; children: ComponentChildren }) {
   return (
-    <section class="ad-section">
+    <section class="person-section">
       <h3 class="settings-section-header">{header}</h3>
       <div class="settings-section-card">{children}</div>
       {footer && <p class="settings-section-footer">{footer}</p>}
@@ -57,7 +57,7 @@ function StatusBadge({ status }: { status: string }) {
 function Avatar({ name, username }: { name: string; username?: string }) {
   const [broken, setBroken] = useState(false);
   return (
-    <div class="ad-avatar" aria-hidden="true">
+    <div class="person-avatar" aria-hidden="true">
       {username && !broken
         // Telegram may answer with a 1x1 image instead of a photo.
         ? <img src={avatarURL(username)} alt="" referrerpolicy="no-referrer" onError={() => setBroken(true)}
@@ -82,9 +82,9 @@ function ProfileRows({ profile }: { profile: ApplicantProfile }) {
     <>
       {status && <Row label={text.inThisGroup} danger={status.danger}>{status.text}</Row>}
       {profile.bio && (
-        <div class="ad-row ad-stack">
-          <div class="ad-label">{text.bio}</div>
-          <div class="ad-value">{profile.bio}</div>
+        <div class="person-row person-stack">
+          <div class="person-label">{text.bio}</div>
+          <div class="person-value">{profile.bio}</div>
         </div>
       )}
       {profile.birthdate && <Row label={text.birthday}>{birthdateText(profile.birthdate, lang)}</Row>}
@@ -105,7 +105,7 @@ function ProfileRows({ profile }: { profile: ApplicantProfile }) {
       {profile.language && <Row label={text.clientLanguage}>{languageText(profile.language, lang)}</Row>}
       {profile.dc !== undefined && <Row label={text.dataCenter}>{dcText(profile.dc, lang)}</Row>}
       {username && (
-        <button type="button" class="ad-row ad-open" onClick={() => tg.openTelegramLink(telegramLink(username))}>
+        <button type="button" class="person-row person-open" onClick={() => tg.openTelegramLink(telegramLink(username))}>
           <OpenIcon />{text.openInTelegram}
         </button>
       )}
@@ -272,32 +272,32 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
       <div class="sheet-backdrop" aria-hidden="true" onClick={onClose} />
       <div class="sheet" role="dialog" aria-modal="true" aria-label={text.applicantDetails} tabIndex={-1} ref={sheet}>
         <button type="button" class="sheet-close" aria-label={text.close} onClick={onClose}><CloseIcon /></button>
-        <div class="ad-head">
-          {loading ? <div class="ad-avatar" data-loading aria-hidden="true" /> : <Avatar name={name} username={usernames[0]} />}
-          <div class="ad-id-block">
+        <div class="person-head">
+          {loading ? <div class="person-avatar" data-loading aria-hidden="true" /> : <Avatar name={name} username={usernames[0]} />}
+          <div class="person-id-block">
             {loading
-              ? <h2 class="ad-name"><Bar width="8rem" /></h2>
+              ? <h2 class="person-name"><Bar width="8rem" /></h2>
               : name && (
-                <h2 class="ad-name">
+                <h2 class="person-name">
                   {name}
-                  {profile?.is_premium && <span class="ad-premium" role="img" aria-label="Premium">★</span>}
+                  {profile?.is_premium && <span class="person-premium" role="img" aria-label="Premium">★</span>}
                 </h2>
               )}
             {loading
-              ? <div class="ad-username"><Bar width="5rem" /></div>
+              ? <div class="person-username"><Bar width="5rem" /></div>
               : usernames.length > 0 && (
-                <div class="ad-username">
+                <div class="person-username">
                   {usernames.map((username, index) => (
-                    <span key={username}>{index > 0 && <span class="ad-separator"> · </span>}@{username}</span>
+                    <span key={username}>{index > 0 && <span class="person-separator"> · </span>}@{username}</span>
                   ))}
                 </div>
               )}
-            <div class="ad-idline">
-              <button type="button" class="ad-id" aria-label={`${text.copyUserID}: ${entry.id}`} onClick={() => void copyID()}>
+            <div class="person-idline">
+              <button type="button" class="person-id" aria-label={`${text.copyUserID}: ${entry.id}`} onClick={() => void copyID()}>
                 ID: {entry.id}
               </button>
               {profile?.dc !== undefined && <span>· DC{profile.dc}</span>}
-              <span class="ad-copied" role="status">{copyNotice}</span>
+              <span class="person-copied" role="status">{copyNotice}</span>
             </div>
           </div>
         </div>
@@ -310,19 +310,19 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
           )}
           {!loading && profile && <ProfileRows profile={profile} />}
           {!loading && !profile && (
-            <div class="ad-row">
-              <span class="ad-failed">{detail.status === "failed" ? detail.message : text.profileFailed}</span>
+            <div class="person-row">
+              <span class="person-failed">{detail.status === "failed" ? detail.message : text.profileFailed}</span>
               {(detail.status !== "failed" || detail.isRetryable) &&
-                <button type="button" class="ad-retry" onClick={retry}>{text.retry}</button>}
+                <button type="button" class="person-retry" onClick={retry}>{text.retry}</button>}
             </div>
           )}
         </SheetSection>
 
         {data && (action || blacklistNotice) && (
-          <div class="ad-section">
+          <div class="person-section">
             {action && (
               <div class="settings-section-card">
-                <button type="button" class="ad-action" data-tone={action === "ban" ? "danger" : "link"} disabled={acting.value}
+                <button type="button" class="person-action" data-tone={action === "ban" ? "danger" : "link"} disabled={acting.value}
                   onClick={() => void changeBlacklist(action)}>
                   {action === "ban" ? text.ban : text.unban}
                 </button>
@@ -341,7 +341,7 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
           {(statusLabel(shown.status, lang) || reason) && (
             <Row label={text.result}>
               <StatusBadge status={shown.status} />
-              {reason && <span class="ad-note">{reason}</span>}
+              {reason && <span class="person-note">{reason}</span>}
             </Row>
           )}
           <Row label={text.requested}>{requestedText(shown.requested_at, now, lang)}</Row>
@@ -351,9 +351,9 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
         {loading && (
           <SheetSection header={<Bar width="8rem" />}>
             {[0, 1].map(index => (
-              <div class="ad-row" key={index} aria-hidden="true">
-                <span class="ad-label"><Bar width="6rem" /></span>
-                <span class="ad-value"><span class="settings-bar settings-bar-pill" /></span>
+              <div class="person-row" key={index} aria-hidden="true">
+                <span class="person-label"><Bar width="6rem" /></span>
+                <span class="person-value"><span class="settings-bar settings-bar-pill" /></span>
               </div>
             ))}
           </SheetSection>
@@ -366,10 +366,10 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
                 <Row key={index} label={
                   <>
                     {requestedText(application.requested_at, now, lang)}
-                    {index === current && <span class="ad-current">{text.thisOne}</span>}
+                    {index === current && <span class="person-current">{text.thisOne}</span>}
                   </>
                 }>
-                  {note && <span class="ad-note">{note}</span>}
+                  {note && <span class="person-note">{note}</span>}
                   <StatusBadge status={application.status} />
                 </Row>
               );

@@ -249,7 +249,7 @@ const onChanged = vi.fn();
 function renderSheet() {
   hooks.next = 0;
   const sheet = ApplicantSheet({ chatID: 1, canEditSettings: true, entry: entry(7), listName: "Dana", onClose: () => {}, onChanged });
-  const action = findAll(sheet, vnode => vnode.props.class === "ad-action")[0];
+  const action = findAll(sheet, vnode => vnode.props.class === "person-action")[0];
   const notice = findAll(sheet, vnode => vnode.props.class === "settings-section-footer" && "role" in vnode.props)[0];
   return {
     label: action?.props.children,
