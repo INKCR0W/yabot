@@ -43,7 +43,8 @@ func (a *Ads) AdRecords(ctx context.Context, chatID int64, query contract.AdQuer
 }
 
 func (a *Ads) AdsFrom(ctx context.Context, chatID, userID int64) ([]contract.AdRecord, error) {
-	rows, err := a.deps.Store.Read().QueryContext(ctx, `SELECT `+recordColumns+` FROM ad_records
+	// Left to itself, SQLite walks the chat's records to avoid sorting, all of them when the sender has only a few.
+	rows, err := a.deps.Store.Read().QueryContext(ctx, `SELECT `+recordColumns+` FROM ad_records INDEXED BY ad_records_user
 		WHERE user_id = ? AND chat_id = ? ORDER BY sent_at DESC, id DESC LIMIT ?`, userID, chatID, maxAdsFrom)
 	if err != nil {
 		return nil, fmt.Errorf("query ad records of a sender: %w", err)
