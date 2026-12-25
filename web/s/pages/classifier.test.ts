@@ -14,6 +14,7 @@ vi.mock("preact/hooks", async original => ({
   useId: () => "field",
   useMemo: (create: () => unknown) => hooks.slots[hooks.next++] ??= create(),
   useRef: (current: unknown) => hooks.slots[hooks.next++] ??= { current },
+  useLayoutEffect: () => {},
   useEffect: (effect: () => unknown) => {
     const index = hooks.next++;
     if (!(index in hooks.slots)) {

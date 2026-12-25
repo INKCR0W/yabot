@@ -8,6 +8,7 @@ import { initialForm, saveRequest } from "../patch";
 import type { FormState, SaveResponse } from "../patch";
 import { SpecForm } from "../schema/renderer";
 import type { RenderedSpec } from "../schema/types";
+import { settingsSaved } from "../shown";
 import { call, chatPath, saving, useLoad, useNavigate, useUnsavedChanges } from "../store";
 import { settingsText } from "../text";
 import { PageTitle } from "./common";
@@ -54,6 +55,7 @@ export function FeaturePage({ chatID, spec, form }: { chatID: number; spec: Rend
     );
     saving.value = false;
     if (result.ok) {
+      settingsSaved(chatID, spec.feature, result.data);
       form.value = initialForm(result.data);
       return;
     }
@@ -67,6 +69,7 @@ export function FeaturePage({ chatID, spec, form }: { chatID: number; spec: Rend
         requestAnimationFrame(() => document.querySelector<HTMLElement>('.settings-field [aria-invalid="true"]')?.focus());
         break;
       default:
+        settingsSaved(chatID, spec.feature, undefined);
         banner.value = result.message;
     }
   }

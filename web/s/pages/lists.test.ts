@@ -3,10 +3,14 @@ import { h } from "preact";
 import { signal } from "@preact/signals";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tg } from "../../shared/tg";
+import { applyLanguage } from "../language";
 import { initialForm } from "../patch";
-import { resetStack, stack, unsaved } from "../store";
+import type { ShownChat } from "../shown";
+import { go, resetStack, stack, unsaved } from "../store";
 import { settingsText } from "../text";
 import { FeaturePage } from "./feature";
+import { LanguagePage } from "./language";
+import { MyDataPage } from "./my-data";
 import { ListsPage } from "./lists";
 
 // Renders a whole page by calling its components. Each component keeps its hook state by its place in the page;
@@ -264,4 +268,53 @@ it("keeps an unsaved choice while the access allowlist is open", async () => {
   expect(stack.value[2]!.page).toEqual({ kind: "lists", chatID: 1, list: "managers" });
   expect(unsaved.value).toBe(true);
   expect(stack.value[1]!.page).toMatchObject({ form: { value: { edited: { who: "admins" } } } });
+});
+
+it.each([
+  ["with the saved values", 200, { etag: "\"e2\"", values: { who: "admins" } }, { etag: "\"e2\"", values: { who: "admins" } }],
+  ["as it was after a value was refused", 422,
+    { error: { code: "invalid", message: "Check the values." }, fields: { who: { code: "invalid_value", message: "Choose one." } } },
+    { etag: "\"e1\"", values: { who: "owner" } }],
+  ["from nothing after a conflict", 409, { error: { code: "conflict", message: "Someone else changed this." } }, undefined],
+  ["from nothing when the save may have reached the server", 503, busy, undefined],
+] as const)("brings the group page back %s", async (_name, status, body, saved) => {
+  const spec = { feature: "guard", title: "Guard", groups: [], fields: [], values: { who: "owner" }, etag: "\"e1\"" };
+  const form = signal({ ...initialForm(spec), edited: { who: "admins" } });
+  const shown = { detail: { id: 1 }, settings: { schema_version: 1, specs: [spec] } } as unknown as ShownChat;
+  resetStack([{ kind: "home" }, { kind: "chat", chatID: 1, shown }, { kind: "feature", chatID: 1, spec, form }]);
+  let save = () => {};
+  vi.spyOn(tg.mainButton, "onClick").mockImplementation(listener => {
+    save = listener;
+    return () => {};
+  });
+  render(h(FeaturePage, { chatID: 1, spec, form }));
+  save();
+  await answer("PUT /settings/guard", status, body);
+  const chat = stack.value[1]!.page as { shown?: ShownChat };
+  expect(chat.shown).toEqual(saved && { ...shown, settings: { schema_version: 1, specs: [{ ...spec, ...saved }] } });
+});
+
+it("shows a new language on the home page at once", async () => {
+  const shown = { chats: [], shared: [], maintainer: false, language: "" } as const;
+  resetStack([{ kind: "home", shown: { ...shown, chats: [], shared: [] } }, { kind: "language", current: "" }]);
+  const choices = elements(render(h(LanguagePage, { current: "" }))).filter(node => node.type === "button");
+  press(choices.find(node => textOf(node).includes("English")));
+  await answer("PUT /api/v1/me/language", 200, { language: "en" });
+  expect(stack.value.map(({ page }) => page)).toEqual([{ kind: "home", shown: { ...shown, language: "en" } }]);
+  applyLanguage("");
+});
+
+it.each([
+  ["and shows the result", false, [{ kind: "home" }, { kind: "deleted" }]],
+  ["even if the user has moved on", true, [{ kind: "home" }, { kind: "myData" }, { kind: "privacy" }]],
+])("forgets the home page once the data is deleted, %s", async (_name, hasMovedOn, pages) => {
+  resetStack([{ kind: "home", shown: { chats: [], shared: [], maintainer: false } }, { kind: "myData" }]);
+  vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+  press(elements(render(h(MyDataPage, {}))).find(node => node.type === "button" && textOf(node).includes(text.deleteMyData)));
+  await settled();
+  if (hasMovedOn) {
+    go({ type: "push", page: { kind: "privacy" } }, stack.value[1]!.id);
+  }
+  await answer("POST /api/v1/me/delete", 200, { ok: true });
+  expect(stack.value.map(({ page }) => page)).toEqual(pages);
 });

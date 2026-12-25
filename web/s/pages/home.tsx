@@ -6,8 +6,9 @@ import { ChatListCell } from "../components/chat-list-cell";
 import type { ChatEntry } from "../components/chat-list-cell";
 import { ListSkeleton } from "../components/loading";
 import { GroupIcon } from "../icons";
-import { choiceLabel } from "../language";
+import { applyLanguage, choiceLabel } from "../language";
 import { loadMyChats } from "../my-chats";
+import type { Page } from "../nav";
 import { barPercent, formatCount, summarize, weekday } from "../stats";
 import type { DailyStats } from "../stats";
 import { useLoad, useNavigate } from "../store";
@@ -80,12 +81,18 @@ export function ChatSection({ header, chats }: { header: string; chats: ChatEntr
   );
 }
 
-export function HomePage() {
+export function HomePage({ page }: { page: Extract<Page, { kind: "home" }> }) {
   const text = settingsText();
-  const { load, reload, refresh } = useLoad(loadMyChats, "home");
+  const { load, reload, refresh } = useLoad(loadMyChats, "home", undefined, page.shown);
   const navigate = useNavigate();
 
   useEffect(() => tg.onActivated(() => void refresh()), []);
+  // Not part of the request: an answer that arrives after the user left must not undo a language they saved since.
+  useEffect(() => load.subscribe(state => {
+    if (state.status === "ready") {
+      applyLanguage(state.data.language);
+    }
+  }), [load]);
 
   const state = load.value;
   if (state.status === "loading") {
@@ -95,6 +102,7 @@ export function HomePage() {
     return <LoadError message={state.message} onRetry={reload} />;
   }
 
+  page.shown = state.data;
   const { chats, shared, maintainer, classifier = false, language = "", stats } = state.data;
   return (
     <>

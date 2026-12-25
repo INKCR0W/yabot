@@ -6,7 +6,10 @@ import { expired } from "./store";
 
 const chats = { chats: [], shared: [], maintainer: false };
 
-beforeEach(() => vi.stubGlobal("navigator", { language: "zh-CN" }));
+beforeEach(() => {
+  vi.stubGlobal("navigator", { language: "zh-CN" });
+  applyLanguage("");
+});
 afterEach(() => {
   applyLanguage("");
   expired.value = false;

@@ -4,36 +4,22 @@ import type { APIResult } from "../../shared/api";
 import { tg } from "../../shared/tg";
 import { Cell, Section } from "../components";
 import { errorKind } from "../errors";
+import type { Page } from "../nav";
 import { initialForm } from "../patch";
 import type { RenderedSpec, SettingsResponse } from "../schema/types";
+import { dataDeleted } from "../shown";
+import type { ChatDetail, LoadedChat } from "../shown";
 import { formatCount } from "../stats";
 import { call, chatPath, useDelay, useLoad, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { LoadError } from "./common";
-
-type Summary = { feature: string; title: string; lines: string[] };
-type ChatDetail = {
-  id: number;
-  title: string;
-  state: "active" | "degraded";
-  guard_assigned: boolean;
-  blocked_total: number;
-  blocked_today: number;
-  verifying: number;
-  // Missing when the server does not check for ads.
-  ads_today?: number;
-  role: "owner" | "manager";
-  summaries: Summary[];
-};
-// settings is missing for a manager, who may not read them.
-type Loaded = { detail: ChatDetail; settings?: SettingsResponse };
 
 function Badge({ ok, children }: { ok: boolean; children: string }) {
   return <span class="settings-badge" data-tone={ok ? "ok" : "warn"}>{children}</span>;
 }
 
 // The settings answer 403 to every manager, so only the detail tells whether the user lost access.
-export function combineChat(detail: APIResult<ChatDetail>, settings: APIResult<SettingsResponse>): APIResult<Loaded> {
+export function combineChat(detail: APIResult<ChatDetail>, settings: APIResult<SettingsResponse>): APIResult<LoadedChat> {
   if (!detail.ok) {
     return detail;
   }
@@ -59,12 +45,13 @@ function ChatLoading() {
   );
 }
 
-export function ChatPage({ chatID }: { chatID: number }) {
+export function ChatPage({ page }: { page: Extract<Page, { kind: "chat" }> }) {
+  const { chatID } = page;
   const text = settingsText();
   const navigate = useNavigate();
   const purging = useSignal(false);
   const purgeError = useSignal("");
-  const members = useSignal<number | undefined>(undefined);
+  const members = useSignal(page.shown?.members);
   const memberRequest = useRef<AbortController | undefined>(undefined);
 
   async function loadMembers() {
@@ -77,7 +64,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
     }
   }
 
-  const { load, reload, refresh } = useLoad<Loaded>(
+  const { load, reload, refresh } = useLoad<LoadedChat>(
     async () => {
       void loadMembers();
       return combineChat(...await Promise.all([
@@ -93,6 +80,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
       navigate({ type: "claim", chatID });
       return true;
     },
+    page.shown,
   );
 
   // The owner may have changed the bot setup in Telegram meanwhile; the old content stays until the new one arrives.
@@ -120,6 +108,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
     purging.value = false;
     if (result.ok) {
       navigate({ type: "finish", page: { kind: "purged" } });
+      dataDeleted();
     } else if (errorKind(result) === "forbidden") {
       navigate({ type: "claim", chatID });
     } else {
@@ -138,6 +127,7 @@ export function ChatPage({ chatID }: { chatID: number }) {
     }} />;
   }
 
+  page.shown = { ...state.data, members: members.value };
   const { detail, settings } = state.data;
   const rightsOK = detail.state === "active";
   const access = settings?.specs.find(spec => spec.feature === accessFeature);

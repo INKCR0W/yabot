@@ -1,5 +1,5 @@
 import { useSignalEffect } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useMemo, useRef } from "preact/hooks";
 import { tg } from "../shared/tg";
 import { Skeleton } from "./components";
 import { ListSkeleton } from "./components/loading";
@@ -30,9 +30,9 @@ function PageView({ page }: { page: Page }) {
   const text = settingsText();
   switch (page.kind) {
     case "home":
-      return <HomePage />;
+      return <HomePage page={page} />;
     case "chat":
-      return <ChatPage chatID={page.chatID} />;
+      return <ChatPage page={page} />;
     case "feature":
       return <FeaturePage chatID={page.chatID} spec={page.spec} form={page.form} />;
     case "copySettings":
@@ -119,19 +119,20 @@ export function App() {
   });
 
   const pages = stack.value;
+  const top = pages[pages.length - 1]!;
   const previousDepth = useRef(pages.length);
-  const motion = pages.length < previousDepth.current ? "pop" : "push";
+  // Pages below the top one may change too, which is no navigation.
+  const motion = useMemo(() => pages.length < previousDepth.current ? "pop" : "push", [top.id]);
   useEffect(() => {
     previousDepth.current = pages.length;
     window.scrollTo(0, 0);
-  }, [pages]);
+  }, [top.id]);
 
   // Reading the language here renders every page again when it changes.
   void uiLanguage.value;
   if (expired.value) {
     return <main class="app"><ExpiredPage /></main>;
   }
-  const top = pages[pages.length - 1]!;
   if (starting.value) {
     // The saved language is not applied yet, so the group list skeleton has no header text.
     return <main class="app">{top.page.kind === "home" ? <ListSkeleton rows={4} stats /> : <Skeleton rows={3} />}</main>;

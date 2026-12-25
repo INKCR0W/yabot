@@ -150,6 +150,16 @@ it.each([
   expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
 });
 
+it("counts what the page last showed as loaded data", async () => {
+  const { calls, fetch } = pending();
+  const { load } = createLoad(fetch, undefined, { chats: [1] });
+  expect(calls).toHaveLength(1);
+  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+  calls[0]!(network);
+  await settled();
+  expect(load.value).toEqual({ status: "ready", data: { chats: [1] } });
+});
+
 it("shows the error when a refresh finds the chat gone", async () => {
   const { calls, fetch } = pending();
   const { load, refresh } = createLoad(fetch);

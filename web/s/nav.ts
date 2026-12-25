@@ -1,15 +1,18 @@
 import type { Signal } from "@preact/signals";
 import type { ApplicationFilter } from "./applications";
 import type { LanguageChoice } from "./language";
+import type { MyChats } from "./my-chats";
 import type { FormState } from "./patch";
 import type { RenderedSpec } from "./schema/types";
+import type { ShownChat } from "./shown";
 
 export type ListKind = "blacklist" | "operators" | "managers";
 
+// Only the top page is mounted. What must outlast the pages opened above it lives in its entry: shown is what the page last
+// showed, so that coming back shows it while it loads again.
 export type Page =
-  | { kind: "home" }
-  | { kind: "chat"; chatID: number }
-  // Only the top page is mounted, so form lives in the entry to outlast pages opened above it.
+  | { kind: "home"; shown?: MyChats }
+  | { kind: "chat"; chatID: number; shown?: ShownChat }
   | { kind: "feature"; chatID: number; spec: RenderedSpec; form: Signal<FormState> }
   // titles names the settings that are copied.
   | { kind: "copySettings"; chatID: number; titles: string[] }

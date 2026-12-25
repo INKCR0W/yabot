@@ -1,8 +1,12 @@
 import type { VNode } from "preact";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { tg } from "../../shared/tg";
 import { Cell, FullPage, Section } from "../components";
-import { resetStack, stack } from "../store";
+import type { Page } from "../nav";
+import { applyLanguage, uiLanguage } from "../language";
+import { initialForm } from "../patch";
+import { settingsSaved } from "../shown";
+import { go, resetStack, stack } from "../store";
 import { settingsText } from "../text";
 import { ChatPage, combineChat } from "./chat";
 import { LoadError } from "./common";
@@ -12,6 +16,8 @@ import { ChatSection, HomePage } from "./home";
 const hooks = vi.hoisted(() => {
   const state = {
     slots: [] as unknown[],
+    // Run when the page goes, and only after the next paint.
+    cleanups: { layout: [] as (() => void)[], passive: [] as (() => void)[] },
     next: 0,
     // The stack entry the page belongs to.
     origin: 0,
@@ -25,13 +31,23 @@ const hooks = vi.hoisted(() => {
   };
   return state;
 });
-vi.mock("preact/hooks", async original => ({
-  ...await original<typeof import("preact/hooks")>(),
-  useMemo: (create: () => unknown) => hooks.slot(create),
-  useRef: (current: unknown) => hooks.slot(() => ({ current })),
-  useEffect: (effect: () => unknown) => void hooks.slot(effect),
-  useContext: () => hooks.origin,
-}));
+vi.mock("preact/hooks", async original => {
+  const useEffectOf = (kind: "layout" | "passive") => (effect: () => unknown) => void hooks.slot(() => {
+    const cleanup = effect();
+    if (typeof cleanup === "function") {
+      hooks.cleanups[kind].push(cleanup as () => void);
+    }
+    return cleanup;
+  });
+  return {
+    ...await original<typeof import("preact/hooks")>(),
+    useMemo: (create: () => unknown) => hooks.slot(create),
+    useRef: (current: unknown) => hooks.slot(() => ({ current })),
+    useEffect: useEffectOf("passive"),
+    useLayoutEffect: useEffectOf("layout"),
+    useContext: () => hooks.origin,
+  };
+});
 vi.mock("@preact/signals", async original => {
   const signals = await original<typeof import("@preact/signals")>();
   return { ...signals, useSignal: (value: unknown) => hooks.slot(() => signals.signal(value)) };
@@ -39,7 +55,30 @@ vi.mock("@preact/signals", async original => {
 
 function renderChat(chatID: number) {
   hooks.next = 0;
-  return ChatPage({ chatID }) as VNode;
+  return ChatPage({ page: { kind: "chat", chatID } }) as VNode;
+}
+
+function unmountTop() {
+  hooks.cleanups.layout.splice(0).forEach(cleanup => cleanup());
+}
+
+// Mounts the home or group page on top of the stack, as after opening it or coming back to it.
+function mountTop() {
+  unmountTop();
+  hooks.cleanups.passive.splice(0).forEach(cleanup => cleanup());
+  const { id, page } = stack.value[stack.value.length - 1]!;
+  hooks.slots = [];
+  hooks.origin = id;
+  return () => {
+    hooks.next = 0;
+    if (page.kind === "home") {
+      return HomePage({ page });
+    }
+    if (page.kind === "chat") {
+      return ChatPage({ page });
+    }
+    throw new Error(`cannot mount ${page.kind}`);
+  };
 }
 
 function findAll(node: unknown, type: unknown): VNode<Record<string, unknown>>[] {
@@ -57,6 +96,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   hooks.slots = [];
+  hooks.cleanups = { layout: [], passive: [] };
   hooks.origin = 0;
 });
 
@@ -283,11 +323,225 @@ it.each([
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ chats, shared, maintainer: false, language: "" })));
   const render = () => {
     hooks.next = 0;
-    return HomePage();
+    return HomePage({ page: { kind: "home" } });
   };
   render();
   await settled();
   const page = render();
   expect(findAll(page, ChatSection).map(section => section.props.header)).toEqual(headers);
   expect(findAll(page, FullPage)).toHaveLength(headers.length === 0 ? 1 : 0);
+});
+
+describe("coming back from a page above", () => {
+  const spec = { feature: "guard", title: "Guard", groups: [], fields: [], values: { enabled: true }, etag: "\"e1\"" };
+  const texts = (node: unknown, type: string) => findAll(node, type).map(({ props }) => props.children);
+
+  function serve() {
+    const answers = { title: "Group", count: 40, language: "", isForbidden: false };
+    const waiting: (() => void)[] = [];
+    let isHeld = false;
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      if (isHeld) {
+        await new Promise<void>(resolve => waiting.push(resolve));
+      }
+      if (answers.isForbidden) {
+        return Response.json({ error: forbidden }, { status: 403 });
+      }
+      if (path.endsWith("/me/chats")) {
+        return Response.json({ chats: [group(1)], shared: [], maintainer: false, language: answers.language });
+      }
+      return Response.json(path.endsWith("/members") ? { count: answers.count }
+        : path.endsWith("/settings") ? { schema_version: 1, specs: [spec] } : { ...detail, title: answers.title });
+    }));
+    return {
+      answers,
+      hold: () => { isHeld = true; },
+      release: (from = 0, count = waiting.length) => { waiting.splice(from, count).forEach(resolve => resolve()); },
+      waiting,
+    };
+  }
+
+  async function openChat() {
+    resetStack([{ kind: "home" }, { kind: "chat", chatID: 1 }]);
+    const render = mountTop();
+    await vi.waitFor(() => expect(texts(render(), "dd")).toEqual(["40", "1,204", "8"]));
+    return render;
+  }
+
+  const push = (page: Page) => go({ type: "push", page }, stack.value[stack.value.length - 1]!.id);
+  const pop = () => go({ type: "pop" }, stack.value[stack.value.length - 1]!.id);
+
+  it("shows the group at once and then what changed", async () => {
+    const server = serve();
+    await openChat();
+    push({ kind: "ads", chatID: 1 });
+    server.hold();
+    server.answers.title = "Renamed";
+    server.answers.count = 41;
+    pop();
+
+    const render = mountTop();
+    expect(texts(render(), "h1")).toEqual(["Group"]);
+    expect(texts(render(), "dd")).toEqual(["40", "1,204", "8"]);
+    expect(server.waiting).toHaveLength(3);
+    server.release();
+    await vi.waitFor(() => expect(texts(render(), "h1")).toEqual(["Renamed"]));
+    expect(texts(render(), "dd")).toEqual(["41", "1,204", "8"]);
+  });
+
+  it("shows the home page at once", async () => {
+    const server = serve();
+    resetStack([{ kind: "home" }]);
+    const first = mountTop();
+    await vi.waitFor(() => expect(findAll(first(), ChatSection)).toHaveLength(1));
+    push({ kind: "chat", chatID: 1 });
+    server.hold();
+    pop();
+    expect(findAll(mountTop()(), ChatSection)).toHaveLength(1);
+    expect(server.waiting).toHaveLength(1);
+  });
+
+  async function startPurge() {
+    const server = serve();
+    resetStack([{ kind: "home" }]);
+    const home = mountTop();
+    await vi.waitFor(() => expect(findAll(home(), ChatSection)).toHaveLength(1));
+    push({ kind: "chat", chatID: 1 });
+    const chat = mountTop();
+    const purge = () => findAll(chat(), Cell).find(cell => cell.props.title === settingsText().purgeChat);
+    await vi.waitFor(() => expect(purge()).toBeDefined());
+    vi.spyOn(tg, "showPopup").mockResolvedValue(true);
+    server.hold();
+    (purge()!.props.onClick as () => void)();
+    await settled();
+    expect(server.waiting).toHaveLength(1);
+    return server;
+  }
+
+  it("shows the result once the group is deleted, over a home page that starts over", async () => {
+    const server = await startPurge();
+    server.release();
+    await settled();
+    expect(stack.value.map(({ page }) => page)).toEqual([{ kind: "home" }, { kind: "purged" }]);
+  });
+
+  it("shows nothing of a deleted group, even if the user has moved on", async () => {
+    const server = await startPurge();
+    push({ kind: "ads", chatID: 1 });
+    server.release();
+    await settled();
+    pop();
+    expect(findAll(mountTop()(), Cell)).toHaveLength(0);
+    pop();
+    expect(findAll(mountTop()(), ChatSection)).toHaveLength(0);
+  });
+
+  it("starts the home page over when the group is deleted while it is shown", async () => {
+    const server = await startPurge();
+    pop();
+    const { id } = stack.value[0]!;
+    const before = mountTop();
+    expect(findAll(before(), ChatSection)).toHaveLength(1);
+    server.release(0, 1);
+    await settled();
+    expect(stack.value[0]!.id).not.toBe(id);
+    const after = mountTop();
+    expect(findAll(after(), ChatSection)).toHaveLength(0);
+    server.release(0, 1);
+    await settled();
+    before();
+    expect(findAll(after(), ChatSection)).toHaveLength(0);
+    expect(stack.value[0]!.page).toEqual({ kind: "home" });
+  });
+
+  it.each([
+    ["home page", [{ kind: "home" }]],
+    ["group", [{ kind: "home" }, { kind: "chat", chatID: 1 }]],
+  ] as [string, Page[]][])("does not refresh the %s once it is left", async (_name, pages) => {
+    serve();
+    let activated = () => {};
+    vi.spyOn(tg, "onActivated").mockImplementation(listener => {
+      activated = listener;
+      return () => {};
+    });
+    resetStack(pages);
+    mountTop()();
+    const requests = vi.mocked(fetch).mock.calls.length;
+    unmountTop();
+    activated();
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(requests);
+  });
+
+  it("ignores what an earlier visit to the group finds out", async () => {
+    const server = serve();
+    await openChat();
+    server.hold();
+    server.answers.title = "Renamed";
+    for (const _ of [1, 2]) {
+      push({ kind: "ads", chatID: 1 });
+      pop();
+      mountTop()();
+    }
+    expect(server.waiting).toHaveLength(6);
+    server.release(3);
+    await settled();
+    server.answers.isForbidden = true;
+    server.release();
+    await settled();
+    expect(stack.value.map(({ page }) => page.kind)).toEqual(["home", "chat"]);
+  });
+
+  it("keeps a language saved while the home page was still loading again", async () => {
+    const server = serve();
+    server.answers.language = "zh";
+    resetStack([{ kind: "home" }]);
+    const home = mountTop();
+    await vi.waitFor(() => expect(findAll(home(), ChatSection)).toHaveLength(1));
+    expect(uiLanguage.value).toBe("zh");
+    push({ kind: "chat", chatID: 1 });
+    server.hold();
+    pop();
+    mountTop()();
+    push({ kind: "language", current: "" });
+    unmountTop();
+    applyLanguage("en");
+    server.release();
+    await settled();
+    expect(uiLanguage.value).toBe("en");
+    applyLanguage("");
+  });
+
+  it("loads a group that was left for the home page anew", async () => {
+    const server = serve();
+    await openChat();
+    pop();
+    push({ kind: "chat", chatID: 1 });
+    server.hold();
+    expect(findAll(mountTop()(), Cell)).toHaveLength(0);
+  });
+
+  it("opens a feature with what was saved in it before the group loads again", async () => {
+    const server = serve();
+    const open = (render: () => unknown) => {
+      (findAll(render(), Cell).find(cell => cell.props.title === spec.title)!.props.onClick as () => void)();
+      return stack.value[2]!.page as Extract<Page, { kind: "feature" }>;
+    };
+    expect(open(await openChat()).form.value.etag).toBe(spec.etag);
+    settingsSaved(1, "guard", { etag: "\"e2\"", values: { enabled: false } });
+    server.hold();
+    pop();
+    const again = open(mountTop());
+    expect(again.spec).toMatchObject({ title: spec.title, etag: "\"e2\"", values: { enabled: false } });
+    expect(again.form.value).toEqual(initialForm({ etag: "\"e2\"", values: { enabled: false } }));
+  });
+
+  it("loads the group anew after a save that failed", async () => {
+    const server = serve();
+    await openChat();
+    push({ kind: "ads", chatID: 1 });
+    settingsSaved(1, "guard", undefined);
+    server.hold();
+    pop();
+    expect(findAll(mountTop()(), Cell)).toHaveLength(0);
+  });
 });

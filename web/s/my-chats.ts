@@ -16,7 +16,7 @@ export type MyChats = {
 };
 
 export function loadMyChats() {
-  return call<MyChats>("GET", "/api/v1/me/chats").then(withLanguage);
+  return call<MyChats>("GET", "/api/v1/me/chats");
 }
 
 // The other groups that settings can be copied to.
@@ -30,7 +30,7 @@ export const starting = signal(false);
 // Applies the saved language once at startup, whatever page the app opens on.
 export function startMyChats() {
   starting.value = true;
-  void loadMyChats().then(() => {
+  void loadMyChats().then(withLanguage).then(() => {
     starting.value = false;
   });
 }

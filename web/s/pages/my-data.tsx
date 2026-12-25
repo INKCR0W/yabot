@@ -2,6 +2,7 @@ import { useSignal } from "@preact/signals";
 import { tg } from "../../shared/tg";
 import { Banner, Cell, Section } from "../components";
 import { deleteMyData } from "../language";
+import { dataDeleted } from "../shown";
 import { useNavigate } from "../store";
 import { settingsText } from "../text";
 import { PageTitle } from "./common";
@@ -28,6 +29,7 @@ export function MyDataPage() {
     deleting.value = false;
     if (result.ok) {
       navigate({ type: "finish", page: { kind: "deleted" } });
+      dataDeleted();
     } else {
       banner.value = result.message;
     }

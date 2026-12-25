@@ -28,8 +28,12 @@ export function closeOpenSheet(): boolean {
   return close !== undefined;
 }
 
+export function newEntry(page: Page): Entry {
+  return { id: ++lastID, page };
+}
+
 export function resetStack(pages: Page[]) {
-  stack.value = pages.map(page => ({ id: ++lastID, page }));
+  stack.value = pages.map(newEntry);
 }
 
 export function go(action: NavAction, origin: number) {
@@ -82,20 +86,25 @@ export type Load<T> =
 
 export type Failure = Extract<APIResult<never>, { ok: false }>;
 
-// Starts loading at once; only the newest load may act on its result, and none after dispose. A failure for which handled returns true
-// was taken care of by the page and leaves the state as it is. refresh keeps the current state on screen until its result arrives,
-// and keeps loaded data when the refresh fails on the network or a server error.
-export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (failure: Failure) => boolean) {
-  const load = signal<Load<T>>({ status: "loading" });
+// Starts loading at once; only the newest load may act on its result, and nothing loads or acts after dispose. A failure for
+// which handled returns true was taken care of by the page and leaves the state as it is. refresh keeps the current state on
+// screen until its result arrives, and keeps loaded data when the refresh fails on the network or a server error. shown counts
+// as loaded data.
+export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (failure: Failure) => boolean, shown?: T) {
+  const load = signal<Load<T>>(shown === undefined ? { status: "loading" } : { status: "ready", data: shown });
   let latest = 0;
+  let isDisposed = false;
 
   async function run(showLoading: boolean) {
+    if (isDisposed) {
+      return;
+    }
     const id = ++latest;
     if (showLoading) {
       load.value = { status: "loading" };
     }
     const result = await fetch();
-    if (id !== latest || (!result.ok && handled?.(result))) {
+    if (isDisposed || id !== latest || (!result.ok && handled?.(result))) {
       return;
     }
     if (!result.ok && load.value.status === "ready" && (result.status === 0 || result.status >= 500)) {
@@ -109,7 +118,7 @@ export function createLoad<T>(fetch: () => Promise<APIResult<T>>, handled?: (fai
   const reload = () => run(true);
   const refresh = () => run(false);
   const dispose = () => {
-    latest++;
+    isDisposed = true;
   };
   void refresh();
   return { load, reload, refresh, dispose };
@@ -132,8 +141,11 @@ export function useDelay(delayMs: number) {
 }
 
 // A new key or an unmount drops the old load, so its late result cannot reach the page.
-export function useLoad<T>(fetch: () => Promise<APIResult<T>>, key: unknown, handled?: (failure: Failure) => boolean) {
-  const loaded = useMemo(() => createLoad(fetch, handled), [key]);
-  useEffect(() => loaded.dispose, [loaded]);
+export function useLoad<T>(
+  fetch: () => Promise<APIResult<T>>, key: unknown, handled?: (failure: Failure) => boolean, shown?: T,
+) {
+  const loaded = useMemo(() => createLoad(fetch, handled, shown), [key]);
+  // A passive effect would be cleaned up only after the next paint, and a result may arrive before that.
+  useLayoutEffect(() => loaded.dispose, [loaded]);
   return loaded;
 }

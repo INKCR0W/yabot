@@ -10,6 +10,7 @@ import { EntryContext, expired, resetStack } from "./store";
 vi.mock("preact/hooks", async original => ({
   ...await original<typeof import("preact/hooks")>(),
   useEffect: () => {},
+  useMemo: (create: () => unknown) => create(),
   useRef: (current: unknown) => ({ current }),
 }));
 vi.mock("@preact/signals", async original => ({

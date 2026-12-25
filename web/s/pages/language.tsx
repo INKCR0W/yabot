@@ -3,6 +3,7 @@ import { Banner, Cell, Section } from "../components";
 import { CheckMark } from "../icons";
 import { choiceLabel, languageChoices, saveLanguage } from "../language";
 import type { LanguageChoice } from "../language";
+import { languageSaved } from "../shown";
 import { saving, useNavigate } from "../store";
 import { settingsText } from "../text";
 import { PageTitle } from "./common";
@@ -25,6 +26,7 @@ export function LanguagePage({ current }: { current: LanguageChoice }) {
     const result = await saveLanguage(choice);
     saving.value = false;
     if (result.ok) {
+      languageSaved(choice);
       navigate({ type: "pop" });
     } else {
       banner.value = result.message;
