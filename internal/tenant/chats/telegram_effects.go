@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -22,11 +23,53 @@ type probeDelivery struct {
 	key    dispatch.Key
 	ticket dispatch.Ticket
 	result ProbeFinished
+	bans   []int64
+
+	// waiting counts the unfinished requests of a parallel Probe. A sequential Probe leaves it zero.
+	parallel bool
+	waiting  atomic.Int32
 }
 
 func (c *Chats) sendProbe(k dispatch.Key, ticket dispatch.Ticket, request ProbeRequest) {
-	p := probeDelivery{chats: c, key: k, ticket: ticket, result: ProbeFinished{Request: request}}
+	p := &probeDelivery{chats: c, key: k, ticket: ticket, result: ProbeFinished{Request: request}}
+	// Page views favor latency. Other Probes stop early to avoid needless calls.
+	if request.Trigger == ProbeViewed {
+		p.parallel = true
+		p.waiting.Store(3)
+		p.getChat()
+		p.getMember()
+		p.getAdmins()
+		return
+	}
 	p.getChat()
+}
+
+// join drops what a sequential Probe would not have asked for once every parallel request is done.
+func (p *probeDelivery) join() {
+	if p.waiting.Add(-1) != 0 {
+		return
+	}
+	state, _ := p.result.Member.Membership.state()
+	switch {
+	case !probeOK(p.result.Chat.Result):
+		p.result.Member, p.result.Admins = ProbeMember{}, ProbeAdmins{}
+		p.complete()
+	case !probeOK(p.result.Member.Result) || !state.isPresent():
+		p.result.Admins = ProbeAdmins{}
+		p.complete()
+	default:
+		p.finishAdmins()
+	}
+}
+
+func (p *probeDelivery) finishAdmins() {
+	if probeOK(p.result.Admins.Result) && p.chats.observeAdmins != nil {
+		p.chats.observeAdmins(p.key.A, p.bans, p.result.Request.Erasure, func() bool {
+			chat, ok := p.chats.State(p.key.A)
+			return ok && chat.State.isPresent() && chat.MemberEpoch == p.result.Request.MemberEpoch
+		})
+	}
+	p.complete()
 }
 
 func (p *probeDelivery) complete() {
@@ -55,6 +98,10 @@ func (p *probeDelivery) getChat() {
 	}, func(result sender.Result) {
 		detail.Result = result
 		p.result.Chat = detail
+		if p.parallel {
+			p.join()
+			return
+		}
 		if !probeOK(result) {
 			p.complete()
 			return
@@ -83,6 +130,10 @@ func (p *probeDelivery) getMember() {
 		},
 	}, func(result sender.Result) {
 		p.result.Member = ProbeMember{Result: result, Membership: membership}
+		if p.parallel {
+			p.join()
+			return
+		}
 		state, _ := membership.state()
 		if !probeOK(result) || !state.isPresent() {
 			p.complete()
@@ -127,13 +178,12 @@ func (p *probeDelivery) getAdmins() {
 		},
 	}, func(result sender.Result) {
 		p.result.Admins = ProbeAdmins{Result: result, CreatorID: creatorID}
-		if probeOK(result) && p.chats.observeAdmins != nil {
-			p.chats.observeAdmins(p.key.A, bans, p.result.Request.Erasure, func() bool {
-				chat, ok := p.chats.State(p.key.A)
-				return ok && chat.State.isPresent() && chat.MemberEpoch == p.result.Request.MemberEpoch
-			})
+		p.bans = bans
+		if p.parallel {
+			p.join()
+			return
 		}
-		p.complete()
+		p.finishAdmins()
 	}, func(result sender.Result) {
 		p.result.Admins = ProbeAdmins{Result: result}
 		p.complete()

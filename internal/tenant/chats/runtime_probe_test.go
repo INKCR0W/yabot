@@ -886,12 +886,140 @@ func TestRuntimeRefreshForViewReturnsGuardAssignmentBothWays(t *testing.T) {
 	}
 }
 
+// dropViewedProbe fails the three requests that a page refresh sends at once.
+func (h *runtimeHarness) dropViewedProbe(chatID int64) {
+	h.t.Helper()
+	for _, method := range []string{"getChat", "getChatMember", "getChatAdministrators"} {
+		request := h.nextRequest(method)
+		if request.ChatID != chatID {
+			h.t.Fatalf("page refresh probed %d, want %d", request.ChatID, chatID)
+		}
+		request.Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+	}
+}
+
+func TestRuntimeRefreshForViewAsksAtOnce(t *testing.T) {
+	t.Parallel()
+	const id int64 = -100717
+	methods := []string{"getChat", "getChatMember", "getChatAdministrators"}
+	type testCase struct {
+		name     string
+		fail     string
+		result   sender.Result
+		reject   bool
+		panics   bool
+		order    []int // The answers arrive on three goroutines at once when empty.
+		member   string
+		title    string
+		state    ChatState
+		owner    int64
+		reported []int64
+	}
+	cases := []testCase{
+		{name: "administrators last", order: []int{0, 1, 2}, title: "Observed title", state: Active, owner: 555, reported: []int64{21}},
+		{name: "administrators first", order: []int{2, 1, 0}, title: "Observed title", state: Active, owner: 555, reported: []int64{21}},
+		{name: "together", title: "Observed title", state: Active, owner: 555, reported: []int64{21}},
+		{name: "bot left", member: runtimeProbeLeft, title: "Observed title", state: Removed, owner: 81},
+		{name: "chat gone", fail: "getChat", title: "Initial title", state: Removed, owner: 81,
+			result: sender.Result{Outcome: telegram.Outcome{Class: telegram.Done, Reason: telegram.ChatGone}}},
+	}
+	for _, method := range methods {
+		title := "Observed title"
+		if method == "getChat" {
+			title = "Initial title"
+		}
+		failed := testCase{fail: method, title: title, state: Active, owner: 81,
+			result: sender.DroppedResult(sender.Shutdown, sender.ErrClosed)}
+		failed.name = method + " dropped"
+		rejected, panicked := failed, failed
+		rejected.name, rejected.reject = method+" rejected", true
+		panicked.name, panicked.panics = method+" panicked", true
+		cases = append(cases, failed, rejected, panicked)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reports := make(chan []int64, len(methods))
+			h := newRuntimeHarness(t, runtimeOptions{
+				tickets:     1,
+				beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) },
+				configure: func(d *runtimeDeps) {
+					d.ObserveAdmins = func(_ int64, admins []int64, _ erasure.Mark, _ func() bool) { reports <- admins }
+				},
+			})
+			h.sender.mu.Lock()
+			if tc.reject {
+				h.sender.reject = tc.fail
+			}
+			if tc.panics {
+				h.sender.panicOn = tc.fail
+			}
+			h.sender.mu.Unlock()
+			payloads := map[string]string{
+				"getChat":               `{"id":-100717,"type":"supergroup","title":"Observed title"}`,
+				"getChatMember":         cmp.Or(tc.member, runtimeProbeAdmin),
+				"getChatAdministrators": `[{"status":"administrator","user":{"id":21},"can_restrict_members":true},{"status":"creator","user":{"id":555}}]`,
+			}
+			returned := h.refreshAsync(id)
+			// Every request must arrive before any answer. The answers are prepared here and delivered below.
+			var answers []func()
+			for _, method := range methods {
+				if method == tc.fail && (tc.reject || tc.panics) {
+					continue
+				}
+				request := h.nextRequest(method)
+				if method == tc.fail {
+					answers = append(answers, func() { request.Done(tc.result) })
+					continue
+				}
+				var result sender.Result
+				prepared := request
+				prepared.Done = func(r sender.Result) { result = r }
+				h.inspectProbeRequest(prepared, id, payloads[method])
+				answers = append(answers, func() { request.Done(result) })
+			}
+			h.assertWaiting(returned)
+			h.assertProbeTicket(1)
+			if len(tc.order) == 0 {
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				for _, answer := range answers {
+					wg.Go(func() { <-start; answer() })
+				}
+				close(start)
+				wg.Wait()
+			} else {
+				for n, i := range tc.order {
+					if n == len(tc.order)-1 {
+						h.assertWaiting(returned)
+						h.assertProbeTicket(1)
+					}
+					answers[i]()
+				}
+			}
+			runtimeReceive(t, returned)
+			h.settleEffects(id)
+			h.assertProbeTicket(0)
+			if snap := h.snapshot(id); snap.Title != tc.title || snap.State != tc.state || snap.OwnerID != tc.owner {
+				t.Fatalf("snapshot after the page refresh: %+v", snap)
+			}
+			close(reports)
+			var reported [][]int64
+			for admins := range reports {
+				reported = append(reported, admins)
+			}
+			if tc.reported == nil && len(reported) != 0 || tc.reported != nil && (len(reported) != 1 || !slices.Equal(reported[0], tc.reported)) {
+				t.Fatalf("administrator reports = %v, want a single %v or none if empty", reported, tc.reported)
+			}
+		})
+	}
+}
+
 func TestRuntimeRefreshForViewRateLimit(t *testing.T) {
 	t.Parallel()
 	const id int64 = -100716
 	h := newRuntimeHarness(t, runtimeOptions{tickets: 1, beforeStart: func(h *runtimeHarness) { h.seedActive(id, 1) }})
 	returned := h.refreshAsync(id)
-	h.nextRequest("getChat").Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
+	h.dropViewedProbe(id)
 	runtimeReceive(t, returned)
 
 	h.advance(5*time.Second - time.Nanosecond)
@@ -920,11 +1048,7 @@ func TestRuntimeRefreshForViewRateLimit(t *testing.T) {
 
 	h.advance(time.Nanosecond)
 	returned = h.refreshAsync(id)
-	if request := h.nextRequest("getChat"); request.ChatID != id {
-		t.Fatalf("page refresh probed %d, want %d", request.ChatID, id)
-	} else {
-		request.Done(sender.DroppedResult(sender.Expired, sender.ErrWouldMiss))
-	}
+	h.dropViewedProbe(id)
 	runtimeReceive(t, returned)
 }
 
