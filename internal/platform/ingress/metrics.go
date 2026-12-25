@@ -90,17 +90,17 @@ func updateDate(update *models.Update, kind dispatch.Kind) int64 {
 	case dispatch.KindMessage:
 		return int64(update.Message.Date)
 	case dispatch.KindEditedMessage:
-		return int64(update.EditedMessage.Date)
+		return int64(update.EditedMessage.EditDate)
 	case dispatch.KindChannelPost:
 		return int64(update.ChannelPost.Date)
 	case dispatch.KindEditedChannelPost:
-		return int64(update.EditedChannelPost.Date)
+		return int64(update.EditedChannelPost.EditDate)
 	case dispatch.KindBusinessConnection:
 		return update.BusinessConnection.Date
 	case dispatch.KindBusinessMessage:
 		return int64(update.BusinessMessage.Date)
 	case dispatch.KindEditedBusinessMessage:
-		return int64(update.EditedBusinessMessage.Date)
+		return int64(update.EditedBusinessMessage.EditDate)
 	case dispatch.KindMessageReaction:
 		return int64(update.MessageReaction.Date)
 	case dispatch.KindMessageReactionCount:

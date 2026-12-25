@@ -528,6 +528,14 @@ func (f *fixture) say(chatID, userID int64, text string) {
 	}})
 }
 
+// edit changes a message that was sent at the start of the test.
+func (f *fixture) edit(chatID int64, from *models.User, id int, text string) {
+	f.accept(&models.Update{EditedMessage: &models.Message{
+		ID: id, Chat: models.Chat{ID: chatID, Type: models.ChatTypeSupergroup}, From: from, Date: int(start.Unix()),
+		EditDate: int(f.clock.Now().Unix()), Text: text,
+	}})
+}
+
 func (f *fixture) sayAs(chatID, userID int64, firstName, text string) {
 	f.nextID++
 	f.accept(&models.Update{Message: &models.Message{

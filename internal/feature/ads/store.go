@@ -20,11 +20,15 @@ var partSQL string
 //go:embed exempt.sql
 var exemptSQL string
 
+//go:embed versions.sql
+var versionsSQL string
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: feature, Version: 1, SQL: schemaSQL},
 		{Component: feature, Version: 2, SQL: partSQL},
 		{Component: feature, Version: 3, SQL: exemptSQL},
+		{Component: feature, Version: 4, SQL: versionsSQL},
 	}
 }
 
@@ -66,16 +70,17 @@ type handled struct {
 	member  memberState
 }
 
-// insertRecord skips a message that is already recorded, which happens when an update is delivered again after a crash.
+// insertRecord skips a version of a message that is already recorded, which happens when an update is delivered again
+// after a crash.
 func insertRecord(r record, valid func() bool) store.Op {
 	return func(tx *sql.Tx) error {
 		if !valid() {
 			return nil
 		}
 		if _, err := tx.Exec(`INSERT INTO ad_records
-			(chat_id, user_id, message_id, sent_at, name, username, bio, text, kind, part, source, message_state, member_state)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
-			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.name, r.username, r.bio, truncate(r.text, maxRecordRunes),
+			(chat_id, user_id, message_id, sent_at, edited_at, name, username, bio, text, kind, part, source, message_state, member_state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id, edited_at) DO NOTHING`,
+			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.editedAt, r.name, r.username, r.bio, truncate(r.text, maxRecordRunes),
 			string(r.kind), string(r.part), string(r.source), string(r.handled.message), string(r.handled.member)); err != nil {
 			return fmt.Errorf("insert ad record: %w", err)
 		}

@@ -390,8 +390,9 @@ func TestPollBatchMetrics(t *testing.T) {
 		`{"update_id":2,"my_chat_member":{"date":96}}`,
 		`{"update_id":3,"message":{"date":97}}`,
 		`{"update_id":4,"inline_query":{"id":"undated"}}`,
+		`{"update_id":5,"edited_message":{"date":1,"edit_date":98}}`,
 	}
-	for id := 5; id <= BatchLimit; id++ {
+	for id := 6; id <= BatchLimit; id++ {
 		full = append(full, fmt.Sprintf(`{"update_id":%d}`, id))
 	}
 	h.next(t, "getUpdates").ok("[" + strings.Join(full, ",") + "]")
@@ -403,13 +404,13 @@ func TestPollBatchMetrics(t *testing.T) {
 	assertPollMetric(t, h.metrics, "yabot_ingress_batch_size_count", 1)
 	assertPollMetric(t, h.metrics, "yabot_ingress_batch_size_sum", BatchLimit)
 	assertPollMetric(t, h.metrics, "yabot_ingress_settle_seconds_count", 1)
-	assertPollMetric(t, h.metrics, "yabot_ingress_lag_seconds_count", 3)
-	assertPollMetric(t, h.metrics, "yabot_ingress_lag_seconds_sum", 18)
-	assertPollMetric(t, h.metrics, `yabot_updates_total{kind="unknown"}`, BatchLimit-4)
-	for _, kind := range []string{"chat_join_request", "my_chat_member", "message", "inline_query"} {
+	assertPollMetric(t, h.metrics, "yabot_ingress_lag_seconds_count", 4)
+	assertPollMetric(t, h.metrics, "yabot_ingress_lag_seconds_sum", 22)
+	assertPollMetric(t, h.metrics, `yabot_updates_total{kind="unknown"}`, BatchLimit-5)
+	for _, kind := range []string{"chat_join_request", "my_chat_member", "message", "inline_query", "edited_message"} {
 		assertPollMetric(t, h.metrics, fmt.Sprintf(`yabot_updates_total{kind=%q}`, kind), 1)
 	}
-	for _, date := range []int64{95, 96, 97} {
+	for _, date := range []int64{95, 96, 97, 98} {
 		if got := awaitValue(t, ages); got != (sample{received, date}) {
 			t.Errorf("Age called with %+v, want wall=%v, date=%d", got, received, date)
 		}

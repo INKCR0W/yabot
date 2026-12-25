@@ -129,12 +129,16 @@ func New(d Deps) (*Ads, error) {
 		Handle: a.handleMember,
 	})
 	d.Router.Register(dispatch.Route{
-		Name: messageRoute, Kinds: dispatch.KindMessage.Mask(),
+		Name: messageRoute, Kinds: dispatch.KindMessage.Mask() | dispatch.KindEditedMessage.Mask(),
 		// Whether the sender is exempt is decided on the shard: they may have joined again in the same batch of updates.
 		Match: func(u *models.Update) bool {
-			return isCheckable(u.Message) && a.settings.Get(u.Message.Chat.ID).Enabled
+			m := messageIn(u)
+			return isCheckable(m) && a.settings.Get(m.Chat.ID).Enabled
 		},
-		Key:    func(u *models.Update) dispatch.Key { return keyOf(u.Message.Chat.ID, u.Message.From.ID) },
+		Key: func(u *models.Update) dispatch.Key {
+			m := messageIn(u)
+			return keyOf(m.Chat.ID, m.From.ID)
+		},
 		Handle: a.handleMessage,
 	})
 	return a, nil

@@ -50,12 +50,13 @@ type job struct {
 }
 
 func (a *Ads) handleMessage(_ context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
-	k := keyOf(u.Message.Chat.ID, u.Message.From.ID)
+	m := messageIn(u)
+	k := keyOf(m.Chat.ID, m.From.ID)
 	if a.isExempt(sh, k) {
 		return
 	}
 	chat, _ := a.deps.Chats.State(k.A)
-	j := job{message: messageOf(u.Message), epoch: chat.MemberEpoch, mark: a.deps.Erasure.Mark()}
+	j := job{message: messageOf(m), epoch: chat.MemberEpoch, mark: a.deps.Erasure.Mark()}
 	item := dispatch.Item{
 		Name:  messageRoute,
 		Run:   func(_ context.Context, sh *dispatch.Shard) { a.start(sh, k, j) },

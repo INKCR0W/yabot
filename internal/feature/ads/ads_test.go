@@ -51,6 +51,40 @@ func TestEveryMessageIsChecked(t *testing.T) {
 	})
 }
 
+func TestEditedMessagesAreCheckedAgain(t *testing.T) {
+	f := newFixture(t)
+	f.classifier.review = classifier.Unsure
+	id := f.nextID + 1
+	release := f.held("hello")
+	f.clock.advance(time.Hour)
+	edit := func(text string) { f.edit(group, user(newcomer), id, text) }
+	edit("buy this")
+	f.barrier()
+	f.ads.mu.Lock()
+	running := f.ads.inFlight
+	f.ads.mu.Unlock()
+	if running != 1 {
+		t.Errorf("%d checks are running, want the edit to wait for the message", running)
+	}
+	release()
+	f.settle()
+	requireEqual(t, "checked", f.classifier.texts(), []string{"hello", "buy this"})
+	requireEqual(t, "records", f.records(), []string{"7001 ad model kept none buy this"})
+
+	f.configure(group, `{"on_ad":"ban"}`)
+	edit("buy this") // Delivered again after a crash.
+	f.settle()
+	for _, text := range []string{"hello again", "maybe that", "buy this"} {
+		f.clock.advance(time.Second)
+		edit(text)
+		f.settle()
+	}
+	requireEqual(t, "records of every version", f.records(), []string{
+		"7001 ad model kept none buy this", "7001 unsure review kept none maybe that", "7001 ad model deleted banned buy this",
+	})
+	requireEqual(t, "message", f.rows(`SELECT DISTINCT message_id || ' ' || sent_at FROM ad_records`), []string{fmt.Sprint(id, " ", start.Unix())})
+}
+
 func TestEveryoneIsChecked(t *testing.T) {
 	f := newFixture(t)
 	f.say(group, regular, "a member from before")
@@ -589,19 +623,41 @@ func TestUpgradeKeepsRecords(t *testing.T) {
 			return err
 		})
 	}
-	old := openStore(t, dir, log, Migrations()[:1])
-	if err := exec(old, fmt.Sprintf(insert, "", 1, "")); err != nil {
+	db := openStore(t, dir, log, Migrations()[:1])
+	upgrade := func(version int) {
+		t.Helper()
+		if err := db.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		db = openStore(t, dir, log, Migrations()[:version])
+	}
+	if err := exec(db, fmt.Sprintf(insert, "", 1, "")); err != nil {
 		t.Fatal(err)
 	}
-	if err := old.Stop(t.Context()); err != nil {
+	upgrade(3)
+	if err := exec(db, `INSERT INTO ad_records VALUES (9, -5, 6, 7, 8, 'Mika', 'mika', 'maybe', 'unsure', 'review', 'failed', 'banned', 1, 10, 'bio', 'about me')`); err != nil {
 		t.Fatal(err)
 	}
-	db := openStore(t, dir, log, Migrations())
-	var part string
-	if err := db.Read().QueryRowContext(t.Context(), `SELECT part FROM ad_records`).Scan(&part); err != nil || part != "text" {
-		t.Errorf("part of an old record = %q, %v, want text", part, err)
+	schema := `SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'ad_records' AND sql IS NOT NULL
+		UNION ALL SELECT concat_ws(' ', cid, name, type, "notnull", dflt_value, pk) FROM pragma_table_info('ad_records')`
+	before := (&fixture{t: t, db: db}).rows(schema)
+	if err := exec(db, `INSERT INTO ad_records (id, chat_id, user_id, message_id, sent_at, name, username, text, kind, source, message_state, member_state)
+		VALUES (20, 1, 2, 3, 4, '', '', '', 'ad', 'model', 'kept', 'none'); DELETE FROM ad_records WHERE id = 20`); err != nil {
+		t.Fatal(err)
 	}
-	if err := exec(db, fmt.Sprintf(insert, ", part", 2, ", 'photo'")); err == nil {
+	upgrade(len(Migrations()))
+	f := &fixture{t: t, db: db}
+	requireEqual(t, "records", f.rows(`SELECT concat_ws('|', id, chat_id, user_id, message_id, sent_at, name, username, text, kind, source,
+		message_state, member_state, dismissed, handled_by, part, bio) FROM ad_records ORDER BY id`), []string{
+		"1|1|2|1|3|||buy|ad|model|kept|none|0|0|text|", "9|-5|6|7|8|Mika|mika|maybe|unsure|review|failed|banned|1|10|bio|about me",
+	})
+	requireEqual(t, "columns and indexes", f.rows(schema), append(before, "16 edited_at INTEGER 1 0 0"))
+	if err := exec(db, fmt.Sprintf(insert, "", 2, "")); err != nil {
+		t.Fatal(err)
+	}
+	// An open page may still ask for a deleted record, which must not be someone else's by now.
+	requireEqual(t, "next ID", f.rows(`SELECT CAST(max(id) AS TEXT) FROM ad_records`), []string{"21"})
+	if err := exec(db, fmt.Sprintf(insert, ", part", 3, ", 'photo'")); err == nil {
 		t.Error("an unknown part was stored")
 	}
 }
@@ -856,7 +912,11 @@ func TestExemptionModel(t *testing.T) {
 					if random.IntN(2) == 0 {
 						text = "buy " + text
 					}
-					f.say(group, id, text)
+					if random.IntN(3) == 0 {
+						f.edit(group, user(id), 1000+step, text)
+					} else {
+						f.say(group, id, text)
+					}
 					if enabled && !p.exempt {
 						want = append(want, text)
 					}

@@ -1,6 +1,7 @@
 package ads
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -33,13 +34,14 @@ type message struct {
 	chatID, userID int64
 	id             int
 	sentAt         time.Time
+	editedAt       int64 // Unix time, or zero.
 	name, username string
 	text           string
 }
 
 func messageOf(m *models.Message) message {
 	return message{
-		chatID: m.Chat.ID, userID: m.From.ID, id: m.ID, sentAt: time.Unix(int64(m.Date), 0),
+		chatID: m.Chat.ID, userID: m.From.ID, id: m.ID, sentAt: time.Unix(int64(m.Date), 0), editedAt: int64(m.EditDate),
 		name: strings.TrimSpace(m.From.FirstName + " " + m.From.LastName), username: m.From.Username, text: textOf(m),
 	}
 }
@@ -49,6 +51,10 @@ func textOf(m *models.Message) string {
 		return m.Text
 	}
 	return m.Caption
+}
+
+func messageIn(u *models.Update) *models.Message {
+	return cmp.Or(u.Message, u.EditedMessage)
 }
 
 // isCheckable leaves out messages sent as a channel or as the group itself, which have no person to check.
