@@ -17,10 +17,14 @@ var schemaSQL string
 //go:embed part.sql
 var partSQL string
 
+//go:embed exempt.sql
+var exemptSQL string
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: feature, Version: 1, SQL: schemaSQL},
 		{Component: feature, Version: 2, SQL: partSQL},
+		{Component: feature, Version: 3, SQL: exemptSQL},
 	}
 }
 
@@ -28,6 +32,8 @@ const (
 	keepRecords       = contract.AdRetentionDays * 24 * time.Hour
 	maxRecordsPerChat = 2000
 	maxRecordRunes    = 1000
+	// A name that gets every message of its sender recorded is recorded once in this time.
+	sameNamePeriod = 24 * time.Hour
 )
 
 type messageState string
@@ -48,6 +54,7 @@ const (
 
 type record struct {
 	message
+	bio    string
 	kind   kind
 	part   classifier.Part
 	source source
@@ -66,9 +73,9 @@ func insertRecord(r record, valid func() bool) store.Op {
 			return nil
 		}
 		if _, err := tx.Exec(`INSERT INTO ad_records
-			(chat_id, user_id, message_id, sent_at, name, username, text, kind, part, source, message_state, member_state)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
-			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.name, r.username, truncate(r.text, maxRecordRunes),
+			(chat_id, user_id, message_id, sent_at, name, username, bio, text, kind, part, source, message_state, member_state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
+			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.name, r.username, r.bio, truncate(r.text, maxRecordRunes),
 			string(r.kind), string(r.part), string(r.source), string(r.handled.message), string(r.handled.member)); err != nil {
 			return fmt.Errorf("insert ad record: %w", err)
 		}

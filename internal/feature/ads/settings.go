@@ -19,11 +19,10 @@ const (
 )
 
 type adSettings struct {
-	Enabled  bool   `json:"enabled"`
-	Messages int    `json:"messages"`
-	OnAd     string `json:"on_ad"`
-	OnAdult  string `json:"on_adult"`
-	Review   bool   `json:"review"`
+	Enabled bool   `json:"enabled"`
+	OnAd    string `json:"on_ad"`
+	OnAdult string `json:"on_adult"`
+	Review  bool   `json:"review"`
 }
 
 func (s adSettings) actionFor(k kind) string {
@@ -49,9 +48,6 @@ func registerSettings(r *settings.Registry) *settings.Handle[adSettings] {
 		Fields: []settings.Field{{
 			Key: "enabled", Type: settings.FieldBool, Group: "scope", Label: prefix + "enabled", Help: prefix + "enabled_help",
 			Default: json.RawMessage(`false`),
-		}, {
-			Key: "messages", Type: settings.FieldInt, Group: "scope", Label: prefix + "messages", Help: prefix + "messages_help",
-			Default: json.RawMessage(`3`), Min: new(int64(1)), Max: new(int64(20)),
 		}, {
 			Key: "on_ad", Type: settings.FieldEnum, Group: "handling", Label: prefix + "on_ad", Help: prefix + "on_ad_help",
 			Default: json.RawMessage(`"record"`), Options: options(recordOnly, deleteMessage, banSender),

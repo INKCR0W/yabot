@@ -256,8 +256,8 @@ func TestRequestsTimeOut(t *testing.T) {
 
 func TestResultFieldNames(t *testing.T) {
 	// The Mini App reads the same names.
-	raw, err := json.Marshal(Result{Ad: Yes, AdScore: 0.5, Part: Bio, Adult: true, AdultScore: 0.25, Model: "m"})
-	if want := `{"ad":"yes","ad_score":0.5,"part":"bio","adult":true,"adult_score":0.25,"model":"m"}`; err != nil || string(raw) != want {
+	raw, err := json.Marshal(Result{Ad: Yes, AdScore: 0.5, Part: Bio, Adult: true, AdultScore: 0.25, Profile: true, Model: "m"})
+	if want := `{"ad":"yes","ad_score":0.5,"part":"bio","adult":true,"adult_score":0.25,"profile":true,"model":"m"}`; err != nil || string(raw) != want {
 		t.Errorf("Result = %s, %v; want %s", raw, err, want)
 	}
 }

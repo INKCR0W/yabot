@@ -131,6 +131,7 @@ type fakeClassifier struct {
 	reviews   checkpoint
 	mu        sync.Mutex
 	checked   []string
+	messages  []string // Like checked, with the name and the bio.
 	reviewed  []string
 	review    classifier.Verdict
 	part      classifier.Part // Of reviews, instead of the text.
@@ -141,15 +142,16 @@ func (c *fakeClassifier) Check(ctx context.Context, m classifier.Message) (class
 	text := m.Text
 	c.mu.Lock()
 	c.checked = append(c.checked, text)
+	c.messages = append(c.messages, m.Text+"|"+m.Name+"|"+m.Bio)
 	c.mu.Unlock()
 	if err := c.checks.wait(ctx); err != nil {
 		return classifier.Result{}, err
 	}
-	result := classifier.Result{Ad: classifier.No, Adult: strings.Contains(text, "nsfw"), Model: "test"}
+	result := classifier.Result{Ad: classifier.No, Adult: strings.Contains(text, "nsfw"), Profile: strings.Contains(text, "my bio"), Model: "test"}
 	switch {
 	case strings.Contains(text, "panic"):
 		panic(text)
-	case strings.Contains(text, "broken"):
+	case strings.Contains(text, "broken"), m.Bio == "broken":
 		return classifier.Result{}, fmt.Errorf("classifier /v1/check: status 500")
 	case strings.Contains(text, "buy"):
 		result.Ad, result.Part = classifier.Yes, classifier.Text
@@ -510,10 +512,27 @@ func (f *fixture) change(chatID int64, before, after models.ChatMember) {
 func (f *fixture) join(chatID, userID int64)  { f.change(chatID, outside(userID), member(userID)) }
 func (f *fixture) leave(chatID, userID int64) { f.change(chatID, member(userID), outside(userID)) }
 
+// exempt does what calling a record of the sender harmless does.
+func (f *fixture) exempt(chatID, userID int64) {
+	f.t.Helper()
+	k := keyOf(chatID, userID)
+	if err := f.ads.submit(f.t.Context(), k, func(_ context.Context, sh *dispatch.Shard) { f.ads.exempt(sh, k) }); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f *fixture) say(chatID, userID int64, text string) {
 	f.nextID++
 	f.accept(&models.Update{Message: &models.Message{
 		ID: f.nextID, Chat: models.Chat{ID: chatID, Type: models.ChatTypeSupergroup}, From: user(userID), Date: int(f.clock.Now().Unix()), Text: text,
+	}})
+}
+
+func (f *fixture) sayAs(chatID, userID int64, firstName, text string) {
+	f.nextID++
+	f.accept(&models.Update{Message: &models.Message{
+		ID: f.nextID, Chat: models.Chat{ID: chatID, Type: models.ChatTypeSupergroup}, From: &models.User{ID: userID, FirstName: firstName},
+		Date: int(f.clock.Now().Unix()), Text: text,
 	}})
 }
 

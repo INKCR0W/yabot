@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/a0love/yabot/internal/platform/classifier"
 	"github.com/a0love/yabot/internal/tenant/contract"
 	"github.com/a0love/yabot/internal/tenant/recordlist"
 )
@@ -59,6 +60,19 @@ func (a *Ads) AdRecord(ctx context.Context, chatID, id int64) (contract.AdRecord
 		return contract.AdRecord{}, false, nil
 	}
 	return record, err == nil, err
+}
+
+// repeatsName reports whether r only says again that its sender has this name. What was done to a message is always recorded.
+func (a *Ads) repeatsName(ctx context.Context, r record) (repeats bool) {
+	if r.part != classifier.Name || r.handled != (handled{messageKept, memberUntouched}) {
+		return false
+	}
+	if err := a.deps.Store.Read().QueryRowContext(context.WithoutCancel(ctx), `SELECT EXISTS (SELECT 1 FROM ad_records INDEXED BY ad_records_user
+		WHERE user_id = ? AND chat_id = ? AND name = ? AND kind = ? AND part = ? AND sent_at > ?)`,
+		r.userID, r.chatID, r.name, string(r.kind), string(r.part), r.sentAt.Add(-sameNamePeriod).Unix()).Scan(&repeats); err != nil {
+		a.deps.Log.Warn("earlier ad records could not be read", "chat_id", r.chatID, "error", err)
+	}
+	return repeats
 }
 
 func (a *Ads) AdsToday(ctx context.Context, chatID int64) (count int64, err error) {

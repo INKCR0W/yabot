@@ -9,7 +9,7 @@ export const policy = {
     ],
     scope: {
       heading: "服务范围",
-      body: "YaBot 是 Telegram 群管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 加入的频道，“群主”包括频道创建者。YaBot 不为频道提供管理功能，也不会因频道向其创建者发送提示或公告。频道创建者将 YaBot 移出频道后，频道数据按移出群的规则删除。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息。它处理发给它的命令，并在群主启用广告拦截的群里检查每个人的前几条消息（见“广告拦截”），不使用也不保存其他消息内容。YaBot 也会收到群成员变化的通知（包括成员的进出和身份变化），用来发现管理员或群主的变动，以及在有人进群或离群后重新开始广告拦截的检查，不保存通知内容。",
+      body: "YaBot 是 Telegram 群管理机器人，提供入群验证、群设置和名单管理。本政策中的“群”包括 YaBot 加入的频道，“群主”包括频道创建者。YaBot 不为频道提供管理功能，也不会因频道向其创建者发送提示或公告。频道创建者将 YaBot 移出频道后，频道数据按移出群的规则删除。本政策适用于运营者通过 YaBot 机器人及其 Telegram Mini App 处理的数据。Telegram 自行处理其平台上的账号、群聊和私信数据，这些数据由 Telegram 管理。YaBot 会收到所在群聊的消息。它处理发给它的命令，并在群主启用广告拦截的群里检查每一条带文字的消息（见“广告拦截”），不使用也不保存其他消息内容。YaBot 也会收到群成员变化的通知（包括成员的进出和身份变化），用来发现管理员或群主的变动，以及在被标为“不是广告”的人进群或离群后，重新检查其消息（见“广告拦截”），不保存通知内容。",
     },
     verification: {
       heading: "Cloudflare Turnstile 人机验证",
@@ -24,10 +24,10 @@ export const policy = {
     adBlocking: {
       heading: "广告拦截",
       paragraphs: [
-        "运营者接入了判断服务时，群主可以启用广告拦截，默认关闭。启用后，YaBot 检查每个人在群里的前几条带文字的消息，默认 3 条，群主可设为 1 至 20 条，查够条数后不再检查此人，判为广告或不允许的成人内容的消息不算在内。离开后再进群会重新检查。YaBot 重启后，还没查够的人重新计数。机器人的消息不检查。结果不正常时，YaBot 会先向 Telegram 查询发送者在本群的身份，管理员的消息不保存、不处理。",
-        "检查时，YaBot 会向 Telegram 查询发送者的个人简介，连同消息正文和发送者的名字，先由运营者自己服务器上的程序判断。名字或简介有问题时，即使消息正常，也可能判为广告或拿不准。这个程序拿不准时，YaBot 把消息正文、发送者的名字和简介发给运营者选用的第三方 AI 服务，用来判断是不是广告或成人内容。简介不保存。这些内容按原文发送（过长时只发送开头部分），其中的手机号、证件号等不会遮住。第三方 AI 服务如何处理收到的内容，以其自己的政策为准。群主可以关闭这一步。",
-        "判断结果由程序自动得出，可能有误。群主可以设置为只记录、自动删除消息，或自动删除消息并封禁发送者（加入本群黑名单并移出群）。被记录的消息可能会用于训练判断程序（见“删除的限制”）。",
-        "群主也可以让 YaBot 在入群验证通过后检查申请人，默认关闭，与上面的广告拦截分开设置。启用后，YaBot 向 Telegram 查询申请人当时的名字和个人简介，用同样的方式判断：先由运营者自己服务器上的程序判断，拿不准时发给第三方 AI 服务。判为广告的申请按群主的设置交由管理员审核或拒绝，申请记录里注明是名字还是简介的问题。简介不保存。",
+        "运营者接入了判断服务时，群主可以启用广告拦截，默认关闭。启用后，YaBot 检查群里每一条带文字的消息，但不检查机器人的消息，也不检查以频道或群的身份发送的消息。某人的记录被标为“不是广告”后，YaBot 不再检查此人在本群的消息，直到其离群、重新进群，或有人在广告记录里对其选择删除消息或封禁。结果不正常时，YaBot 会先向 Telegram 查询发送者在本群的身份，管理员的消息不保存、不处理。",
+        "检查时，消息正文和发送者的名字先由运营者自己服务器上的程序判断。如果消息让人去看发送者的个人简介，而消息还没有被判为广告，YaBot 会向 Telegram 查询简介，再把三样一起判断一次。名字或简介有问题时，即使消息正常，也可能判为广告或拿不准。这个程序拿不准时，YaBot 把消息正文和发送者的名字发给运营者选用的第三方 AI 服务，用来判断是不是广告或成人内容。这次检查查询过简介的，简介也一起发送。这些内容按原文发送（过长时只发送开头部分），其中的手机号、证件号等不会遮住。第三方 AI 服务如何处理收到的内容，以其自己的政策为准。群主可以关闭 AI 复核，关闭后群消息不再发给第三方。为了减少发送次数，运营者自己服务器上的程序可能会在内存里记住 AI 服务给名字和简介打的分，最多 24 小时。它只保存由名字和简介算出的一串数字，不保存原文。",
+        "判断结果由程序自动得出，可能有误。群主可以设置为只记录、自动删除消息，或自动删除消息并封禁发送者（加入本群黑名单并移出群）。记录的内容（包括发送者的名字和简介）可能会用于训练判断程序（见“删除的限制”）。",
+        "群主也可以让 YaBot 在入群验证通过后检查申请人，默认关闭，与上面的广告拦截分开设置。启用后，YaBot 向 Telegram 查询申请人当时的名字和个人简介，两样都检查：先由运营者自己服务器上的程序判断，拿不准时发给第三方 AI 服务。关闭上面的 AI 复核不影响这项检查。判为广告的申请按群主的设置交由管理员审核或拒绝，申请记录里注明是名字还是简介的问题。向 Telegram 查询失败时，用申请时的名字判断。简介不保存。",
       ],
     },
     retention: {
@@ -44,7 +44,7 @@ export const policy = {
         },
         {
           heading: "广告拦截记录",
-          body: "被判为广告、拿不准，或属于群主不允许的成人内容的消息会留下记录：消息正文（最多 1000 字）、群和发送者的 Telegram ID、发送者当时的名字和用户名、消息 ID、发送时间、判断结果、处理情况，以及最后手动处理的人的 Telegram ID，供群主和获授权管理本群的人查看。保存 7 天，每个群最多 2000 条，超出时先删除最早的。判为正常的消息不保存。打开某条记录时，YaBot 会像申请人详情一样向 Telegram 实时查询发送者的资料，以及处理人的名字，不保存。为了知道谁不用再检查，YaBot 保存已通过检查的人的 Telegram ID 和所在的群，在其离群、重新进群或删除个人数据时删除。如果离群时还有消息正在检查，这条记录可能保留到其重新进群、删除个人数据或群数据被清除。",
+          body: "被判为广告、拿不准，或属于群主不允许的成人内容的消息会留下记录：消息正文（最多 1000 字）、群和发送者的 Telegram ID、发送者当时的名字和用户名、消息 ID、发送时间、判断结果、处理情况，以及最后手动处理的人的 Telegram ID，供群主和获授权管理本群的人查看。记录里还保存发送者当时的个人简介，只用于训练判断程序，不在 Mini App 里显示。记录保存 7 天，每个群最多 2000 条，超出时先删除最早的。判为正常的消息不保存。如果只是名字有问题，而且没有尝试删除或封禁，同一个人用同一个名字、得到同样的结果时，每个群 24 小时内只记一条。简介在检查或留下记录时向 Telegram 查询，查不到就留空。打开某条记录时，YaBot 会像申请人详情一样向 Telegram 实时查询发送者的资料，以及处理人的名字，不保存。为了知道谁不用再检查，YaBot 保存被标为“不是广告”的人的 Telegram ID 和所在的群，在其离群、重新进群、有人在广告记录里对其选择删除消息或封禁、删除个人数据、群数据被清除，或运营者停用判断服务时删除。如果标记时此人已经不在群里（例如已被封禁移出），会保留到上述其他情况发生。",
         },
         {
           heading: "私信验证",
@@ -82,7 +82,7 @@ export const policy = {
           body: "用于诊断和运行维护，可能包含 Telegram 用户 ID、群 ID、私聊 ID，以及相关操作和结果，例如入群申请的处理结果与原因、设置页的访问与权限判定、请求失败的原因。保留期由运营者在宿主机上设置，部署手册建议 30 天。",
         },
       ],
-      details: "除申请人和广告拦截记录中的发送者当时的名字和用户名随记录保存外，YaBot 不把原始 Telegram 登录数据、Turnstile 验证令牌、用户 IP 地址、个人简介、头像、用户名字、Telegram 用户名或把机器人加入群的人的身份写入业务数据库。名单、没有保存名字的旧申请记录或申请人详情需要显示名字或资料时，YaBot 按需向 Telegram 查询，服务端不缓存查到的资料。名字和用户名不写入日志。把机器人加入群的人的 Telegram 语言代码只用于选择当次引导消息的语言。YaBot 的 HTTP 服务访问日志不记录客户端 IP，YaBot 会在内存中用 IP 限制请求频率。",
+      details: "除申请人当时的名字和用户名，以及广告拦截记录中发送者当时的名字、用户名和个人简介随记录保存外，YaBot 不把原始 Telegram 登录数据、Turnstile 验证令牌、用户 IP 地址、个人简介、头像、用户名字、Telegram 用户名或把机器人加入群的人的身份写入业务数据库。名单、没有保存名字的旧申请记录或申请人详情需要显示名字或资料时，YaBot 按需向 Telegram 查询，服务端不缓存查到的资料。名字、用户名和个人简介不写入日志。把机器人加入群的人的 Telegram 语言代码只用于选择当次引导消息的语言。YaBot 的 HTTP 服务访问日志不记录客户端 IP，YaBot 会在内存中用 IP 限制请求频率。",
     },
     deletion: {
       heading: "删除数据",
@@ -91,7 +91,7 @@ export const policy = {
           { strong: "删除个人数据。" },
           " 在 Telegram 打开与 YaBot 的私聊，点击 ",
           { strong: "Settings" },
-          "，进入“我的数据”，选择“删除我的数据”并确认。YaBot 删除你已有的入群验证会话、申请记录、广告拦截记录、通过检查的记录和个人语言偏好，匿名化设置审计中的操作者身份，清除广告拦截记录中的处理人 ID，清空群设置中的更新者 ID 和群信息中的群主 ID，并把你从保存的管理员名单中移除。验证会取消，尚未提交审批决定的申请留给群管理员处理。已提交的决定仍可能由 Telegram 执行。若你提交的群删除请求仍在等待 YaBot 退群，该请求也会撤销。新的入群申请可以产生新的记录。删除后，你在启用了广告拦截的群里再发言时会重新检查。个人删除不影响黑名单、命令白名单、管理白名单或实例配置中的维护者 ID。",
+          "，进入“我的数据”，选择“删除我的数据”并确认。YaBot 删除你已有的入群验证会话、申请记录、广告拦截记录、广告拦截的免检标记和个人语言偏好，匿名化设置审计中的操作者身份，清除广告拦截记录中的处理人 ID，清空群设置中的更新者 ID 和群信息中的群主 ID，并把你从保存的管理员名单中移除。验证会取消，尚未提交审批决定的申请留给群管理员处理。已提交的决定仍可能由 Telegram 执行。若你提交的群删除请求仍在等待 YaBot 退群，该请求也会撤销。新的入群申请可以产生新的记录。删除后，你在启用了广告拦截的群里的消息照常检查，之前被标为“不是广告”也一样。个人删除不影响黑名单、命令白名单、管理白名单或实例配置中的维护者 ID。",
         ],
         [
           { strong: "重新记录群主身份。" },
@@ -109,7 +109,7 @@ export const policy = {
       heading: "删除的限制",
       items: [
         "删除个人或群数据不影响服务日志。日志按运营者配置的保留期清理。",
-        "运营者可能会从广告拦截记录中另外保存消息，用于训练判断程序。这些副本不受 7 天期限限制，删除个人或群数据时不会一并删除。",
+        "运营者可能会从广告拦截记录中另外保存消息和发送者的名字、用户名与个人简介，用于训练判断程序。这些副本不受 7 天期限限制，删除个人或群数据时不会一并删除。",
         "灾难恢复或版本升级回滚时，从快照恢复数据库会带回快照之后已删除的数据。YaBot 无法自动重做快照之后发生的删除。恢复时被替换下来的旧数据库由运营者核对恢复结果后删除。",
         "若你在快照之后删除过个人数据，恢复后需要重新删除。若恢复带回了已删除的群数据且 YaBot 已不在该群，YaBot 核实退群状态后，该群将从管理入口移除。后台通常按退群后的保留期（默认 30 天）清理该群的数据。",
         "断电可能使最后提交的删除回滚。",
@@ -127,7 +127,7 @@ export const policy = {
     ],
     scope: {
       heading: "Scope",
-      body: "YaBot manages Telegram groups, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels that YaBot has joined, and “group owner” includes channel creators. YaBot provides no management features for channels and sends their creators no notices or announcements about them. After a channel creator removes YaBot, the channel's data is deleted under the same rules as for a group. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages. It processes commands addressed to it and, in groups whose owner has turned on ad blocking, checks the first few messages of each person (see “Ad blocking”). It neither uses nor stores the contents of other messages. YaBot also receives notices of membership changes, such as people joining, leaving, or changing role. It uses them to detect changes of admins or the owner, and to start the ad blocking checks over after someone joins or leaves. It does not store the notices.",
+      body: "YaBot manages Telegram groups, verifies join requests, and provides group settings and list management. In this policy, “group” includes channels that YaBot has joined, and “group owner” includes channel creators. YaBot provides no management features for channels and sends their creators no notices or announcements about them. After a channel creator removes YaBot, the channel's data is deleted under the same rules as for a group. This policy covers data the operator processes through the YaBot bot and its Telegram Mini App. Telegram handles its own platform data, including accounts, group chats, and private messages. YaBot receives group chat messages. It processes commands addressed to it and, in groups whose owner has turned on ad blocking, checks every message with text (see “Ad blocking”). It neither uses nor stores the contents of other messages. YaBot also receives notices of membership changes, such as people joining, leaving, or changing role. It uses them to detect changes of admins or the owner, and, once someone marked “Not an ad” joins or leaves, to check their messages again (see “Ad blocking”). It does not store the notices.",
     },
     verification: {
       heading: "Cloudflare Turnstile verification",
@@ -142,10 +142,10 @@ export const policy = {
     adBlocking: {
       heading: "Ad blocking",
       paragraphs: [
-        "If the operator has connected a classifier service, group owners can turn on ad blocking. It is off by default. When it is on, YaBot checks the first few messages with text that each person sends in the group: 3 by default, or 1–20 as set by the owner. After that many, the person is no longer checked. Messages judged to be ads, or adult content that the owner does not allow, do not count toward the number. Checks start over when someone leaves and joins again. After YaBot restarts, the count starts over for people who have not reached the number. Messages from bots are not checked. Unless the result is normal, YaBot first asks Telegram for the sender’s role in the group. Messages from admins are neither stored nor acted on.",
-        "For each check, YaBot looks up the sender’s bio from Telegram. The message text and the sender’s name and bio are first judged by a program on the operator’s own server. A problem in the name or bio can make a normal message count as an ad or as unsure. If that program is unsure, YaBot sends the message text and the sender’s name and bio to a third-party AI service chosen by the operator, to decide whether they contain an ad or adult content. YaBot does not store the bio. These texts are sent as written, with only the beginning of long texts, and phone numbers, ID numbers and the like are not masked. How the AI service handles what it receives is governed by its own policy. Group owners can turn this step off.",
-        "The results are produced automatically and can be wrong. The owner can choose to only record the message, to delete it automatically, or to delete it and ban the sender automatically, which adds them to the group’s blacklist and removes them from the group. Recorded messages may be used to train the program (see “Limits on deletion”).",
-        "Group owners can also have YaBot check applicants once they pass join verification. This is off by default and set separately from the ad blocking above. When it is on, YaBot looks up the applicant’s current name and bio from Telegram and judges them the same way: first by the program on the operator’s own server, then by the third-party AI service if that program is unsure. If they are judged to be an ad, the request is left to the group’s admins or declined, as set by the owner, and the join request record says whether it was the name or the bio. YaBot does not store the bio.",
+        "If the operator has connected a classifier service, group owners can turn on ad blocking. It is off by default. When it is on, YaBot checks every message with text in the group, except messages from bots and messages sent as a channel or as the group. Once someone’s record is marked “Not an ad”, YaBot no longer checks that person’s messages in that group until they leave, join again, or someone chooses to delete their message or ban them in the ad records. Unless the result is normal, YaBot first asks Telegram for the sender’s role in the group. Messages from admins are neither stored nor acted on.",
+        "The message text and the sender’s name are first judged by a program on the operator’s own server. If the message sends its readers to the sender’s bio and has not been judged an ad yet, YaBot looks up the bio from Telegram and has all three judged again. A problem in the name or bio can make a normal message count as an ad or as unsure. If that program is unsure, YaBot sends the message text and the sender’s name to a third-party AI service chosen by the operator, to decide whether they contain an ad or adult content. If the bio was looked up for this check, it is sent too. These texts are sent as written, with only the beginning of long texts, and phone numbers, ID numbers and the like are not masked. How the AI service handles what it receives is governed by its own policy. Group owners can turn AI reviews off; group messages are then no longer sent to the third party. To send less, the program on the operator’s own server may remember in memory how the AI service scored a name or bio, for up to 24 hours. It keeps only a number computed from the name or bio, not the text itself.",
+        "The results are produced automatically and can be wrong. The owner can choose to only record the message, to delete it automatically, or to delete it and ban the sender automatically, which adds them to the group’s blacklist and removes them from the group. What is recorded, including the sender’s name and bio, may be used to train the program (see “Limits on deletion”).",
+        "Group owners can also have YaBot check applicants once they pass join verification. This is off by default and set separately from the ad blocking above. When it is on, YaBot looks up the applicant’s current name and bio from Telegram and checks both: first with the program on the operator’s own server, then with the third-party AI service if that program is unsure. Turning off AI reviews above does not affect this check. If they are judged to be an ad, the request is left to the group’s admins or declined, as set by the owner, and the join request record says whether it was the name or the bio. If the lookup fails, YaBot uses the name from the join request. YaBot does not store the bio.",
       ],
     },
     retention: {
@@ -162,7 +162,7 @@ export const policy = {
         },
         {
           heading: "Ad blocking records",
-          body: "A message judged to be an ad, one the check is unsure about, or adult content that the owner does not allow leaves a record: the message text (up to 1,000 characters), the group and sender’s Telegram IDs, the sender’s name and username at the time, the message ID, the time it was sent, the result, what was done about it, and the Telegram ID of the last person who acted on it by hand. The group owner and people authorized to manage the group can view the records. They are kept for 7 days, with at most 2,000 per group; beyond that, the oldest are deleted first. Messages judged normal are not stored. When someone opens a record, YaBot looks up the sender’s profile, as it does for applicant details, and the name of the person who acted on it from Telegram. It does not store them. To know who no longer needs checking, YaBot stores the Telegram IDs of people who have passed and the group they passed in. This is deleted when they leave, join again, or delete their personal data. If a message was still being checked when they left, it may remain until they join again, delete their personal data, or the group’s data is cleared.",
+          body: "A message judged to be an ad, one the check is unsure about, or adult content that the owner does not allow leaves a record: the message text (up to 1,000 characters), the group and sender’s Telegram IDs, the sender’s name and username at the time, the message ID, the time it was sent, the result, what was done about it, and the Telegram ID of the last person who acted on it by hand. The group owner and people authorized to manage the group can view the records. The record also keeps the sender’s bio at the time. It is used only to train the classifier program and is not shown in the Mini App. Records are kept for 7 days, with at most 2,000 per group; beyond that, the oldest are deleted first. Messages judged normal are not stored. When only the name was the problem and no deletion or ban was attempted, the same name of the same person with the same result is recorded once per group within 24 hours. The bio is looked up from Telegram during the check or when the record is made, and left empty if that fails. When someone opens a record, YaBot looks up the sender’s profile, as it does for applicant details, and the name of the person who acted on it from Telegram. It does not store them. To know who no longer needs checking, YaBot stores the Telegram IDs of people marked “Not an ad” and the group they were marked in. This is deleted when they leave or join again, when someone chooses to delete their message or ban them in the ad records, when they delete their personal data, when the group’s data is cleared, or when the operator turns the classifier service off. If they had already left the group when marked, for example after a ban, it stays until one of the other cases happens.",
         },
         {
           heading: "Private chat verification",
@@ -209,7 +209,7 @@ export const policy = {
           body: "Logs help diagnose problems and run the service. They may contain Telegram user IDs, group IDs, private chat IDs, and related actions and outcomes, such as join request outcomes and reasons, settings page access and authorization decisions, and reasons for request failures. The operator configures retention on the host. The deployment guide recommends 30 days.",
         },
       ],
-      details: "Apart from the names and usernames of applicants and of senders in ad blocking records, which are saved with those records, YaBot does not write raw Telegram login data, Turnstile tokens, user IP addresses, bios, profile photos, display names, Telegram usernames, or the identity of the person who added the bot to a group to its database. When a list, an older application record without a saved name or an applicant’s details need a name or profile, YaBot looks it up from Telegram as needed and does not cache the result on the server. Names and usernames are not written to logs. YaBot uses the Telegram language code of the person who added the bot only to choose the language of that onboarding message. YaBot’s HTTP access logs omit client IP addresses. YaBot uses IP addresses in memory to rate-limit requests.",
+      details: "Apart from the names and usernames of applicants and the names, usernames, and bios of senders in ad blocking records, which are saved with those records, YaBot does not write raw Telegram login data, Turnstile tokens, user IP addresses, bios, profile photos, display names, Telegram usernames, or the identity of the person who added the bot to a group to its database. When a list, an older application record without a saved name or an applicant’s details need a name or profile, YaBot looks it up from Telegram as needed and does not cache the result on the server. Names, usernames, and bios are not written to logs. YaBot uses the Telegram language code of the person who added the bot only to choose the language of that onboarding message. YaBot’s HTTP access logs omit client IP addresses. YaBot uses IP addresses in memory to rate-limit requests.",
     },
     deletion: {
       heading: "Deleting data",
@@ -218,7 +218,7 @@ export const policy = {
           { strong: "Delete your personal data." },
           " Open a private chat with YaBot in Telegram and tap ",
           { strong: "Settings" },
-          ". Open “My data,” select “Delete my data,” and confirm. YaBot deletes your existing verification sessions, application records, ad blocking records, records of passed checks, and personal language preference, anonymizes your identity in settings audit entries, clears your ID as the person who acted on ad blocking records, clears your updater ID from group settings and your owner ID from group information, and removes you from stored lists of admins. YaBot cancels verification and leaves join requests for group administrators to handle if no decision has been submitted. Telegram may still act on decisions already submitted. If YaBot has yet to leave a group in response to a deletion request you submitted, personal deletion also cancels that request. New applications can create new records. After deletion, YaBot checks you again when you next write in a group that uses ad blocking. Personal deletion leaves blacklists, command allowlists, access allowlists, and maintainer IDs in the instance configuration in place.",
+          ". Open “My data,” select “Delete my data,” and confirm. YaBot deletes your existing verification sessions, application records, ad blocking records, exemptions from ad blocking, and personal language preference, anonymizes your identity in settings audit entries, clears your ID as the person who acted on ad blocking records, clears your updater ID from group settings and your owner ID from group information, and removes you from stored lists of admins. YaBot cancels verification and leaves join requests for group administrators to handle if no decision has been submitted. Telegram may still act on decisions already submitted. If YaBot has yet to leave a group in response to a deletion request you submitted, personal deletion also cancels that request. New applications can create new records. After deletion, your messages in groups that use ad blocking are checked as usual, even if you had been marked “Not an ad”. Personal deletion leaves blacklists, command allowlists, access allowlists, and maintainer IDs in the instance configuration in place.",
         ],
         [
           { strong: "When your owner identity is saved again." },
@@ -236,7 +236,7 @@ export const policy = {
       heading: "Limits on deletion",
       items: [
         "Deleting personal or group data does not clear service logs. Logs expire under the operator’s retention settings.",
-        "The operator may save copies of messages from ad blocking records to train the classifier program. The 7-day limit does not apply to these copies, and deleting personal or group data does not delete them.",
+        "The operator may save copies of messages from ad blocking records, with the sender’s name, username, and bio, to train the classifier program. The 7-day limit does not apply to these copies, and deleting personal or group data does not delete them.",
         "Restoring the database from a snapshot for disaster recovery or rollback after a version upgrade brings back data deleted after the snapshot was taken. YaBot cannot automatically repeat deletions made after that snapshot. The operator deletes the old database after verifying the restore.",
         "If you deleted personal data after the snapshot was taken, you need to delete it again after the restore. If the restore brings back deleted group data and YaBot is already out of the group, the group is removed from the management interface once YaBot confirms it is out. A background task normally clears the group’s data under the retention period for groups YaBot has left, which defaults to 30 days.",
         "A power outage can roll back the most recently committed deletion.",

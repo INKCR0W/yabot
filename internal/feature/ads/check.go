@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/go-telegram/bot/models"
@@ -50,7 +51,7 @@ type job struct {
 
 func (a *Ads) handleMessage(_ context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
 	k := keyOf(u.Message.Chat.ID, u.Message.From.ID)
-	if a.shards.Get(sh)[k] == passed {
+	if a.isExempt(sh, k) {
 		return
 	}
 	chat, _ := a.deps.Chats.State(k.A)
@@ -68,7 +69,7 @@ func (a *Ads) handleMessage(_ context.Context, sh *dispatch.Shard, u *models.Upd
 func (a *Ads) start(sh *dispatch.Shard, k dispatch.Key, j job) {
 	cfg := a.settings.Get(k.A)
 	// Things may have changed while the message waited behind earlier ones of the same member.
-	if !cfg.Enabled || a.shards.Get(sh)[k] == passed {
+	if !cfg.Enabled || a.isExempt(sh, k) {
 		return
 	}
 	if !a.begin() {
@@ -83,20 +84,14 @@ func (a *Ads) start(sh *dispatch.Shard, k dispatch.Key, j job) {
 	}
 	sh.Hold(k)
 	go func() {
-		progress := 0
 		defer a.end()
-		defer ticket.Complete(func(_ context.Context, sh *dispatch.Shard) {
-			if progress > 0 && a.isCurrent(j) {
-				a.advance(sh, k, progress)
-			}
-			sh.Release(k)
-		})
+		defer ticket.Complete(func(_ context.Context, sh *dispatch.Shard) { sh.Release(k) })
 		defer func() {
 			if value := recover(); value != nil {
 				a.deps.Log.Error(fmt.Sprintf("ad check panicked (%T)\n%s", value, debug.Stack()), "chat_id", k.A)
 			}
 		}()
-		progress = a.check(j, cfg)
+		a.check(j, cfg)
 	}()
 }
 
@@ -118,29 +113,34 @@ func (a *Ads) end() {
 	a.checks.Done()
 }
 
-// check returns how far the message brings its sender toward passing. Advertisements bring nothing: otherwise a few of
-// them would end the checks while they are only recorded or deleted.
-func (a *Ads) check(j job, cfg adSettings) int {
+func (a *Ads) check(j job, cfg adSettings) {
 	ctx, cancel := context.WithTimeout(a.ctx, checkTimeout)
 	defer cancel()
-	m := classifier.Message{Text: j.text, Name: j.name, Bio: a.bio(ctx, j.userID)}
-	result, err := a.deps.Classifier.Check(ctx, m)
-	if err != nil {
-		a.failed(ctx, "check", err)
-		return 0
+	bio := sync.OnceValue(func() string { return a.bio(ctx, j.userID) })
+	m := classifier.Message{Text: j.text, Name: j.name}
+	result, ok := a.ask(ctx, m)
+	if !ok {
+		return
 	}
-	a.deps.ServiceResult("ad_check", true)
+	// Readers see the text and the name. They open the bio only when the text sends them there.
+	if result.Profile && result.Ad != classifier.Yes {
+		if m.Bio = bio(); m.Bio != "" {
+			if withBio, ok := a.ask(ctx, m); ok {
+				result = withBio
+			}
+		}
+	}
 	by := byModel
 	if kindOf(result, cfg) != normal {
 		// A message does not tell whether its sender is an administrator.
 		member, err := a.deps.Members.Member(ctx, j.userID, j.chatID)
 		if err != nil {
 			a.countOutcome("check", "unknown_sender")
-			return 0
+			return
 		}
 		if member.Admin {
 			a.countOutcome("check", "admin")
-			return passed
+			return
 		}
 		if result.Ad == classifier.Unsure && cfg.Review {
 			reviewed, err := a.deps.Classifier.Review(ctx, m, func() bool {
@@ -159,18 +159,28 @@ func (a *Ads) check(j job, cfg adSettings) int {
 	}
 	found := kindOf(result, cfg)
 	a.countOutcome("check", string(found))
-	if found != normal {
-		done := a.act(j, found)
-		part := classifier.Text
-		if found != adult {
-			part = result.Part
-		}
-		a.record(j, found, part, by, done)
+	if found == normal {
+		return
 	}
-	if found == normal || found == unsure {
-		return 1
+	r := record{message: j.message, kind: found, part: classifier.Text, source: by, handled: a.act(j, found)}
+	if found != adult {
+		r.part = result.Part
 	}
-	return 0
+	if a.repeatsName(ctx, r) {
+		return
+	}
+	r.bio = bio()
+	a.record(j, r)
+}
+
+func (a *Ads) ask(ctx context.Context, m classifier.Message) (classifier.Result, bool) {
+	result, err := a.deps.Classifier.Check(ctx, m)
+	if err != nil {
+		a.failed(ctx, "check", err)
+		return classifier.Result{}, false
+	}
+	a.deps.ServiceResult("ad_check", true)
+	return result, true
 }
 
 func kindOf(result classifier.Result, cfg adSettings) kind {
@@ -186,7 +196,7 @@ func kindOf(result classifier.Result, cfg adSettings) kind {
 	}
 }
 
-// bio is empty when the lookup fails, which leaves the message and the name to check.
+// bio is empty when the lookup fails, which leaves the message and the name.
 func (a *Ads) bio(ctx context.Context, userID int64) string {
 	info := peerlist.LookupUser(ctx, a.deps.Sender, sender.Background, userID)
 	if info == nil {
@@ -195,13 +205,11 @@ func (a *Ads) bio(ctx context.Context, userID int64) string {
 	return info.Bio
 }
 
-func (a *Ads) record(j job, found kind, part classifier.Part, by source, done handled) {
+func (a *Ads) record(j job, r record) {
 	// What was found is recorded even if the program is stopping.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), recordTimeout)
 	defer cancel()
-	err := a.deps.Store.WriteWait(ctx, insertRecord(record{
-		message: j.message, kind: found, part: part, source: by, handled: done,
-	}, func() bool { return a.isCurrent(j) }))
+	err := a.deps.Store.WriteWait(ctx, insertRecord(r, func() bool { return a.isCurrent(j) }))
 	if err != nil {
 		a.countWriteError("records")
 		a.deps.Log.Warn("ad record may not have been written", "chat_id", j.chatID, "error", err)

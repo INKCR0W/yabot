@@ -26,6 +26,7 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 	if !found {
 		return r, "", contract.ErrNoAdRecord
 	}
+	k := keyOf(chatID, r.UserID)
 	isDeletable := a.deps.Now().Sub(r.SentAt) < deletableFor
 	switch chosen {
 	case contract.DeleteAd:
@@ -38,28 +39,25 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 		r.Message = string(a.deleteMessage(ctx, chatID, r.MessageID))
 		err = a.updateRecord(ctx, id, handler, `message_state = ?, dismissed = 0`, r.Message)
 	case contract.BanAdSender:
-		outcome, err := a.ban(ctx, chatID, chat.Type, r.UserID, valid)
-		if err != nil || outcome == moderation.TargetAdmin {
-			return r, string(outcome), err
+		outcome, banErr := a.ban(ctx, chatID, chat.Type, r.UserID, valid)
+		if banErr != nil || outcome == moderation.TargetAdmin {
+			return r, string(outcome), banErr
 		}
 		banOutcome = string(outcome)
 		if r.Message != string(messageDeleted) && isDeletable {
 			r.Message = string(a.deleteMessage(ctx, chatID, r.MessageID))
 		}
 		r.Member = string(memberStateOf(outcome))
-		if err := a.updateRecord(ctx, id, handler, `message_state = ?, member_state = ?, dismissed = 0`, r.Message, r.Member); err != nil {
-			return r, "", err
-		}
+		err = a.updateRecord(ctx, id, handler, `message_state = ?, member_state = ?, dismissed = 0`, r.Message, r.Member)
 	case contract.DismissAd:
 		// Someone who could not be removed is on the blacklist too.
 		if _, err := a.deps.Lists.Remove(ctx, peerlist.Blacklist, chatID, r.UserID, valid); err != nil {
 			return r, "", err
 		}
-		k := keyOf(chatID, r.UserID)
 		j := job{message: message{chatID: chatID, userID: r.UserID}, epoch: chat.MemberEpoch, mark: mark}
 		if err := a.submit(ctx, k, func(_ context.Context, sh *dispatch.Shard) {
 			if a.isCurrent(j) {
-				a.pass(sh, k)
+				a.exempt(sh, k)
 			}
 		}); err != nil {
 			return r, "", err
@@ -70,6 +68,11 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 		return r, "", fmt.Errorf("unknown ad action %q", chosen)
 	}
 	r.IsDismissed = chosen == contract.DismissAd
+	if !r.IsDismissed {
+		if submitErr := a.submit(ctx, k, func(_ context.Context, sh *dispatch.Shard) { a.endExemption(sh, k) }); err == nil {
+			err = submitErr
+		}
+	}
 	return r, banOutcome, err
 }
 

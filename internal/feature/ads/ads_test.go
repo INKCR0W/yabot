@@ -31,19 +31,24 @@ func requireEqual(t *testing.T, what string, got, want []string) {
 	}
 }
 
-const passedRows = `SELECT chat_id || ' ' || user_id FROM ad_passed ORDER BY chat_id, user_id`
+const exemptRows = `SELECT chat_id || ' ' || user_id FROM ad_exempt ORDER BY chat_id, user_id`
 
-func TestChecksEndAfterTheConfiguredNumber(t *testing.T) {
+func TestEveryMessageIsChecked(t *testing.T) {
 	f := newFixture(t)
 	f.classifier.review = classifier.Unsure
-	f.configure(group, `{"messages":2,"on_adult":"record"}`)
-	for _, text := range []string{"buy this", "nsfw", "broken", "one", "maybe", "too late"} {
-		f.say(group, newcomer, text)
+	want := []string{"buy this", "maybe", "broken"}
+	for i := range 40 {
+		want = append(want, fmt.Sprint("hello ", i))
 	}
-	f.settle()
-	// What is not allowed and a failed check do not count.
-	requireEqual(t, "checked", f.classifier.texts(), []string{"buy this", "nsfw", "broken", "one", "maybe"})
-	requireEqual(t, "passed", f.rows(passedRows), []string{fmt.Sprint(group, " ", newcomer)})
+	want = append(want, "buy that")
+	for _, text := range want {
+		f.say(group, newcomer, text)
+		f.settle()
+	}
+	requireEqual(t, "checked", f.classifier.texts(), want)
+	requireEqual(t, "records", f.records(), []string{
+		"7001 ad model kept none buy this", "7001 unsure review kept none maybe", "7001 ad model kept none buy that",
+	})
 }
 
 func TestEveryoneIsChecked(t *testing.T) {
@@ -56,35 +61,25 @@ func TestEveryoneIsChecked(t *testing.T) {
 	texts := f.classifier.texts()
 	slices.Sort(texts)
 	requireEqual(t, "checked", texts, []string{"a member from before", "a new member"})
-	requireEqual(t, "passed", f.rows(passedRows), nil)
 }
 
-func TestAdministratorsPassWithTheirFirstFinding(t *testing.T) {
+func TestAdministratorsAreNotReviewed(t *testing.T) {
 	f := newFixture(t)
 	f.members.set(newcomer, authz.Member{Admin: true, Present: true})
 	for _, text := range []string{"hello", "maybe", "buy"} {
 		f.say(group, newcomer, text)
 	}
 	f.settle()
-	requireEqual(t, "checked", f.classifier.texts(), []string{"hello", "maybe"})
 	requireEqual(t, "reviewed", f.classifier.reviewed, nil)
 	requireEqual(t, "records", f.records(), nil)
-	requireEqual(t, "passed", f.rows(passedRows), []string{fmt.Sprint(group, " ", newcomer)})
-}
-
-func TestAdministratorsPassWhileTheNumberIsRaised(t *testing.T) {
-	f := newFixture(t)
-	f.members.set(newcomer, authz.Member{Admin: true, Present: true})
-	release := f.held("buy")
-	f.configure(group, `{"messages":20}`)
-	release()
+	f.members.set(newcomer, authz.Member{Present: true})
+	f.say(group, newcomer, "buy, says a former administrator")
 	f.settle()
-	requireEqual(t, "passed", f.rows(passedRows), []string{fmt.Sprint(group, " ", newcomer)})
+	requireEqual(t, "records", f.records(), []string{"7001 ad model kept none buy, says a former administrator"})
 }
 
 func TestNothingIsRecordedWithoutKnowingTheSender(t *testing.T) {
 	f := newFixture(t)
-	f.configure(group, `{"messages":1}`)
 	f.members.fail(authz.ErrUnavailable)
 	f.say(group, newcomer, "buy")
 	f.say(group, newcomer, "maybe")
@@ -135,7 +130,7 @@ func TestVerdicts(t *testing.T) {
 			requireEqual(t, "records", f.rows(`SELECT kind || ' ' || source FROM ad_records`), test.want)
 			var reviewed []string
 			if test.reviewed {
-				reviewed = []string{test.text + "|Mika Lind|see my channel"}
+				reviewed = []string{test.text + "|Mika Lind|"}
 			}
 			requireEqual(t, "reviewed", f.classifier.reviewed, reviewed)
 			requireEqual(t, "reports", f.reports, append([]string{fmt.Sprintf("ad_check %t", test.text != "broken")}, test.reports...))
@@ -144,14 +139,6 @@ func TestVerdicts(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestReviewWithoutBio(t *testing.T) {
-	f := newFixture(t)
-	f.telegram.fail = true
-	f.say(group, newcomer, "maybe")
-	f.settle()
-	requireEqual(t, "reviewed", f.classifier.reviewed, []string{"maybe|Mika Lind|"})
 }
 
 func TestRecordKeepsTheMessage(t *testing.T) {
@@ -245,52 +232,50 @@ func (f *fixture) heldAt(point *checkpoint, text string, sender int64) (release 
 
 func TestMembershipIsNotHeldUpByAFullMailbox(t *testing.T) {
 	f := newFixture(t)
-	f.configure(group, `{"messages":2}`)
-	f.say(group, newcomer, "one")
-	f.settle()
-	release := f.held("two")
+	release := f.held("one")
 	for range 30 {
 		f.say(group, newcomer, "buy")
 	}
+	f.barrier()
+	f.exempt(group, newcomer)
 	f.leave(group, newcomer)
 	release()
 	f.settle()
+	requireEqual(t, "exempt", f.rows(exemptRows), nil)
 	f.say(group, newcomer, "after")
 	f.settle()
 	if texts := f.classifier.texts(); texts[len(texts)-1] != "after" {
-		t.Errorf("the checks did not start over after the departure: %q", texts)
+		t.Errorf("the sender is still exempt after the departure: %q", texts)
 	}
 	if dropped := f.counter(`yabot_ads_dropped_total{reason="sender_busy"}`); dropped != 14 {
 		t.Errorf("%d messages dropped, want 14", dropped)
 	}
 }
 
-func TestLeavingOneGroupKeepsTheOthers(t *testing.T) {
+func TestExemptMessagesStayExempt(t *testing.T) {
 	f := newFixture(t)
-	f.configure(group, `{"messages":1}`)
-	f.configure(otherGroup, `{"enabled":true,"messages":1}`)
-	f.say(group, newcomer, "one")
-	f.say(otherGroup, newcomer, "one")
-	f.settle()
+	release := f.held("one")
+	f.exempt(group, newcomer)
+	f.say(group, newcomer, "buy while exempt")
+	f.barrier()
 	f.leave(group, newcomer)
+	release()
 	f.settle()
-	requireEqual(t, "passed", f.rows(passedRows), []string{fmt.Sprint(otherGroup, " ", newcomer)})
+	requireEqual(t, "checked", f.classifier.texts(), []string{"one"})
 }
 
-func TestAdvertisementNeverPasses(t *testing.T) {
+func TestLeavingOneGroupKeepsTheOthers(t *testing.T) {
 	f := newFixture(t)
-	f.say(group, newcomer, "one")
-	f.say(group, newcomer, "two")
+	f.exempt(group, newcomer)
+	f.exempt(otherGroup, newcomer)
+	f.leave(group, newcomer)
 	f.settle()
-	f.configure(group, `{"messages":1}`)
-	f.say(group, newcomer, "buy")
-	f.settle()
-	requireEqual(t, "passed", f.rows(passedRows), nil)
+	requireEqual(t, "exempt", f.rows(exemptRows), []string{fmt.Sprint(otherGroup, " ", newcomer)})
 }
 
 func TestMembershipCountsWhileTurnedOff(t *testing.T) {
 	f := newFixture(t)
-	f.configure(group, `{"messages":1}`)
+	f.exempt(group, newcomer)
 	f.say(group, newcomer, "one")
 	f.settle()
 	f.configure(group, `{"enabled":false}`)
@@ -300,7 +285,7 @@ func TestMembershipCountsWhileTurnedOff(t *testing.T) {
 	f.configure(group, `{"enabled":true}`)
 	f.say(group, newcomer, "two")
 	f.settle()
-	requireEqual(t, "checked", f.classifier.texts(), []string{"one", "two"})
+	requireEqual(t, "checked", f.classifier.texts(), []string{"two"})
 }
 
 func TestRestart(t *testing.T) {
@@ -308,20 +293,16 @@ func TestRestart(t *testing.T) {
 	start := func(name string, hasClassifier bool, run func(*fixture)) {
 		t.Run(name, func(t *testing.T) { run(newFixtureIn(t, dir, hasClassifier)) })
 	}
-	const messages = 3 // The default.
 	start("before", true, func(f *fixture) {
-		for i := range messages {
-			f.say(group, newcomer, fmt.Sprint(i))
-		}
-		f.say(group, regular, "first")
+		f.exempt(group, newcomer)
 		f.say(group, regular, "buy")
 		f.settle()
 	})
 	start("after", true, func(f *fixture) {
-		f.say(group, newcomer, "passed")
-		f.say(group, regular, "not passed")
+		f.say(group, newcomer, "exempt")
+		f.say(group, regular, "not exempt")
 		f.settle()
-		requireEqual(f.t, "checked", f.classifier.texts(), []string{"not passed"})
+		requireEqual(f.t, "checked", f.classifier.texts(), []string{"not exempt"})
 	})
 	start("without a classifier service", false, func(f *fixture) {
 		if _, shown := f.ads.Summary(f.t.Context(), group, "en"); shown {
@@ -330,7 +311,7 @@ func TestRestart(t *testing.T) {
 		if kinds := f.router.AllowedUpdates(); len(kinds) != 0 {
 			f.t.Errorf("subscribed to %q without a classifier service", kinds)
 		}
-		requireEqual(f.t, "passed", f.rows(passedRows), nil)
+		requireEqual(f.t, "exempt", f.rows(exemptRows), nil)
 		if err := f.ads.DeleteUser(f.t.Context(), newcomer); err != nil {
 			f.t.Error(err)
 		}
@@ -367,7 +348,6 @@ func TestTurningOffSkipsQueuedMessages(t *testing.T) {
 func TestTurningOffPreventsTheReview(t *testing.T) {
 	for _, change := range []string{`{"enabled":false}`, `{"review":false}`} {
 		f := newFixture(t)
-		f.configure(group, `{"messages":1}`)
 		release := f.heldAt(&f.classifier.slots, "maybe", newcomer)
 		f.configure(group, change)
 		release()
@@ -375,7 +355,6 @@ func TestTurningOffPreventsTheReview(t *testing.T) {
 		requireEqual(t, "reviewed after "+change, f.classifier.reviewed, nil)
 		requireEqual(t, "reports after "+change, f.reports, []string{"ad_check true"})
 		requireEqual(t, "records after "+change, f.records(), []string{"7001 unsure model kept none maybe"})
-		requireEqual(t, "passed after "+change, f.rows(passedRows), []string{fmt.Sprint(group, " ", newcomer)})
 		if n := f.counter(`yabot_ads_reviews_total{outcome="canceled"}`); n != 1 {
 			t.Errorf("%d canceled reviews after %s, want 1", n, change)
 		}
@@ -432,7 +411,6 @@ func TestChecksLeaveTicketsForJoinRequests(t *testing.T) {
 
 func TestPanicEndsOnlyTheCheck(t *testing.T) {
 	f := newFixture(t)
-	f.configure(group, `{"messages":1}`)
 	f.say(group, newcomer, "panic about something private")
 	f.say(group, newcomer, "buy")
 	f.settle()
@@ -485,7 +463,7 @@ func TestStopCancelsChecksAndKeepsFindings(t *testing.T) {
 	// A verdict that arrived just before the stop is still recorded.
 	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe"})
 	chat, _ := f.chats.State(group)
-	f.ads.record(job{message: message{chatID: group, userID: newcomer, id: 1, text: "buy", sentAt: start}, epoch: chat.MemberEpoch, mark: f.gate.Mark()}, ad, classifier.Text, byModel, handled{messageKept, memberUntouched})
+	f.ads.record(job{message: message{chatID: group, userID: newcomer}, epoch: chat.MemberEpoch, mark: f.gate.Mark()}, insertFor(group, 1, start))
 	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe", "7001 ad model kept none buy"})
 }
 
@@ -498,49 +476,105 @@ func TestGivingUpTheWaitIsNoFailureOfTheService(t *testing.T) {
 }
 
 func TestSendersAreJudgedWithTheirMessages(t *testing.T) {
-	const bioReviewed, nameReviewed = "hello|Mika|maybe not", "hello|maybe Mika|maybe not"
 	for name, test := range map[string]struct {
-		text, firstName, configure string
-		review                     classifier.Verdict
-		part                       classifier.Part // Of the review.
-		reviewErr                  error
-		want                       []string
-		reviewed                   []string
+		text, firstName, bio, configure string
+		review                          classifier.Verdict
+		part                            classifier.Part // Of the review.
+		reviewErr                       error
+		checked, reviewed               []string
+		want                            []string // Records.
+		lookups                         int
 	}{
-		"bio is ad":      {text: "hello", review: classifier.Yes, part: classifier.Bio, want: []string{"ad bio review deleted"}, reviewed: []string{bioReviewed}},
-		"review differs": {text: "hello", review: classifier.Yes, part: classifier.Name, want: []string{"ad name review deleted"}, reviewed: []string{bioReviewed}},
-		"harmless":       {text: "hello", review: classifier.No, reviewed: []string{bioReviewed}},
-		"no review":      {text: "hello", configure: `{"review":false}`, want: []string{"unsure bio model kept"}},
+		"name": {text: "hello", firstName: "maybe Mika", review: classifier.Yes, part: classifier.Name,
+			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"ad name review deleted maybe not"}, lookups: 1},
 		"name, no review": {text: "hello", firstName: "maybe Mika", configure: `{"review":false}`,
-			want: []string{"unsure name model kept"}},
+			checked: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not"}, lookups: 1},
 		"name, review fails": {text: "hello", firstName: "maybe Mika", reviewErr: errors.New("status 502"),
-			want: []string{"unsure name model kept"}, reviewed: []string{nameReviewed}},
-		"message is ad": {text: "buy", want: []string{"ad text model deleted"}},
-		"adult content": {text: "nsfw", configure: `{"on_adult":"record","review":false}`, want: []string{"adult text model kept"}},
+			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not"}, lookups: 1},
+		"bio that nobody is sent to": {text: "hello", checked: []string{"hello|Mika|"}},
+		"bio": {text: "see my bio", review: classifier.Yes, part: classifier.Bio,
+			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, reviewed: []string{"see my bio|Mika|maybe not"},
+			want: []string{"ad bio review deleted maybe not"}, lookups: 1},
+		"bio, harmless": {text: "see my bio", review: classifier.No,
+			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, reviewed: []string{"see my bio|Mika|maybe not"}, lookups: 1},
+		"bio, no review": {text: "see my bio", configure: `{"review":false}`,
+			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, want: []string{"unsure bio model kept maybe not"}, lookups: 1},
+		"bio that cannot be checked": {text: "maybe see my bio", bio: "broken", configure: `{"review":false}`,
+			checked: []string{"maybe see my bio|Mika|", "maybe see my bio|Mika|broken"}, want: []string{"unsure text model kept broken"}, lookups: 1},
+		"ad that sends to the bio": {text: "buy, see my bio", checked: []string{"buy, see my bio|Mika|"},
+			want: []string{"ad text model deleted maybe not"}, lookups: 1},
+		"ad": {text: "buy", checked: []string{"buy|Mika|"}, want: []string{"ad text model deleted maybe not"}, lookups: 1},
+		"adult content": {text: "nsfw", configure: `{"on_adult":"record"}`, checked: []string{"nsfw|Mika|"},
+			want: []string{"adult text model kept maybe not"}, lookups: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			f.telegram.bio = "maybe not"
+			f.telegram.bio = cmp.Or(test.bio, "maybe not")
 			f.classifier.review, f.classifier.reviewErr, f.classifier.part = test.review, test.reviewErr, test.part
 			f.configure(group, `{"on_ad":"delete"}`)
 			if test.configure != "" {
 				f.configure(group, test.configure)
 			}
-			f.nextID++
-			f.accept(&models.Update{Message: &models.Message{
-				ID: f.nextID, Chat: models.Chat{ID: group, Type: models.ChatTypeSupergroup}, Date: int(f.clock.Now().Unix()),
-				From: &models.User{ID: newcomer, FirstName: cmp.Or(test.firstName, "Mika")}, Text: test.text,
-			}})
+			f.sayAs(group, newcomer, cmp.Or(test.firstName, "Mika"), test.text)
 			f.settle()
-			requireEqual(t, "records", f.rows(`SELECT kind || ' ' || part || ' ' || source || ' ' || message_state FROM ad_records`), test.want)
+			requireEqual(t, "records", f.rows(`SELECT kind || ' ' || part || ' ' || source || ' ' || message_state || ' ' || bio FROM ad_records`), test.want)
+			requireEqual(t, "checked", f.classifier.messages, test.checked)
 			requireEqual(t, "reviewed", f.classifier.reviewed, test.reviewed)
-			if f.telegram.bios != 1 {
-				t.Errorf("%d bio lookups, want one", f.telegram.bios)
+			if f.telegram.bios != test.lookups {
+				t.Errorf("%d bio lookups, want %d", f.telegram.bios, test.lookups)
 			}
 			if log := f.log.String(); strings.Contains(log, "maybe") {
 				t.Errorf("log contains the name or the bio: %s", log)
 			}
 		})
+	}
+}
+
+func TestUnknownBio(t *testing.T) {
+	f := newFixture(t)
+	f.telegram.fail = true
+	f.say(group, newcomer, "maybe see my bio")
+	f.settle()
+	requireEqual(t, "checked", f.classifier.messages, []string{"maybe see my bio|Mika Lind|"})
+	requireEqual(t, "reviewed", f.classifier.reviewed, []string{"maybe see my bio|Mika Lind|"})
+	requireEqual(t, "records", f.rows(`SELECT kind || ' ' || bio FROM ad_records`), []string{"ad "})
+	if f.telegram.bios != 1 {
+		t.Errorf("%d bio lookups, want one", f.telegram.bios)
+	}
+}
+
+func TestOneNameIsRecordedOnceADay(t *testing.T) {
+	f := newFixture(t)
+	f.configure(otherGroup, `{"enabled":true}`)
+	say := func(firstName, text string) {
+		f.sayAs(group, newcomer, firstName, text)
+		f.settle()
+	}
+	f.classifier.part = classifier.Text
+	say("maybe Mika", "maybe an ad")
+	f.classifier.part = classifier.Name
+	say("maybe Mika", "one")
+	say("maybe Mika", "two")
+	f.sayAs(otherGroup, newcomer, "maybe Mika", "in another group")
+	f.settle()
+	f.sayAs(group, regular, "maybe Mika", "from someone else")
+	f.settle()
+	say("maybe Lind", "another name")
+	f.classifier.part = classifier.Text
+	say("maybe Mika", "buy")
+	f.classifier.part, f.classifier.review = classifier.Name, classifier.Unsure
+	say("maybe Mika", "another verdict")
+	f.classifier.review = classifier.Yes
+	f.clock.advance(24*time.Hour - time.Second)
+	say("maybe Mika", "almost a day later")
+	f.clock.advance(time.Second)
+	say("maybe Mika", "a day later")
+	f.configure(group, `{"on_ad":"delete"}`)
+	say("maybe Mika", "deleted")
+	requireEqual(t, "records", f.rows(`SELECT text FROM ad_records ORDER BY id`),
+		[]string{"maybe an ad", "one", "in another group", "from someone else", "another name", "buy", "another verdict", "a day later", "deleted"})
+	if f.telegram.bios != 9 {
+		t.Errorf("%d bio lookups, want one for each record", f.telegram.bios)
 	}
 }
 
@@ -570,6 +604,27 @@ func TestUpgradeKeepsRecords(t *testing.T) {
 	if err := exec(db, fmt.Sprintf(insert, ", part", 2, ", 'photo'")); err == nil {
 		t.Error("an unknown part was stored")
 	}
+}
+
+func TestUpgradeExemptsOnlyDismissedSenders(t *testing.T) {
+	dir := storetest.TempDir(t)
+	log := slog.New(slog.DiscardHandler)
+	old := openStore(t, dir, log, Migrations()[:2])
+	if err := old.WriteWait(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO ad_passed VALUES (1, 10), (1, 11), (1, 12), (2, 10);
+			INSERT INTO ad_records (chat_id, user_id, message_id, sent_at, name, username, text, kind, source, message_state, member_state, dismissed)
+			VALUES (1, 10, 1, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none', 1), (1, 10, 2, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none', 1),
+				(1, 11, 3, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none', 0), (1, 13, 4, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none', 1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{t: t, db: openStore(t, dir, log, Migrations())}
+	requireEqual(t, "exempt", f.rows(exemptRows), []string{"1 10"})
+	requireEqual(t, "bios", f.rows(`SELECT DISTINCT bio FROM ad_records`), []string{""})
 }
 
 func TestNothingIsStoredAfterDeletion(t *testing.T) {
@@ -602,41 +657,26 @@ func TestNothingIsStoredAfterDeletion(t *testing.T) {
 		for stage, point := range stages {
 			t.Run(name+" during the "+stage, func(t *testing.T) {
 				f := newFixture(t)
-				f.configure(group, `{"messages":1}`)
 				f.classifier.review = classifier.Unsure
-				release := f.heldAt(point(f), "maybe", newcomer)
+				release := f.heldAt(point(f), "maybe, see my bio", newcomer)
 				f.say(group, newcomer, "maybe later")
 				f.barrier()
 				test.during(f)
 				release()
 				f.settle()
-				var records, passed, reviewed []string
-				if test.keeps {
-					records, passed = []string{"7001 unsure review kept none maybe"}, []string{fmt.Sprint(group, " ", newcomer)}
-				}
+				var records, reviewed []string
 				if test.keeps || stage == "review" {
-					reviewed = []string{"maybe|Mika Lind|see my channel"}
+					reviewed = []string{"maybe, see my bio|Mika Lind|see my channel"}
+				}
+				if test.keeps {
+					records = []string{"7001 unsure review kept none maybe, see my bio", "7001 unsure review kept none maybe later"}
+					reviewed = append(reviewed, "maybe later|Mika Lind|")
 				}
 				requireEqual(t, "records", f.records(), records)
-				requireEqual(t, "passed", f.rows(passedRows), passed)
 				requireEqual(t, "reviewed", f.classifier.reviewed, reviewed)
 			})
 		}
 	}
-}
-
-func TestAdministratorsWhoDeleteTheirDataDoNotPass(t *testing.T) {
-	f := newFixture(t)
-	f.members.set(newcomer, authz.Member{Admin: true, Present: true})
-	release := f.held("buy")
-	end := f.gate.Begin(newcomer)
-	if err := f.ads.DeleteUser(t.Context(), newcomer); err != nil {
-		t.Fatal(err)
-	}
-	end()
-	release()
-	f.settle()
-	requireEqual(t, "passed", f.rows(passedRows), nil)
 }
 
 func TestLateRecordIsChecked(t *testing.T) {
@@ -657,17 +697,16 @@ func TestLateRecordIsChecked(t *testing.T) {
 
 func TestDeletedUsersStartOver(t *testing.T) {
 	f := newFixture(t)
-	f.configure(group, `{"messages":1}`)
 	for _, id := range []int64{newcomer, regular} {
 		f.say(group, id, "buy")
-		f.say(group, id, fmt.Sprint(id))
+		f.settle()
+		f.exempt(group, id)
 	}
-	f.settle()
 	if err := f.ads.DeleteUser(t.Context(), newcomer); err != nil {
 		t.Fatal(err)
 	}
 	requireEqual(t, "records", f.records(), []string{"7002 ad model kept none buy"})
-	requireEqual(t, "passed", f.rows(passedRows), []string{fmt.Sprint(group, " ", regular)})
+	requireEqual(t, "exempt", f.rows(exemptRows), []string{fmt.Sprint(group, " ", regular)})
 	f.say(group, newcomer, "buy again")
 	f.say(group, regular, "buy again")
 	f.settle()
@@ -676,13 +715,12 @@ func TestDeletedUsersStartOver(t *testing.T) {
 
 func TestPurgeChat(t *testing.T) {
 	f := newFixture(t)
-	f.configure(group, `{"messages":1}`)
-	f.configure(otherGroup, `{"enabled":true,"messages":1}`)
+	f.configure(otherGroup, `{"enabled":true}`)
 	for _, chat := range []int64{group, otherGroup} {
 		f.say(chat, newcomer, "buy")
-		f.say(chat, newcomer, "one")
+		f.settle()
+		f.exempt(chat, newcomer)
 	}
-	f.settle()
 	if err := f.ads.PurgeChat(t.Context(), group, func() bool { return false }); !errors.Is(err, contract.ErrAborted) {
 		t.Errorf("PurgeChat of a chat that is back = %v, want ErrAborted", err)
 	}
@@ -699,17 +737,17 @@ func TestPurgeChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	rest := []string{fmt.Sprint(otherGroup, " ", newcomer)}
-	requireEqual(t, "passed", f.rows(passedRows), rest)
+	requireEqual(t, "exempt", f.rows(exemptRows), rest)
 	requireEqual(t, "records", f.rows(`SELECT chat_id || ' ' || user_id FROM ad_records`), rest)
 	speak("purged")
 	texts := f.classifier.texts()
 	slices.Sort(texts)
-	requireEqual(t, "checked", texts, []string{"buy", "buy", "one", "one", "purged"})
+	requireEqual(t, "checked", texts, []string{"buy", "buy", "purged"})
 }
 
 func TestDeletionInBatches(t *testing.T) {
 	const rows = 2*batchRows + 1
-	const remaining = `SELECT (SELECT COUNT(*) FROM ad_passed) || ' ' || COUNT(*) || ' ' || COUNT(NULLIF(handled_by, 0)) FROM ad_records`
+	const remaining = `SELECT (SELECT COUNT(*) FROM ad_exempt) || ' ' || COUNT(*) || ' ' || COUNT(NULLIF(handled_by, 0)) FROM ad_records`
 	for name, test := range map[string]struct {
 		run     func(*fixture) error
 		wantErr error
@@ -722,7 +760,7 @@ func TestDeletionInBatches(t *testing.T) {
 		}, nil, "0 0 0"},
 		"chat that is back halfway": {func(f *fixture) error {
 			return f.ads.PurgeChat(f.t.Context(), group, func() bool {
-				return f.rows(`SELECT CAST(COUNT(*) AS TEXT) FROM ad_passed`)[0] == fmt.Sprint(rows)
+				return f.rows(`SELECT CAST(COUNT(*) AS TEXT) FROM ad_exempt`)[0] == fmt.Sprint(rows)
 			})
 		}, contract.ErrAborted, fmt.Sprint(rows-batchRows, " ", rows, " ", rows)},
 	} {
@@ -730,7 +768,7 @@ func TestDeletionInBatches(t *testing.T) {
 			f := newFixture(t)
 			if err := f.db.WriteWait(t.Context(), func(tx *sql.Tx) error {
 				for i := range rows {
-					if err := savePassed(keyOf(group, newcomer+int64(i)))(tx); err != nil {
+					if err := saveExemption(keyOf(group, newcomer+int64(i)))(tx); err != nil {
 						return err
 					}
 					if err := insertRecord(insertFor(group, i, start), func() bool { return true })(tx); err != nil {
@@ -785,25 +823,19 @@ func TestRecordsAreBounded(t *testing.T) {
 	requireEqual(t, "first record", f.rows(`SELECT CAST(min(message_id) AS TEXT) FROM ad_records WHERE chat_id = ?`, group), []string{"1"})
 }
 
-func TestProgressModel(t *testing.T) {
+func TestExemptionModel(t *testing.T) {
 	for seed := range uint64(20) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			random := rand.New(rand.NewPCG(seed, 1))
 			f := newFixture(t)
-			const messages = 2
-			f.configure(group, fmt.Sprintf(`{"messages":%d}`, messages))
-			// Whoever joins or leaves starts over, at any time. Nobody is checked after they passed.
-			type person struct {
-				present, admin, passed bool
-				counted                int
-			}
+			// Every message is checked while the feature is on, unless its sender is exempt. Whoever joins or leaves no longer is.
+			type person struct{ present, exempt bool }
 			model := map[int64]*person{newcomer: {}, newcomer + 1: {}, newcomer + 2: {present: true}}
 			enabled := true
 			var want []string
 			for step := range 150 {
 				id := newcomer + random.Int64N(3)
 				p, text := model[id], fmt.Sprint(id, " ", step)
-				isAd := false
 				switch random.IntN(9) {
 				case 0, 1:
 					if p.present {
@@ -812,40 +844,33 @@ func TestProgressModel(t *testing.T) {
 						f.join(group, id)
 					}
 					*p = person{present: !p.present}
-					f.members.set(id, authz.Member{Present: p.present})
 				case 2:
-					if p.present && !p.admin {
-						f.change(group, member(id), admin(id))
-						p.admin = true
-						f.members.set(id, authz.Member{Present: true, Admin: true})
-					}
+					f.change(group, member(id), restricted(id, true))
 				case 3:
 					enabled = !enabled
 					f.configure(group, fmt.Sprintf(`{"enabled":%t}`, enabled))
-				case 4, 5:
-					text, isAd = "buy "+text, true
-					fallthrough
+				case 4:
+					f.exempt(group, id)
+					p.exempt = true
 				default:
+					if random.IntN(2) == 0 {
+						text = "buy " + text
+					}
 					f.say(group, id, text)
-					if !enabled || p.passed {
-						break
+					if enabled && !p.exempt {
+						want = append(want, text)
 					}
-					want = append(want, text)
-					if !isAd {
-						p.counted++
-					}
-					p.passed = p.counted == messages || isAd && p.admin
 				}
 				f.settle()
 			}
 			requireEqual(t, "checked", f.classifier.texts(), want)
 			var rows []string
 			for id := newcomer; id < newcomer+3; id++ {
-				if model[id].passed {
+				if model[id].exempt {
 					rows = append(rows, fmt.Sprint(group, " ", id))
 				}
 			}
-			requireEqual(t, "passed", f.rows(passedRows), rows)
+			requireEqual(t, "exempt", f.rows(exemptRows), rows)
 		})
 	}
 }

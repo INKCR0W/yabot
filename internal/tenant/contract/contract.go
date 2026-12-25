@@ -143,7 +143,7 @@ type AdAction string
 const (
 	DeleteAd    AdAction = "delete"
 	BanAdSender AdAction = "ban"     // Also deletes the message, if that is still possible.
-	DismissAd   AdAction = "dismiss" // The message was no advertisement: the sender is unblocked and passes the check.
+	DismissAd   AdAction = "dismiss" // The message was no advertisement: the sender is unblocked and no longer checked.
 )
 
 var (

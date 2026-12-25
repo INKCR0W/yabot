@@ -1,4 +1,4 @@
-// Package ads checks the first messages of everyone who writes in a group for advertisements and adult content.
+// Package ads checks the messages in a group for advertisements and adult content.
 package ads
 
 import (
@@ -80,7 +80,7 @@ type Deps struct {
 type Ads struct {
 	deps     Deps
 	settings *settings.Handle[adSettings]
-	shards   *dispatch.Local[progress]
+	shards   *dispatch.Local[exemptions]
 
 	// ctx ends when Stop begins and cancels every running check.
 	ctx    context.Context
@@ -106,7 +106,7 @@ func New(d Deps) (*Ads, error) {
 	}
 	a := &Ads{deps: d}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
-	a.shards = dispatch.NewLocal(d.Dispatcher, func() progress { return progress{} })
+	a.shards = dispatch.NewLocal(d.Dispatcher, func() exemptions { return exemptions{} })
 	d.Janitor.Register("ad_records", time.Hour, func(ctx context.Context) (int, error) {
 		return janitor.Sweep(ctx, d.Store, expireRecords(d.Now))
 	})
@@ -121,7 +121,7 @@ func New(d Deps) (*Ads, error) {
 	d.Dispatcher.RegisterSpace(feature, SpaceAds)
 	d.Router.Register(dispatch.Route{
 		Name: memberRoute, Kinds: dispatch.KindChatMember.Mask(),
-		// Also while the feature is off: whoever comes back in the meantime has to be checked again later.
+		// Also while the feature is off: whoever comes back in the meantime is no longer exempt.
 		Match: func(u *models.Update) bool { return joinedOrLeft(u.ChatMember) },
 		Key: func(u *models.Update) dispatch.Key {
 			return keyOf(u.ChatMember.Chat.ID, memberOf(u.ChatMember).ID)
@@ -130,7 +130,7 @@ func New(d Deps) (*Ads, error) {
 	})
 	d.Router.Register(dispatch.Route{
 		Name: messageRoute, Kinds: dispatch.KindMessage.Mask(),
-		// Whether the sender has passed is decided on the shard: they may have joined again in the same batch of updates.
+		// Whether the sender is exempt is decided on the shard: they may have joined again in the same batch of updates.
 		Match: func(u *models.Update) bool {
 			return isCheckable(u.Message) && a.settings.Get(u.Message.Chat.ID).Enabled
 		},
@@ -151,15 +151,15 @@ func (a *Ads) Start(ctx context.Context) error {
 	if a.deps.Classifier == nil {
 		// Departures go unnoticed without the service, so these rows would stay forever.
 		if err := a.deps.Store.WriteWait(ctx, func(tx *sql.Tx) error {
-			_, err := tx.Exec(`DELETE FROM ad_passed`)
+			_, err := tx.Exec(`DELETE FROM ad_exempt`)
 			return err
 		}); err != nil {
-			return fmt.Errorf("delete passed senders: %w", err)
+			return fmt.Errorf("delete exempt senders: %w", err)
 		}
 		return nil
 	}
-	if err := a.restorePassed(ctx); err != nil {
-		return fmt.Errorf("restore passed senders: %w", err)
+	if err := a.restoreExemptions(ctx); err != nil {
+		return fmt.Errorf("restore exempt senders: %w", err)
 	}
 	return nil
 }

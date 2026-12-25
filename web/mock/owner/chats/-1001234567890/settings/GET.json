@@ -251,19 +251,9 @@
             "key": "enabled",
             "type": "bool",
             "label": "启用广告拦截",
-            "help": "删除消息需要 bot 有删除消息的权限。",
+            "help": "检查每条带文字的消息，已标为“不是广告”的人除外。管理员的消息不记录、不处理。删除消息需要 bot 有删除消息的权限。",
             "group": "scope",
             "default": false
-          },
-          {
-            "key": "messages",
-            "type": "int",
-            "label": "检查每人前几条消息",
-            "help": "发送者的名字和简介也会一起检查。通过后不再检查，退群后重新计算。管理员不受影响。",
-            "group": "scope",
-            "default": 3,
-            "min": 1,
-            "max": 20
           },
           {
             "key": "on_ad",
@@ -312,14 +302,13 @@
             "key": "review",
             "type": "bool",
             "label": "拿不准时交给 AI 复核",
-            "help": "把这条消息和发送者的名字、简介发给第三方 AI 判断。关闭后，拿不准的消息只记录，不处理。",
+            "help": "把这条消息和发送者的名字发给第三方 AI 判断。消息让人去看简介时，简介也一起发送。关闭后，拿不准的消息只记录，不处理。",
             "group": "handling",
             "default": true
           }
         ],
         "values": {
           "enabled": true,
-          "messages": 3,
           "on_ad": "record",
           "on_adult": "record",
           "review": true

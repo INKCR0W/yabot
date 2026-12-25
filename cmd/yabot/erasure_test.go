@@ -77,7 +77,7 @@ func TestAssembledUserErasure(t *testing.T) {
 		{"SELECT count(*) FROM peer_lists WHERE list='managers' AND peer_id=42", 1},
 		{"SELECT count(*) FROM peer_lists WHERE list='admins'", 0},
 		{"SELECT count(*) FROM ad_records", 0},
-		{"SELECT count(*) FROM ad_passed", 0},
+		{"SELECT count(*) FROM ad_exempt", 0},
 	} {
 		var got int
 		if err := db.Read().QueryRowContext(ctx, tc.query).Scan(&got); err != nil {
@@ -227,7 +227,7 @@ func seedErasureData(tx *sql.Tx) error {
             VALUES(-101,42,zeroblob(16),1,1,'approved','verified',1000,1500);
         INSERT INTO ad_records(chat_id,user_id,message_id,sent_at,name,username,text,kind,source,message_state,member_state)
             VALUES(-101,42,1,unixepoch(),'','','text','ad','model','kept','none');
-        INSERT INTO ad_passed(chat_id,user_id) VALUES(-101,42);
+        INSERT INTO ad_exempt(chat_id,user_id) VALUES(-101,42);
         CREATE TRIGGER guard_first BEFORE DELETE ON guard_history
         WHEN NOT EXISTS (SELECT 1 FROM chats WHERE owner_id=OLD.user_id)
           OR NOT EXISTS (SELECT 1 FROM chat_settings WHERE updated_by=OLD.user_id)

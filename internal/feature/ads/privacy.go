@@ -21,8 +21,8 @@ func (a *Ads) DeleteUser(ctx context.Context, userID int64) error {
 	if err := a.forget(ctx, func(k dispatch.Key) bool { return k.B == userID }, valid); err != nil {
 		return err
 	}
-	if err := a.changeAll(ctx, valid, `DELETE FROM ad_passed WHERE user_id = ?1 AND chat_id IN (
-		SELECT chat_id FROM ad_passed WHERE user_id = ?1 LIMIT ?2)`, userID); err != nil {
+	if err := a.changeAll(ctx, valid, `DELETE FROM ad_exempt WHERE user_id = ?1 AND chat_id IN (
+		SELECT chat_id FROM ad_exempt WHERE user_id = ?1 LIMIT ?2)`, userID); err != nil {
 		return err
 	}
 	if err := a.changeAll(ctx, valid, `DELETE FROM ad_records WHERE id IN (SELECT id FROM ad_records WHERE user_id = ? LIMIT ?)`,
@@ -37,8 +37,8 @@ func (a *Ads) PurgeChat(ctx context.Context, chatID int64, valid func() bool) er
 	if err := a.forget(ctx, func(k dispatch.Key) bool { return k.A == chatID }, valid); err != nil {
 		return err
 	}
-	if err := a.changeAll(ctx, valid, `DELETE FROM ad_passed WHERE chat_id = ?1 AND user_id IN (
-		SELECT user_id FROM ad_passed WHERE chat_id = ?1 LIMIT ?2)`, chatID); err != nil {
+	if err := a.changeAll(ctx, valid, `DELETE FROM ad_exempt WHERE chat_id = ?1 AND user_id IN (
+		SELECT user_id FROM ad_exempt WHERE chat_id = ?1 LIMIT ?2)`, chatID); err != nil {
 		return err
 	}
 	return a.changeAll(ctx, valid, `DELETE FROM ad_records WHERE id IN (SELECT id FROM ad_records WHERE chat_id = ? LIMIT ?)`, chatID)
@@ -51,7 +51,7 @@ func (a *Ads) forget(ctx context.Context, matches func(dispatch.Key) bool, valid
 			done(contract.ErrAborted)
 			return
 		}
-		maps.DeleteFunc(a.shards.Get(sh), func(k dispatch.Key, _ uint8) bool { return matches(k) })
+		maps.DeleteFunc(a.shards.Get(sh), func(k dispatch.Key, _ struct{}) bool { return matches(k) })
 		done(nil)
 	})
 }
