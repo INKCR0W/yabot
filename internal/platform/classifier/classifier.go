@@ -67,7 +67,8 @@ type Result struct {
 	Part       Part    `json:"part"` // Unspecified if Ad is No.
 	Adult      bool    `json:"adult"`
 	AdultScore float64 `json:"adult_score"`
-	// Profile reports whether the text seems to send its readers to the sender's profile.
+	// Profile reports, in a check, whether it takes the sender's profile to judge the text, and in a review, whether the text
+	// sends its readers there.
 	Profile bool   `json:"profile"`
 	Model   string `json:"model"`
 }

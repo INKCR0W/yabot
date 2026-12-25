@@ -12,7 +12,7 @@ record = "Record only"
 delete = "Delete the message"
 ban = "Delete and ban"
 review = "Ask an AI service when unsure"
-review_help = "Sends the message and the sender’s name to a third-party AI service. A message that may point to the sender’s profile is sent even when not unsure, with the bio and the channel shown on the profile. When off, unsure messages are only recorded."
+review_help = "Sends the message and the sender’s name to a third-party AI service. When the message itself is unsure or may point to the sender’s profile, the bio and the channel shown on the profile are sent too. When off, unsure messages are only recorded."
 
 [summary]
 disabled = "Off"

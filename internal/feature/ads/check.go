@@ -170,16 +170,16 @@ func (a *Ads) check(j job, cfg adSettings) {
 	a.record(j, r)
 }
 
-// review asks the AI, and returns the message with all that was judged. Readers see the text and the name. They open the
-// profile only when the text sends them there, so only then is it judged too. isHint tells whether the local model thinks
-// that it does; the AI can still notice wording that the model missed.
-func (a *Ads) review(ctx context.Context, j job, m classifier.Message, isHint bool, info func() *models.ChatFullInfo) (
+// review asks the AI, and returns the message with all that was judged. Most messages are judged without the profile, which
+// ordinary members fill with links too. needsProfile is what the local model says; the AI can still notice that the text
+// sends its readers there.
+func (a *Ads) review(ctx context.Context, j job, m classifier.Message, needsProfile bool, info func() *models.ChatFullInfo) (
 	classifier.Message, classifier.Result, bool) {
-	if isHint {
+	if needsProfile {
 		m.Bio, m.Channel = a.profile(ctx, info())
 	}
 	result, ok := a.askAI(ctx, j, m)
-	if !ok || isHint || !result.Profile || result.Ad == classifier.Yes {
+	if !ok || needsProfile || !result.Profile || result.Ad == classifier.Yes {
 		return m, result, ok
 	}
 	full := m
