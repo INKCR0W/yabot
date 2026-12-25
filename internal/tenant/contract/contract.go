@@ -161,7 +161,7 @@ type AdRecord struct {
 	SentAt         time.Time
 	// Kind is ad, adult or unsure.
 	Kind string
-	// Part is what it was found in: text, name or bio.
+	// Part is what it was found in: text, name, bio or channel.
 	Part string
 	// Source is model or review, whichever gave the final verdict.
 	Source string

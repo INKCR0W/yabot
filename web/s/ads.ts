@@ -3,7 +3,7 @@ import type { UserProfile } from "./applicant";
 import { clockText, groupRecordsByDay, recordsQuery } from "./records";
 import type { Badge, RecordDay } from "./records";
 
-export type AdPart = "text" | "name" | "bio";
+export type AdPart = "text" | "name" | "bio" | "channel";
 
 export type AdRecord = {
   id: number;
@@ -15,7 +15,7 @@ export type AdRecord = {
   kind: "ad" | "adult" | "unsure";
   // Whether the model decided alone or an AI service reviewed the message.
   source: "model" | "review";
-  // What the result is about: the message, or the sender's name or bio.
+  // What the result is about: the message, or the sender's name, bio or channel.
   part: AdPart;
   message: "kept" | "deleted" | "failed";
   member: "none" | "banned" | "failed";
@@ -73,7 +73,7 @@ const copy = {
   zh: {
     kinds: { ad: "广告", adult: "成人内容", unsure: "拿不准" },
     sources: { model: "模型直接判断", review: "AI 复核" },
-    parts: { text: "消息", name: "名字", bio: "简介" },
+    parts: { text: "消息", name: "名字", bio: "简介", channel: "频道" },
     badges: { dismissed: "不是广告", banned: "已封禁", banFailed: "封禁失败", deleted: "已删除", deleteFailed: "删除失败", kept: "只记录" },
     // By what happened to the message, then to the sender.
     actions: {
@@ -86,7 +86,7 @@ const copy = {
   en: {
     kinds: { ad: "Ad", adult: "Adult content", unsure: "Unsure" },
     sources: { model: "Model only", review: "AI review" },
-    parts: { text: "Message", name: "Name", bio: "Bio" },
+    parts: { text: "Message", name: "Name", bio: "Bio", channel: "Channel" },
     badges: { dismissed: "Not an ad", banned: "Banned", banFailed: "Couldn't ban", deleted: "Deleted", deleteFailed: "Couldn't delete", kept: "Recorded only" },
     actions: {
       kept: { none: "Recorded only", banned: "Banned", failed: "Couldn't ban" },

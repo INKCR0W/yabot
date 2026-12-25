@@ -23,12 +23,16 @@ var exemptSQL string
 //go:embed versions.sql
 var versionsSQL string
 
+//go:embed channel.sql
+var channelSQL string
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: feature, Version: 1, SQL: schemaSQL},
 		{Component: feature, Version: 2, SQL: partSQL},
 		{Component: feature, Version: 3, SQL: exemptSQL},
 		{Component: feature, Version: 4, SQL: versionsSQL},
+		{Component: feature, Version: 5, SQL: channelSQL},
 	}
 }
 
@@ -58,10 +62,10 @@ const (
 
 type record struct {
 	message
-	bio    string
-	kind   kind
-	part   classifier.Part
-	source source
+	bio, channel string
+	kind         kind
+	part         classifier.Part
+	source       source
 	handled
 }
 
@@ -78,9 +82,9 @@ func insertRecord(r record, valid func() bool) store.Op {
 			return nil
 		}
 		if _, err := tx.Exec(`INSERT INTO ad_records
-			(chat_id, user_id, message_id, sent_at, edited_at, name, username, bio, text, kind, part, source, message_state, member_state)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id, edited_at) DO NOTHING`,
-			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.editedAt, r.name, r.username, r.bio, truncate(r.text, maxRecordRunes),
+			(chat_id, user_id, message_id, sent_at, edited_at, name, username, bio, channel, text, kind, part, source, message_state, member_state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id, edited_at) DO NOTHING`,
+			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.editedAt, r.name, r.username, r.bio, r.channel, truncate(r.text, maxRecordRunes),
 			string(r.kind), string(r.part), string(r.source), string(r.handled.message), string(r.handled.member)); err != nil {
 			return fmt.Errorf("insert ad record: %w", err)
 		}

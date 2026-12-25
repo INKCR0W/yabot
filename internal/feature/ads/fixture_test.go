@@ -40,6 +40,7 @@ import (
 const (
 	group      int64 = -100500
 	otherGroup int64 = -100600
+	shop       int64 = -100700 // The channel on the newcomer's profile.
 	newcomer   int64 = 7001
 	regular    int64 = 7002
 )
@@ -131,7 +132,7 @@ type fakeClassifier struct {
 	reviews   checkpoint
 	mu        sync.Mutex
 	checked   []string
-	messages  []string // Like checked, with the name and the bio.
+	messages  []string // Like checked, with the sender.
 	reviewed  []string
 	review    classifier.Verdict
 	part      classifier.Part // Of reviews, instead of the text.
@@ -142,7 +143,7 @@ func (c *fakeClassifier) Check(ctx context.Context, m classifier.Message) (class
 	text := m.Text
 	c.mu.Lock()
 	c.checked = append(c.checked, text)
-	c.messages = append(c.messages, m.Text+"|"+m.Name+"|"+m.Bio)
+	c.messages = append(c.messages, summary(m))
 	c.mu.Unlock()
 	if err := c.checks.wait(ctx); err != nil {
 		return classifier.Result{}, err
@@ -173,7 +174,7 @@ func (c *fakeClassifier) Review(ctx context.Context, m classifier.Message, valid
 		return classifier.Result{}, classifier.ErrStale
 	}
 	c.mu.Lock()
-	c.reviewed = append(c.reviewed, m.Text+"|"+m.Name+"|"+m.Bio)
+	c.reviewed = append(c.reviewed, summary(m))
 	c.mu.Unlock()
 	if err := c.reviews.wait(ctx); err != nil {
 		return classifier.Result{}, err
@@ -181,7 +182,24 @@ func (c *fakeClassifier) Review(ctx context.Context, m classifier.Message, valid
 	if c.reviewErr != nil {
 		return classifier.Result{}, c.reviewErr
 	}
-	return classifier.Result{Ad: c.review, Part: cmp.Or(c.part, classifier.Text), Model: "test"}, nil
+	result := classifier.Result{Ad: c.review, Part: cmp.Or(c.part, classifier.Text), Profile: strings.Contains(m.Text, "my space") || strings.Contains(m.Text, "my bio"), Model: "test"}
+	switch {
+	case m.Bio == "broken":
+		return classifier.Result{}, errors.New("status 502")
+	case strings.Contains(m.Text, "cheap"):
+		result.Ad, result.Part = classifier.Yes, classifier.Text
+	case result.Profile && m.Bio == "" && m.Channel == "":
+		result.Ad, result.Part = classifier.Unsure, classifier.Text
+	}
+	return result, nil
+}
+
+func summary(m classifier.Message) string {
+	parts := []string{m.Text, m.Name, m.Bio}
+	if m.Channel != "" {
+		parts = append(parts, strings.ReplaceAll(m.Channel, "\n", "/"))
+	}
+	return strings.Join(parts, "|")
 }
 
 func (c *fakeClassifier) texts() []string {
@@ -245,13 +263,14 @@ func (m *fakeMembers) fail(err error) {
 type fakeTelegram struct {
 	t       *testing.T
 	bot     *bot.Bot
-	lookups checkpoint // Of bios.
+	lookups checkpoint
 	deletes checkpoint
 	fail    bool
-	bio     string // Of the newcomer, instead of "see my channel".
+	bio     string // Of the newcomer, instead of "see my channel". A dash stands for none.
+	channel string // The answer about the shop. The newcomer has no channel without one.
 
 	mu          sync.Mutex
-	bios        int      // Lookups so far.
+	looked      int      // Lookups so far.
 	deleted     []string // Chat and message IDs of deleteMessage calls.
 	deleteReply string   // Answers deleteMessage instead of success.
 	onDelete    func()
@@ -262,7 +281,14 @@ func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
 	if s.bio != "" && r.FormValue("chat_id") == fmt.Sprint(newcomer) {
 		bio = s.bio
 	}
-	body := fmt.Sprintf(`{"ok":true,"result":{"id":7001,"type":"private","bio":%q}}`, bio)
+	body := fmt.Sprintf(`{"ok":true,"result":{"id":7001,"type":"private","bio":%q}}`, strings.TrimPrefix(bio, "-"))
+	if s.channel != "" {
+		body = fmt.Sprintf(`{"ok":true,"result":{"id":7001,"type":"private","bio":%q,"personal_chat":{"id":%d,"type":"channel","title":"Shop"}}}`,
+			strings.TrimPrefix(bio, "-"), shop)
+	}
+	if r.FormValue("chat_id") == fmt.Sprint(shop) {
+		body = s.channel
+	}
 	if s.fail {
 		body = `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`
 	}
@@ -276,15 +302,15 @@ func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
 		if body = s.deleteReply; body == "" {
 			body = `{"ok":true,"result":true}`
 		}
-	} else if id := r.FormValue("chat_id"); id == "" || strings.HasPrefix(id, "-") {
-		s.t.Errorf("request for chat %q, want the sender", id)
+	} else if id := r.FormValue("chat_id"); id == "" || strings.HasPrefix(id, "-") && id != fmt.Sprint(shop) {
+		s.t.Errorf("request for chat %q, want the sender or their channel", id)
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
 func (s *fakeTelegram) Enqueue(r sender.Request) error {
 	// Without a chat of its own, a 429 could pause requests for every group.
-	if r.Method == "getChat" && (r.ChatID <= 0 || r.Class != sender.Background || !r.NoRetry) {
+	if r.Method == "getChat" && (r.ChatID <= 0 && r.ChatID != shop || r.Class != sender.Background || !r.NoRetry) {
 		s.t.Errorf("getChat for %d with class %v and NoRetry %v", r.ChatID, r.Class, r.NoRetry)
 	}
 	if left := time.Until(r.Deadline); r.Method == "getChat" && (left <= 0 || left > 5*time.Second) {
@@ -302,7 +328,7 @@ func (s *fakeTelegram) Enqueue(r sender.Request) error {
 	go func() {
 		if r.Method == "getChat" {
 			s.mu.Lock()
-			s.bios++
+			s.looked++
 			s.mu.Unlock()
 			_ = s.lookups.wait(context.Background())
 		} else {

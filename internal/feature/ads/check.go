@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +26,8 @@ const (
 	maxInFlight   = 256
 	checkTimeout  = time.Minute
 	recordTimeout = 2 * time.Second
+
+	maxPinnedRunes = 200
 )
 
 type kind string
@@ -117,22 +121,16 @@ func (a *Ads) end() {
 func (a *Ads) check(j job, cfg adSettings) {
 	ctx, cancel := context.WithTimeout(a.ctx, checkTimeout)
 	defer cancel()
-	bio := sync.OnceValue(func() string { return a.bio(ctx, j.userID) })
 	m := classifier.Message{Text: j.text, Name: j.name}
 	result, ok := a.ask(ctx, m)
 	if !ok {
 		return
 	}
-	// Readers see the text and the name. They open the bio only when the text sends them there.
-	if result.Profile && result.Ad != classifier.Yes {
-		if m.Bio = bio(); m.Bio != "" {
-			if withBio, ok := a.ask(ctx, m); ok {
-				result = withBio
-			}
-		}
-	}
+	info := sync.OnceValue(func() *models.ChatFullInfo {
+		return peerlist.LookupChat(ctx, a.deps.Sender, sender.Background, j.userID)
+	})
 	by := byModel
-	if kindOf(result, cfg) != normal {
+	if kindOf(result, cfg) != normal || result.Profile {
 		// A message does not tell whether its sender is an administrator.
 		member, err := a.deps.Members.Member(ctx, j.userID, j.chatID)
 		if err != nil {
@@ -143,18 +141,16 @@ func (a *Ads) check(j job, cfg adSettings) {
 			a.countOutcome("check", "admin")
 			return
 		}
-		if result.Ad == classifier.Unsure && cfg.Review {
-			reviewed, err := a.deps.Classifier.Review(ctx, m, func() bool {
-				// The sender may have deleted their data, or the owner may have turned reviews off, during the wait.
-				now := a.settings.Get(j.chatID)
-				return now.Enabled && now.Review && a.isCurrent(j)
-			})
-			if err != nil {
-				a.failed(ctx, "review", err)
-			} else {
-				a.deps.ServiceResult("ad_review", true)
-				result, by = reviewed, byReview
-				a.countOutcome("review", string(reviewed.Ad))
+		if cfg.Review && result.Ad != classifier.Yes && (result.Ad == classifier.Unsure || result.Profile) {
+			if judged, reviewed, ok := a.review(ctx, j, m, result.Profile, info); ok {
+				m, result, by = judged, reviewed, byReview
+			}
+		}
+		if by == byModel && result.Ad != classifier.Yes && result.Profile {
+			if m.Bio = bioOf(info()); m.Bio != "" {
+				if withBio, ok := a.ask(ctx, m); ok {
+					result = withBio
+				}
 			}
 		}
 	}
@@ -163,15 +159,51 @@ func (a *Ads) check(j job, cfg adSettings) {
 	if found == normal {
 		return
 	}
-	r := record{message: j.message, kind: found, part: classifier.Text, source: by, handled: a.act(j, found)}
+	r := record{message: j.message, channel: m.Channel, kind: found, part: classifier.Text, source: by, handled: a.act(j, found)}
 	if found != adult {
 		r.part = result.Part
 	}
 	if a.repeatsName(ctx, r) {
 		return
 	}
-	r.bio = bio()
+	r.bio = bioOf(info())
 	a.record(j, r)
+}
+
+// review asks the AI, and returns the message with all that was judged. Readers see the text and the name. They open the
+// profile only when the text sends them there, so only then is it judged too. isHint tells whether the local model thinks
+// that it does; the AI can still notice wording that the model missed.
+func (a *Ads) review(ctx context.Context, j job, m classifier.Message, isHint bool, info func() *models.ChatFullInfo) (
+	classifier.Message, classifier.Result, bool) {
+	if isHint {
+		m.Bio, m.Channel = a.profile(ctx, info())
+	}
+	result, ok := a.askAI(ctx, j, m)
+	if !ok || isHint || !result.Profile || result.Ad == classifier.Yes {
+		return m, result, ok
+	}
+	full := m
+	if full.Bio, full.Channel = a.profile(ctx, info()); full.Bio != "" || full.Channel != "" {
+		if withProfile, ok := a.askAI(ctx, j, full); ok {
+			return full, withProfile, true
+		}
+	}
+	return m, result, true
+}
+
+func (a *Ads) askAI(ctx context.Context, j job, m classifier.Message) (classifier.Result, bool) {
+	result, err := a.deps.Classifier.Review(ctx, m, func() bool {
+		// The sender may have deleted their data, or the owner may have turned reviews off, during the wait.
+		now := a.settings.Get(j.chatID)
+		return now.Enabled && now.Review && a.isCurrent(j)
+	})
+	if err != nil {
+		a.failed(ctx, "review", err)
+		return classifier.Result{}, false
+	}
+	a.deps.ServiceResult("ad_review", true)
+	a.countOutcome("review", string(result.Ad))
+	return result, true
 }
 
 func (a *Ads) ask(ctx context.Context, m classifier.Message) (classifier.Result, bool) {
@@ -197,9 +229,35 @@ func kindOf(result classifier.Result, cfg adSettings) kind {
 	}
 }
 
-// bio is empty when the lookup fails, which leaves the message and the name.
-func (a *Ads) bio(ctx context.Context, userID int64) string {
-	info := peerlist.LookupUser(ctx, a.deps.Sender, sender.Background, userID)
+// profile returns the bio, and the title, description and newest pinned message of the channel shown on the profile,
+// one per line.
+func (a *Ads) profile(ctx context.Context, info *models.ChatFullInfo) (bio, channel string) {
+	if info == nil {
+		a.countOutcome("profile", "error")
+		return "", ""
+	}
+	if shown := info.PersonalChat; shown != nil {
+		lines := []string{shown.Title}
+		if found := peerlist.LookupChat(ctx, a.deps.Sender, sender.Background, shown.ID); found != nil {
+			lines = append(lines, found.Description)
+			if found.PinnedMessage != nil {
+				lines = append(lines, truncate(textOf(found.PinnedMessage), maxPinnedRunes))
+			}
+		}
+		for i, line := range lines {
+			lines[i] = strings.Join(strings.Fields(line), " ")
+		}
+		channel = strings.Join(slices.DeleteFunc(lines, func(line string) bool { return line == "" }), "\n")
+	}
+	if info.Bio == "" && channel == "" {
+		a.countOutcome("profile", "empty")
+	} else {
+		a.countOutcome("profile", "found")
+	}
+	return info.Bio, channel
+}
+
+func bioOf(info *models.ChatFullInfo) string {
 	if info == nil {
 		return ""
 	}

@@ -75,6 +75,8 @@ func TestClassifierTestReviewsUnsureMessages(t *testing.T) {
 	const text = "secret words"
 	sure := classifier.Result{Ad: classifier.No, AdScore: 0.01, Model: "abc"}
 	unsure := classifier.Result{Ad: classifier.Unsure, AdScore: 0.4, Model: "abc"}
+	hint := classifier.Result{Ad: classifier.No, Profile: true, Model: "abc"}
+	certain := classifier.Result{Ad: classifier.Yes, Part: classifier.Text, Profile: true, Model: "abc"}
 	reviewed := classifier.Result{Ad: classifier.Yes, AdScore: 0.7, Part: classifier.Name, Model: "abc"}
 	const checkCall, reviewCall = "check " + text + "/Mika/my bio", "review " + text + "/Mika/my bio"
 	for name, test := range map[string]struct {
@@ -87,6 +89,8 @@ func TestClassifierTestReviewsUnsureMessages(t *testing.T) {
 		"sure":                {classifierFixture{check: sure}, false, []string{checkCall}, nil, false},
 		"sure but asked for":  {classifierFixture{check: sure, review: reviewed}, true, []string{checkCall, reviewCall}, &reviewed, false},
 		"unsure":              {classifierFixture{check: unsure, review: reviewed}, false, []string{checkCall, reviewCall}, &reviewed, false},
+		"sent to the profile": {classifierFixture{check: hint, review: reviewed}, false, []string{checkCall, reviewCall}, &reviewed, false},
+		"ad in any case":      {classifierFixture{check: certain}, false, []string{checkCall}, nil, false},
 		"review not possible": {classifierFixture{check: unsure, reviewErr: errors.New("status 503")}, false, []string{checkCall, reviewCall}, nil, true},
 	} {
 		t.Run(name, func(t *testing.T) {

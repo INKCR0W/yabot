@@ -28,7 +28,7 @@ func (g *Guard) adReason(ctx context.Context, s Session, mark erasure.Mark) Reas
 		return ""
 	}
 	m := classifier.Message{Name: s.Name}
-	if info := peerlist.LookupUser(ctx, g.deps.Sender, sender.Interactive, s.User); info != nil {
+	if info := peerlist.LookupChat(ctx, g.deps.Sender, sender.Interactive, s.User); info != nil {
 		m.Name, m.Bio = peerlist.ChatName(info).Name, info.Bio
 	}
 	result, err := g.deps.Classifier.Check(ctx, m)

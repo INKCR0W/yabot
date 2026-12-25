@@ -185,18 +185,18 @@ func lookupNames(ctx context.Context, q queue, class sender.Class, lookups []Nam
 	return results
 }
 
-// LookupUser returns what Telegram tells about a user, or nil if it does not answer within NameTimeout.
-func LookupUser(ctx context.Context, q queue, class sender.Class, userID int64) *models.ChatFullInfo {
+// LookupChat returns what Telegram tells about a user or a public channel, or nil if it does not answer within NameTimeout.
+func LookupChat(ctx context.Context, q queue, class sender.Class, id int64) *models.ChatFullInfo {
 	ctx, cancel := context.WithTimeout(ctx, NameTimeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	var info *models.ChatFullInfo
 	result := sender.CallContext(ctx, q, sender.Request{
-		// The user, not the group, is what a 429 pauses.
-		Class: class, ChatID: userID, Method: "getChat", Deadline: deadline, NoRetry: true,
+		// The user or channel, not the group, is what a 429 pauses.
+		Class: class, ChatID: id, Method: "getChat", Deadline: deadline, NoRetry: true,
 		Do: func(ctx context.Context, b *bot.Bot) error {
 			var err error
-			info, err = b.GetChat(ctx, &bot.GetChatParams{ChatID: userID})
+			info, err = b.GetChat(ctx, &bot.GetChatParams{ChatID: id})
 			return telegram.SafeError(err, b.Token())
 		},
 	})

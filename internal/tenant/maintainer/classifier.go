@@ -74,7 +74,7 @@ func (m *Maintainer) testClassifier(w http.ResponseWriter, r *http.Request) {
 		IsReviewFailed bool               `json:"review_failed"`
 		ElapsedMillis  int64              `json:"elapsed_ms"`
 	}{Check: check}
-	if input.AlwaysReview || check.Ad == classifier.Unsure {
+	if input.AlwaysReview || check.Ad == classifier.Unsure || check.Ad != classifier.Yes && check.Profile {
 		review, err := m.deps.Classifier.Review(ctx, message, func() bool { return true })
 		if err != nil {
 			m.logClassifier(r, "review", err)

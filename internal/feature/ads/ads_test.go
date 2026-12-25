@@ -100,12 +100,15 @@ func TestEveryoneIsChecked(t *testing.T) {
 func TestAdministratorsAreNotReviewed(t *testing.T) {
 	f := newFixture(t)
 	f.members.set(newcomer, authz.Member{Admin: true, Present: true})
-	for _, text := range []string{"hello", "maybe", "buy"} {
+	for _, text := range []string{"hello", "maybe", "buy", "see my bio"} {
 		f.say(group, newcomer, text)
 	}
 	f.settle()
 	requireEqual(t, "reviewed", f.classifier.reviewed, nil)
 	requireEqual(t, "records", f.records(), nil)
+	if f.telegram.looked != 0 {
+		t.Errorf("%d lookups of an administrator", f.telegram.looked)
+	}
 	f.members.set(newcomer, authz.Member{Present: true})
 	f.say(group, newcomer, "buy, says a former administrator")
 	f.settle()
@@ -510,40 +513,68 @@ func TestGivingUpTheWaitIsNoFailureOfTheService(t *testing.T) {
 }
 
 func TestSendersAreJudgedWithTheirMessages(t *testing.T) {
+	const closed = `{"ok":false,"error_code":403,"description":"Forbidden: bot is not a member of the channel chat"}`
+	open := func(rest string) string {
+		return `{"ok":true,"result":{"id":-100700,"type":"channel","title":"Shop"` + rest + `}}`
+	}
+	pinned := open(`,"description":"best\n prices","pinned_message":{"message_id":1,"date":1,"chat":{"id":-100700,"type":"channel"},"caption":"` +
+		strings.Repeat("价", 201) + `"}`)
 	for name, test := range map[string]struct {
-		text, firstName, bio, configure string
-		review                          classifier.Verdict
-		part                            classifier.Part // Of the review.
-		reviewErr                       error
-		checked, reviewed               []string
-		want                            []string // Records.
-		lookups                         int
+		text, firstName, bio, channel, configure string
+		review                                   classifier.Verdict
+		part                                     classifier.Part // Of the review.
+		reviewErr                                error
+		checked, reviewed                        []string
+		want                                     []string // Records.
+		lookups                                  int
 	}{
 		"name": {text: "hello", firstName: "maybe Mika", review: classifier.Yes, part: classifier.Name,
-			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"ad name review deleted maybe not"}, lookups: 1},
+			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"ad name review deleted maybe not|"}, lookups: 1},
 		"name, no review": {text: "hello", firstName: "maybe Mika", configure: `{"review":false}`,
-			checked: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not"}, lookups: 1},
+			checked: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not|"}, lookups: 1},
 		"name, review fails": {text: "hello", firstName: "maybe Mika", reviewErr: errors.New("status 502"),
-			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not"}, lookups: 1},
+			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not|"}, lookups: 1},
+		"name of someone with a channel": {text: "hello", firstName: "maybe Mika", channel: pinned, review: classifier.Yes, part: classifier.Name,
+			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"ad name review deleted maybe not|"}, lookups: 1},
 		"bio that nobody is sent to": {text: "hello", checked: []string{"hello|Mika|"}},
 		"bio": {text: "see my bio", review: classifier.Yes, part: classifier.Bio,
-			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, reviewed: []string{"see my bio|Mika|maybe not"},
-			want: []string{"ad bio review deleted maybe not"}, lookups: 1},
-		"bio, harmless": {text: "see my bio", review: classifier.No,
-			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, reviewed: []string{"see my bio|Mika|maybe not"}, lookups: 1},
-		"bio, no review": {text: "see my bio", configure: `{"review":false}`,
-			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, want: []string{"unsure bio model kept maybe not"}, lookups: 1},
+			checked: []string{"see my bio|Mika|"}, reviewed: []string{"see my bio|Mika|maybe not"}, want: []string{"ad bio review deleted maybe not|"}, lookups: 1},
+		"bio, harmless": {text: "maybe see my bio", review: classifier.No,
+			checked: []string{"maybe see my bio|Mika|"}, reviewed: []string{"maybe see my bio|Mika|maybe not"}, lookups: 1},
+		"bio, no review": {text: "see my bio", channel: pinned, configure: `{"review":false}`,
+			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, want: []string{"unsure bio model kept maybe not|"}, lookups: 1},
+		"bio, review fails": {text: "see my bio", channel: open(""), reviewErr: errors.New("status 502"), reviewed: []string{"see my bio|Mika|maybe not|Shop"},
+			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, want: []string{"unsure bio model kept maybe not|"}, lookups: 2},
 		"bio that cannot be checked": {text: "maybe see my bio", bio: "broken", configure: `{"review":false}`,
-			checked: []string{"maybe see my bio|Mika|", "maybe see my bio|Mika|broken"}, want: []string{"unsure text model kept broken"}, lookups: 1},
-		"ad that sends to the bio": {text: "buy, see my bio", checked: []string{"buy, see my bio|Mika|"},
-			want: []string{"ad text model deleted maybe not"}, lookups: 1},
-		"ad": {text: "buy", checked: []string{"buy|Mika|"}, want: []string{"ad text model deleted maybe not"}, lookups: 1},
+			checked: []string{"maybe see my bio|Mika|", "maybe see my bio|Mika|broken"}, want: []string{"unsure text model kept broken|"}, lookups: 1},
+		"channel": {text: "see my bio", channel: pinned, review: classifier.Yes, part: classifier.Channel, checked: []string{"see my bio|Mika|"},
+			reviewed: []string{"see my bio|Mika|maybe not|Shop/best prices/" + strings.Repeat("价", 200)},
+			want:     []string{"ad channel review deleted maybe not|Shop/best prices/" + strings.Repeat("价", 200)}, lookups: 2},
+		"channel with a name only": {text: "see my bio", bio: "-", channel: open(""), review: classifier.Unsure, part: classifier.Channel,
+			checked: []string{"see my bio|Mika|"}, reviewed: []string{"see my bio|Mika||Shop"}, want: []string{"unsure channel review kept |Shop"}, lookups: 2},
+		"channel that cannot be opened": {text: "see my bio", channel: closed, review: classifier.No,
+			checked: []string{"see my bio|Mika|"}, reviewed: []string{"see my bio|Mika|maybe not|Shop"}, lookups: 2},
+		"wording that only the AI knows": {text: "maybe in my space", channel: open(""), review: classifier.Yes, part: classifier.Bio,
+			checked: []string{"maybe in my space|Mika|"}, reviewed: []string{"maybe in my space|Mika|", "maybe in my space|Mika|maybe not|Shop"},
+			want: []string{"ad bio review deleted maybe not|Shop"}, lookups: 2},
+		"wording that only the AI knows, harmless": {text: "maybe in my space", review: classifier.No,
+			checked: []string{"maybe in my space|Mika|"}, reviewed: []string{"maybe in my space|Mika|", "maybe in my space|Mika|maybe not"}, lookups: 1},
+		"wording that only the AI knows, empty profile": {text: "maybe in my space", bio: "-", review: classifier.No,
+			checked: []string{"maybe in my space|Mika|"}, reviewed: []string{"maybe in my space|Mika|"}, want: []string{"unsure text review kept |"}, lookups: 1},
+		"wording that only the AI knows, second review fails": {text: "maybe in my space", bio: "broken", channel: open(""), review: classifier.No,
+			checked: []string{"maybe in my space|Mika|"}, reviewed: []string{"maybe in my space|Mika|", "maybe in my space|Mika|broken|Shop"},
+			want: []string{"unsure text review kept broken|"}, lookups: 2},
+		"ad that the AI recognizes by itself": {text: "maybe cheap, in my space", checked: []string{"maybe cheap, in my space|Mika|"},
+			reviewed: []string{"maybe cheap, in my space|Mika|"}, want: []string{"ad text review deleted maybe not|"}, lookups: 1},
+		"ad that sends to the bio": {text: "buy, see my bio", channel: pinned, checked: []string{"buy, see my bio|Mika|"},
+			want: []string{"ad text model deleted maybe not|"}, lookups: 1},
+		"ad": {text: "buy", checked: []string{"buy|Mika|"}, want: []string{"ad text model deleted maybe not|"}, lookups: 1},
 		"adult content": {text: "nsfw", configure: `{"on_adult":"record"}`, checked: []string{"nsfw|Mika|"},
-			want: []string{"adult text model kept maybe not"}, lookups: 1},
+			want: []string{"adult text model kept maybe not|"}, lookups: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			f.telegram.bio = cmp.Or(test.bio, "maybe not")
+			f.telegram.bio, f.telegram.channel = cmp.Or(test.bio, "maybe not"), test.channel
 			f.classifier.review, f.classifier.reviewErr, f.classifier.part = test.review, test.reviewErr, test.part
 			f.configure(group, `{"on_ad":"delete"}`)
 			if test.configure != "" {
@@ -551,14 +582,15 @@ func TestSendersAreJudgedWithTheirMessages(t *testing.T) {
 			}
 			f.sayAs(group, newcomer, cmp.Or(test.firstName, "Mika"), test.text)
 			f.settle()
-			requireEqual(t, "records", f.rows(`SELECT kind || ' ' || part || ' ' || source || ' ' || message_state || ' ' || bio FROM ad_records`), test.want)
+			requireEqual(t, "records", f.rows(`SELECT kind || ' ' || part || ' ' || source || ' ' || message_state || ' ' || bio || '|' || replace(channel, char(10), '/')
+				FROM ad_records`), test.want)
 			requireEqual(t, "checked", f.classifier.messages, test.checked)
 			requireEqual(t, "reviewed", f.classifier.reviewed, test.reviewed)
-			if f.telegram.bios != test.lookups {
-				t.Errorf("%d bio lookups, want %d", f.telegram.bios, test.lookups)
+			if f.telegram.looked != test.lookups {
+				t.Errorf("%d lookups, want %d", f.telegram.looked, test.lookups)
 			}
-			if log := f.log.String(); strings.Contains(log, "maybe") {
-				t.Errorf("log contains the name or the bio: %s", log)
+			if log := f.log.String(); strings.Contains(log, "maybe") || strings.Contains(log, "Shop") {
+				t.Errorf("log contains the name, the bio or the channel: %s", log)
 			}
 		})
 	}
@@ -571,9 +603,12 @@ func TestUnknownBio(t *testing.T) {
 	f.settle()
 	requireEqual(t, "checked", f.classifier.messages, []string{"maybe see my bio|Mika Lind|"})
 	requireEqual(t, "reviewed", f.classifier.reviewed, []string{"maybe see my bio|Mika Lind|"})
-	requireEqual(t, "records", f.rows(`SELECT kind || ' ' || bio FROM ad_records`), []string{"ad "})
-	if f.telegram.bios != 1 {
-		t.Errorf("%d bio lookups, want one", f.telegram.bios)
+	requireEqual(t, "records", f.rows(`SELECT kind || ' ' || bio FROM ad_records`), []string{"unsure "})
+	if got := f.counter(`yabot_ads_profiles_total{outcome="error"}`); got != 1 {
+		t.Errorf("%d failed lookups counted, want one", got)
+	}
+	if f.telegram.looked != 1 {
+		t.Errorf("%d bio lookups, want one", f.telegram.looked)
 	}
 }
 
@@ -607,8 +642,8 @@ func TestOneNameIsRecordedOnceADay(t *testing.T) {
 	say("maybe Mika", "deleted")
 	requireEqual(t, "records", f.rows(`SELECT text FROM ad_records ORDER BY id`),
 		[]string{"maybe an ad", "one", "in another group", "from someone else", "another name", "buy", "another verdict", "a day later", "deleted"})
-	if f.telegram.bios != 9 {
-		t.Errorf("%d bio lookups, want one for each record", f.telegram.bios)
+	if f.telegram.looked != 9 {
+		t.Errorf("%d bio lookups, want one for each record", f.telegram.looked)
 	}
 }
 
@@ -645,13 +680,17 @@ func TestUpgradeKeepsRecords(t *testing.T) {
 		VALUES (20, 1, 2, 3, 4, '', '', '', 'ad', 'model', 'kept', 'none'); DELETE FROM ad_records WHERE id = 20`); err != nil {
 		t.Fatal(err)
 	}
+	upgrade(4)
+	if err := exec(db, `UPDATE ad_records SET edited_at = 11 WHERE id = 9`); err != nil {
+		t.Fatal(err)
+	}
 	upgrade(len(Migrations()))
 	f := &fixture{t: t, db: db}
 	requireEqual(t, "records", f.rows(`SELECT concat_ws('|', id, chat_id, user_id, message_id, sent_at, name, username, text, kind, source,
-		message_state, member_state, dismissed, handled_by, part, bio) FROM ad_records ORDER BY id`), []string{
-		"1|1|2|1|3|||buy|ad|model|kept|none|0|0|text|", "9|-5|6|7|8|Mika|mika|maybe|unsure|review|failed|banned|1|10|bio|about me",
+		message_state, member_state, dismissed, handled_by, part, bio, edited_at, channel) FROM ad_records ORDER BY id`), []string{
+		"1|1|2|1|3|||buy|ad|model|kept|none|0|0|text||0|", "9|-5|6|7|8|Mika|mika|maybe|unsure|review|failed|banned|1|10|bio|about me|11|",
 	})
-	requireEqual(t, "columns and indexes", f.rows(schema), append(before, "16 edited_at INTEGER 1 0 0"))
+	requireEqual(t, "columns and indexes", f.rows(schema), append(before, "16 edited_at INTEGER 1 0 0", "17 channel TEXT 1 '' 0"))
 	if err := exec(db, fmt.Sprintf(insert, "", 2, "")); err != nil {
 		t.Fatal(err)
 	}
@@ -685,10 +724,11 @@ func TestUpgradeExemptsOnlyDismissedSenders(t *testing.T) {
 
 func TestNothingIsStoredAfterDeletion(t *testing.T) {
 	stages := map[string]func(*fixture) *checkpoint{
-		"check":  func(f *fixture) *checkpoint { return &f.classifier.checks },
-		"lookup": func(f *fixture) *checkpoint { return &f.telegram.lookups },
-		"wait":   func(f *fixture) *checkpoint { return &f.classifier.slots },
-		"review": func(f *fixture) *checkpoint { return &f.classifier.reviews },
+		"check":                  func(f *fixture) *checkpoint { return &f.classifier.checks },
+		"lookup":                 func(f *fixture) *checkpoint { return &f.telegram.lookups },
+		"wait":                   func(f *fixture) *checkpoint { return &f.classifier.slots },
+		"review":                 func(f *fixture) *checkpoint { return &f.classifier.reviews },
+		"lookup between reviews": func(f *fixture) *checkpoint { return &f.telegram.lookups },
 	}
 	for name, test := range map[string]struct {
 		during func(*fixture)
@@ -714,18 +754,25 @@ func TestNothingIsStoredAfterDeletion(t *testing.T) {
 			t.Run(name+" during the "+stage, func(t *testing.T) {
 				f := newFixture(t)
 				f.classifier.review = classifier.Unsure
-				release := f.heldAt(point(f), "maybe, see my bio", newcomer)
+				text, first := "maybe, see my bio", []string{"maybe, see my bio|Mika Lind|see my channel"}
+				if stage == "lookup between reviews" {
+					text, first = "maybe in my space", []string{"maybe in my space|Mika Lind|"}
+				}
+				release := f.heldAt(point(f), text, newcomer)
 				f.say(group, newcomer, "maybe later")
 				f.barrier()
 				test.during(f)
 				release()
 				f.settle()
 				var records, reviewed []string
-				if test.keeps || stage == "review" {
-					reviewed = []string{"maybe, see my bio|Mika Lind|see my channel"}
+				if test.keeps || stage == "review" || stage == "lookup between reviews" {
+					reviewed = first
 				}
 				if test.keeps {
-					records = []string{"7001 unsure review kept none maybe, see my bio", "7001 unsure review kept none maybe later"}
+					if stage == "lookup between reviews" {
+						reviewed = append(reviewed, "maybe in my space|Mika Lind|see my channel")
+					}
+					records = []string{"7001 unsure review kept none " + text, "7001 unsure review kept none maybe later"}
 					reviewed = append(reviewed, "maybe later|Mika Lind|")
 				}
 				requireEqual(t, "records", f.records(), records)

@@ -35,16 +35,16 @@ func TestRequestsAndAnswers(t *testing.T) {
 	})
 	want := Result{Ad: Unsure, AdScore: 0.4, Part: Name, Adult: true, AdultScore: 0.7, Model: "abc"}
 
-	if result, err := client.Check(t.Context(), Message{Text: `say "hi"`, Name: "Mika", Bio: "my bio"}); err != nil || result != want {
+	if result, err := client.Check(t.Context(), Message{Text: `say "hi"`, Name: "Mika", Bio: "my bio", Channel: "shop"}); err != nil || result != want {
 		t.Fatalf("Check = %+v, %v", result, err)
 	}
 	if want := (call{"POST", "/v1/check", "application/json", `{"text":"say \"hi\"","name":"Mika","bio":"my bio"}`}); got != want {
 		t.Errorf("check request = %+v, want %+v", got, want)
 	}
-	if result, err := client.Review(t.Context(), Message{"text", "Mika", "bio"}, always); err != nil || result != want {
+	if result, err := client.Review(t.Context(), Message{"text", "Mika", "bio", "shop"}, always); err != nil || result != want {
 		t.Fatalf("Review = %+v, %v", result, err)
 	}
-	if want := (call{"POST", "/v1/review", "application/json", `{"text":"text","name":"Mika","bio":"bio"}`}); got != want {
+	if want := (call{"POST", "/v1/review", "application/json", `{"text":"text","name":"Mika","bio":"bio","channel":"shop"}`}); got != want {
 		t.Errorf("review request = %+v, want %+v", got, want)
 	}
 	if health, err := client.Health(t.Context()); err != nil || health != (Health{Model: "abc", Review: true}) {
@@ -62,6 +62,20 @@ func TestAnswerNamesAPartUnlessThereIsNoAd(t *testing.T) {
 		if result, err := client.Check(t.Context(), Message{Text: "text"}); err != nil || result != answer {
 			t.Errorf("Check = %+v, %v, want %+v", result, err, answer)
 		}
+	}
+}
+
+func TestAnswersAreAboutAChannelOnlyIfItWasSent(t *testing.T) {
+	want := Result{Ad: Yes, Part: Channel, Model: "abc"}
+	client := serve(t, func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(want) })
+	if result, err := client.Review(t.Context(), Message{Text: "text", Channel: "shop"}, always); err != nil || result != want {
+		t.Errorf("Review = %+v, %v, want %+v", result, err, want)
+	}
+	if result, err := client.Review(t.Context(), Message{Text: "text"}, always); err == nil {
+		t.Errorf("Review without a channel = %+v, want an error", result)
+	}
+	if result, err := client.Check(t.Context(), Message{Text: "text", Channel: "shop"}); err == nil {
+		t.Errorf("Check = %+v, want an error", result)
 	}
 }
 

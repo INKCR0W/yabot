@@ -41,20 +41,23 @@ const (
 	Unsure Verdict = "unsure"
 )
 
-// Part is what an answer is about: the message, or the sender's name or bio.
+// Part is what an answer is about: the message, or the sender's name, bio or channel.
 type Part string
 
 const (
-	Text Part = "text"
-	Name Part = "name"
-	Bio  Part = "bio"
+	Text    Part = "text"
+	Name    Part = "name"
+	Bio     Part = "bio"
+	Channel Part = "channel" // Only in reviews.
 )
 
-// Message is what gets judged. Name and Bio belong to the sender and may be empty.
+// Message is what gets judged. All but the text belong to the sender and may be empty.
 type Message struct {
 	Text string `json:"text"`
 	Name string `json:"name"`
 	Bio  string `json:"bio"`
+	// Channel describes the channel on the sender's profile. Only reviews look at it.
+	Channel string `json:"channel,omitempty"`
 }
 
 // Result is an answer of the service. The scores are between 0 and 1; only the service knows its thresholds.
@@ -64,7 +67,7 @@ type Result struct {
 	Part       Part    `json:"part"` // Unspecified if Ad is No.
 	Adult      bool    `json:"adult"`
 	AdultScore float64 `json:"adult_score"`
-	// Profile reports whether the text sends its readers to the sender's profile. Only a check tells.
+	// Profile reports whether the text seems to send its readers to the sender's profile.
 	Profile bool   `json:"profile"`
 	Model   string `json:"model"`
 }
@@ -97,6 +100,7 @@ func New(serviceURL string) *Client {
 
 // Check asks the local model.
 func (c *Client) Check(ctx context.Context, m Message) (Result, error) {
+	m.Channel = "" // The service refuses it here.
 	return c.classify(ctx, c.checks, checkTimeout, always, "/v1/check", m)
 }
 
@@ -142,14 +146,14 @@ func (c *Client) classify(ctx context.Context, slots chan struct{}, timeout time
 	if err := c.do(ctx, http.MethodPost, path, bytes.NewReader(body), &result); err != nil {
 		return Result{}, err
 	}
-	if !result.valid() {
+	if !result.valid(m) {
 		return Result{}, fmt.Errorf("classifier %s: invalid answer", path)
 	}
 	return result, nil
 }
 
-func (r Result) valid() bool {
-	hasPart := r.Part == Text || r.Part == Name || r.Part == Bio
+func (r Result) valid(m Message) bool {
+	hasPart := r.Part == Text || r.Part == Name || r.Part == Bio || r.Part == Channel && m.Channel != ""
 	return r.Model != "" && (r.Ad == No || (r.Ad == Yes || r.Ad == Unsure) && hasPart) && isScore(r.AdScore) && isScore(r.AdultScore)
 }
 
