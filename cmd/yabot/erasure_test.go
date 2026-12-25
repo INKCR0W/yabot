@@ -29,6 +29,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/obs"
 	"github.com/a0love/yabot/internal/platform/release"
 	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store/storetest"
 	"github.com/a0love/yabot/internal/platform/telegram"
 	"github.com/a0love/yabot/internal/tenant/chats"
 	"github.com/a0love/yabot/internal/tenant/erasure"
@@ -113,7 +114,7 @@ func startErasureService(t *testing.T) (*store.Store, *chats.Chats, *httptest.Se
         turnstile.site_key = "test"
         turnstile.secret = "test"
         security.hmac_key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-    `, upstream.URL, t.TempDir())), nil)
+    `, upstream.URL, storetest.TempDir(t))), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
