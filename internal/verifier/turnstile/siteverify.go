@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const (
@@ -29,6 +30,13 @@ func newHTTPClient(injected *http.Client) http.Client {
 	var client http.Client
 	if injected != nil {
 		client = *injected
+	}
+	if defaults, ok := http.DefaultTransport.(*http.Transport); ok && client.Transport == nil {
+		transport := defaults.Clone()
+		// Without pings, every check keeps using an HTTP/2 connection that died silently until TCP gives up resending,
+		// which takes minutes.
+		transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 5 * time.Second}
+		client.Transport = transport
 	}
 	// Redirects such as 307 would replay the form with its secret and token.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
