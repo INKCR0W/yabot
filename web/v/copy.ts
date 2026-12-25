@@ -26,7 +26,7 @@ export const copies: Record<"zh" | "en", Copy> = {
   zh: {
     loading: "正在加载验证页面",
     join: (title) => title ? `加入「${title}」` : "入群验证",
-    hint: "完成验证后，申请会自动通过。",
+    hint: "完成验证后，申请会自动处理。",
     retryHint: "未通过，请重试。",
     slowHint: "加载较慢，请检查网络后重试。",
     attempt: (attempt, max) => `第 ${attempt}/${max} 次 · `,
@@ -56,7 +56,7 @@ export const copies: Record<"zh" | "en", Copy> = {
   en: {
     loading: "Loading verification…",
     join: (title) => title ? `Join “${title}”` : "Verify to join",
-    hint: "Complete the check and your request will be approved.",
+    hint: "Complete the check and your request will be handled automatically.",
     retryHint: "Not passed. Try again.",
     slowHint: "This is taking a while. Check your connection and try again.",
     attempt: (attempt, max) => `Attempt ${attempt}/${max} · `,

@@ -198,7 +198,7 @@ func TestPrivateVerificationApprovesThroughTheLinkedPage(t *testing.T) {
 	}
 	msg := callPrivateMessage(t, p0)
 	want := privateMessageCall{chatID: "70", parseMode: "HTML", button: "开始验证", ticket: msg.ticket,
-		text: "你正在申请加入 <b>&lt;ops&gt; &amp; team</b>。\n请在 5 分钟内点击下方按钮完成验证，通过后会自动批准。"}
+		text: "你正在申请加入 <b>&lt;ops&gt; &amp; team</b>。\n请在 5 分钟内点击下方按钮完成验证，通过后会自动处理。"}
 	if msg != want {
 		t.Fatalf("private message = %+v, want %+v", msg, want)
 	}

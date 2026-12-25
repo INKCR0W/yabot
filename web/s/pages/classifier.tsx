@@ -112,13 +112,15 @@ function TestResultSection({ result, hasReview }: { result: TestResult; hasRevie
   const { check, review, review_failed, elapsed_ms } = result;
   const text = settingsText();
   const final = review ?? check;
-  const judged = (label: string, score: number) => `${label} · ${score.toFixed(2)}`;
+  // Only a score of exactly 1 may read as certain.
+  const judged = (label: string, score: number) => `${label} · ${(score < 1 ? Math.min(score, 0.99) : 1).toFixed(2)}`;
   return (
     <div role="status">
       <Section header={text.testResult}>
         <Cell title={text.verdict} value={<span class="settings-badge" data-tone={tones[final.ad]}>{text.verdicts[final.ad]}</span>} />
         {final.ad !== "no" && <Cell title={text.adPart} value={adPartText(final.part, language())} />}
-        <Cell title={text.localModel} value={judged(text.verdicts[check.ad], check.ad_score)} />
+        <Cell title={text.localModel} value={judged(
+          check.ad === "unsure" && hasReview ? text.leftToReview : text.verdicts[check.ad], check.ad_score)} />
         <Cell title={text.afterReview} value={review
           ? judged(text.verdicts[review.ad], review.ad_score)
           : !review_failed ? text.reviewUnused : hasReview ? text.reviewFailed : text.notConfigured} />

@@ -50,7 +50,7 @@ disabled = "已关闭"
 raid = "入群申请正在激增"
 
 [private]
-message = "你正在申请加入 <b>{title}</b>。\n请在 {minutes} 分钟内点击下方按钮完成验证，通过后会自动批准。"
+message = "你正在申请加入 <b>{title}</b>。\n请在 {minutes} 分钟内点击下方按钮完成验证，通过后会自动处理。"
 button = "开始验证"
 cooldown = "你之前申请加入 <b>{title}</b> 时没有通过验证，目前处于冷却期。请在 {minutes} 分钟后重新申请。"
 

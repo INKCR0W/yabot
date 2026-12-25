@@ -81,7 +81,7 @@ it.each([
 
 it("tests a message and shows both judgments", async () => {
   const requests: unknown[] = [];
-  let answer = Response.json({ check: unsure, review: { ...unsure, ad: "yes", ad_score: 0.7, part: "name", adult: true, adult_score: 0.8 }, review_failed: false, elapsed_ms: 1304 });
+  let answer = Response.json({ check: { ...unsure, ad_score: 0.9962 }, review: { ...unsure, ad: "yes", ad_score: 1, part: "name", adult: true, adult_score: 0.8 }, review_failed: false, elapsed_ms: 1304 });
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     if (!path.endsWith("/test")) {
       return Response.json(working);
@@ -102,8 +102,8 @@ it("tests a message and shows both judgments", async () => {
   expect(values()).toMatchObject({
     [text.verdict]: text.verdicts.yes,
     [text.adPart]: "Name",
-    [text.localModel]: `${text.verdicts.unsure} · 0.41`,
-    [text.afterReview]: `${text.verdicts.yes} · 0.70`,
+    [text.localModel]: `${text.leftToReview} · 0.99`,
+    [text.afterReview]: `${text.verdicts.yes} · 1.00`,
     [text.adultContent]: `${text.yes} · 0.80`,
     [text.elapsed]: text.seconds("1.30"),
   });
@@ -113,11 +113,12 @@ it("tests a message and shows both judgments", async () => {
   answer = Response.json({ check: unsure, review: null, review_failed: true, elapsed_ms: 20 });
   await button()!.onClick();
   expect(requests[1]).toMatchObject({ always_review: true });
-  expect(values()).toMatchObject({ [text.verdict]: text.verdicts.unsure, [text.adPart]: "Message", [text.afterReview]: text.reviewFailed });
+  expect(values()).toMatchObject({ [text.verdict]: text.verdicts.unsure, [text.adPart]: "Message",
+    [text.localModel]: `${text.leftToReview} · 0.41`, [text.afterReview]: text.reviewFailed });
 
   answer = Response.json({ check: { ...unsure, ad: "no" }, review: null, review_failed: false, elapsed_ms: 20 });
   await button()!.onClick();
-  expect(values()).toMatchObject({ [text.verdict]: text.verdicts.no, [text.afterReview]: text.reviewUnused });
+  expect(values()).toMatchObject({ [text.verdict]: text.verdicts.no, [text.localModel]: `${text.verdicts.no} · 0.41`, [text.afterReview]: text.reviewUnused });
   expect(values()).not.toHaveProperty(text.adPart);
 });
 
@@ -157,7 +158,7 @@ it("does not call a missing AI service a failure", async () => {
   await vi.waitFor(() => expect(findAll(render(), TextArea)).toHaveLength(1));
   (findAll(render(), TextArea)[0]!.onChange as (value: string) => void)("hello");
   await button()!.onClick();
-  expect(values()).toMatchObject({ [text.afterReview]: text.notConfigured });
+  expect(values()).toMatchObject({ [text.localModel]: `${text.verdicts.unsure} · 0.41`, [text.afterReview]: text.notConfigured });
 });
 
 it("drops the last result and explains when the service gives none", async () => {

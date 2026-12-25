@@ -50,7 +50,7 @@ disabled = "Disabled"
 raid = "Join requests are surging"
 
 [private]
-message = "You requested to join <b>{title}</b>.\nTap the button below within {minutes} min to verify. You'll be approved automatically once you pass."
+message = "You requested to join <b>{title}</b>.\nTap the button below within {minutes} min to verify. Your request will be handled automatically once you pass."
 button = "Verify"
 cooldown = "You did not pass verification for an earlier request to join <b>{title}</b>, so a cooldown is in effect. Please request again in {minutes} min."
 
