@@ -27,8 +27,8 @@ it.each([
 });
 
 it.each([
-  ["zh", /名字或简介像广告.*2 分钟/],
-  ["en", /name or bio looks like an ad.*2 minutes/],
+  ["zh", /名字或简介像广告.*1 分钟/],
+  ["en", /name or bio looks like an ad.*1 minute /],
 ] as const)("tells only an applicant declined for their name or bio how to get in, in %s", (lang, help) => {
   const copy = copies[lang];
   const text = (isAdProfile?: boolean) => resultText({ ...start(0)[0], screen: "result", result: "declined", isAdProfile }, copy);
