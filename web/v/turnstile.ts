@@ -110,6 +110,10 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
       draw(api, target.site, target.onEvent);
       return;
     }
+    fetchScript();
+  }
+
+  function fetchScript() {
     const current = load();
     pending = current;
     current.then((turnstile) => {
@@ -124,11 +128,22 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
         return;
       }
       pending = undefined;
-      target?.onEvent({ type: "widget-failed", code: "load_error", phase: "load" });
+      target?.onEvent({ type: "script-failed" });
     });
   }
 
+  // A new script element would join a request that still hangs, so that one has to go first. Before render the page's
+  // own files may still be loading, and stop() would cancel them too.
+  function cancelLoad() {
+    if (target && pending) {
+      window.stop();
+      pending = undefined;
+    }
+  }
+
   return {
+    // Starts the download before the site is known. If it fails before render, render simply loads again.
+    preload: fetchScript,
     render(site: Site, onEvent: (event: WidgetEvent) => void) {
       target = { site, onEvent };
       show();
@@ -138,11 +153,7 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
         api.reset(id);
         return;
       }
-      if (target && pending) {
-        // A new script element would join the pending request, so cancel that first.
-        window.stop();
-        pending = undefined;
-      }
+      cancelLoad();
       show();
     },
     reset() {
@@ -153,6 +164,7 @@ export function createWidget({ box, language, theme, load = loadTurnstile }: Wid
     },
     isScriptLoaded: () => api !== undefined,
     drop() {
+      cancelLoad();
       target = undefined;
     },
   };

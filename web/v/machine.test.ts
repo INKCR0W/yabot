@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { APIResult } from "../shared/api";
-import { mainAction, start, step, type Call, type Effect, type Event, type State } from "./machine";
+import { mainAction, notInTelegram, start, step, type Call, type Effect, type Event, type State } from "./machine";
 
 const site = { site_key: "1x00000000000000000000AA", action: "guard", cdata: "abc" };
 const open: Call = { route: "open" };
@@ -177,7 +177,7 @@ describe("open errors", () => {
   it("does not resync a conflicting open", () => {
     const [state, effects] = run([respond(open, fail(409))]);
     expect(state).toMatchObject({ screen: "error", failed: undefined });
-    expect(effects).toEqual([]);
+    expect(effects).toEqual([{ type: "drop-widget" }]);
   });
 
   it.each([{ status: 401, screen: "reopen" }, { status: 404, screen: "error" }])("shows $screen for $status", ({ status, screen }) => {
@@ -250,6 +250,19 @@ describe("widget failures", () => {
       .toEqual(report("widget_timeout", "load", "script_timeout"));
   });
 
+  it("offers a retry after the script failed to load and reports the second failure", () => {
+    const [waiting, none] = run([respond(open, ok(presented())), { type: "script-failed" }]);
+    expect(waiting).toMatchObject({ screen: "challenge", failures: 0 });
+    expect(mainAction(waiting)).toBe("retry");
+    expect(none).toEqual([]);
+    // The timer of the failed load may still run out before the retry.
+    expect(step(waiting, slow)).toEqual([waiting, []]);
+
+    const [retried, effects] = step(waiting, { type: "retry" });
+    expect(effects).toEqual([{ type: "load-timer" }, { type: "retry-widget" }]);
+    expect(step(retried, { type: "script-failed" })[1]).toEqual(report("load_error", "load", "load_error"));
+  });
+
   it("withdraws the retry once the widget is ready and grants another for a later wait", () => {
     const [state] = run([respond(open, ok(presented())), slow, { type: "retry" }]);
     const [isReady] = step(state, { type: "widget-ready" });
@@ -280,6 +293,51 @@ describe("widget failures", () => {
       respond(open, ok(presented({ remaining_sec: 5 })), 240_000),
     ]);
     expect(effects).toEqual([{ type: "load-timer" }]);
+  });
+
+  describe("when the script fails while the expiry re-open is in flight", () => {
+    const failed: Event = { type: "script-failed" };
+    const expired: Event = { type: "tick", nowMs: 240_000 };
+    const first: Event[] = [respond(open, ok(presented())), expired, failed];
+    const second: Event[] = [respond(open, ok(presented())), failed, { type: "retry" }, expired, failed];
+    const reopened = respond(open, ok(presented({ remaining_sec: 5 })), 240_000);
+
+    it.each([{ name: "first", events: first }, { name: "second", events: second }])(
+      "waits for the session after the $name failure", ({ events }) => {
+        const [state, effects] = run(events);
+        expect(state.screen).toBe("loading");
+        expect(effects).toEqual([]);
+      });
+
+    it("offers the retry once the session is back", () => {
+      const [state, effects] = run([...first, reopened]);
+      expect(state.screen).toBe("challenge");
+      expect(mainAction(state)).toBe("retry");
+      expect(effects).toEqual([]);
+    });
+
+    it("reports once the session is back if the retry was used", () => {
+      expect(run([...second, reopened])[1]).toEqual(report("load_error", "load", "load_error"));
+    });
+
+    // The script may also fail after the re-open did, while the page waits for the applicant to try again.
+    it.each([
+      { name: "offers the retry", events: first, action: "retry", effects: [] },
+      { name: "reports", events: second, action: undefined, effects: report("load_error", "load", "load_error") },
+    ])("$name when the failure follows a re-open that could not connect", ({ events, action, effects }) => {
+      const offline = run([...events.slice(0, -1), respond(open, fail(0), 240_000), failed])[0];
+      expect(offline.screen).toBe("error");
+      const [state, last] = run([{ type: "retry" }, reopened], offline);
+      expect(mainAction(state)).toBe(action);
+      expect(last).toEqual(effects);
+    });
+
+    it.each([{ name: "first", events: first }, { name: "second", events: second }])(
+      "shows the result after the $name failure if the session is over", ({ events }) => {
+        const [state, effects] = run([...events, respond(open, ok({ state: "closed", result: "expired" }))]);
+        expect(state).toMatchObject({ screen: "result", result: "expired", isClientFail: false });
+        expect(effects).toEqual([drop]);
+      });
   });
 
   it("still offers the retry after the expiry re-open, but not while it is in flight", () => {
@@ -343,10 +401,39 @@ describe("report", () => {
     expect(state).toMatchObject({ screen: "result", result: "queued" });
   });
 
-  it.each([0, 429])("offers to repeat the same report after status %i", (status) => {
-    const [state, effects] = run([...reported, respond(sent, fail(status))]);
+  it("offers to repeat the same report after status 429", () => {
+    const [state, effects] = run([...reported, respond(sent, fail(429))]);
     expect(effects).toEqual([]);
     expect(step(state, { type: "retry" })[1]).toEqual([{ type: "call", call: sent }]);
+  });
+
+  it.each(["script_timeout", "load_error"])("offers to verify from the start when a %s report cannot connect", (code) => {
+    const failure: Event = code === "load_error" ? { type: "script-failed" } : slow;
+    const [state, effects] = run([
+      respond(open, ok(presented())), failure, { type: "retry" }, failure, respond({ ...sent, code }, fail(0)),
+    ]);
+    expect(mainAction(state)).toBe("retry");
+    expect(effects).toEqual([]);
+    const [opening, call] = step(state, { type: "retry" });
+    expect(call).toEqual([{ type: "call", call: open }]);
+    const [challenge, render] = step(opening, respond(open, ok(presented())));
+    expect(challenge.screen).toBe("challenge");
+    expect(render).toEqual([{ type: "render-widget", site }, { type: "load-timer" }]);
+
+    // Whatever goes wrong next, the log still names what went wrong first.
+    const other: Event = code === "load_error" ? slow : { type: "script-failed" };
+    const [, last] = run([other, { type: "retry" }, other], challenge);
+    expect(last).toContainEqual({ type: "call", call: expect.objectContaining({ route: "report", priorCode: code }) });
+  });
+
+  it.each([
+    { name: "a widget error", from: start(0)[0], call: { ...sent, code: "300010", phase: "challenge" } as Call },
+    { name: "a silent widget", from: start(0)[0], call: { ...sent, code: "widget_timeout" } as Call },
+    { name: "an unsupported browser", from: start(0)[0], call: { ...sent, code: "unsupported" } as Call },
+    { name: "a page outside Telegram", from: start(0, notInTelegram)[0], call: { ...sent, ...notInTelegram } as Call },
+  ])("offers to repeat the report of $name when it cannot connect", ({ from, call }) => {
+    const [state] = run([respond(open, ok(presented())), respond(call, fail(0))], from);
+    expect(step(state, { type: "retry" })[1]).toEqual([{ type: "call", call }]);
   });
 });
 

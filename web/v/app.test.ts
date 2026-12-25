@@ -424,15 +424,21 @@ it("reports a silent reset after a timed-out submit and manual reopen", async ()
   }
 });
 
-it("drops a render still waiting for the script once the result is shown", async () => {
+it.each([
+  { name: "the result is shown", response: ok({ state: "closed", result: "expired" }), screen: "result" },
+  { name: "the session is gone", response: { ok: false, status: 404, code: "not_found", message: "" } as APIResult<unknown>, screen: "error" },
+])("drops a render still waiting for the script once $name", async ({ response, screen }) => {
+  const stop = vi.fn();
+  vi.stubGlobal("window", { stop });
   const { turnstile, calls: renders } = stubTurnstile();
   let loaded: (value: Turnstile) => void = () => {};
   const app = runWithTurnstile(
-    { open: [ok({ ...presented, remaining_sec: 2 }), ok({ state: "closed", result: "expired" })] },
+    { open: [ok({ ...presented, remaining_sec: 2 }), response] },
     () => new Promise((resolve) => { loaded = resolve; }),
   );
   await vi.advanceTimersByTimeAsync(2_000);
-  expect(app.last()).toMatchObject({ screen: "result", result: "expired" });
+  expect(app.last().screen).toBe(screen);
+  expect(stop).toHaveBeenCalledOnce();
 
   loaded(turnstile);
   await vi.advanceTimersByTimeAsync(0);
@@ -552,12 +558,16 @@ it("ignores a widget failure while the expiry re-open is in flight", async () =>
   expect(calls).toEqual([{ route: "open" }, { route: "open" }]);
 });
 
-it("loads the script a second time after one load error without reporting", async () => {
+it("loads the script again on request after a load error, without reporting", async () => {
   const { turnstile, calls: renders } = stubTurnstile();
   const load = vi.fn<() => Promise<Turnstile>>()
     .mockRejectedValueOnce(new Error("network"))
     .mockResolvedValueOnce(turnstile);
   const app = runWithTurnstile({ open: [ok({ ...presented, remaining_sec: 60 })] }, load);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(mainAction(app.last())).toBe("retry");
+  app.dispatch({ type: "retry" });
   await vi.advanceTimersByTimeAsync(0);
   expect(load).toHaveBeenCalledTimes(2);
   expect(renders).toHaveLength(1);
@@ -571,8 +581,39 @@ it("reports once with phase load after a second load error", async () => {
     load,
   );
   await vi.advanceTimersByTimeAsync(20_000);
+  expect(app.calls).toEqual([{ route: "open" }]);
+  app.dispatch({ type: "retry" });
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(load).toHaveBeenCalledTimes(2);
   expect(app.calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "load_error", phase: "load", priorCode: "load_error" }]);
+});
+
+describe("when render throws", () => {
+  function runThrowing(throws: number) {
+    const { turnstile } = stubTurnstile();
+    const render = vi.spyOn(turnstile, "render");
+    for (let i = 0; i < throws; i++) {
+      render.mockImplementationOnce(() => { throw new Error("render"); });
+    }
+    const app = runWithTurnstile(
+      { open: [ok({ ...presented, remaining_sec: 60 })], report: [ok({ result: "queued" })] }, async () => turnstile);
+    return { app, render };
+  }
+
+  it("draws again by itself after the first time", async () => {
+    const { app, render } = runThrowing(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(mainAction(app.last())).toBeUndefined();
+    expect(app.calls).toEqual([{ route: "open" }]);
+  });
+
+  it("reports the second time", async () => {
+    const { app, render } = runThrowing(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(app.calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "load_error", phase: "load", priorCode: "load_error" }]);
+  });
 });
 
 type FakeScript = { onload?: () => void; onerror?: () => void; remove: () => void; isRemoved?: boolean };
@@ -620,7 +661,7 @@ it("loads a real second script when the first loads without Turnstile", async ()
   const { scripts } = stubDocument();
   try {
     const calls: Call[] = [];
-    run({
+    const dispatch = run({
       send: async (call) => {
         calls.push(call);
         return ok({ ...presented, remaining_sec: 60 });
@@ -635,6 +676,8 @@ it("loads a real second script when the first loads without Turnstile", async ()
 
     scripts[0]!.onload!();
     await vi.advanceTimersByTimeAsync(0);
+    dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(0);
     expect(scripts).toHaveLength(2);
     expect(calls).toEqual([{ route: "open" }]);
   } finally {
@@ -642,20 +685,20 @@ it("loads a real second script when the first loads without Turnstile", async ()
   }
 });
 
-it("keeps the 30 second deadline when the first script fails late and the second hangs", async () => {
+it("gives the retry a full wait when the first script fails late and the second hangs", async () => {
   vi.stubGlobal("window", { stop: vi.fn() });
   const load = vi.fn<() => Promise<Turnstile>>()
     .mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error("network")), 29_000)))
     .mockImplementation(() => new Promise(() => {}));
   const app = runWithTurnstile({ open: [ok(patient)], report: [ok({ result: "queued" })] }, load);
-  await vi.advanceTimersByTimeAsync(29_999);
-  expect(load).toHaveBeenCalledTimes(2);
-  expect(mainAction(app.last())).toBeUndefined();
-
-  await vi.advanceTimersByTimeAsync(1);
+  await vi.advanceTimersByTimeAsync(29_000);
   expect(mainAction(app.last())).toBe("retry");
   app.dispatch({ type: "retry" });
-  await vi.advanceTimersByTimeAsync(30_000);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(app.calls).toEqual([{ route: "open" }]);
+
+  await vi.advanceTimersByTimeAsync(1);
   const report = { route: "report", attempt: 1, code: "script_timeout", phase: "load", priorCode: "load_error" };
   expect(app.calls).toEqual([{ route: "open" }, report]);
   await vi.advanceTimersByTimeAsync(40_000);
@@ -696,12 +739,10 @@ describe("retry while the script request is pending", () => {
     expect(app.stop).toHaveBeenCalledOnce();
     expect(app.scripts).toHaveLength(2);
 
-    // The whole error budget is still available: one automatic retry, then the report.
-    app.scripts[1]!.onerror!();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(app.scripts).toHaveLength(3);
     expect(app.calls).toEqual([{ route: "open" }]);
-    app.scripts[2]!.onerror!();
+
+    // The retry was used, so a load that fails now is reported.
+    app.scripts[1]!.onerror!();
     await vi.advanceTimersByTimeAsync(0);
     expect(app.calls[1]).toEqual({
       route: "report", attempt: 1, code: "load_error", phase: "load", priorCode: "script_timeout",
@@ -726,23 +767,126 @@ describe("retry while the script request is pending", () => {
     await vi.advanceTimersByTimeAsync(0);
     app.scripts[0]!.onerror!();
     await vi.advanceTimersByTimeAsync(0);
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(0);
     expect(app.scripts).toHaveLength(2);
     expect(app.stop).not.toHaveBeenCalled();
   });
 
-  it("retries a failed load automatically while retry is offered", async () => {
+  it("keeps offering the retry when the slow load fails in the end", async () => {
     const app = setupPending();
     await vi.advanceTimersByTimeAsync(30_000);
     app.scripts[0]!.onerror!();
     await vi.advanceTimersByTimeAsync(0);
-    expect(app.scripts).toHaveLength(2);
+    expect(app.scripts).toHaveLength(1);
     expect(mainAction(app.last())).toBe("retry");
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.scripts).toHaveLength(2);
 
     app.finishLoad(1);
     await vi.advanceTimersByTimeAsync(0);
     app.renders[0]![1]["before-interactive-callback"]();
     expect(mainAction(app.last())).toBeUndefined();
     expect(app.calls).toEqual([{ route: "open" }]);
+  });
+});
+
+it("reports the timeout as the first failure when the slow load and the retry both fail", async () => {
+  vi.stubGlobal("window", { stop: vi.fn() });
+  const rejects: (() => void)[] = [];
+  const load = () => new Promise<Turnstile>((_, reject) => { rejects.push(() => reject(new Error("network"))); });
+  const app = runWithTurnstile({ open: [ok(patient)], report: [ok({ result: "queued" })] }, load);
+  await vi.advanceTimersByTimeAsync(30_000);
+  rejects[0]!();
+  await vi.advanceTimersByTimeAsync(0);
+  app.dispatch({ type: "retry" });
+  rejects[1]!();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(app.calls).toEqual([
+    { route: "open" }, { route: "report", attempt: 1, code: "load_error", phase: "load", priorCode: "script_timeout" },
+  ]);
+});
+
+describe("when the whole connection is down", () => {
+  const offline: APIResult<unknown> = { ok: false, status: 0, code: "network", message: "" };
+
+  function runOffline(open: APIResult<unknown>[], report: APIResult<unknown>[]) {
+    const { turnstile, calls: renders } = stubTurnstile();
+    const network = { isUp: false };
+    const load = vi.fn(async () => {
+      if (!network.isUp) {
+        throw new Error("network");
+      }
+      return turnstile;
+    });
+    return { app: runWithTurnstile({ open, report }, load), load, network, renders };
+  }
+
+  it("verifies again once it is back, even if the retry came too early", async () => {
+    const { app, network, renders } = runOffline([ok(patient), ok(patient)], [offline]);
+    await vi.advanceTimersByTimeAsync(0);
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.calls.map((call) => call.route)).toEqual(["open", "report"]);
+    expect(mainAction(app.last())).toBe("retry");
+
+    network.isUp = true;
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.calls.map((call) => call.route)).toEqual(["open", "report", "open"]);
+    expect(renders).toHaveLength(1);
+    expect(app.last().screen).toBe("challenge");
+  });
+
+  it("loads the script anew if the last request still hangs", async () => {
+    const stop = vi.fn();
+    vi.stubGlobal("window", { stop });
+    const { turnstile, calls: renders } = stubTurnstile();
+    const load = vi.fn<() => Promise<Turnstile>>()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValue(turnstile);
+    const app = runWithTurnstile({ open: [ok(patient), ok(patient)], report: [offline] }, load);
+    await vi.advanceTimersByTimeAsync(0);
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(app.calls.at(-1)).toMatchObject({ route: "report", code: "script_timeout" });
+    expect(stop).toHaveBeenCalledOnce();
+
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(renders).toHaveLength(1);
+  });
+
+  it("gives the widget its whole error budget again", async () => {
+    const { turnstile, calls: renders } = stubTurnstile();
+    vi.spyOn(turnstile, "render")
+      .mockImplementationOnce(() => { throw new Error("render"); })
+      .mockImplementationOnce(() => { throw new Error("render"); });
+    const app = runWithTurnstile({ open: [ok(patient), ok(patient)], report: [offline] }, async () => turnstile);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.calls.at(-1)).toMatchObject({ route: "report", code: "load_error" });
+    app.dispatch({ type: "retry" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renders).toHaveLength(1);
+    renders[0]![1]["error-callback"]("300010");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.calls.map((call) => call.route)).toEqual(["open", "report", "open"]);
+  });
+
+  it("still reports when only the script stays out of reach afterwards", async () => {
+    const { app, load } = runOffline([ok(patient), ok(patient)], [offline, ok({ result: "queued" })]);
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 3; i++) {
+      app.dispatch({ type: "retry" });
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(load).toHaveBeenCalledTimes(4);
+    expect(app.calls.map((call) => call.route)).toEqual(["open", "report", "open", "report"]);
+    expect(app.calls.at(-1)).toMatchObject({ code: "load_error", priorCode: "load_error" });
+    expect(app.last()).toMatchObject({ screen: "result", result: "queued" });
   });
 });
 
@@ -911,5 +1055,59 @@ describe("isInTelegram", () => {
     [" with a fake bridge in Chrome on Windows", { TelegramWebviewProxy: {}, navigator: { userAgent: windows } }],
   ])("rejects a plain browser tab%s", (_name, extra) => {
     expect(isInTelegram(page(extra))).toBe(false);
+  });
+});
+
+describe("preload", () => {
+  function preloading() {
+    const loads: { resolve: (turnstile: Turnstile) => void; reject: () => void }[] = [];
+    const turnstile = { render: vi.fn(() => "id"), reset: vi.fn() };
+    const widget = createWidget({
+      box: {} as HTMLElement, language: () => "en", theme: () => "light",
+      load: () => new Promise((resolve, reject) => { loads.push({ resolve, reject: () => reject(new Error("load")) }); }),
+    });
+    widget.preload();
+    return { loads, turnstile, widget, onEvent: vi.fn() };
+  }
+
+  it("draws once when the script arrives after render", async () => {
+    const { loads, turnstile, widget, onEvent } = preloading();
+    widget.render(site, onEvent);
+    loads[0]!.resolve(turnstile);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(loads).toHaveLength(1);
+    expect(turnstile.render).toHaveBeenCalledOnce();
+  });
+
+  it("draws at once when the script arrived before render", async () => {
+    const { loads, turnstile, widget, onEvent } = preloading();
+    loads[0]!.resolve(turnstile);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(turnstile.render).not.toHaveBeenCalled();
+    expect(widget.isScriptLoaded()).toBe(true);
+    widget.render(site, onEvent);
+    expect(turnstile.render).toHaveBeenCalledOnce();
+  });
+
+  it("loads again without counting a failure that came before render", async () => {
+    const { loads, turnstile, widget, onEvent } = preloading();
+    loads[0]!.reject();
+    await vi.advanceTimersByTimeAsync(0);
+    widget.render(site, onEvent);
+    loads[1]!.resolve(turnstile);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(turnstile.render).toHaveBeenCalledOnce();
+  });
+
+  it("draws nothing and leaves the rest of the page alone when the session is already over", async () => {
+    const stop = vi.fn();
+    vi.stubGlobal("window", { stop });
+    const { loads, turnstile, widget } = preloading();
+    widget.drop();
+    expect(stop).not.toHaveBeenCalled();
+    loads[0]!.resolve(turnstile);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(turnstile.render).not.toHaveBeenCalled();
   });
 });

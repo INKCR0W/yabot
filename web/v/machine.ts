@@ -34,12 +34,12 @@ export type State = {
   // A token was handed out, so the widget must be reset before it can produce another one.
   isTokenUsed: boolean;
   failures: number;
-  // The wait for a ready widget ran out, and the page offers a manual retry. No load timer runs meanwhile.
+  // The script failed to load or the wait for a ready widget ran out, and the page offers a manual retry.
   isSlow: boolean;
   // The manual retry of the current wait was used; a ready widget gives it back.
   isLoadRetried: boolean;
   firstCode?: string;
-  // Set once the widget is given up; from then on the page only reports and never submits.
+  // Set once the widget is given up. While set, the page only reports and never submits.
   giveUp?: { code: string; phase: "load" | "challenge"; priorCode?: string };
   isExpiryReopened: boolean;
 };
@@ -50,6 +50,7 @@ export type Event =
   | { type: "token"; token: string }
   | { type: "widget-ready" }
   | { type: "widget-failed"; code: string; phase: "load" | "challenge" }
+  | { type: "script-failed" }
   | { type: "load-timeout"; code: "script_timeout" | "widget_timeout" }
   | { type: "retry" };
 
@@ -161,6 +162,10 @@ function onOpen(state: State, data: OpenData, sentMs: number): Step {
   return showChallenge({ ...state, isExpiryReopened }, session);
 }
 
+function isScriptMissing(code: string): boolean {
+  return code === "load_error" || code === "script_timeout";
+}
+
 function onFailure(state: State, failed: Call, response: Extract<APIResult<unknown>, { ok: false }>): Step {
   if (response.status === 401) {
     return finish({ ...state, screen: "reopen" });
@@ -168,13 +173,19 @@ function onFailure(state: State, failed: Call, response: Extract<APIResult<unkno
   if (response.status === 409 && failed.route !== "open") {
     return call(state, { route: "open" });
   }
+  if (response.status === 0 && failed.route === "report" && isScriptMissing(failed.code)) {
+    // Our own server is out of reach too, so the script says nothing about the applicant: verify from the start.
+    state = { ...start(state.nowMs)[0], firstCode: state.firstCode };
+    failed = { route: "open" };
+  }
   const isRetryable = response.status === 0 || response.status === 429 || response.status === 503;
-  return [{
+  const next: State = {
     ...state,
     screen: "error",
     error: { status: response.status, message: response.message },
     failed: isRetryable ? failed : undefined,
-  }, []];
+  };
+  return isRetryable ? [next, []] : finish(next);
 }
 
 function onResponse(state: State, sent: Call, response: APIResult<unknown>, sentMs: number, nowMs: number): Step {
@@ -214,7 +225,7 @@ function onWidgetFailure(state: State, code: string, phase: "load" | "challenge"
   return report(state, state.session, { code, phase, priorCode: state.firstCode });
 }
 
-// Script load errors, widget errors and unsupported share one budget: the first retries, the second gives up.
+// Widget errors and unsupported share one budget: the first retries, the second gives up.
 function onCountedFailure(state: State, code: string, phase: "load" | "challenge"): Step {
   if (state.screen !== "challenge" || state.giveUp) {
     return [state, []];
@@ -225,6 +236,19 @@ function onCountedFailure(state: State, code: string, phase: "load" | "challenge
     return next.widget === "ready" ? resetWidget(next) : [next, [{ type: "retry-widget" }]];
   }
   return onWidgetFailure({ ...state, failures }, code, phase);
+}
+
+// The first failure leaves the retry to the applicant, whose network may need a moment; the next one reports. Nothing
+// is loading afterwards, so a failure that arrives while the session is re-opened counts once the session is back.
+function onScriptFailure(state: State): Step {
+  const code = "load_error";
+  if (!state.isLoadRetried) {
+    return [{ ...state, isSlow: true, firstCode: state.firstCode ?? code }, []];
+  }
+  const giveUp = { code, phase: "load", priorCode: state.firstCode } as const;
+  return state.screen === "challenge" && state.session
+    ? report(state, state.session, giveUp)
+    : [{ ...state, giveUp }, []];
 }
 
 function onLoadTimeout(state: State, code: string): Step {
@@ -259,6 +283,8 @@ export function step(state: State, event: Event): Step {
       return [{ ...state, widget: "ready", isSlow: false, isLoadRetried: false }, []];
     case "widget-failed":
       return onCountedFailure(state, event.code, event.phase);
+    case "script-failed":
+      return onScriptFailure(state);
     case "load-timeout":
       return onLoadTimeout(state, event.code);
     case "retry":

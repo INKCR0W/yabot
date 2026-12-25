@@ -17,14 +17,19 @@ const view = createView(document.querySelector("main")!, {
 });
 
 const ticket = new URLSearchParams(location.search).get("t");
+// The development stand-in for the client runs in a plain tab.
+const isInside = import.meta.env.DEV || isInTelegram(window);
+const widget = createWidget({ box: view.widgetBox, language, theme: () => tg.colorScheme() });
 const dispatch = run({
   send: (call) => request("POST", `/api/v1/guard/${call.route}`, requestBody(call, ticket)),
-  widget: createWidget({ box: view.widgetBox, language, theme: () => tg.colorScheme() }),
+  widget,
   show: view.show,
   close: () => tg.close(),
-  // The development stand-in for the client runs in a plain tab.
-  isInTelegram: import.meta.env.DEV || isInTelegram(window),
+  isInTelegram: isInside,
 });
+if (isInside) {
+  widget.preload();
+}
 
 tg.setHeaderColor("secondary_bg_color");
 tg.setBackgroundColor("secondary_bg_color");

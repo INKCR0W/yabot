@@ -2,7 +2,7 @@ import type { APIResult } from "../shared/api";
 import { setLanguagePreference } from "../shared/lang";
 import { mainAction, notInTelegram, start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
 
-export type WidgetEvent = Extract<Event, { type: "token" | "widget-ready" | "widget-failed" }>;
+export type WidgetEvent = Extract<Event, { type: "token" | "widget-ready" | "widget-failed" | "script-failed" }>;
 
 export type Deps = {
   send(call: Call): Promise<APIResult<unknown>>;
