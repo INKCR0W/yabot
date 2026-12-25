@@ -119,6 +119,9 @@ func TestNew(t *testing.T) {
 		transport.IdleConnTimeout != 90*time.Second || !transport.ForceAttemptHTTP2 || transport.TLSHandshakeTimeout != 5*time.Second {
 		t.Errorf("unexpected HTTP timeout or transport settings: timeout=%s, transport=%+v", client.http.Timeout, transport)
 	}
+	if h2 := transport.HTTP2; h2 == nil || h2.SendPingTimeout != 15*time.Second || h2.PingTimeout != 5*time.Second {
+		t.Errorf("dead HTTP/2 connections are not detected: %+v", h2)
+	}
 	if transport == defaults || transport.Proxy == nil || transport.DialContext == nil {
 		t.Error("transport did not preserve cloned defaults")
 	}

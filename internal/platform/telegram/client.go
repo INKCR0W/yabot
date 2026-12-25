@@ -76,6 +76,9 @@ func New(cfg Config) (*Client, error) {
 	transport.IdleConnTimeout = 90 * time.Second
 	transport.ForceAttemptHTTP2 = true
 	transport.TLSHandshakeTimeout = 5 * time.Second
+	// Without pings, an HTTP/2 connection that dies silently holds up every request on it until TCP gives up resending,
+	// which takes minutes.
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 5 * time.Second}
 
 	c := &Client{
 		http: &http.Client{
