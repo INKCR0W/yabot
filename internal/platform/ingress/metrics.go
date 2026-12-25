@@ -3,9 +3,9 @@ package ingress
 import (
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/telegram"
 	"github.com/go-telegram/bot/models"
 )
 

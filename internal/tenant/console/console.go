@@ -12,17 +12,17 @@ import (
 	"github.com/VictoriaMetrics/metrics"
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/httpx"
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/tenant/access"
-	"github.com/INKCR0W/yabot/internal/tenant/authz"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
-	"github.com/INKCR0W/yabot/internal/tenant/erasure"
-	"github.com/INKCR0W/yabot/internal/tenant/moderation"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/a0love/yabot/internal/platform/httpx"
+	"github.com/a0love/yabot/internal/platform/miniapp/api"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/tenant/access"
+	"github.com/a0love/yabot/internal/tenant/authz"
+	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/erasure"
+	"github.com/a0love/yabot/internal/tenant/moderation"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/tenant/settings"
 )
 
 type peerLists interface {

@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/platform/sender"
 )
 
 const membersPath = detailPath + "/members"

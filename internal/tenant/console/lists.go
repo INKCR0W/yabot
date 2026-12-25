@@ -5,9 +5,9 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
-	"github.com/INKCR0W/yabot/internal/tenant/authz"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/platform/miniapp/api"
+	"github.com/a0love/yabot/internal/tenant/authz"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 type peerListEntry struct {

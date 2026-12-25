@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/tenant/erasure"
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/a0love/yabot/internal/platform/i18n"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/tenant/erasure"
 )
 
 //go:embed zh-Hans.toml en.toml

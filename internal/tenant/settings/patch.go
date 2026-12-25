@@ -13,7 +13,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store"
 )
 
 const (

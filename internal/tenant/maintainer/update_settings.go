@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"net/http"
 
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
-	"github.com/INKCR0W/yabot/internal/platform/release"
+	"github.com/a0love/yabot/internal/platform/miniapp/api"
+	"github.com/a0love/yabot/internal/platform/release"
 )
 
 type updateSettings struct {

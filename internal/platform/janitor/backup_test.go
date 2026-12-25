@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/janitor"
+	"github.com/a0love/yabot/internal/platform/janitor"
 )
 
 func TestBackupTask(t *testing.T) {

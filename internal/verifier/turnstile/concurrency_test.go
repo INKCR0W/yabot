@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/verifier"
+	"github.com/a0love/yabot/internal/verifier"
 )
 
 func TestCheckLimitsConcurrentRequests(t *testing.T) {

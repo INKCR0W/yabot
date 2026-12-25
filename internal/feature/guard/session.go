@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/dispatch"
 )
 
 type State string

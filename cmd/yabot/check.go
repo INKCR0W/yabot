@@ -7,9 +7,9 @@ import (
 	"io"
 	"path/filepath"
 
-	"github.com/INKCR0W/yabot/internal/platform/config"
-	"github.com/INKCR0W/yabot/internal/platform/release"
-	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/config"
+	"github.com/a0love/yabot/internal/platform/release"
+	"github.com/a0love/yabot/internal/platform/store"
 )
 
 // checkStartup reports whether this program accepts the configuration and the current database.

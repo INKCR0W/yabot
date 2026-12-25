@@ -12,11 +12,11 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
-	"github.com/INKCR0W/yabot/internal/platform/obs"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
-	"github.com/INKCR0W/yabot/internal/tenant/erasure"
-	"github.com/INKCR0W/yabot/internal/tenant/prefs"
+	"github.com/a0love/yabot/internal/platform/obs"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store/storetest"
+	"github.com/a0love/yabot/internal/tenant/erasure"
+	"github.com/a0love/yabot/internal/tenant/prefs"
 )
 
 func TestLanguagePersistsAndPreloads(t *testing.T) {

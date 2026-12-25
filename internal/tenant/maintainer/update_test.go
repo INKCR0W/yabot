@@ -19,11 +19,11 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/release"
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
-	"github.com/INKCR0W/yabot/internal/tenant/maintainer"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/release"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/maintainer"
 )
 
 const (

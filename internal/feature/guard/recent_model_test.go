@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/dispatch"
 )
 
 // recentReference is a slow reference for recentTable. It keeps every write in a log in write order; a write

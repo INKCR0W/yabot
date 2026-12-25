@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/a0love/yabot/internal/tenant/erasure"
 )
 
 func TestCleanAcrossErasure(t *testing.T) {

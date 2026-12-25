@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/app"
-	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
+	"github.com/a0love/yabot/internal/platform/app"
+	"github.com/a0love/yabot/internal/platform/store/storetest"
 )
 
 func TestReleasePublicKeyIsValid(t *testing.T) {

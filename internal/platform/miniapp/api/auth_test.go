@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/initdata"
+	"github.com/a0love/yabot/internal/platform/miniapp/initdata"
 )
 
 func signInitData(t *testing.T, values url.Values) string {

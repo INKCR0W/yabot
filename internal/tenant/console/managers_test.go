@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/tenant/access"
-	"github.com/INKCR0W/yabot/internal/tenant/authz"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/a0love/yabot/internal/tenant/access"
+	"github.com/a0love/yabot/internal/tenant/authz"
+	"github.com/a0love/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/tenant/settings"
 )
 
 const managerID = 77

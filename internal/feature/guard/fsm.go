@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/verifier"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/verifier"
 )
 
 type policy struct {

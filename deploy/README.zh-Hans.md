@@ -59,10 +59,10 @@ YaBot 通过 Docker Compose 部署，镜像为 `inkcrow/yabot`。一个目录对
   test ! -e /opt/yabot/.env
   install -d -m 0750 /opt/yabot
   cd /opt/yabot
-  version=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/INKCR0W/yabot/releases/latest)
+  version=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/a0love/yabot/releases/latest)
   version=${version##*/v}   # 要安装指定版本，把这两行换成 version=1.2.3
   printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo 'No release found' >&2; exit 1; }
-  base="https://raw.githubusercontent.com/INKCR0W/yabot/v$version/deploy"
+  base="https://raw.githubusercontent.com/a0love/yabot/v$version/deploy"
   install -d -o 65532 -g 65532 -m 0700 data
   curl -fsSL "$base/docker-compose.yml" -o docker-compose.yml
   sed -i "s|^\( *image: inkcrow/yabot:\).*|\1$version|" docker-compose.yml

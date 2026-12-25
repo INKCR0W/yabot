@@ -23,12 +23,12 @@ import (
 	"github.com/VictoriaMetrics/metrics"
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/obs"
-	"github.com/INKCR0W/yabot/internal/platform/scheduler"
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/obs"
+	"github.com/a0love/yabot/internal/platform/scheduler"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/tenant/chats"
 )
 
 func TestPurgeHTTPAcceptsBeforeLeaveReceiptCommitReplay(t *testing.T) {

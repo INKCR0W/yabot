@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/settings"
 )
 
 const copyURL = settingsURL + "/copy"

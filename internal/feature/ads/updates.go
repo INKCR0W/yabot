@@ -6,7 +6,7 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 func joinedOrLeft(change *models.ChatMemberUpdated) bool {

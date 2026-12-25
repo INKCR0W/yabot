@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/dispatch"
 )
 
 func TestRecentApplicationRetainsNewerWatermarkAcrossClosure(t *testing.T) {

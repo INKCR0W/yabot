@@ -16,11 +16,11 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
-	"github.com/INKCR0W/yabot/internal/platform/app"
-	"github.com/INKCR0W/yabot/internal/platform/config"
-	"github.com/INKCR0W/yabot/internal/platform/obs"
-	"github.com/INKCR0W/yabot/internal/platform/release"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/app"
+	"github.com/a0love/yabot/internal/platform/config"
+	"github.com/a0love/yabot/internal/platform/obs"
+	"github.com/a0love/yabot/internal/platform/release"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 var version = "dev"

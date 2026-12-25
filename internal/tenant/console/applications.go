@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"unicode/utf8"
 
-	"github.com/INKCR0W/yabot/internal/tenant/authz"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/authz"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 const (

@@ -4,8 +4,8 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/INKCR0W/yabot/internal/platform/obs"
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/a0love/yabot/internal/platform/obs"
 )
 
 type guardMetrics struct {

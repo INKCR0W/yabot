@@ -3,7 +3,7 @@ package guard
 import (
 	"context"
 
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 var _ contract.Summarizer = (*Guard)(nil)

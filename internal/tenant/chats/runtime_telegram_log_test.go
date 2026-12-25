@@ -13,8 +13,8 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 const telegramLogTestToken = "12345:test"

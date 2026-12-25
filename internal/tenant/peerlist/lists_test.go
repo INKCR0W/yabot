@@ -11,12 +11,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/obs"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/a0love/yabot/internal/platform/obs"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store/storetest"
+	"github.com/a0love/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 func openStore(t *testing.T, dir string) *store.Store {

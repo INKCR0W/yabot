@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 // Cursor marks a row of a list that is sorted by time and ID, newest first. The next page starts after it.

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/verifier"
+	"github.com/a0love/yabot/internal/verifier"
 )
 
 type stubVerifier struct{ kind string }

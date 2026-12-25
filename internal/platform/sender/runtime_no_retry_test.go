@@ -13,7 +13,7 @@ import (
 	"github.com/VictoriaMetrics/metrics"
 	"github.com/go-telegram/bot"
 
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 func TestRuntimeNoRetryDeliversRetryResultWhileLogWriterIsBlocked(t *testing.T) {

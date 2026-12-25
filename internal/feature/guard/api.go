@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
-	"github.com/INKCR0W/yabot/internal/verifier"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/miniapp/api"
+	"github.com/a0love/yabot/internal/verifier"
 )
 
 const (

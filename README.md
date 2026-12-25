@@ -49,7 +49,7 @@ pnpm build
 
 ## Feedback
 
-Report bugs and suggestions in [GitHub Issues](https://github.com/INKCR0W/yabot/issues).
+Report bugs and suggestions in [GitHub Issues](https://github.com/a0love/yabot/issues).
 
 ## License
 

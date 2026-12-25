@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 type workerQuota struct {

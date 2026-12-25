@@ -14,7 +14,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/a0love/yabot/internal/platform/i18n"
 )
 
 func TestSyncMenuRequests(t *testing.T) {

@@ -13,10 +13,10 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/janitor"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/platform/janitor"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 type runtimePurger func(context.Context, int64, func() bool) error

@@ -11,16 +11,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/config"
-	"github.com/INKCR0W/yabot/internal/platform/httpx"
-	"github.com/INKCR0W/yabot/internal/platform/release"
+	"github.com/a0love/yabot/internal/platform/config"
+	"github.com/a0love/yabot/internal/platform/httpx"
+	"github.com/a0love/yabot/internal/platform/release"
 )
 
 // releasePublicKey verifies release manifests. It is a raw ed25519 key in base64.
 // deploy/sign-release.sh parses this line.
 const releasePublicKey = "IMsgnK4LAYoeZd4xByyM/Cl7yvMJQtC4VIje/SgpMU0="
 
-const releasesURL = "https://github.com/INKCR0W/yabot/releases"
+const releasesURL = "https://github.com/a0love/yabot/releases"
 
 // selectRelease returns only if this program should continue, with the version of a failed release it replaces.
 func selectRelease(configPath string, key ed25519.PublicKey) (rolledBack string) {

@@ -15,14 +15,14 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
-	"github.com/INKCR0W/yabot/internal/platform/janitor"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
-	"github.com/INKCR0W/yabot/internal/verifier"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/i18n"
+	"github.com/a0love/yabot/internal/platform/janitor"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/settings"
+	"github.com/a0love/yabot/internal/verifier"
 )
 
 const day = 24 * time.Hour

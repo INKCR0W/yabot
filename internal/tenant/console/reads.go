@@ -8,10 +8,10 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
-	"github.com/INKCR0W/yabot/internal/tenant/authz"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/platform/miniapp/api"
+	"github.com/a0love/yabot/internal/tenant/authz"
+	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 type chatListEntry struct {

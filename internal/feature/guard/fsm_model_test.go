@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
-	"github.com/INKCR0W/yabot/internal/verifier"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/verifier"
 )
 
 type modelInput struct {

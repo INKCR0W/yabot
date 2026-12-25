@@ -21,19 +21,19 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
-	"github.com/INKCR0W/yabot/internal/feature/ads"
-	"github.com/INKCR0W/yabot/internal/feature/guard"
-	"github.com/INKCR0W/yabot/internal/platform/config"
-	"github.com/INKCR0W/yabot/internal/platform/httpx"
-	"github.com/INKCR0W/yabot/internal/platform/janitor"
-	"github.com/INKCR0W/yabot/internal/platform/obs"
-	"github.com/INKCR0W/yabot/internal/platform/release"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
-	"github.com/INKCR0W/yabot/internal/tenant/erasure"
-	"github.com/INKCR0W/yabot/internal/tenant/prefs"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/a0love/yabot/internal/feature/ads"
+	"github.com/a0love/yabot/internal/feature/guard"
+	"github.com/a0love/yabot/internal/platform/config"
+	"github.com/a0love/yabot/internal/platform/httpx"
+	"github.com/a0love/yabot/internal/platform/janitor"
+	"github.com/a0love/yabot/internal/platform/obs"
+	"github.com/a0love/yabot/internal/platform/release"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/erasure"
+	"github.com/a0love/yabot/internal/tenant/prefs"
+	"github.com/a0love/yabot/internal/tenant/settings"
 )
 
 func TestAssembledUserErasure(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
-	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/i18n"
+	"github.com/a0love/yabot/internal/platform/store"
 )
 
 const maxOpReplays = 3

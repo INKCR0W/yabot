@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/tenant/access"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/tenant/access"
+	"github.com/a0love/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 // fixtureAds has the records of the fixture chat only.

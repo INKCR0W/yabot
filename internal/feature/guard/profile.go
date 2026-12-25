@@ -5,11 +5,11 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/INKCR0W/yabot/internal/platform/classifier"
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
-	"github.com/INKCR0W/yabot/internal/tenant/erasure"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/platform/classifier"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/erasure"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 type Classifier interface {

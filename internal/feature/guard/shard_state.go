@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/dispatch"
 )
 
 type activeSession struct {

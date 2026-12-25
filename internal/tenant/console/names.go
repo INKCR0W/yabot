@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
-	"github.com/INKCR0W/yabot/internal/tenant/authz"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/authz"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 // readNames looks up only users that appear on this chat's lists or in its applications, so the endpoint cannot

@@ -9,11 +9,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/janitor"
-	"github.com/INKCR0W/yabot/internal/platform/obs"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/a0love/yabot/internal/platform/janitor"
+	"github.com/a0love/yabot/internal/platform/obs"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store/storetest"
 )
 
 func TestSweep(t *testing.T) {

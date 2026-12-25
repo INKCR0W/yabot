@@ -4,8 +4,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 type deliveryKind uint8

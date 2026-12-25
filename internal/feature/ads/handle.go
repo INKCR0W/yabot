@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
-	"github.com/INKCR0W/yabot/internal/tenant/moderation"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/moderation"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 // Telegram lets bots delete messages for this long.

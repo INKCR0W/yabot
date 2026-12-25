@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store"
 )
 
 func Migrations() []store.Migration {

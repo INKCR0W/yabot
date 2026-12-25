@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/classifier"
+	"github.com/a0love/yabot/internal/platform/classifier"
 )
 
 const classifierPath = basePath + "/classifier"

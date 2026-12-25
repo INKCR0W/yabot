@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
-	"github.com/INKCR0W/yabot/internal/platform/release"
-	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/miniapp/api"
+	"github.com/a0love/yabot/internal/platform/release"
+	"github.com/a0love/yabot/internal/platform/store"
 )
 
 const settingsSchema = `CREATE TABLE maintainer_settings (

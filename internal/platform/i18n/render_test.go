@@ -14,7 +14,7 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/a0love/yabot/internal/platform/i18n"
 )
 
 func TestResolve(t *testing.T) {

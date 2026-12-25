@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 func TestBanFromTheApplicantSheet(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/dispatch"
 )
 
 // A persisted wall-only deadline must be compared on the monotonic clock once queued,

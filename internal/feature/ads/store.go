@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/classifier"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/platform/classifier"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 //go:embed schema.sql

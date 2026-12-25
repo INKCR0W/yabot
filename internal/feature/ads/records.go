@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
-	"github.com/INKCR0W/yabot/internal/tenant/recordlist"
+	"github.com/a0love/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/recordlist"
 )
 
 var _ contract.AdLog = (*Ads)(nil)

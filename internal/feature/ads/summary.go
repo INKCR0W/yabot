@@ -3,8 +3,8 @@ package ads
 import (
 	"context"
 
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 var _ contract.Summarizer = (*Ads)(nil)

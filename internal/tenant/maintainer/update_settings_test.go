@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store"
 )
 
 func TestUpdateChannelDefaultsToRunningVersion(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
+	"github.com/a0love/yabot/internal/platform/i18n"
 )
 
 func TestErrorsUseOnlyTheApplicableLanguage(t *testing.T) {

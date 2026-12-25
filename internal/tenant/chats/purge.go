@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/dispatch"
 )
 
 // Purge requires the membership epoch observed before live authorization. Once the shard

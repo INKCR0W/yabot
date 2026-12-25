@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/platform/janitor"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/platform/janitor"
 )
 
 const idleScanRows = 50

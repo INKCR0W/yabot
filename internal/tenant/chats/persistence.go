@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store"
 )
 
 //go:embed schema.sql

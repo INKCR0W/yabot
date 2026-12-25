@@ -4,7 +4,7 @@ export const policy = {
     effectiveDate: "生效日期：2026-12-25",
     contact: [
       "联系方式：请通过",
-      { label: "开源仓库的 issue", url: "https://github.com/INKCR0W/yabot/issues" },
+      { label: "开源仓库的 issue", url: "https://github.com/a0love/yabot/issues" },
       " 反馈。",
     ],
     scope: {
@@ -122,7 +122,7 @@ export const policy = {
     effectiveDate: "Effective date: 2026-12-25",
     contact: [
       "Contact us by opening an ",
-      { label: "issue in the open-source repository", url: "https://github.com/INKCR0W/yabot/issues" },
+      { label: "issue in the open-source repository", url: "https://github.com/a0love/yabot/issues" },
       ".",
     ],
     scope: {

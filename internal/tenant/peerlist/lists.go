@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/app"
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/platform/app"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 type Kind string

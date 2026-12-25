@@ -48,7 +48,7 @@ pnpm build
 
 ## 问题反馈
 
-请在 [GitHub Issues](https://github.com/INKCR0W/yabot/issues) 提交问题或建议。
+请在 [GitHub Issues](https://github.com/a0love/yabot/issues) 提交问题或建议。
 
 ## 许可证
 

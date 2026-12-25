@@ -1,4 +1,4 @@
-module github.com/INKCR0W/yabot
+module github.com/a0love/yabot
 
 go 1.27
 

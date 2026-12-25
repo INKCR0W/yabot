@@ -21,13 +21,13 @@ import (
 
 	"github.com/VictoriaMetrics/metrics"
 
-	"github.com/INKCR0W/yabot/internal/platform/app"
-	"github.com/INKCR0W/yabot/internal/platform/config"
-	"github.com/INKCR0W/yabot/internal/platform/httpx"
-	"github.com/INKCR0W/yabot/internal/platform/obs"
-	"github.com/INKCR0W/yabot/internal/platform/release"
-	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/app"
+	"github.com/a0love/yabot/internal/platform/config"
+	"github.com/a0love/yabot/internal/platform/httpx"
+	"github.com/a0love/yabot/internal/platform/obs"
+	"github.com/a0love/yabot/internal/platform/release"
+	"github.com/a0love/yabot/internal/platform/store/storetest"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 const updateMaintainer = 71
@@ -37,7 +37,7 @@ func TestAssembledServiceReportsRelease(t *testing.T) {
 	const confirmed = `{"base":"v1.0.3","current":"v1.0.5","previous":"","trial":false}`
 	available := func(current string) string {
 		return "YaBot v1.0.6 is available. Current version: " + current +
-			`. <a href="https://github.com/INKCR0W/yabot/releases/tag/v1.0.6">Release notes</a>`
+			`. <a href="https://github.com/a0love/yabot/releases/tag/v1.0.6">Release notes</a>`
 	}
 	for _, tc := range []struct {
 		name  string
@@ -223,9 +223,9 @@ func (s *updateService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Host == "github.com" {
 		data := []byte(`{"version":"v1.0.6","files":{}}`)
 		switch r.URL.Path {
-		case "/INKCR0W/yabot/releases/latest/download/manifest.json.sig":
+		case "/a0love/yabot/releases/latest/download/manifest.json.sig":
 			data = ed25519.Sign(s.key, data)
-		case "/INKCR0W/yabot/releases/latest/download/manifest.json":
+		case "/a0love/yabot/releases/latest/download/manifest.json":
 		default:
 			http.NotFound(w, r)
 			return

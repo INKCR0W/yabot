@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/INKCR0W/yabot/internal/platform/httpx"
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/initdata"
+	"github.com/a0love/yabot/internal/platform/httpx"
+	"github.com/a0love/yabot/internal/platform/miniapp/initdata"
 )
 
 const (

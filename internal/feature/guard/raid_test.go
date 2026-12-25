@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/scheduler"
+	"github.com/a0love/yabot/internal/platform/scheduler"
 )
 
 func TestRaidMeterSlidingWindow(t *testing.T) {

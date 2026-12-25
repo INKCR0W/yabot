@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/platform/httpx"
+	"github.com/a0love/yabot/internal/platform/httpx"
 )
 
 func TestDecodeJSON(t *testing.T) {

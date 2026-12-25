@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/platform/store"
-	"github.com/INKCR0W/yabot/internal/tenant/prefs"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/a0love/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/tenant/prefs"
+	"github.com/a0love/yabot/internal/tenant/settings"
 )
 
 func TestSetLanguageErrors(t *testing.T) {

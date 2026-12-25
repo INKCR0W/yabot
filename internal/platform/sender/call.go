@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 // Call supplies r.Done and waits for the result of an accepted request.

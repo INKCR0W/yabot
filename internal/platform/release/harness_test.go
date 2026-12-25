@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
+	"github.com/a0love/yabot/internal/platform/store/storetest"
 )
 
 const (

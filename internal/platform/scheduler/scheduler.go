@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/a0love/yabot/internal/platform/dispatch"
 )
 
 const RetryDelay = 50 * time.Millisecond

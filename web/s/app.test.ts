@@ -80,7 +80,7 @@ it("shows the whole Chinese policy when the browser language is Chinese", () => 
 });
 
 it("sends contact to the repository issues in both languages", () => {
-  const issues = "https://github.com/INKCR0W/yabot/issues";
+  const issues = "https://github.com/a0love/yabot/issues";
   expect(policy.zh.contact).toContainEqual(expect.objectContaining({ url: issues }));
   expect(policy.en.contact).toContainEqual(expect.objectContaining({ url: issues }));
 });

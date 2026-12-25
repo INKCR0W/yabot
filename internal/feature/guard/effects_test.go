@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 func TestDeliveryErrorsRedactBotToken(t *testing.T) {

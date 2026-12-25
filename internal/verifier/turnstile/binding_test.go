@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/verifier"
-	"github.com/INKCR0W/yabot/internal/verifier/turnstile"
+	"github.com/a0love/yabot/internal/verifier"
+	"github.com/a0love/yabot/internal/verifier/turnstile"
 )
 
 const (

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"unicode/utf16"
 
-	"github.com/INKCR0W/yabot/internal/platform/miniapp/api"
+	"github.com/a0love/yabot/internal/platform/miniapp/api"
 )
 
 const maxAnnouncementUnits = 4096

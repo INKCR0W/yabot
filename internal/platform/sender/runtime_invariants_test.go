@@ -15,7 +15,7 @@ import (
 
 	"github.com/go-telegram/bot"
 
-	"github.com/INKCR0W/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/platform/telegram"
 )
 
 func TestRuntimeCanceledStartReleasesContext(t *testing.T) {

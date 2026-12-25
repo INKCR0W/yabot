@@ -12,9 +12,9 @@ import (
 	"github.com/go-telegram/bot/models"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/INKCR0W/yabot/internal/platform/sender"
-	"github.com/INKCR0W/yabot/internal/tenant/access"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/tenant/access"
+	"github.com/a0love/yabot/internal/tenant/chats"
 )
 
 type Op uint8

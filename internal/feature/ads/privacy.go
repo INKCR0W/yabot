@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"maps"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 var (

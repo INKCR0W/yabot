@@ -14,8 +14,8 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
-	"github.com/INKCR0W/yabot/internal/platform/store/storetest"
-	"github.com/INKCR0W/yabot/internal/tenant/settings"
+	"github.com/a0love/yabot/internal/platform/store/storetest"
+	"github.com/a0love/yabot/internal/tenant/settings"
 )
 
 func TestEndToEndChatMessagesDoNotDelayJoinRequests(t *testing.T) {

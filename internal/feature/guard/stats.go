@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/contract"
 )
 
 const weeklyStatsSQL = `SELECT day, sum(approved), sum(declined), sum(queued)

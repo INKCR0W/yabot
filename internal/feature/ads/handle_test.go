@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/tenant/contract"
-	"github.com/INKCR0W/yabot/internal/tenant/moderation"
-	"github.com/INKCR0W/yabot/internal/tenant/peerlist"
+	"github.com/a0love/yabot/internal/tenant/contract"
+	"github.com/a0love/yabot/internal/tenant/moderation"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 const stateRow = `SELECT message_state || ' ' || member_state || ' ' || dismissed FROM ad_records WHERE chat_id = -100500`

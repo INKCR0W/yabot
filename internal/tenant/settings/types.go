@@ -6,8 +6,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
-	"github.com/INKCR0W/yabot/internal/tenant/erasure"
+	"github.com/a0love/yabot/internal/platform/i18n"
+	"github.com/a0love/yabot/internal/tenant/erasure"
 )
 
 var (

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/store"
+	"github.com/a0love/yabot/internal/platform/store"
 )
 
 // BackupCheckEvery is the interval to use when registering a BackupTask with the janitor.

@@ -3,8 +3,8 @@ package guard
 import (
 	"context"
 
-	"github.com/INKCR0W/yabot/internal/platform/dispatch"
-	"github.com/INKCR0W/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/platform/dispatch"
+	"github.com/a0love/yabot/internal/tenant/chats"
 )
 
 func (g *Guard) reconcileChats(_ context.Context, sh *dispatch.Shard) {

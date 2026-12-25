@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/INKCR0W/yabot/internal/platform/httpx"
-	"github.com/INKCR0W/yabot/internal/platform/i18n"
 	"github.com/VictoriaMetrics/metrics"
+	"github.com/a0love/yabot/internal/platform/httpx"
+	"github.com/a0love/yabot/internal/platform/i18n"
 )
 
 const apiPrefix = "/api/v1"
