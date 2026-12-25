@@ -27,6 +27,7 @@ export type State = {
   session?: Session;
   result?: Outcome;
   isClientFail?: boolean;
+  isAdProfile?: boolean;
   error?: { status: number; message: string };
   failed?: Call;
   busyRetry?: BusyRetry;
@@ -76,8 +77,8 @@ type OpenData = {
   challenge?: { public?: Site };
 };
 
-// attempt is the next attempt number and comes only with retry.
-type ResultData = { result?: string; attempt: number };
+// attempt is the next attempt number and comes only with retry. ad_profile comes with a decline for the name or bio.
+type ResultData = { result?: string; attempt: number; ad_profile?: boolean };
 
 const outcomes: readonly string[] = ["approved", "declined", "queued", "expired", "error"];
 const busyDelaysMs = [1000, 2000];
@@ -215,7 +216,7 @@ function onResponse(state: State, sent: Call, response: APIResult<unknown>, sent
   if (data.result === "processing") {
     return finish({ ...state, screen: "deciding" });
   }
-  return showResult(state, data.result, sent.route === "report");
+  return showResult({ ...state, isAdProfile: data.ad_profile }, data.result, sent.route === "report");
 }
 
 function onWidgetFailure(state: State, code: string, phase: "load" | "challenge"): Step {

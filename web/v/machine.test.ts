@@ -484,6 +484,14 @@ describe("countdown", () => {
   });
 });
 
+it("tells an applicant declined for their name or bio apart from the others", () => {
+  const result = (data: object) => run([...submitted, respond(submit, ok(data))])[0];
+  expect(result({ result: "declined", ad_profile: true })).toMatchObject({
+    screen: "result", result: "declined", isAdProfile: true, isClientFail: false,
+  });
+  expect(result({ result: "declined" }).isAdProfile).toBeFalsy();
+});
+
 describe("stray events", () => {
   it.each([
     { name: "token", event: { type: "token", token: "late" } as Event },

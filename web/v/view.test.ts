@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { copies } from "./copy";
 import { start } from "./machine";
-import { formatRemaining } from "./view";
+import { formatRemaining, resultText } from "./view";
 
 const site = { site_key: "key", action: "guard", cdata: "abc" };
 
@@ -24,4 +24,14 @@ it.each([
   const [state] = start(10_000);
   const session = { title: "Group", attempt: 1, maxAttempts: 3, deadlineMs: 10_000 + leftMs, site };
   expect(formatRemaining({ ...state, session })).toBe(expected);
+});
+
+it.each([
+  ["zh", /名字或简介像广告.*2 分钟/],
+  ["en", /name or bio looks like an ad.*2 minutes/],
+] as const)("tells only an applicant declined for their name or bio how to get in, in %s", (lang, help) => {
+  const copy = copies[lang];
+  const text = (isAdProfile?: boolean) => resultText({ ...start(0)[0], screen: "result", result: "declined", isAdProfile }, copy);
+  expect(text(true)).toEqual([copy.results.declined[0], expect.stringMatching(help)]);
+  expect(text()).toEqual(copy.results.declined);
 });

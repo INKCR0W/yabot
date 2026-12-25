@@ -68,8 +68,9 @@ type apiResponse struct {
 }
 
 type resultBody struct {
-	Result  string `json:"result"`
-	Attempt int    `json:"attempt,omitempty"`
+	Result    string `json:"result"`
+	Attempt   int    `json:"attempt,omitempty"`
+	AdProfile bool   `json:"ad_profile,omitempty"`
 }
 
 type openBody struct {

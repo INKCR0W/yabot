@@ -108,8 +108,8 @@ func (g *Guard) reportService(kind string, ok bool) {
 	}
 }
 
-func resultResponse(result string, attempt int) apiResponse {
-	return apiResponse{status: http.StatusOK, body: resultBody{Result: result, Attempt: attempt}}
+func resultResponse(body resultBody) apiResponse {
+	return apiResponse{status: http.StatusOK, body: body}
 }
 
 func (g *Guard) finishSubmission(sh *dispatch.Shard, k dispatch.Key, query string, seq uint32, response apiResponse) {
@@ -123,16 +123,17 @@ func (g *Guard) finishSubmission(sh *dispatch.Shard, k dispatch.Key, query strin
 }
 
 func (g *Guard) reply(sh *dispatch.Shard, k dispatch.Key, w *eventWork, r replyEffect) {
+	result := resultBody{Result: r.Result, Attempt: r.Attempt, AdProfile: r.AdProfile}
 	switch r.Kind {
 	case replyCheck:
-		g.finishSubmission(sh, k, w.source.QueryID, r.Seq, resultResponse(r.Result, r.Attempt))
+		g.finishSubmission(sh, k, w.source.QueryID, r.Seq, resultResponse(result))
 	case replyAwaitApproval:
 		if g.shards.Get(sh).sessions[k].waiter == nil {
 			return
 		}
 		query := w.source.QueryID
 		g.deps.Scheduler.At(g.deps.Now().Add(approvalWait), k, func(_ context.Context, sh *dispatch.Shard) {
-			g.finishSubmission(sh, k, query, r.Seq, resultResponse("processing", 0))
+			g.finishSubmission(sh, k, query, r.Seq, resultResponse(resultBody{Result: "processing"}))
 		})
 	case replyGrant:
 		if w.api != nil {
@@ -151,7 +152,7 @@ func (g *Guard) reply(sh *dispatch.Shard, k dispatch.Key, w *eventWork, r replyE
 			if r.Kind == replyOpen {
 				w.api.finish(g.openResponse(w, r))
 			} else {
-				w.api.finish(resultResponse(r.Result, r.Attempt))
+				w.api.finish(resultResponse(result))
 			}
 		}
 	}

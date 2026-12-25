@@ -90,7 +90,7 @@ func (g *Guard) install(s *shardState, k dispatch.Key, next Session, write persi
 }
 
 func (g *Guard) closed(old *activeSession, s Session) {
-	settleWaiter(old, resultResponse(s.Result.APIResult(), 0))
+	settleWaiter(old, resultResponse(resultBody{Result: s.Result.APIResult()}))
 	g.log(s, "guard session closed", slog.LevelInfo, "result", s.Result, "reason", s.Reason, "opened", s.Opened, "mode", s.Mode.String())
 }
 

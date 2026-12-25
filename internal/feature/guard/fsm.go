@@ -116,14 +116,16 @@ const (
 
 // Seq identifies the reservation for replyCheck and replyAwaitApproval.
 type replyEffect struct {
-	Kind     replyKind
-	Status   int
-	State    State
-	Result   string
-	Attempt  int
-	Deadline time.Time
-	Seq      uint32
-	Check    verifier.CheckInput // The executor supplies the submission payload.
+	Kind   replyKind
+	Status int
+	State  State
+	Result string
+	// AdProfile tells the applicant that they were declined for their name or bio, which they can change.
+	AdProfile bool
+	Attempt   int
+	Deadline  time.Time
+	Seq       uint32
+	Check     verifier.CheckInput // The executor supplies the submission payload.
 }
 
 type reportKind uint8
@@ -247,6 +249,7 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 			reply = openReply(s)
 			reply.Result = decisionResult(s.Decision).APIResult()
 		}
+		reply.AdProfile = kind == replySubmit && declinedForProfile(s)
 		return s, append(effects, effect{Reply: &reply})
 	}
 	if !undecided(s.State) {
@@ -354,7 +357,7 @@ func handleCheck(s Session, ev event, now time.Time, p policy) (Session, []effec
 		return s, ignoredEvent()
 	}
 	return s, append(effects, effect{Reply: &replyEffect{
-		Kind: replyCheck, Status: http.StatusOK, Seq: ev.Seq, Result: pendingResult(s.Decision),
+		Kind: replyCheck, Status: http.StatusOK, Seq: ev.Seq, Result: pendingResult(s.Decision), AdProfile: declinedForProfile(s),
 	}})
 }
 
@@ -513,6 +516,10 @@ func pendingResult(d Decision) string {
 		return "processing"
 	}
 	return decisionResult(d).APIResult()
+}
+
+func declinedForProfile(s Session) bool {
+	return s.Decision == DecisionDecline && (s.Reason == ReasonAdName || s.Reason == ReasonAdBio)
 }
 
 func decisionResult(d Decision) Result {

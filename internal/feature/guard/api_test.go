@@ -476,7 +476,7 @@ func assertGuardAPIErrorCount(t *testing.T, r *runtimeHarness, code string, want
 
 func TestAPICallDeliversOnlyFirstResponse(t *testing.T) {
 	call := &apiCall{response: make(chan apiResponse, 1), grant: make(chan checkGrant, 1)}
-	call.finish(resultResponse("approved", 0))
+	call.finish(resultResponse(resultBody{Result: "approved"}))
 	select {
 	case response := <-call.response:
 		if response.status != http.StatusOK || response.body != (resultBody{Result: "approved"}) {

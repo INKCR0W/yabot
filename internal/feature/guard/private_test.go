@@ -731,7 +731,7 @@ func TestQueuedPrivateApplicationSettlesTheReplacedSessionsWaiter(t *testing.T) 
 	next := Session{Chat: apiChat, User: apiUser, QueryID: "pm_new", Mode: ModePrivate, State: StateClosed, Result: ResultQueued,
 		ReqDate: now.Unix(), UpdateID: 2, Seq: 2}
 	p.g.install(local, k, next, persistEffect{Session: next, Superseded: superseded, At: now}, now)
-	if got, want := takeRuntime(t, call.response), resultResponse(ResultSuperseded.APIResult(), 0); !reflect.DeepEqual(got, want) {
+	if got, want := takeRuntime(t, call.response), resultResponse(resultBody{Result: ResultSuperseded.APIResult()}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("waiter response = %+v, want %+v", got, want)
 	}
 }

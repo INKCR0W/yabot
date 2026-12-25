@@ -192,7 +192,15 @@ func TestVerifiedApplicantsAreCheckedForAds(t *testing.T) {
 				if test.want == DecisionApprove {
 					p.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
 				} else {
-					assertGuardJSON(t, takeRuntime(t, reply), http.StatusOK, fmt.Sprintf(`{"result":%q}`, decisionResult(test.want)))
+					want := `{"result":"queued"}`
+					if test.want == DecisionDecline {
+						want = `{"result":"declined","ad_profile":true}`
+					}
+					assertGuardJSON(t, takeRuntime(t, reply), http.StatusOK, want)
+					// Until the answer goes out, another page may still submit or report.
+					assertGuardJSON(t, takeRuntime(t, p.submit()), http.StatusOK, want)
+					assertGuardJSON(t, takeRuntime(t, p.startGuardRequest("report", submitQuery, apiReportBody)),
+						http.StatusOK, fmt.Sprintf(`{"result":%q}`, decisionResult(test.want)))
 					passDisplayDelay(t, p.runtimeHarness)
 					p.send().Done(flowResult(telegram.OK, telegram.ReasonNone))
 				}

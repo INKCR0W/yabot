@@ -101,7 +101,7 @@ function body(state: State, copy: Copy): HTMLElement[] {
         return page("alert", "mute", copy.clientFail, copy.clientFailResults[result]);
       }
       const [name, tone] = resultIcons[result];
-      return page(name, tone, ...copy.results[result]);
+      return page(name, tone, ...resultText(state, copy));
     }
     case "error": {
       const error = state.error!;
@@ -110,6 +110,12 @@ function body(state: State, copy: Copy): HTMLElement[] {
     case "reopen":
       return page("reload", "mute", ...copy.reopen);
   }
+}
+
+export function resultText(state: State, copy: Copy): [string, string] {
+  const result = state.result ?? "error";
+  const [title, text] = copy.results[result];
+  return [title, result === "declined" && state.isAdProfile ? copy.adProfile : text];
 }
 
 export function createView(root: HTMLElement, actions: Actions) {
@@ -143,7 +149,7 @@ export function createView(root: HTMLElement, actions: Actions) {
     const action = mainAction(state);
     const { session } = state;
     const lang = language();
-    const key = JSON.stringify([lang, state.screen, session?.title, session?.attempt, state.result, state.isClientFail, state.error, action]);
+    const key = JSON.stringify([lang, state.screen, session?.title, session?.attempt, state.result, state.isClientFail, state.isAdProfile, state.error, action]);
     if (key === shownKey) {
       // Only the countdown changes between renders of the same page; rebuilding would replay its animations.
       const timer = countdown.querySelector(".timer");

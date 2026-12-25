@@ -13,6 +13,7 @@ export type Copy = {
   passed: [string, string];
   deciding: [string, string];
   results: Record<Outcome, [string, string]>;
+  adProfile: string;
   clientFail: string;
   clientFailResults: { declined: string; queued: string };
   errorTitle: string;
@@ -42,6 +43,7 @@ export const copies: Record<"zh" | "en", Copy> = {
       expired: ["申请已过期", "如需加入，请重新申请。"],
       error: ["申请已结束", "如需加入，请重新申请。"],
     },
+    adProfile: "你的名字或简介像广告。修改后请等 2 分钟再申请。",
     clientFail: "验证无法完成",
     clientFailResults: {
       declined: "验证组件无法在此设备上运行，申请未通过。",
@@ -72,6 +74,7 @@ export const copies: Record<"zh" | "en", Copy> = {
       expired: ["Request expired", "Send a new join request to try again."],
       error: ["Request closed", "Send a new join request to try again."],
     },
+    adProfile: "Your name or bio looks like an ad. After changing it, wait 2 minutes before you request again.",
     clientFail: "Verification unavailable",
     clientFailResults: {
       declined: "The check can't run on this device. Your request was declined.",

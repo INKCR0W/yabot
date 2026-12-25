@@ -658,6 +658,8 @@ func modelReply(before, after Session, rec modelRecord) *replyEffect {
 		if after.Decision == DecisionApprove && rec.reply != replyOpen {
 			reply.Result = "processing"
 		}
+		reply.AdProfile = (rec.reply == replyCheck || rec.reply == replySubmit) && after.Decision == DecisionDecline &&
+			(after.Reason == ReasonAdName || after.Reason == ReasonAdBio)
 	case after.State == StatePresented && rec.reply == replyCheck:
 		reply.Result = "retry"
 		reply.Attempt = int(after.Attempts) + 1
