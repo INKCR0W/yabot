@@ -572,7 +572,12 @@ func advanceFlowTimer(t *testing.T, r *runtimeHarness, at time.Time) {
 // passDisplayDelay lets a non-approval the user caused reach Telegram: nothing is sent until 3 seconds pass.
 func passDisplayDelay(t *testing.T, r *runtimeHarness) {
 	t.Helper()
-	at := r.clock.Now().Add(3 * time.Second)
+	passDisplay(t, r, 3*time.Second)
+}
+
+func passDisplay(t *testing.T, r *runtimeHarness, delay time.Duration) {
+	t.Helper()
+	at := r.clock.Now().Add(delay)
 	ctx, cancel := context.WithTimeout(t.Context(), runtimeWait)
 	defer cancel()
 	if err := r.clock.WaitForTimer(ctx, at); err != nil {

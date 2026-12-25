@@ -161,6 +161,8 @@ const (
 	// Telegram closes the verification page as soon as it gets the answer, so a user-caused
 	// non-approval waits this long to let the page show the result.
 	declineDisplayDelay = 3 * time.Second
+	// This result also says what to change, which takes longer to read.
+	profileDeclineDisplayDelay = 6 * time.Second
 )
 
 // step expects an API or asynchronous event to carry its query identity. Recovery,
@@ -427,15 +429,19 @@ func decide(s Session, decision Decision, reason Reason, now time.Time) (Session
 	return s, []effect{persist(s), send(s, answerMethod)}
 }
 
-// decideShown persists a non-approval the user is watching and schedules its answer declineDisplayDelay later,
+// decideShown persists a non-approval the user is watching and delays its answer so that they can read the result,
 // because Telegram closes the Mini App as soon as the request is answered.
 func decideShown(s Session, decision Decision, reason Reason, now time.Time) (Session, []effect) {
 	if s.Mode == ModePrivate && decision == DecisionQueue {
 		return queuePrivately(s, reason, now)
 	}
 	s = deciding(s, decision, reason, now)
+	delay := declineDisplayDelay
+	if declinedForProfile(s) {
+		delay = profileDeclineDisplayDelay
+	}
 	return s, []effect{persist(s), {ScheduleAt: &scheduleAtEffect{
-		Kind: eventResend, At: now.Add(declineDisplayDelay), QueryID: s.QueryID, Seq: s.Seq,
+		Kind: eventResend, At: now.Add(delay), QueryID: s.QueryID, Seq: s.Seq,
 	}}}
 }
 

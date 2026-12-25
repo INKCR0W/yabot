@@ -586,6 +586,9 @@ func modelEffects(before, after Session, rec modelRecord) []effect {
 		delay := 30 * time.Second
 		if rec.shown {
 			delay = 3 * time.Second
+			if after.Decision == DecisionDecline && (after.Reason == ReasonAdName || after.Reason == ReasonAdBio) {
+				delay = 6 * time.Second
+			}
 		}
 		effects = append(effects, effect{ScheduleAt: &scheduleAtEffect{
 			Kind: eventResend, At: rec.input.at.Add(delay), QueryID: after.QueryID, Seq: after.Seq,
