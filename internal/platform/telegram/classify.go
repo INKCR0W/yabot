@@ -67,6 +67,7 @@ const (
 	MessageGone
 	// MessageUndeletable means that the bot may not delete the message or that it is more than 48 hours old.
 	MessageUndeletable
+	StickerSetGone
 )
 
 func (r Reason) String() string {
@@ -89,6 +90,8 @@ func (r Reason) String() string {
 		return "message_gone"
 	case MessageUndeletable:
 		return "message_undeletable"
+	case StickerSetGone:
+		return "sticker_set_gone"
 	default:
 		return "unknown"
 	}
@@ -243,6 +246,8 @@ func classifyDescription(description string) Outcome {
 		return Outcome{Class: Done, Reason: MessageGone}
 	case strings.Contains(description, "message can't be deleted"):
 		return Outcome{Class: Done, Reason: MessageUndeletable}
+	case containsAny(description, "stickerset_invalid", "sticker set not found"):
+		return Outcome{Class: Done, Reason: StickerSetGone}
 	default:
 		return Outcome{}
 	}

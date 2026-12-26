@@ -91,8 +91,8 @@ func TestOneRecord(t *testing.T) {
 	if err != nil || len(records) != 1 {
 		t.Fatalf("AdRecords = %v, %v", records, err)
 	}
-	want := contract.AdRecord{ID: records[0].ID, UserID: newcomer, MessageID: 1, Name: "Mika Lind", Username: "mika_example", Text: "1", SentAt: start.UTC(),
-		Kind: "unsure", Part: "name", Source: "model", Message: "kept", Member: "none"}
+	want := contract.AdRecord{ID: records[0].ID, UserID: newcomer, MessageID: 1, Name: "Mika Lind", Username: "mika_example", Content: "text", Text: "1",
+		SentAt: start.UTC(), Kind: "unsure", Part: "name", Source: "model", Message: "kept", Member: "none"}
 	if records[0] != want {
 		t.Errorf("listed record = %+v, want %+v", records[0], want)
 	}

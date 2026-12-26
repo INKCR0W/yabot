@@ -5,12 +5,16 @@ import type { Badge, RecordDay } from "./records";
 
 export type AdPart = "text" | "name" | "bio" | "channel";
 
+export type AdContent = "text" | "sticker" | "contact";
+
 export type AdRecord = {
   id: number;
   user_id: number;
   // The sender's name and username at the time of the message; missing when they had none.
   name?: string;
   username?: string;
+  // What the text is: the message, the name of a sticker pack, or the name of a shared contact.
+  content: AdContent;
   text: string;
   kind: "ad" | "adult" | "unsure";
   // Whether the model decided alone or an AI service reviewed the message.
@@ -74,6 +78,8 @@ const copy = {
     kinds: { ad: "广告", adult: "成人内容", unsure: "拿不准" },
     sources: { model: "模型直接判断", review: "AI 复核" },
     parts: { text: "消息", name: "名字", bio: "简介", channel: "频道" },
+    contents: { text: "消息", sticker: "表情包名称", contact: "名片上的名字" },
+    contentPrefixes: { text: "", sticker: "[表情包] ", contact: "[名片] " },
     badges: { dismissed: "不是广告", banned: "已封禁", banFailed: "封禁失败", deleted: "已删除", deleteFailed: "删除失败", kept: "只记录" },
     // By what happened to the message, then to the sender.
     actions: {
@@ -87,6 +93,8 @@ const copy = {
     kinds: { ad: "Ad", adult: "Adult content", unsure: "Unsure" },
     sources: { model: "Model only", review: "AI review" },
     parts: { text: "Message", name: "Name", bio: "Bio", channel: "Channel" },
+    contents: { text: "Message", sticker: "Sticker pack name", contact: "Contact name" },
+    contentPrefixes: { text: "", sticker: "[Sticker] ", contact: "[Contact] " },
     badges: { dismissed: "Not an ad", banned: "Banned", banFailed: "Couldn't ban", deleted: "Deleted", deleteFailed: "Couldn't delete", kept: "Recorded only" },
     actions: {
       kept: { none: "Recorded only", banned: "Banned", failed: "Couldn't ban" },
@@ -111,6 +119,10 @@ export function adPartText(part: AdPart, lang: Language): string {
   return copy[lang].parts[part];
 }
 
+export function adContentText(content: AdContent, lang: Language): string {
+  return copy[lang].contents[content];
+}
+
 export function adActionText({ message, member, dismissed }: Pick<AdRecord, "message" | "member" | "dismissed">, lang: Language): string {
   return dismissed ? copy[lang].dismissed : copy[lang].actions[message][member];
 }
@@ -133,10 +145,10 @@ export function adBadge({ kind, message, member, dismissed }: Pick<AdRecord, "ki
 // More than a row can show. A screen reader reads out all of it.
 const maxPreview = 100;
 
-export function adPreview(text: string): string {
-  return [...text].slice(0, maxPreview).join("");
+export function adPreview({ content, text }: Pick<AdRecord, "content" | "text">, lang: Language): string {
+  return copy[lang].contentPrefixes[content] + [...text].slice(0, maxPreview).join("");
 }
 
-export function adSubtitle({ sent_at: sentAt, text }: Pick<AdRecord, "sent_at" | "text">): string {
-  return `${clockText(sentAt)} · ${adPreview(text)}`;
+export function adSubtitle(record: Pick<AdRecord, "sent_at" | "content" | "text">, lang: Language): string {
+  return `${clockText(record.sent_at)} · ${adPreview(record, lang)}`;
 }

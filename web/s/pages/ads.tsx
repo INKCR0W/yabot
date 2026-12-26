@@ -21,7 +21,7 @@ export function AdsPage({ chatID }: { chatID: number }) {
         row: record => ({
           key: record.id,
           title: record.name || <span class="settings-name-id">{record.user_id}</span>,
-          subtitle: adSubtitle(record),
+          subtitle: adSubtitle(record, lang),
           badge: adBadge(record, lang),
         }),
         ellipsis: "all",

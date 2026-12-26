@@ -1,5 +1,5 @@
 import { language } from "../../shared/lang";
-import { adActions, adActionText, adBadge, adKindText, adPartText, adPreview, adSourceText } from "../ads";
+import { adActions, adActionText, adBadge, adContentText, adKindText, adPartText, adPreview, adSourceText } from "../ads";
 import type { AdAction, AdDetail, AdRecord } from "../ads";
 import { banFailed, fullName } from "../applicant";
 import type { BanOutcome } from "../applicant";
@@ -72,7 +72,7 @@ export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
     <PersonSheet label={text.adRecordDetails} id={record.user_id} name={name}
       usernames={profile ? profile.usernames ?? [] : recordedUsernames} profile={profile}
       loading={detail.status === "loading" && !name} onClose={onClose}>
-      <SheetSection header={text.message}>
+      <SheetSection header={adContentText(record.content, lang)}>
         <div class="person-row person-stack">
           <div class="person-value">{record.text}</div>
         </div>
@@ -80,7 +80,7 @@ export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
 
       <SheetSection header={text.adVerdict}>
         <Row label={text.adKind}>{adKindText(record.kind, lang)}</Row>
-        <Row label={text.adPart}>{adPartText(record.part, lang)}</Row>
+        <Row label={text.adPart}>{record.part === "text" ? adContentText(record.content, lang) : adPartText(record.part, lang)}</Row>
         <Row label={text.adSource}>{adSourceText(record.source, lang)}</Row>
         <Row label={text.sentAt}>{dayTimeText(record.sent_at, now, lang)}</Row>
         <Row label={text.adAction}>{adActionText(record, lang)}</Row>
@@ -103,7 +103,7 @@ export function AdSheet({ chatID, entry, onClose, onChanged }: AdSheetProps) {
               <div class="person-row" key={other.id}>
                 <div class="person-record">
                   <div>{dayTimeText(other.sent_at, now, lang)}</div>
-                  <div class="person-note settings-ellipsis">{adPreview(other.text)}</div>
+                  <div class="person-note settings-ellipsis">{adPreview(other, lang)}</div>
                 </div>
                 <span class="settings-badge" data-tone={badge.tone}>{badge.text}</span>
               </div>

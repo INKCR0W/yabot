@@ -121,6 +121,11 @@ func (a *Ads) end() {
 func (a *Ads) check(j job, cfg adSettings) {
 	ctx, cancel := context.WithTimeout(a.ctx, checkTimeout)
 	defer cancel()
+	if j.content == stickerTitle {
+		if j.text = a.titleOf(ctx, j.text, j.userID); j.text == "" {
+			return
+		}
+	}
 	m := classifier.Message{Text: j.text, Name: j.name}
 	result, ok := a.ask(ctx, m)
 	if !ok {

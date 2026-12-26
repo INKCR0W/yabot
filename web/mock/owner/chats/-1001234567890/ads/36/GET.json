@@ -5,7 +5,8 @@
     "record": {
       "id": 36,
       "user_id": 7000000006,
-      "text": "低价换汇，秒到账",
+      "content": "sticker",
+      "text": "低价换汇，秒到账 @example_channel",
       "kind": "ad",
       "source": "model",
       "part": "text",

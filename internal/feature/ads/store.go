@@ -26,6 +26,9 @@ var versionsSQL string
 //go:embed channel.sql
 var channelSQL string
 
+//go:embed content.sql
+var contentSQL string
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: feature, Version: 1, SQL: schemaSQL},
@@ -33,6 +36,7 @@ func Migrations() []store.Migration {
 		{Component: feature, Version: 3, SQL: exemptSQL},
 		{Component: feature, Version: 4, SQL: versionsSQL},
 		{Component: feature, Version: 5, SQL: channelSQL},
+		{Component: feature, Version: 6, SQL: contentSQL},
 	}
 }
 
@@ -82,10 +86,10 @@ func insertRecord(r record, valid func() bool) store.Op {
 			return nil
 		}
 		if _, err := tx.Exec(`INSERT INTO ad_records
-			(chat_id, user_id, message_id, sent_at, edited_at, name, username, bio, channel, text, kind, part, source, message_state, member_state)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id, edited_at) DO NOTHING`,
-			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.editedAt, r.name, r.username, r.bio, r.channel, truncate(r.text, maxRecordRunes),
-			string(r.kind), string(r.part), string(r.source), string(r.handled.message), string(r.handled.member)); err != nil {
+			(chat_id, user_id, message_id, sent_at, edited_at, name, username, bio, channel, content, text, kind, part, source, message_state, member_state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id, edited_at) DO NOTHING`,
+			r.chatID, r.userID, r.id, r.sentAt.Unix(), r.editedAt, r.name, r.username, r.bio, r.channel, string(r.content),
+			truncate(r.text, maxRecordRunes), string(r.kind), string(r.part), string(r.source), string(r.handled.message), string(r.handled.member)); err != nil {
 			return fmt.Errorf("insert ad record: %w", err)
 		}
 		if _, err := tx.Exec(`DELETE FROM ad_records WHERE chat_id = ?1 AND (sent_at, id) <= (

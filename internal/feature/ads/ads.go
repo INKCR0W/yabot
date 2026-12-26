@@ -81,6 +81,7 @@ type Ads struct {
 	deps     Deps
 	settings *settings.Handle[adSettings]
 	shards   *dispatch.Local[exemptions]
+	titles   titles
 
 	// ctx ends when Stop begins and cancels every running check.
 	ctx    context.Context

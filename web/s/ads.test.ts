@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { adActionText, adBadge, adKindText, adsQuery, adSourceText, adSubtitle, groupAdsByDay } from "./ads";
+import { adActionText, adBadge, adContentText, adKindText, adsQuery, adSourceText, adSubtitle, groupAdsByDay } from "./ads";
 import type { AdRecord } from "./ads";
 
 const now = new Date(2026, 11, 8, 15, 0);
@@ -7,7 +7,7 @@ const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, ho
 
 function record(changes: Partial<AdRecord> = {}): AdRecord {
   return {
-    id: 1, user_id: 7000000001, text: "Hello", kind: "ad", source: "model", part: "text", message: "kept", member: "none", dismissed: false,
+    id: 1, user_id: 7000000001, content: "text", text: "Hello", kind: "ad", source: "model", part: "text", message: "kept", member: "none", dismissed: false,
     sent_at: at(8, 13, 21), ...changes,
   };
 }
@@ -55,8 +55,18 @@ it("names the kind and who decided", () => {
 });
 
 it("puts the time before the message", () => {
-  expect(adSubtitle(record({ sent_at: at(8, 9, 5), text: "Easy money" }))).toBe("09:05 · Easy money");
-  expect(adSubtitle(record({ sent_at: at(8, 9, 5), text: "😀".repeat(1000) }))).toBe(`09:05 · ${"😀".repeat(100)}`);
+  expect(adSubtitle(record({ sent_at: at(8, 9, 5), text: "Easy money" }), "zh")).toBe("09:05 · Easy money");
+  expect(adSubtitle(record({ sent_at: at(8, 9, 5), text: "😀".repeat(1000) }), "zh")).toBe(`09:05 · ${"😀".repeat(100)}`);
+});
+
+it.each([
+  ["text", "Easy money", "Easy money", "消息", "Message"],
+  ["sticker", "[表情包] Easy money", "[Sticker] Easy money", "表情包名称", "Sticker pack name"],
+  ["contact", "[名片] Easy money", "[Contact] Easy money", "名片上的名字", "Contact name"],
+] as const)("tells what the text of a %s is", (content, zh, en, zhLabel, enLabel) => {
+  const entry = record({ sent_at: at(8, 9, 5), content, text: "Easy money" });
+  expect([adSubtitle(entry, "zh"), adSubtitle(entry, "en")]).toEqual([`09:05 · ${zh}`, `09:05 · ${en}`]);
+  expect([adContentText(content, "zh"), adContentText(content, "en")]).toEqual([zhLabel, enLabel]);
 });
 
 it("groups by the day the message was sent", () => {

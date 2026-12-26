@@ -188,6 +188,55 @@ func TestRecordKeepsTheMessage(t *testing.T) {
 		[]string{fmt.Sprintf("%d %d %d %d Mika Lind mika_example kept none 0 %s", group, newcomer, f.nextID-1, start.Unix(), string([]rune(long)[:1000]))})
 }
 
+func TestStickersAreJudgedByTheTitleOfTheirSet(t *testing.T) {
+	f := newFixture(t)
+	f.telegram.titles = map[string]string{"shop_set": "buy here", "cat_set": "hello cats"}
+	send := func(set string) {
+		t.Helper()
+		f.send(group, newcomer, models.Message{Sticker: &models.Sticker{SetName: set, Emoji: "😀"}})
+		f.settle()
+	}
+	for _, set := range []string{"shop_set", "cat_set", "shop_set", "gone_set", "gone_set"} {
+		send(set)
+	}
+	f.clock.advance(keepTitles - time.Second)
+	send("cat_set")
+	requireEqual(t, "looked up", f.telegram.asked, []string{"shop_set", "cat_set", "gone_set", "gone_set"})
+	f.clock.advance(time.Second)
+	f.telegram.titles["cat_set"] = "buy cats"
+	send("cat_set")
+	requireEqual(t, "looked up", f.telegram.asked[4:], []string{"cat_set"})
+	requireEqual(t, "checked", f.classifier.texts(), []string{"buy here", "hello cats", "buy here", "hello cats", "buy cats"})
+	requireEqual(t, "records", f.rows(`SELECT content || ' ' || part || ' ' || text FROM ad_records ORDER BY id`),
+		[]string{"sticker text buy here", "sticker text buy here", "sticker text buy cats"})
+	for outcome, want := range map[string]uint64{"found": 3, "error": 2} {
+		if got := f.counter(fmt.Sprintf(`yabot_ads_stickers_total{outcome=%q}`, outcome)); got != want {
+			t.Errorf("%d lookups counted as %s, want %d", got, outcome, want)
+		}
+	}
+}
+
+func TestRememberedTitlesAreBounded(t *testing.T) {
+	var known titles
+	for i := range 2*maxTitles + 1 {
+		known.put(fmt.Sprint(i), "title", start)
+		if text, ok := known.get(fmt.Sprint(i), start); !ok || text != "title" {
+			t.Fatalf("title %d = %q, %t", i, text, ok)
+		}
+		if len(known.bySet) > maxTitles {
+			t.Fatalf("%d titles remembered, want at most %d", len(known.bySet), maxTitles)
+		}
+	}
+}
+
+func TestContactsAreJudgedByTheirName(t *testing.T) {
+	f := newFixture(t)
+	f.send(group, newcomer, models.Message{Contact: &models.Contact{PhoneNumber: "+15550100", FirstName: "buy", LastName: "here", VCard: "TEL:+15550100"}})
+	f.settle()
+	requireEqual(t, "checked", f.classifier.texts(), []string{"buy here"})
+	requireEqual(t, "records", f.rows(`SELECT content || ' ' || part || ' ' || text FROM ad_records`), []string{"contact text buy here"})
+}
+
 func TestJoinedOrLeft(t *testing.T) {
 	banned := models.ChatMember{Type: models.ChatMemberTypeBanned, Banned: &models.ChatMemberBanned{User: user(1)}}
 	owner := models.ChatMember{Type: models.ChatMemberTypeOwner, Owner: &models.ChatMemberOwner{User: user(1)}}
@@ -228,6 +277,10 @@ func TestUncheckableMessages(t *testing.T) {
 		"text":              {func(*models.Message) {}, true},
 		"caption":           {func(m *models.Message) { m.Text, m.Caption = "", "caption" }, true},
 		"no text":           {func(m *models.Message) { m.Text = "" }, false},
+		"sticker":           {func(m *models.Message) { m.Text, m.Sticker = "", &models.Sticker{SetName: "set"} }, true},
+		"lone sticker":      {func(m *models.Message) { m.Text, m.Sticker = "", &models.Sticker{Emoji: "😀"} }, false},
+		"contact":           {func(m *models.Message) { m.Text, m.Contact = "", &models.Contact{LastName: "Lind"} }, true},
+		"nameless contact":  {func(m *models.Message) { m.Text, m.Contact = "", &models.Contact{PhoneNumber: "+15550100"} }, false},
 		"private chat":      {func(m *models.Message) { m.Chat.Type = models.ChatTypePrivate }, false},
 		"bot":               {func(m *models.Message) { m.From.IsBot = true }, false},
 		"sent as a channel": {func(m *models.Message) { m.SenderChat = &models.Chat{ID: -1} }, false},
@@ -687,10 +740,11 @@ func TestUpgradeKeepsRecords(t *testing.T) {
 	upgrade(len(Migrations()))
 	f := &fixture{t: t, db: db}
 	requireEqual(t, "records", f.rows(`SELECT concat_ws('|', id, chat_id, user_id, message_id, sent_at, name, username, text, kind, source,
-		message_state, member_state, dismissed, handled_by, part, bio, edited_at, channel) FROM ad_records ORDER BY id`), []string{
-		"1|1|2|1|3|||buy|ad|model|kept|none|0|0|text||0|", "9|-5|6|7|8|Mika|mika|maybe|unsure|review|failed|banned|1|10|bio|about me|11|",
+		message_state, member_state, dismissed, handled_by, part, bio, edited_at, channel, content) FROM ad_records ORDER BY id`), []string{
+		"1|1|2|1|3|||buy|ad|model|kept|none|0|0|text||0||text", "9|-5|6|7|8|Mika|mika|maybe|unsure|review|failed|banned|1|10|bio|about me|11||text",
 	})
-	requireEqual(t, "columns and indexes", f.rows(schema), append(before, "16 edited_at INTEGER 1 0 0", "17 channel TEXT 1 '' 0"))
+	requireEqual(t, "columns and indexes", f.rows(schema), append(before, "16 edited_at INTEGER 1 0 0", "17 channel TEXT 1 '' 0",
+		"18 content TEXT 1 'text' 0"))
 	if err := exec(db, fmt.Sprintf(insert, "", 2, "")); err != nil {
 		t.Fatal(err)
 	}
@@ -698,6 +752,9 @@ func TestUpgradeKeepsRecords(t *testing.T) {
 	requireEqual(t, "next ID", f.rows(`SELECT CAST(max(id) AS TEXT) FROM ad_records`), []string{"21"})
 	if err := exec(db, fmt.Sprintf(insert, ", part", 3, ", 'photo'")); err == nil {
 		t.Error("an unknown part was stored")
+	}
+	if err := exec(db, fmt.Sprintf(insert, ", content", 3, ", 'photo'")); err == nil {
+		t.Error("an unknown content was stored")
 	}
 }
 
@@ -892,7 +949,7 @@ func TestDeletionInBatches(t *testing.T) {
 }
 
 func insertFor(chatID int64, id int, sentAt time.Time) record {
-	return record{message: message{chatID: chatID, userID: newcomer, id: id, sentAt: sentAt, text: "buy"},
+	return record{message: message{chatID: chatID, userID: newcomer, id: id, sentAt: sentAt, content: plainText, text: "buy"},
 		kind: ad, part: classifier.Text, source: byModel, handled: handled{messageKept, memberUntouched}}
 }
 

@@ -259,18 +259,20 @@ func (m *fakeMembers) fail(err error) {
 	m.err = err
 }
 
-// fakeTelegram answers getChat with a bio and runs requests on their own goroutine, like the sender.
+// fakeTelegram answers getChat with a bio and getStickerSet with a title, and runs requests on their own goroutine, like the sender.
 type fakeTelegram struct {
 	t       *testing.T
 	bot     *bot.Bot
 	lookups checkpoint
 	deletes checkpoint
 	fail    bool
-	bio     string // Of the newcomer, instead of "see my channel". A dash stands for none.
-	channel string // The answer about the shop. The newcomer has no channel without one.
+	bio     string            // Of the newcomer, instead of "see my channel". A dash stands for none.
+	channel string            // The answer about the shop. The newcomer has no channel without one.
+	titles  map[string]string // By sticker set.
 
 	mu          sync.Mutex
 	looked      int      // Lookups so far.
+	asked       []string // Sticker sets looked up.
 	deleted     []string // Chat and message IDs of deleteMessage calls.
 	deleteReply string   // Answers deleteMessage instead of success.
 	onDelete    func()
@@ -292,7 +294,15 @@ func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
 	if s.fail {
 		body = `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`
 	}
-	if strings.HasSuffix(r.URL.Path, "/deleteMessage") {
+	if set := r.FormValue("name"); strings.HasSuffix(r.URL.Path, "/getStickerSet") {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.asked = append(s.asked, set)
+		body = `{"ok":false,"error_code":400,"description":"Bad Request: STICKERSET_INVALID"}`
+		if title := s.titles[set]; title != "" {
+			body = fmt.Sprintf(`{"ok":true,"result":{"name":%q,"title":%q}}`, set, title)
+		}
+	} else if strings.HasSuffix(r.URL.Path, "/deleteMessage") {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.onDelete != nil {
@@ -309,14 +319,15 @@ func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (s *fakeTelegram) Enqueue(r sender.Request) error {
+	isLookup := r.Method == "getChat" || r.Method == "getStickerSet"
 	// Without a chat of its own, a 429 could pause requests for every group.
-	if r.Method == "getChat" && (r.ChatID <= 0 && r.ChatID != shop || r.Class != sender.Background || !r.NoRetry) {
-		s.t.Errorf("getChat for %d with class %v and NoRetry %v", r.ChatID, r.Class, r.NoRetry)
+	if isLookup && (r.ChatID <= 0 && r.ChatID != shop || r.Class != sender.Background || !r.NoRetry) {
+		s.t.Errorf("%s for %d with class %v and NoRetry %v", r.Method, r.ChatID, r.Class, r.NoRetry)
 	}
-	if left := time.Until(r.Deadline); r.Method == "getChat" && (left <= 0 || left > 5*time.Second) {
-		s.t.Errorf("getChat expires in %v, want 5 seconds", left)
+	if left := time.Until(r.Deadline); isLookup && (left <= 0 || left > 5*time.Second) {
+		s.t.Errorf("%s expires in %v, want 5 seconds", r.Method, left)
 	}
-	if r.Method != "getChat" {
+	if !isLookup {
 		if r.Method != "deleteMessage" || r.ChatID >= 0 || r.Class != sender.Interactive || r.NoRetry {
 			s.t.Errorf("%s for %d with class %v and NoRetry %v", r.Method, r.ChatID, r.Class, r.NoRetry)
 		}
@@ -331,7 +342,7 @@ func (s *fakeTelegram) Enqueue(r sender.Request) error {
 			s.looked++
 			s.mu.Unlock()
 			_ = s.lookups.wait(context.Background())
-		} else {
+		} else if r.Method == "deleteMessage" {
 			_ = s.deletes.wait(context.Background())
 		}
 		err := r.Do(context.Background(), s.bot)
@@ -548,10 +559,13 @@ func (f *fixture) exempt(chatID, userID int64) {
 }
 
 func (f *fixture) say(chatID, userID int64, text string) {
+	f.send(chatID, userID, models.Message{Text: text})
+}
+
+func (f *fixture) send(chatID, userID int64, m models.Message) {
 	f.nextID++
-	f.accept(&models.Update{Message: &models.Message{
-		ID: f.nextID, Chat: models.Chat{ID: chatID, Type: models.ChatTypeSupergroup}, From: user(userID), Date: int(f.clock.Now().Unix()), Text: text,
-	}})
+	m.ID, m.Chat, m.From, m.Date = f.nextID, models.Chat{ID: chatID, Type: models.ChatTypeSupergroup}, user(userID), int(f.clock.Now().Unix())
+	f.accept(&models.Update{Message: &m})
 }
 
 // edit changes a message that was sent at the start of the test.

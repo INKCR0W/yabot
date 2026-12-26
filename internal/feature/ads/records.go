@@ -16,7 +16,7 @@ var _ contract.AdLog = (*Ads)(nil)
 
 const maxAdsFrom = 20
 
-const recordColumns = `id, message_id, user_id, name, username, text, sent_at, kind, part, source, message_state, member_state, dismissed, handled_by`
+const recordColumns = `id, message_id, user_id, name, username, content, text, sent_at, kind, part, source, message_state, member_state, dismissed, handled_by`
 
 func (a *Ads) AdRecords(ctx context.Context, chatID int64, query contract.AdQuery) (records []contract.AdRecord, next string, err error) {
 	before, err := recordlist.ParseCursor(query.Before)
@@ -97,7 +97,7 @@ func scanRecords(rows *sql.Rows) (records []contract.AdRecord, err error) {
 func scanRecord(row interface{ Scan(...any) error }) (contract.AdRecord, error) {
 	var r contract.AdRecord
 	var sentAt int64
-	if err := row.Scan(&r.ID, &r.MessageID, &r.UserID, &r.Name, &r.Username, &r.Text, &sentAt, &r.Kind, &r.Part, &r.Source,
+	if err := row.Scan(&r.ID, &r.MessageID, &r.UserID, &r.Name, &r.Username, &r.Content, &r.Text, &sentAt, &r.Kind, &r.Part, &r.Source,
 		&r.Message, &r.Member, &r.IsDismissed, &r.HandledBy); err != nil {
 		return contract.AdRecord{}, fmt.Errorf("read ad record: %w", err)
 	}

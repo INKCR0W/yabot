@@ -17,6 +17,7 @@
         "id": 40,
         "user_id": 7000000003,
         "name": "小满",
+        "content": "text",
         "text": "有需要的看我主页",
         "kind": "unsure",
         "source": "model",

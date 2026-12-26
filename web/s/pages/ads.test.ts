@@ -134,12 +134,12 @@ const busy = { error: { code: "busy", message: "The server is busy." } };
 const sentAt = 1796707260000;
 
 const ad: AdRecord = {
-  id: 12, user_id: 7000000001, name: "Mika Example", username: "invented", text: "Easy money\nJust ask me", kind: "ad", source: "review", part: "text",
-  message: "kept", member: "none", dismissed: false, sent_at: sentAt,
+  id: 12, user_id: 7000000001, name: "Mika Example", username: "invented", content: "text", text: "Easy money\nJust ask me", kind: "ad", source: "review",
+  part: "text", message: "kept", member: "none", dismissed: false, sent_at: sentAt,
 };
 const nameless: AdRecord = {
-  id: 11, user_id: 7000000002, text: "Look at my page", kind: "unsure", source: "model", part: "text", message: "kept", member: "none", dismissed: false,
-  sent_at: sentAt - 60_000,
+  id: 11, user_id: 7000000002, content: "text", text: "Look at my page", kind: "unsure", source: "model", part: "text", message: "kept", member: "none",
+  dismissed: false, sent_at: sentAt - 60_000,
 };
 const listOf = (entries: AdRecord[], next = "") => ({ entries, next, retention_days: 7 });
 
@@ -355,6 +355,18 @@ it("says that the name of the sender was the ad", async () => {
   page();
   await answer("GET /ads/12", 200, { record: { ...ad, part: "name" }, handler: null, others: [], profile: null, blacklisted: false });
   expect(page().sheet!.sections[1]).toContainEqual(["Found in", "Name"]);
+});
+
+it("names the sticker pack or the contact that a record is about", async () => {
+  const sticker: AdRecord = { ...ad, content: "sticker" };
+  await openRecord(sticker);
+  page();
+  const others: AdRecord[] = [{ ...nameless, content: "contact" }];
+  await answer("GET /ads/12", 200, { record: sticker, handler: null, others, profile: { status: "member" }, blacklisted: false });
+  const { sections } = page().sheet!;
+  expect(sections[0]).toEqual(["Sticker pack name", [sticker.text]]);
+  expect(sections[1]).toContainEqual(["Found in", "Sticker pack name"]);
+  expect(sections[3]![1]).toContain("[Contact] Look at my page");
 });
 
 it("lists the other records of the sender last", async () => {

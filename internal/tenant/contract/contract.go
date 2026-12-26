@@ -157,8 +157,9 @@ type AdRecord struct {
 	ID, UserID     int64
 	MessageID      int
 	Name, Username string // When the message was sent.
-	Text           string
-	SentAt         time.Time
+	// Content is text, sticker or contact. Text is then the message, the title of the sticker set or the name of the contact.
+	Content, Text string
+	SentAt        time.Time
 	// Kind is ad, adult or unsure.
 	Kind string
 	// Part is what it was found in: text, name, bio or channel.

@@ -91,14 +91,15 @@ func (a fixtureAds) AdsToday(context.Context, int64) (int64, error) {
 }
 
 var sampleAds = []contract.AdRecord{
-	{ID: 12, UserID: 5, Name: "Ann Lee", Username: "ann", Text: "buy\nthis", SentAt: time.Unix(1_700_000_000, 0),
+	{ID: 12, UserID: 5, Name: "Ann Lee", Username: "ann", Content: "sticker", Text: "buy\nthis", SentAt: time.Unix(1_700_000_000, 0),
 		Kind: "ad", Part: "name", Source: "review", Message: "deleted", Member: "banned", IsDismissed: true},
-	{ID: 11, UserID: 5, Text: "maybe", SentAt: time.Unix(1_699_999_000, 0), Kind: "unsure", Part: "text", Source: "model", Message: "kept", Member: "none"},
+	{ID: 11, UserID: 5, Content: "text", Text: "maybe", SentAt: time.Unix(1_699_999_000, 0), Kind: "unsure", Part: "text", Source: "model",
+		Message: "kept", Member: "none"},
 }
 
 const (
 	adsPath     = detailPath + "/ads"
-	firstAdJSON = `{"id":12,"user_id":5,"name":"Ann Lee","username":"ann","text":"buy\nthis","kind":"ad","part":"name","source":"review",
+	firstAdJSON = `{"id":12,"user_id":5,"name":"Ann Lee","username":"ann","content":"sticker","text":"buy\nthis","kind":"ad","part":"name","source":"review",
 		"message":"deleted","member":"banned","dismissed":true,"sent_at":1700000000000}`
 )
 
@@ -156,7 +157,7 @@ func TestAdList(t *testing.T) {
 	f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, next: "1699999000.11", queries: &queries} })
 	response := f.get(t, adsPath+"?kind=ad&before=1700000999.12&search=%40Ann%26+x", signedAuthorization(ownerID, "en", f.now), "en")
 	assertResponse(t, response, http.StatusOK, `{"entries":[`+firstAdJSON+`,
-		{"id":11,"user_id":5,"text":"maybe","kind":"unsure","part":"text","source":"model","message":"kept","member":"none","dismissed":false,"sent_at":1699999000000}
+		{"id":11,"user_id":5,"content":"text","text":"maybe","kind":"unsure","part":"text","source":"model","message":"kept","member":"none","dismissed":false,"sent_at":1699999000000}
 	],"next":"1699999000.11","retention_days":7}`)
 	if want := (contract.AdQuery{Kind: "ad", Search: "@Ann& x", Before: "1700000999.12", Limit: 50}); len(queries) != 1 || queries[0] != want {
 		t.Errorf("queries = %+v, want %+v", queries, want)
@@ -220,7 +221,7 @@ func TestAdDetail(t *testing.T) {
 		d.Lists = lists
 	})
 	response := f.get(t, adsPath+"/12", signedAuthorization(ownerID, "en", f.now), "en")
-	assertResponse(t, response, http.StatusOK, `{"record":`+firstAdJSON+`,"handler":null,"others":[{"id":11,"user_id":5,"text":"maybe",
+	assertResponse(t, response, http.StatusOK, `{"record":`+firstAdJSON+`,"handler":null,"others":[{"id":11,"user_id":5,"content":"text","text":"maybe",
 		"kind":"unsure","part":"text","source":"model","message":"kept","member":"none","dismissed":false,"sent_at":1699999000000}],
 		"blacklisted":true,"profile":{
 		"first_name":"Ann","last_name":"Lee","usernames":["ann"],"is_premium":true,"language":"zh-hans","status":"restricted","until":1800003600000}}`)
