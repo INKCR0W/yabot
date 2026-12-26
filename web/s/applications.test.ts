@@ -87,7 +87,6 @@ describe("statuses and reasons", () => {
     ["widget_timeout", "无法验证：验证组件没有响应", "Couldn't verify: verification didn't respond"],
     ["load_error", "无法验证：验证组件加载失败", "Couldn't verify: verification failed to load"],
     ["unsupported", "无法验证：设备不支持", "Couldn't verify: device not supported"],
-    ["not_in_telegram", "无法验证：不是在 Telegram 里打开的", "Couldn't verify: not opened in Telegram"],
     ["300010", "无法验证：Turnstile 错误 300010", "Couldn't verify: Turnstile error 300010"],
     ["other", "无法验证", "Couldn't verify"],
     ["3000101", "无法验证", "Couldn't verify"],

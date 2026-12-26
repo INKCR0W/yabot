@@ -105,7 +105,7 @@ type Application struct {
 	// Mode is the channel the application was handled through: query or private. Status holds the outcome.
 	Mode string
 	// ClientError is the code the verification page reported when it gave up: unsupported, load_error, script_timeout,
-	// widget_timeout, not_in_telegram, a 6-digit Turnstile code or other. It may be set with any Reason and is empty without a report.
+	// widget_timeout, a 6-digit Turnstile code or other. It may be set with any Reason and is empty without a report.
 	ClientError string
 }
 

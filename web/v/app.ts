@@ -1,6 +1,6 @@
 import type { APIResult } from "../shared/api";
 import { setLanguagePreference } from "../shared/lang";
-import { mainAction, notInTelegram, start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
+import { mainAction, start, step, type Call, type Effect, type Event, type Site, type State } from "./machine";
 
 export type WidgetEvent = Extract<Event, { type: "token" | "widget-ready" | "widget-failed" | "script-failed" }>;
 
@@ -15,7 +15,6 @@ export type Deps = {
   };
   show(state: State): void;
   close(): void;
-  isInTelegram: boolean;
 };
 
 const loadTimeoutMs = 30_000;
@@ -85,22 +84,8 @@ export function run(deps: Deps): (event: Event) => void {
   }
 
   const ticker = setInterval(() => dispatch({ type: "tick", nowMs: Date.now() }), tickMs);
-  apply(start(Date.now(), deps.isInTelegram ? undefined : notInTelegram));
+  apply(start(Date.now()));
   return dispatch;
-}
-
-// Telegram's apps inject a bridge into the page, and its web clients show the page in a frame, which the CSP allows
-// only inside web.telegram.org. A plain browser tab has neither. Safari has no window.external.
-export function isInTelegram(win: Window): boolean {
-  if (win.parent !== win) {
-    return true;
-  }
-  // Ad accounts fake the bridge in Chrome. On Windows, Telegram's apps use the Edge webview, which names Edge.
-  const { userAgent } = win.navigator;
-  if (userAgent.includes("Windows NT") && !userAgent.includes("Edg")) {
-    return false;
-  }
-  return "TelegramWebviewProxy" in win || (win.external != null && "notify" in win.external);
 }
 
 // ticket comes from the t query parameter of a link sent in a private chat.

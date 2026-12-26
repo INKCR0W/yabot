@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { APIResult } from "../shared/api";
-import { mainAction, notInTelegram, start, step, type Call, type Effect, type Event, type State } from "./machine";
+import { mainAction, start, step, type Call, type Effect, type Event, type State } from "./machine";
 
 const site = { site_key: "1x00000000000000000000AA", action: "guard", cdata: "abc" };
 const open: Call = { route: "open" };
@@ -427,12 +427,11 @@ describe("report", () => {
   });
 
   it.each([
-    { name: "a widget error", from: start(0)[0], call: { ...sent, code: "300010", phase: "challenge" } as Call },
-    { name: "a silent widget", from: start(0)[0], call: { ...sent, code: "widget_timeout" } as Call },
-    { name: "an unsupported browser", from: start(0)[0], call: { ...sent, code: "unsupported" } as Call },
-    { name: "a page outside Telegram", from: start(0, notInTelegram)[0], call: { ...sent, ...notInTelegram } as Call },
-  ])("offers to repeat the report of $name when it cannot connect", ({ from, call }) => {
-    const [state] = run([respond(open, ok(presented())), respond(call, fail(0))], from);
+    { name: "a widget error", call: { ...sent, code: "300010", phase: "challenge" } as Call },
+    { name: "a silent widget", call: { ...sent, code: "widget_timeout" } as Call },
+    { name: "an unsupported browser", call: { ...sent, code: "unsupported" } as Call },
+  ])("offers to repeat the report of $name when it cannot connect", ({ call }) => {
+    const [state] = run([respond(open, ok(presented())), respond(call, fail(0))]);
     expect(step(state, { type: "retry" })[1]).toEqual([{ type: "call", call }]);
   });
 });

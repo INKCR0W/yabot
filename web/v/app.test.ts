@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { request, type APIResult } from "../shared/api";
 import { language, setLanguagePreference } from "../shared/lang";
-import { isInTelegram, requestBody, run, type Deps, type WidgetEvent } from "./app";
+import { requestBody, run, type Deps, type WidgetEvent } from "./app";
 import { mainAction, type Call, type State } from "./machine";
 import { createWidget, loadTurnstile, type Turnstile } from "./turnstile";
 
@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(responses: Partial<Record<Call["route"], APIResult<unknown>[]>>, isWidgetReady = true, isInTelegram = true) {
+function setup(responses: Partial<Record<Call["route"], APIResult<unknown>[]>>, isWidgetReady = true) {
   const calls: Call[] = [];
   const states: State[] = [];
   let emit: (event: WidgetEvent) => void = () => {};
@@ -47,7 +47,6 @@ function setup(responses: Partial<Record<Call["route"], APIResult<unknown>[]>>, 
     },
     show: vi.fn((state: State) => states.push(state)),
     close: vi.fn(),
-    isInTelegram,
   };
   const dispatch = run(deps);
   return { calls, deps, dispatch, last: () => states.at(-1)!, emit: (event: WidgetEvent) => emit(event) };
@@ -280,7 +279,6 @@ function runWithTurnstile(responses: Parameters<typeof setup>[0], load: () => Pr
     widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load }),
     show: (state) => states.push(state),
     close: vi.fn(),
-    isInTelegram: true,
   });
   return { calls, dispatch, last: () => states.at(-1)! };
 }
@@ -405,7 +403,6 @@ it("reports a silent reset after a timed-out submit and manual reopen", async ()
       widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
       show: state => states.push(state),
       close: vi.fn(),
-      isInTelegram: true,
     });
     await vi.advanceTimersByTimeAsync(0);
     renders[0]![1].callback("first");
@@ -468,7 +465,6 @@ it("sends one submit when a second token arrives before the first response", asy
     widget: { render: (_site, onEvent) => { emit = onEvent; onEvent({ type: "widget-ready" }); }, reset: vi.fn(), retry: vi.fn(), drop: vi.fn(), isScriptLoaded: () => true },
     show: () => {},
     close: vi.fn(),
-    isInTelegram: true,
   });
   await vi.advanceTimersByTimeAsync(0);
   emit({ type: "token", token: "t1" });
@@ -492,7 +488,6 @@ it("sends one report when Turnstile fails while the timeout report is in flight"
     widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
     show: () => {},
     close: vi.fn(),
-    isInTelegram: true,
   });
   await vi.advanceTimersByTimeAsync(30_000);
   dispatch({ type: "retry" });
@@ -525,7 +520,6 @@ it("does not render a widget whose script arrives while the report is in flight"
     }),
     show: () => {},
     close: vi.fn(),
-    isInTelegram: true,
   });
   await vi.advanceTimersByTimeAsync(30_000);
   dispatch({ type: "retry" });
@@ -548,7 +542,6 @@ it("ignores a widget failure while the expiry re-open is in flight", async () =>
     widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
     show: () => {},
     close: vi.fn(),
-    isInTelegram: true,
   });
   await vi.advanceTimersByTimeAsync(2_000);
   expect(calls).toEqual([{ route: "open" }, { route: "open" }]);
@@ -669,7 +662,6 @@ it("loads a real second script when the first loads without Turnstile", async ()
       widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light" }),
       show: () => {},
       close: vi.fn(),
-      isInTelegram: true,
     });
     await vi.advanceTimersByTimeAsync(0);
     expect(scripts).toHaveLength(1);
@@ -721,7 +713,6 @@ describe("retry while the script request is pending", () => {
       widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light" }),
       show: (state) => states.push(state),
       close: vi.fn(),
-      isInTelegram: true,
     });
     const finishLoad = (index: number) => {
       window.turnstile = turnstile;
@@ -899,7 +890,6 @@ it("does not reset the widget for a late error while the report is in flight", a
     widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
     show: () => {},
     close: vi.fn(),
-    isInTelegram: true,
   });
   await vi.advanceTimersByTimeAsync(30_000);
   dispatch({ type: "retry" });
@@ -961,7 +951,6 @@ it("ignores a late error while the submit is in flight and still closes after pr
     widget: createWidget({ box: {} as HTMLElement, language: () => "en", theme: () => "light", load: async () => turnstile }),
     show: () => {},
     close,
-    isInTelegram: true,
   });
   await vi.advanceTimersByTimeAsync(0);
   const options = renders[0]![1];
@@ -993,7 +982,6 @@ describe("saved language", () => {
       widget: createWidget({ box: {} as HTMLElement, language, theme: () => "light", load: async () => turnstile }),
       show: (state) => shown.push([state.screen, language()]),
       close: vi.fn(),
-      isInTelegram: true,
     });
     return { renders, shown };
   }
@@ -1017,44 +1005,6 @@ describe("saved language", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(app.shown.at(-1)).toEqual(["challenge", "en"]);
     expect(app.renders[0]![1].language).toBe("en");
-  });
-});
-
-it("reports instead of verifying when the page is not in Telegram", async () => {
-  const app = setup({ open: [ok(presented)], report: [ok({ result: "declined" })] }, true, false);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(app.deps.widget.render).not.toHaveBeenCalled();
-  expect(app.calls).toEqual([{ route: "open" }, { route: "report", attempt: 1, code: "not_in_telegram", phase: "load" }]);
-  expect(app.last()).toMatchObject({ screen: "result", result: "declined", isClientFail: true });
-});
-
-describe("isInTelegram", () => {
-  const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
-  const page = (extra: object) => {
-    const win = { external: {}, navigator: { userAgent: "Mozilla/5.0 (Linux; Android 16; K) Chrome/143.0.0.0" }, ...extra } as unknown as Window & { parent: unknown };
-    win.parent ??= win;
-    return win;
-  };
-
-  it.each([
-    ["a client bridge", { TelegramWebviewProxy: {} }],
-    ["a legacy client bridge", { external: { notify: () => {} } }],
-    ["a web client frame", { parent: {} }],
-    ["a web client frame in Safari", { parent: {}, external: undefined }],
-    ["a client bridge on Windows", { TelegramWebviewProxy: {}, navigator: { userAgent: `${windows} Edg/140.0.0.0` } }],
-    ["a legacy client bridge on Windows", { external: { notify: () => {} }, navigator: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.102 Safari/537.36 Edge/18.19045" } }],
-    ["a web client frame in Chrome on Windows", { parent: {}, navigator: { userAgent: windows } }],
-  ])("accepts a page with %s", (_name, extra) => {
-    expect(isInTelegram(page(extra))).toBe(true);
-  });
-
-  it.each([
-    ["", {}],
-    [" in Safari", { external: undefined }],
-    [" in Edge on Windows", { navigator: { userAgent: `${windows} Edg/140.0.0.0` } }],
-    [" with a fake bridge in Chrome on Windows", { TelegramWebviewProxy: {}, navigator: { userAgent: windows } }],
-  ])("rejects a plain browser tab%s", (_name, extra) => {
-    expect(isInTelegram(page(extra))).toBe(false);
   });
 });
 
