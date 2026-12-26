@@ -41,7 +41,7 @@ type profileClassifier struct {
 }
 
 func (c *profileClassifier) answer(ctx context.Context, step string, m classifier.Message, result classifier.Result, err error) (classifier.Result, error) {
-	c.calls = append(c.calls, strings.Join([]string{step, m.Text, m.Name, m.Bio}, "|"))
+	c.calls = append(c.calls, strings.Join([]string{step, m.Text, m.Name, m.Bio}, "|")+m.Channel)
 	if c.hangs == step {
 		<-ctx.Done()
 		return classifier.Result{}, ctx.Err()
@@ -140,7 +140,8 @@ func (p *profileRuntime) answerProfile(body string) {
 	req.Done(sender.Result{Outcome: telegram.Classify(err), Err: err})
 }
 
-const profileReply = `{"ok":true,"result":{"id":1,"type":"private","first_name":"Mika","last_name":"Lind","bio":"` + profileBio + `"}}`
+const profileReply = `{"ok":true,"result":{"id":1,"type":"private","first_name":"Mika","last_name":"Lind","bio":"` + profileBio + `",
+	"personal_chat":{"id":-100700,"type":"channel","title":"Shop"}}}`
 
 func TestVerifiedApplicantsAreCheckedForAds(t *testing.T) {
 	result := func(ad classifier.Verdict, part classifier.Part) classifier.Result {

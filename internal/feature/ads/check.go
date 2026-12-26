@@ -134,7 +134,7 @@ func (a *Ads) check(j job, cfg adSettings) {
 	info := sync.OnceValue(func() *models.ChatFullInfo {
 		return peerlist.LookupChat(ctx, a.deps.Sender, sender.Background, j.userID)
 	})
-	by := byModel
+	by, canLook := byModel, cfg.Review
 	if kindOf(result, cfg) != normal || result.Profile {
 		// A message does not tell whether its sender is an administrator.
 		member, err := a.deps.Members.Member(ctx, j.userID, j.chatID)
@@ -147,9 +147,17 @@ func (a *Ads) check(j job, cfg adSettings) {
 			return
 		}
 		if cfg.Review && result.Ad != classifier.Yes && (result.Ad == classifier.Unsure || result.Profile) {
-			if judged, reviewed, ok := a.review(ctx, j, m, result.Profile, info); ok {
+			judged, reviewed, isPartial, ok := a.review(ctx, j, m, result.Profile, info)
+			if ok {
 				m, result, by = judged, reviewed, byReview
 			}
+			hasProfile := m.Bio != "" || m.Channel != ""
+			if hasProfile {
+				a.rememberProfile(j, info(), kindOf(result, cfg), isPartial, false)
+			}
+			// After a failed review, the same requests would only fail again. That includes a review with the profile that the
+			// AI had asked for.
+			canLook = ok && !hasProfile && !result.Profile
 		}
 		if by == byModel && result.Ad != classifier.Yes && result.Profile {
 			if m.Bio = bioOf(info()); m.Bio != "" {
@@ -157,6 +165,11 @@ func (a *Ads) check(j job, cfg adSettings) {
 					result = withBio
 				}
 			}
+		}
+	}
+	if canLook && kindOf(result, cfg) == normal {
+		if judged, reviewed, ok := a.lookAtProfile(ctx, j, cfg, m, info); ok {
+			m, result, by = judged, reviewed, byReview
 		}
 	}
 	found := kindOf(result, cfg)
@@ -177,23 +190,23 @@ func (a *Ads) check(j job, cfg adSettings) {
 
 // review asks the AI, and returns the message with all that was judged. Most messages are judged without the profile, which
 // ordinary members fill with links too. needsProfile is what the local model says; the AI can still notice that the text
-// sends its readers there.
+// sends its readers there. isPartial is that of the profile.
 func (a *Ads) review(ctx context.Context, j job, m classifier.Message, needsProfile bool, info func() *models.ChatFullInfo) (
-	classifier.Message, classifier.Result, bool) {
+	judged classifier.Message, result classifier.Result, isPartial, ok bool) {
 	if needsProfile {
-		m.Bio, m.Channel = a.profile(ctx, info())
+		m.Bio, m.Channel, isPartial = a.profile(ctx, info())
 	}
-	result, ok := a.askAI(ctx, j, m)
+	result, ok = a.askAI(ctx, j, m)
 	if !ok || needsProfile || !result.Profile || result.Ad == classifier.Yes {
-		return m, result, ok
+		return m, result, isPartial, ok
 	}
 	full := m
-	if full.Bio, full.Channel = a.profile(ctx, info()); full.Bio != "" || full.Channel != "" {
+	if full.Bio, full.Channel, isPartial = a.profile(ctx, info()); full.Bio != "" || full.Channel != "" {
 		if withProfile, ok := a.askAI(ctx, j, full); ok {
-			return full, withProfile, true
+			return full, withProfile, isPartial, true
 		}
 	}
-	return m, result, true
+	return m, result, isPartial, true
 }
 
 func (a *Ads) askAI(ctx context.Context, j job, m classifier.Message) (classifier.Result, bool) {
@@ -235,22 +248,23 @@ func kindOf(result classifier.Result, cfg adSettings) kind {
 }
 
 // profile returns the bio, and the title, description and newest pinned message of the channel shown on the profile,
-// one per line.
-func (a *Ads) profile(ctx context.Context, info *models.ChatFullInfo) (bio, channel string) {
+// one per line. isPartial reports that only the title of the channel could be found out.
+func (a *Ads) profile(ctx context.Context, info *models.ChatFullInfo) (bio, channel string, isPartial bool) {
 	if info == nil {
 		a.countOutcome("profile", "error")
-		return "", ""
+		return "", "", false
 	}
 	if shown := info.PersonalChat; shown != nil {
 		lines := []string{shown.Title}
-		if found := peerlist.LookupChat(ctx, a.deps.Sender, sender.Background, shown.ID); found != nil {
+		found := peerlist.LookupChat(ctx, a.deps.Sender, sender.Background, shown.ID)
+		if isPartial = found == nil; !isPartial {
 			lines = append(lines, found.Description)
 			if found.PinnedMessage != nil {
 				lines = append(lines, truncate(textOf(found.PinnedMessage), maxPinnedRunes))
 			}
 		}
 		for i, line := range lines {
-			lines[i] = strings.Join(strings.Fields(line), " ")
+			lines[i] = oneLine(line)
 		}
 		channel = strings.Join(slices.DeleteFunc(lines, func(line string) bool { return line == "" }), "\n")
 	}
@@ -259,8 +273,10 @@ func (a *Ads) profile(ctx context.Context, info *models.ChatFullInfo) (bio, chan
 	} else {
 		a.countOutcome("profile", "found")
 	}
-	return info.Bio, channel
+	return info.Bio, channel, isPartial
 }
+
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 func bioOf(info *models.ChatFullInfo) string {
 	if info == nil {

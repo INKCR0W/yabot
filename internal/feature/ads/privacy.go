@@ -46,14 +46,18 @@ func (a *Ads) PurgeChat(ctx context.Context, chatID int64, valid func() bool) er
 
 // forget leaves the rows to the caller.
 func (a *Ads) forget(ctx context.Context, matches func(dispatch.Key) bool, valid func() bool) error {
-	return a.deps.Dispatcher.RunOnAll(context.WithoutCancel(ctx), func(_ context.Context, sh *dispatch.Shard, done func(error)) {
+	if err := a.deps.Dispatcher.RunOnAll(context.WithoutCancel(ctx), func(_ context.Context, sh *dispatch.Shard, done func(error)) {
 		if !valid() {
 			done(contract.ErrAborted)
 			return
 		}
 		maps.DeleteFunc(a.shards.Get(sh), func(k dispatch.Key, _ struct{}) bool { return matches(k) })
 		done(nil)
-	})
+	}); err != nil {
+		return err
+	}
+	a.looks.forgetAll(matches)
+	return nil
 }
 
 // changeAll runs the query, which takes id and a row limit, until nothing is left to change.

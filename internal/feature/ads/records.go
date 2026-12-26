@@ -63,16 +63,26 @@ func (a *Ads) AdRecord(ctx context.Context, chatID, id int64) (contract.AdRecord
 }
 
 // repeatsName reports whether r only says again that its sender has this name. What was done to a message is always recorded.
-func (a *Ads) repeatsName(ctx context.Context, r record) (repeats bool) {
-	if r.part != classifier.Name || r.handled != (handled{messageKept, memberUntouched}) {
-		return false
-	}
+func (a *Ads) repeatsName(ctx context.Context, r record) bool {
+	return r.part == classifier.Name && r.handled == handled{messageKept, memberUntouched} &&
+		a.hasRecord(ctx, r.message, `name = ? AND kind = ? AND part = ? AND sent_at > ?`,
+			r.name, string(r.kind), string(r.part), r.sentAt.Add(-sameNamePeriod).Unix())
+}
+
+// repeatsBio reports whether the AI has already got the sender recorded for their profile, with this bio. Records are
+// deleted after a week.
+func (a *Ads) repeatsBio(ctx context.Context, m message, bio string) bool {
+	return a.hasRecord(ctx, m, `bio = ? AND part IN (?, ?) AND source = ?`,
+		bio, string(classifier.Bio), string(classifier.Channel), string(byReview))
+}
+
+// hasRecord reports whether the sender has a record in the group that meets the condition.
+func (a *Ads) hasRecord(ctx context.Context, m message, condition string, args ...any) (found bool) {
 	if err := a.deps.Store.Read().QueryRowContext(context.WithoutCancel(ctx), `SELECT EXISTS (SELECT 1 FROM ad_records INDEXED BY ad_records_user
-		WHERE user_id = ? AND chat_id = ? AND name = ? AND kind = ? AND part = ? AND sent_at > ?)`,
-		r.userID, r.chatID, r.name, string(r.kind), string(r.part), r.sentAt.Add(-sameNamePeriod).Unix()).Scan(&repeats); err != nil {
-		a.deps.Log.Warn("earlier ad records could not be read", "chat_id", r.chatID, "error", err)
+		WHERE user_id = ? AND chat_id = ? AND `+condition+`)`, append([]any{m.userID, m.chatID}, args...)...).Scan(&found); err != nil {
+		a.deps.Log.Warn("earlier ad records could not be read", "chat_id", m.chatID, "error", err)
 	}
-	return repeats
+	return found
 }
 
 func (a *Ads) AdsToday(ctx context.Context, chatID int64) (count int64, err error) {

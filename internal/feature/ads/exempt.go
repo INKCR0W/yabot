@@ -23,7 +23,9 @@ func (a *Ads) isExempt(sh *dispatch.Shard, k dispatch.Key) bool {
 
 // handleMember does not wait in the mailbox, where a full one would lose the change.
 func (a *Ads) handleMember(_ context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
-	if k := keyOf(u.ChatMember.Chat.ID, memberOf(u.ChatMember).ID); a.isExempt(sh, k) {
+	k := keyOf(u.ChatMember.Chat.ID, memberOf(u.ChatMember).ID)
+	a.looks.forget(k)
+	if a.isExempt(sh, k) {
 		a.endExemption(sh, k)
 	}
 }

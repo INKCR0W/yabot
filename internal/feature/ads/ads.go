@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io/fs"
 	"log/slog"
 	"sync"
@@ -82,6 +83,7 @@ type Ads struct {
 	settings *settings.Handle[adSettings]
 	shards   *dispatch.Local[exemptions]
 	titles   titles
+	looks    looks
 
 	// ctx ends when Stop begins and cancels every running check.
 	ctx    context.Context
@@ -105,7 +107,7 @@ func New(d Deps) (*Ads, error) {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	a := &Ads{deps: d}
+	a := &Ads{deps: d, looks: looks{running: make(chan struct{}, maxLooks), seed: maphash.MakeSeed()}}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.shards = dispatch.NewLocal(d.Dispatcher, func() exemptions { return exemptions{} })
 	d.Janitor.Register("ad_records", time.Hour, func(ctx context.Context) (int, error) {

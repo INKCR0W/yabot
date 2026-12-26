@@ -48,15 +48,15 @@ const (
 	Text    Part = "text"
 	Name    Part = "name"
 	Bio     Part = "bio"
-	Channel Part = "channel" // Only in reviews.
+	Channel Part = "channel"
 )
 
-// Message is what gets judged. All but the text belong to the sender and may be empty.
+// Message is what gets judged. All but the text belong to the sender. Any of it may be empty.
 type Message struct {
 	Text string `json:"text"`
 	Name string `json:"name"`
 	Bio  string `json:"bio"`
-	// Channel describes the channel on the sender's profile. Only reviews look at it.
+	// Channel describes the channel on the sender's profile, one thing per line. A check takes only the title.
 	Channel string `json:"channel,omitempty"`
 }
 
@@ -101,7 +101,6 @@ func New(serviceURL string) *Client {
 
 // Check asks the local model.
 func (c *Client) Check(ctx context.Context, m Message) (Result, error) {
-	m.Channel = "" // The service refuses it here.
 	return c.classify(ctx, c.checks, checkTimeout, always, "/v1/check", m)
 }
 

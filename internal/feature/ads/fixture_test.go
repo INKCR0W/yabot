@@ -125,27 +125,35 @@ func (c *checkpoint) wait(ctx context.Context) error {
 	}
 }
 
-// fakeClassifier answers by the words in the text, or else in the name and bio.
+// fakeClassifier answers by the words in the text, or else in the name, bio and channel.
 type fakeClassifier struct {
-	checks    checkpoint
+	checks    checkpoint // Of messages.
+	profiles  checkpoint // Of profiles alone.
 	slots     checkpoint // Before a review is sent.
 	reviews   checkpoint
 	mu        sync.Mutex
 	checked   []string
 	messages  []string // Like checked, with the sender.
+	looks     []string // Profiles checked alone.
 	reviewed  []string
 	review    classifier.Verdict
 	part      classifier.Part // Of reviews, instead of the text.
+	adult     bool            // Of reviews.
 	reviewErr error
 }
 
 func (c *fakeClassifier) Check(ctx context.Context, m classifier.Message) (classifier.Result, error) {
-	text := m.Text
+	text, point := m.Text, &c.checks
 	c.mu.Lock()
-	c.checked = append(c.checked, text)
-	c.messages = append(c.messages, summary(m))
+	if m.Text == "" && m.Name == "" {
+		point = &c.profiles
+		c.looks = append(c.looks, summary(m))
+	} else {
+		c.checked = append(c.checked, text)
+		c.messages = append(c.messages, summary(m))
+	}
 	c.mu.Unlock()
-	if err := c.checks.wait(ctx); err != nil {
+	if err := point.wait(ctx); err != nil {
 		return classifier.Result{}, err
 	}
 	result := classifier.Result{Ad: classifier.No, Adult: strings.Contains(text, "nsfw"), Profile: strings.Contains(text, "my bio"), Model: "test"}
@@ -162,6 +170,8 @@ func (c *fakeClassifier) Check(ctx context.Context, m classifier.Message) (class
 		result.Ad, result.Part = classifier.Unsure, classifier.Name
 	case strings.Contains(m.Bio, "maybe"):
 		result.Ad, result.Part = classifier.Unsure, classifier.Bio
+	case strings.Contains(m.Channel, "maybe"):
+		result.Ad, result.Part = classifier.Unsure, classifier.Channel
 	}
 	return result, nil
 }
@@ -182,13 +192,14 @@ func (c *fakeClassifier) Review(ctx context.Context, m classifier.Message, valid
 	if c.reviewErr != nil {
 		return classifier.Result{}, c.reviewErr
 	}
-	result := classifier.Result{Ad: c.review, Part: cmp.Or(c.part, classifier.Text), Profile: strings.Contains(m.Text, "my space") || strings.Contains(m.Text, "my bio"), Model: "test"}
+	result := classifier.Result{Ad: c.review, Part: cmp.Or(c.part, classifier.Text), Adult: c.adult,
+		Profile: strings.Contains(m.Text, "my space") || strings.Contains(m.Text, "my bio"), Model: "test"}
 	switch {
 	case m.Bio == "broken":
 		return classifier.Result{}, errors.New("status 502")
 	case strings.Contains(m.Text, "cheap"):
 		result.Ad, result.Part = classifier.Yes, classifier.Text
-	case result.Profile && m.Bio == "" && m.Channel == "":
+	case result.Profile && m.Bio == "" && m.Channel == "" && !strings.Contains(m.Text, "fine"):
 		result.Ad, result.Part = classifier.Unsure, classifier.Text
 	}
 	return result, nil
@@ -268,6 +279,7 @@ type fakeTelegram struct {
 	fail    bool
 	bio     string            // Of the newcomer, instead of "see my channel". A dash stands for none.
 	channel string            // The answer about the shop. The newcomer has no channel without one.
+	title   string            // Of the shop, instead of "Shop".
 	titles  map[string]string // By sticker set.
 
 	mu          sync.Mutex
@@ -285,8 +297,8 @@ func (s *fakeTelegram) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	body := fmt.Sprintf(`{"ok":true,"result":{"id":7001,"type":"private","bio":%q}}`, strings.TrimPrefix(bio, "-"))
 	if s.channel != "" {
-		body = fmt.Sprintf(`{"ok":true,"result":{"id":7001,"type":"private","bio":%q,"personal_chat":{"id":%d,"type":"channel","title":"Shop"}}}`,
-			strings.TrimPrefix(bio, "-"), shop)
+		body = fmt.Sprintf(`{"ok":true,"result":{"id":7001,"type":"private","bio":%q,"personal_chat":{"id":%d,"type":"channel","title":%q}}}`,
+			strings.TrimPrefix(bio, "-"), shop, cmp.Or(s.title, "Shop"))
 	}
 	if r.FormValue("chat_id") == fmt.Sprint(shop) {
 		body = s.channel

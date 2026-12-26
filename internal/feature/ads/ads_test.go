@@ -106,8 +106,8 @@ func TestAdministratorsAreNotReviewed(t *testing.T) {
 	f.settle()
 	requireEqual(t, "reviewed", f.classifier.reviewed, nil)
 	requireEqual(t, "records", f.records(), nil)
-	if f.telegram.looked != 0 {
-		t.Errorf("%d lookups of an administrator", f.telegram.looked)
+	if f.telegram.looked != 1 {
+		t.Errorf("%d lookups of an administrator, want only the daily one", f.telegram.looked)
 	}
 	f.members.set(newcomer, authz.Member{Present: true})
 	f.say(group, newcomer, "buy, says a former administrator")
@@ -158,6 +158,7 @@ func TestVerdicts(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
+			f.telegram.bio = "-"
 			f.classifier.review, f.classifier.reviewErr = test.review, test.reviewErr
 			if test.configure != "" {
 				f.configure(group, test.configure)
@@ -589,7 +590,8 @@ func TestSendersAreJudgedWithTheirMessages(t *testing.T) {
 			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not|"}, lookups: 1},
 		"name of someone with a channel": {text: "hello", firstName: "maybe Mika", channel: pinned, review: classifier.Yes, part: classifier.Name,
 			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"ad name review deleted maybe not|"}, lookups: 1},
-		"bio that nobody is sent to": {text: "hello", checked: []string{"hello|Mika|"}},
+		"bio that nobody is sent to":            {text: "hello", review: classifier.No, checked: []string{"hello|Mika|"}, reviewed: []string{"hello|Mika|maybe not"}, lookups: 1},
+		"bio that nobody is sent to, no review": {text: "hello", configure: `{"review":false}`, checked: []string{"hello|Mika|"}},
 		"bio": {text: "see my bio", review: classifier.Yes, part: classifier.Bio,
 			checked: []string{"see my bio|Mika|"}, reviewed: []string{"see my bio|Mika|maybe not"}, want: []string{"ad bio review deleted maybe not|"}, lookups: 1},
 		"bio, harmless": {text: "maybe see my bio", review: classifier.No,
@@ -983,20 +985,25 @@ func TestRecordsAreBounded(t *testing.T) {
 	requireEqual(t, "first record", f.rows(`SELECT CAST(min(message_id) AS TEXT) FROM ad_records WHERE chat_id = ?`, group), []string{"1"})
 }
 
-func TestExemptionModel(t *testing.T) {
+func TestMemberModel(t *testing.T) {
 	for seed := range uint64(20) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			random := rand.New(rand.NewPCG(seed, 1))
 			f := newFixture(t)
-			// Every message is checked while the feature is on, unless its sender is exempt. Whoever joins or leaves no longer is.
-			type person struct{ present, exempt bool }
+			// Every message is checked while the feature is on, unless its sender is exempt. A profile is looked up for an ad
+			// and, once a day, for another message. Whoever joins or leaves starts over.
+			type person struct {
+				present, exempt bool
+				lookedAt        time.Time
+			}
 			model := map[int64]*person{newcomer: {}, newcomer + 1: {}, newcomer + 2: {present: true}}
 			enabled := true
 			var want []string
+			lookups := 0
 			for step := range 150 {
 				id := newcomer + random.Int64N(3)
 				p, text := model[id], fmt.Sprint(id, " ", step)
-				switch random.IntN(9) {
+				switch random.IntN(10) {
 				case 0, 1:
 					if p.present {
 						f.leave(group, id)
@@ -1012,8 +1019,11 @@ func TestExemptionModel(t *testing.T) {
 				case 4:
 					f.exempt(group, id)
 					p.exempt = true
+				case 5:
+					f.clock.advance(7 * time.Hour)
 				default:
-					if random.IntN(2) == 0 {
+					isAd := random.IntN(2) == 0
+					if isAd {
 						text = "buy " + text
 					}
 					if random.IntN(3) == 0 {
@@ -1023,11 +1033,21 @@ func TestExemptionModel(t *testing.T) {
 					}
 					if enabled && !p.exempt {
 						want = append(want, text)
+						now := f.clock.Now()
+						if isDue := now.Sub(p.lookedAt) >= 24*time.Hour; isAd || isDue {
+							lookups++
+							if !isAd {
+								p.lookedAt = now
+							}
+						}
 					}
 				}
 				f.settle()
 			}
 			requireEqual(t, "checked", f.classifier.texts(), want)
+			if f.telegram.looked != lookups {
+				t.Errorf("%d lookups, want %d", f.telegram.looked, lookups)
+			}
 			var rows []string
 			for id := newcomer; id < newcomer+3; id++ {
 				if model[id].exempt {
