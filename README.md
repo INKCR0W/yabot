@@ -24,9 +24,9 @@ See the [deployment guide](deploy/README.md) for the full steps.
 
 ## Privacy
 
-Once deployed, the built-in privacy policy is served at `https://<your-domain>/s/privacy`. It describes what is stored, for how long, and how to delete it.
+Once deployed, the built-in privacy policy is served at `https://<your-domain>/s/privacy`. It explains in general terms what information is processed, what it is used for, and how to delete it.
 
-YaBot stores only the data it needs to run. It does not write user IPs or profile photos to its database, and keeps no group message content except the messages recorded by ad blocking, which are deleted after 7 days. Join request records and ad records keep the name and username the person had at the time, which are deleted with the record; other names are looked up from Telegram when they are displayed.
+YaBot stores only the data it needs to run. It does not write user IPs or profile photos to its database, and keeps no group message content except the messages recorded by ad blocking, which are deleted after 7 days. Join request records and ad records keep the name and username the person had at the time, and ad records may also keep the bio and the content of the channel on the profile; all of this is deleted with the record; other names are looked up from Telegram when they are displayed.
 
 ## Development
 

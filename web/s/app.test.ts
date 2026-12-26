@@ -5,6 +5,7 @@ import { App } from "./app";
 import { initialPages } from "./nav";
 import { policy } from "./privacy-text";
 import { EntryContext, expired, resetStack } from "./store";
+import { settingsText } from "./text";
 
 // Renders by calling components, so hooks that need a mounted component are stubbed.
 vi.mock("preact/hooks", async original => ({
@@ -80,10 +81,21 @@ it("shows the whole Chinese policy when the browser language is Chinese", () => 
   expect(text).not.toContain(policy.en.title);
 });
 
-it("sends contact to the repository issues in both languages", () => {
-  const issues = "https://github.com/a0love/yabot/issues";
-  expect(policy.zh.contact).toContainEqual(expect.objectContaining({ url: issues }));
-  expect(policy.en.contact).toContainEqual(expect.objectContaining({ url: issues }));
+it.each(["zh", "en"] as const)("links to Cloudflare's policies and the repository issues in %s", (lang) => {
+  const parts = policy[lang].sections.flatMap(section => section.paragraphs.flat());
+  expect(parts.flatMap(part => typeof part === "object" && "url" in part ? [part.url] : [])).toEqual([
+    "https://www.cloudflare.com/privacypolicy/",
+    "https://www.cloudflare.com/turnstile-privacy-policy/",
+    "https://github.com/a0love/yabot/issues",
+  ]);
+});
+
+it.each(["zh", "en"] as const)("names the pages and buttons that delete data as the settings do in %s", (lang) => {
+  const text = policyStrings(policy[lang]).join("");
+  const { myData, deleteMyData, purgeChat } = settingsText(lang);
+  for (const name of [myData, deleteMyData, purgeChat]) {
+    expect(text).toContain(`“${name}”`);
+  }
 });
 
 it("starts on the public privacy page without loading chats that would expire the session", async () => {

@@ -168,7 +168,7 @@ After starting:
 
 ### 7. Set log retention
 
-Container logs go to journald and contain `user_id` and `chat_id`. The privacy policy assumes 30 days of retention. Set it on the host (this applies to every service on the machine):
+Container logs go to journald and contain `user_id` and `chat_id`. Keep them for 30 days at most. Set this on the host (it applies to every service on the machine):
 
 ```sh
 install -d /etc/systemd/journald.conf.d
@@ -184,7 +184,7 @@ systemctl restart systemd-journald
 YaBot takes a daily snapshot with `VACUUM INTO` in `data/backup/`, logs `store backup published`, and keeps `store.backup_keep` snapshots locally (default 7).
 
 > [!WARNING]
-> Off-site sync is required. The privacy policy promises 7 days of backup retention, so the remote must keep only 7 days as well. Sync only the snapshots, never the live `data/yabot.db` and its `-wal` and `-shm` files.
+> Off-site sync is required. The remote must keep only 7 days as well, so that data users have deleted does not stay in backups for long. Sync only the snapshots, never the live `data/yabot.db` and its `-wal` and `-shm` files.
 
 The remote must preserve file modification times and delete without a recycle bin. For Google Drive, add `--drive-use-trash=false` to `rclone delete`; for SFTP, set `known_hosts_file` during configuration.
 
@@ -228,7 +228,7 @@ YaBot checks every message with text in the group, and again after an edit. Stic
 Answers may have up to 4 KB, and requests up to about 30 KB. YaBot sends at most 8 checks and 4 reviews at a time, and each must be answered within its limit. When there are more messages than the service can keep up with, the rest are let through unchecked and counted in the metrics `yabot_ads_dropped_total` and `yabot_ads_checks_total{outcome="canceled"}`. YaBot asks for a review only when `ad` is `unsure`, or when `profile` is `true` and `ad` is not `yes`; the test on the maintainer page can ask for one every time. Checking an applicant has to fit into the 8 seconds that it shares with the Turnstile check; after that they are approved, so an AI service that takes longer than a few seconds has no effect there. If the first check fails, the message or applicant is let through. If the first review fails, the result of the check counts, and applicants are let through.
 
 > [!NOTE]
-> With reviews, message text, the name and bio of senders and applicants, and what the channel on a sender's profile says leave your server for the AI service you chose. The built-in privacy policy says so. It also promises that messages judged normal are not stored, so the service must not store or log what it receives. It may only remember in memory how the AI service scored a name or bio, for up to 24 hours and as a hash. We recommend that: the name is sent with every message, so someone whose name is `unsure` causes a review with each message they write. Requests carry no credentials: let the service listen on a loopback address only.
+> With reviews, message text, the name and bio of senders and applicants, and what the channel on a sender's profile says leave your server for the AI service you chose. The built-in privacy policy says so in general terms. The service should not store or log what it receives, because YaBot cannot delete such copies when users delete their data. It may remember in memory how the AI service scored a name or bio, for up to 24 hours and as a hash. We recommend that: the name is sent with every message, so someone whose name is `unsure` causes a review with each message they write. Requests carry no credentials: let the service listen on a loopback address only.
 
 ## Operations
 

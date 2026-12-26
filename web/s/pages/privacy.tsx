@@ -33,39 +33,13 @@ export function PrivacyPage() {
       <PageTitle>{text.title}</PageTitle>
       <div class="settings-prose">
         <p>{text.effectiveDate}</p>
-        <p><PolicyText parts={text.contact} /></p>
-
-        <h2>{text.scope.heading}</h2>
-        <p>{text.scope.body}</p>
-
-        <h2>{text.verification.heading}</h2>
-        <p><PolicyText parts={text.verification.intro} /></p>
-        <p>{text.verification.details}</p>
-
-        <h2>{text.adBlocking.heading}</h2>
-        {text.adBlocking.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
-
-        <h2>{text.retention.heading}</h2>
-        <p>{text.retention.intro}</p>
-        {text.retention.categories.map(({ heading, body }) => (
+        <p>{text.intro}</p>
+        {text.sections.map(({ heading, paragraphs }) => (
           <Fragment key={heading}>
-            <h3>{heading}</h3>
-            <p>{body}</p>
+            <h2>{heading}</h2>
+            {paragraphs.map((parts, index) => <p key={index}><PolicyText parts={parts} /></p>)}
           </Fragment>
         ))}
-        <p>{text.retention.details}</p>
-
-        <h2>{text.deletion.heading}</h2>
-        <ul>
-          {text.deletion.items.map((item, index) => (
-            <li key={index}><PolicyText parts={item} /></li>
-          ))}
-        </ul>
-
-        <h2>{text.limits.heading}</h2>
-        <ul>
-          {text.limits.items.map((item) => <li key={item}>{item}</li>)}
-        </ul>
       </div>
     </>
   );
